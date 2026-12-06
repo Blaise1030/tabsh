@@ -658,6 +658,15 @@ pub(crate) fn stop_session(st: &AppState, id: &str) {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+    // Chat forget drops the Live entry immediately; wait until nothing is
+    // still starting so cleanup does not race a dying ACP process.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while st.chats.is_live_or_starting(id) {
+        if std::time::Instant::now() > deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     st.chats.release_pty(id);
 }
 

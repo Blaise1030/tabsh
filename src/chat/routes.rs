@@ -997,7 +997,7 @@ mod tests {
             serde_json::Value::Null,
         )
         .await;
-        assert_eq!(code, StatusCode::NO_CONTENT);
+        assert_eq!(code, StatusCode::OK, "delete returns cleanup_note JSON");
 
         // Reverse: a live chat refuses a PTY start for the same card.
         let id = create_ui_card(&st, "hi").await;

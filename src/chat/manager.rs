@@ -1018,10 +1018,19 @@ async fn launch_ui_async(st: AppState, id: String) {
         return;
     }
     let pending_prompt = info.pending_prompt;
+    // Worktree cards start in the managed path after ensure, never a stale cwd.
     let cwd = info
-        .cwd
+        .worktree_path
+        .as_deref()
+        .or(info.cwd.as_deref())
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
+    if let Some(wt) = info.worktree_path.as_deref() {
+        let _ = st.db.lock().unwrap().execute(
+            "UPDATE sessions SET cwd = ?1 WHERE id = ?2",
+            params![wt, id],
+        );
+    }
     match st
         .chats
         .ensure_started(&id, &acp, &cwd, pending_prompt.as_deref())
