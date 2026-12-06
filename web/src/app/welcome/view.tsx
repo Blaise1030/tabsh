@@ -147,7 +147,12 @@ function PreviewTab(props: { status: Status; name: string; selected?: boolean })
       </i>
       <span class="tab-name">{props.name}</span>
       <Show when={props.selected}>
-        <Button variant="ghost" size="icon-xs" class="shrink-0 opacity-0 [.tab:hover_&]:opacity-100 [.tab[aria-selected=true]_&]:opacity-100" tabindex="-1">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          class="shrink-0 opacity-0 [.tab:hover_&]:opacity-100 [.tab[aria-selected=true]_&]:opacity-100"
+          tabindex="-1"
+        >
           {icons.close()}
         </Button>
       </Show>
