@@ -11,7 +11,7 @@ How a feature goes from idea to release when agents do the work, with the `/ship
 | Labels | ready: `ready` · blocked: `blocked` · lanes: none |
 | Specs | `docs/superpowers/specs/YYYY-MM-DD-<slug>-design.md` |
 | Plans | `docs/superpowers/plans/YYYY-MM-DD-<slug>.md` |
-| Demos | `docs/superpowers/demos/YYYY-MM-DD-<slug>.<ext>` |
+| Demos | `docs/superpowers/demos/YYYY-MM-DD-<slug>.<ext>`, a `.webm` and a `.gif`; the GIF and before/after screenshots are embedded in the PR body ([git.md](git.md)) |
 | Retros and trial log | `docs/superpowers/retros/YYYY-MM-DD-<slug>.md`, [`docs/superpowers/retros/trial-log.md`](../superpowers/retros/trial-log.md) |
 | Integration: branch names, base, building on unmerged work, PR target | [branching.md](branching.md) |
 | Commit and PR format, tracker linking, how a PR requests review | [git.md](git.md), [PR template](../../.github/pull_request_template.md) |
