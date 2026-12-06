@@ -674,6 +674,8 @@ export function NewCard(): JSX.Element {
     </Dialog>
   );
   // Ask the daemon about the picked folder: a repo enables the Worktree toggle.
+  // Use folder.value() so `~/…` is expanded the same way Create sends cwd —
+  // the chip shows a tildified path and a literal tilde fails git.
   let repoTimer: ReturnType<typeof setTimeout> | undefined;
   createEffect(folderText, (path) => {
     clearTimeout(repoTimer);
@@ -682,8 +684,9 @@ export function NewCard(): JSX.Element {
       return;
     }
     repoTimer = setTimeout(async () => {
+      const absolute = folder.value();
       try {
-        const res = await daemonFetch(`/api/git/repo?path=${encodeURIComponent(path)}`);
+        const res = await daemonFetch(`/api/git/repo?path=${encodeURIComponent(absolute)}`);
         const answer = res.ok ? ((await res.json()) as RepoAnswer) : null;
         if (folderText() !== path) return; // a newer folder's answer is on its way
         setRepoAnswer(answer);

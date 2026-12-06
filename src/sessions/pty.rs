@@ -68,8 +68,14 @@ pub(super) fn shell_env(
 ) -> Vec<(&'static str, String)> {
     let mut env = vec![
         ("TERM", "xterm-256color".into()),
+        // Agents and TUIs key off this; a daemon started from CI/agent shells
+        // often inherits NO_COLOR=1 / TERM=dumb otherwise.
+        ("COLORTERM", "truecolor".into()),
         ("TABSH_SESSION_ID", id.into()),
         ("TABSH_URL", st.self_url.to_string()),
+        // So `tabsh status` hooks auth against this daemon's token, not only
+        // the default ~/.tabsh one (needed when TABSH_DB is overridden).
+        ("TABSH_DB", st.db_path.to_string()),
     ];
     if let Some(p) = prompt {
         env.push(("TABSH_PROMPT", p.into()));
@@ -393,6 +399,10 @@ fn spawn_session(
 
     let mut cmd = CommandBuilder::new(shell);
     cmd.arg("-l");
+    // Drop color-suppressing vars a parent agent/CI shell may have set on the
+    // daemon — inheriting them makes every TUI render monochrome.
+    cmd.env_remove("NO_COLOR");
+    cmd.env_remove("CI");
     for (k, v) in shell_env(&st, &id, prompt) {
         cmd.env(k, v);
     }
@@ -554,8 +564,10 @@ mod tests {
         let env = shell_env(&st, "abc-1", None);
         assert!(!env.iter().any(|(k, _)| *k == "TABSH_PROMPT"));
         assert!(env.contains(&("TERM", "xterm-256color".into())));
+        assert!(env.contains(&("COLORTERM", "truecolor".into())));
         assert!(env.contains(&("TABSH_SESSION_ID", "abc-1".into())));
         assert!(env.contains(&("TABSH_URL", "http://127.0.0.1:7681".into())));
+        assert!(env.iter().any(|(k, v)| *k == "TABSH_DB" && !v.is_empty()));
     }
 
     #[test]

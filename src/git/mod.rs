@@ -339,12 +339,26 @@ struct RepoQuery {
     path: String,
 }
 
+/// `~` / `~/…` as home, matching `files/folders`: the New card chip shows
+/// tildified paths, and git itself does not expand them.
+fn expand_repo_path(path: &str) -> std::path::PathBuf {
+    let home = || {
+        std::env::var_os("HOME")
+            .map_or_else(|| std::path::PathBuf::from("/"), std::path::PathBuf::from)
+    };
+    match path.strip_prefix('~') {
+        Some("") => home(),
+        Some(rest) if rest.starts_with('/') => home().join(rest.trim_start_matches('/')),
+        _ => std::path::PathBuf::from(path),
+    }
+}
+
 async fn repo(
     State(_st): State<AppState>,
     Query(q): Query<RepoQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let path = q.path.clone();
-    let result = tokio::task::spawn_blocking(move || ops::repo_info(std::path::Path::new(&path)))
+    let path = expand_repo_path(&q.path);
+    let result = tokio::task::spawn_blocking(move || ops::repo_info(&path))
         .await
         .map_err(|e| {
             (
@@ -424,6 +438,52 @@ mod tests {
             (code, body),
             (StatusCode::OK, serde_json::json!({"repo": false}))
         );
+    }
+
+    #[test]
+    fn expand_repo_path_reads_tilde_as_home() {
+        let home = std::env::var("HOME").expect("HOME");
+        assert_eq!(
+            expand_repo_path("~").as_os_str(),
+            std::ffi::OsStr::new(&home)
+        );
+        assert_eq!(
+            expand_repo_path("~/code/tabsh").as_os_str(),
+            std::ffi::OsStr::new(&format!("{home}/code/tabsh"))
+        );
+        assert_eq!(
+            expand_repo_path("/tmp/x").as_os_str(),
+            std::ffi::OsStr::new("/tmp/x")
+        );
+        assert_eq!(
+            expand_repo_path("~bob/x").as_os_str(),
+            std::ffi::OsStr::new("~bob/x")
+        );
+    }
+
+    #[tokio::test]
+    async fn repo_expands_a_tilde_home_path() {
+        let st = crate::test_support::test_state();
+        let home = std::env::var("HOME").expect("HOME");
+        let repo = make_repo();
+        // Under $HOME so a ~/… query matches the New card chip's tildified path.
+        let under_home =
+            std::path::PathBuf::from(&home).join(format!("tabsh-git-tilde-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&under_home);
+        std::fs::rename(&repo, &under_home).unwrap();
+        let tilde = format!(
+            "~/{}",
+            under_home
+                .strip_prefix(&home)
+                .unwrap()
+                .to_string_lossy()
+                .replace('/', "%2F")
+        );
+        let (code, body) = get(&st, &tilde).await;
+        let _ = std::fs::remove_dir_all(&under_home);
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["default_branch"], "main");
+        assert_eq!(body["root"], under_home.to_string_lossy().as_ref());
     }
     fn info(pinned: bool, name: &str, prompt: Option<&str>, branch: Option<&str>) -> SessionInfo {
         SessionInfo {

@@ -14,6 +14,8 @@ The checks a PR must pass, as CI runs them (`.github/workflows/ci.yml`).
 | End-to-end | `cd web && npm run build:dev && cd .. && cargo build --locked && cd web && npm run test:e2e`: the specs drive a development build, and fail on any Solid dev diagnostic (`e2e/fixture.ts`); rebuild with `npm run build` before committing `src/app.html` and `src/app-assets/` (CI runs the specs `select-e2e.mjs` picks for the diff) |
 | Embedded app | `cd web && npm run build` from a clean checkout, then commit `src/app.html` and `src/app-assets/`; the release build fails if they don't match |
 
+Any change under `web/src` that should show in the running daemon needs that embedded rebuild **in the same commit**, then a daemon restart (or a hard refresh against a freshly built binary). Editing `web/src` alone leaves `src/app.html` / `src/app-assets/` stale.
+
 While iterating, check types with `cargo check` (or `cargo clippy`) rather than a full build or test run: it skips codegen and linking, so it answers in seconds. Run the commands above once the change compiles.
 
 Known-flaky tests: none recorded.
