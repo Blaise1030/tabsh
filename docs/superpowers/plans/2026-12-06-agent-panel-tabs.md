@@ -1,8 +1,8 @@
 # Agent on the left, tabs on the right: slice plan
 
-- Status: draft
+- Status: approved (2026-12-06)
 - Spec: [docs/superpowers/specs/2026-12-06-agent-panel-tabs-design.md](../specs/2026-12-06-agent-panel-tabs-design.md) (approved 2026-12-06)
-- Parent: <filled when tracked>
+- Parent: #249
 
 Test levels follow [testing.md](../../conventions/testing.md): a pure module (`panel/model.ts`, `nav/place.ts`) gets a `node --test` case per criterion, beside it; behaviour that needs the page gets one Playwright case per criterion, named by its id.
 
@@ -23,7 +23,7 @@ graph LR
 
 ## Slice 1: Open a terminal beside the agent
 
-- Tracker: <id>
+- Tracker: #250
 - Depends on: none
 - Flow: You open a card, pick Panel → Terminal → a shell opens in a panel tab on the right while the agent stays on the left.
 - Acceptance criteria:
@@ -48,7 +48,7 @@ graph LR
 
 ## Slice 2: Work with many panel tabs
 
-- Tracker: <id>
+- Tracker: #251
 - Depends on: 1
 - Flow: You fill the panel with tabs → the strip scrolls, Back and Forward walk your selections, and you drag the divider to the width you like.
 - Acceptance criteria:
@@ -65,7 +65,7 @@ graph LR
 
 ## Slice 3: Open several files at once
 
-- Tracker: <id>
+- Tracker: #252
 - Depends on: 1
 - Flow: You open a file from a path link in the chat or a terminal → it gets its own panel tab; open another → a second tab; switch freely.
 - Acceptance criteria:
@@ -85,7 +85,7 @@ graph LR
 
 ## Slice 4: Browse the project in the Explorer tab
 
-- Tracker: <id>
+- Tracker: #253
 - Depends on: 3
 - Flow: You pick Panel → Explorer → the tree shows in a tab → click a file → it opens in a File tab.
 - Acceptance criteria:
@@ -103,7 +103,7 @@ graph LR
 
 ## Slice 5: See the pull request in a tab
 
-- Tracker: <id>
+- Tracker: #254
 - Depends on: 4
 - Flow: On a worktree card you pick Panel → Pull request → you see the branch and the PR, or Create PR.
 - Acceptance criteria:
@@ -122,7 +122,7 @@ graph LR
 
 ## Slice 6: See what the branch changed
 
-- Tracker: <id>
+- Tracker: #255
 - Depends on: 5 (and 3, which it follows)
 - Flow: In the Pull request tab you see the files the branch changed → click one → it opens in a File tab.
 - Acceptance criteria:
@@ -141,7 +141,7 @@ graph LR
 
 ## Slice 7: Use the layout on a phone
 
-- Tracker: <id>
+- Tracker: #256
 - Depends on: 1
 - Flow: On a phone you see the agent; opening a panel tab shows the panel; a control returns to the agent.
 - Acceptance criteria:
@@ -158,7 +158,7 @@ graph LR
 
 ## Slice 8: Reload and links bring back the same panel
 
-- Tracker: <id>
+- Tracker: #257
 - Depends on: 5 (and 3, 4, which it follows)
 - Flow: You reload or open a link → the same card shows the same panel tabs.
 - Acceptance criteria:
