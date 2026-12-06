@@ -385,6 +385,7 @@ function Row(props: { session: Session }): JSX.Element {
             </a>
           )}
         </Show>
+        <Show when={card().prError}>{(err) => <span class="row-note card-pr-error">{err()}</span>}</Show>
         <span class="card-meta">
           <AgentIcon session={s} />
         </span>

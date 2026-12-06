@@ -75,18 +75,30 @@ function MoveMenu(s: () => Session | null, trigger: Record<string, string>, face
     const session = s();
     return session?.card().branch ? session : null;
   };
+  let creatingPr = false;
   const createPr = (draft: boolean) => {
     const session = s();
-    if (!session) return;
+    if (!session || creatingPr) return;
+    creatingPr = true;
+    // Open under the click gesture; set the URL after the daemon answers so
+    // a popup blocker does not swallow Create PR.
+    const popup = window.open('about:blank', '_blank');
     void (async () => {
       try {
         const info = await api<SessionInfo>('POST', `/${session.id}/pr`, { draft });
-        if (!info) return;
+        if (!info) {
+          popup?.close();
+          return;
+        }
         applyCard(session, { ...cardOf(info), prError: null });
-        if (info.pr_url) window.open(info.pr_url, '_blank', 'noopener,noreferrer');
+        if (info.pr_url && popup) popup.location.href = info.pr_url;
+        else popup?.close();
       } catch (err) {
+        popup?.close();
         const message = err instanceof ApiError ? err.message : "Couldn't create the pull request";
         applyCard(session, { ...session.card(), prError: message });
+      } finally {
+        creatingPr = false;
       }
     })();
   };

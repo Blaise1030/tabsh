@@ -257,7 +257,8 @@ test('Create PR pushes, opens the PR URL, and links an existing PR on press-agai
     const popupPromise = page.waitForEvent('popup');
     await openCreatePr(page, target);
     const popup = await popupPromise;
-    expect(popup.url()).toBe(PR_URL);
+    // Create PR opens about:blank under the click, then navigates after the API.
+    await expect.poll(() => popup.url()).toBe(PR_URL);
     await popup.close();
 
     const badge = target.locator('a.pr-badge');
@@ -275,7 +276,7 @@ test('Create PR pushes, opens the PR URL, and links an existing PR on press-agai
     const popup2Promise = page.waitForEvent('popup');
     await openCreatePr(page, target);
     const popup2 = await popup2Promise;
-    expect(popup2.url()).toBe(PR_URL);
+    await expect.poll(() => popup2.url()).toBe(PR_URL);
     await popup2.close();
     await expect(badge).toHaveAttribute('href', PR_URL);
     await expect(badge).toHaveAttribute('data-state', 'open');

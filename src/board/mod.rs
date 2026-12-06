@@ -155,7 +155,9 @@ pub(crate) enum BoardEvent {
         created: Box<crate::sessions::SessionInfo>,
     },
     /// A card's PR was created or linked: pages show its link and state.
-    Pr { pr: PrEvent },
+    Pr {
+        pr: PrEvent,
+    },
 }
 
 /// A card's pull request link and state, after Create PR.
@@ -1006,6 +1008,24 @@ mod tests {
             serde_json::to_value(&titled).unwrap(),
             serde_json::json!({"session": "b", "activity": "output", "age_ms": 0, "title": "✳ Claude Code"}),
             "a title rides along only when there is one"
+        );
+        let pr = BoardEvent::Pr {
+            pr: PrEvent {
+                session: "c".into(),
+                pr_url: "https://github.com/o/r/pull/1".into(),
+                pr_state: "open".into(),
+            },
+        };
+        assert_eq!(
+            serde_json::to_value(&pr).unwrap(),
+            serde_json::json!({
+                "pr": {
+                    "session": "c",
+                    "pr_url": "https://github.com/o/r/pull/1",
+                    "pr_state": "open"
+                }
+            }),
+            "no top-level `id`: a page from before Create PR ignores it"
         );
     }
 
