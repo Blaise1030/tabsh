@@ -90,7 +90,7 @@ test('a long-press opens a card menu, and its trailing click does not open the c
   daemon,
   project,
 }) => {
-  const visibleMenu = page.locator('.move-menu [data-popover][aria-hidden="false"]');
+  const visibleMenu = page.getByRole('menu', { name: 'Card' });
   await setOnboarded(page, daemon, true);
   const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
     headers: { Authorization: `Bearer ${daemon.token}` },

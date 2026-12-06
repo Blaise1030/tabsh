@@ -150,7 +150,7 @@ test('a failed worktree creation shows the error and leaves no card', async ({ p
 });
 
 const PR_URL = 'https://github.com/example/repo/pull/42';
-const visibleMenu = (page: Page) => page.locator('.move-menu [data-popover][aria-hidden="false"]');
+const visibleMenu = (page: Page) => page.getByRole('menu', { name: 'Card' });
 
 function makeRepoWithOrigin(): { repo: string; bare: string } {
   const repo = makeRepo();

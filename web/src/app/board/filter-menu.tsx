@@ -6,6 +6,7 @@
 import { type JSX, Portal } from '@solidjs/web';
 import { For, flush, Show } from 'solid-js';
 import { listen } from '../kit/listen.ts';
+import { Popover, PopoverContent, PopoverTrigger } from '../kit/popover.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { tagColor } from '../sessions/labels.ts';
 import { sessionList } from '../sessions/store.ts';
@@ -76,7 +77,6 @@ const ticked = (): number => tickTags().length + tickFolders().length;
 const [draft, setDraft] = syncSignal(query());
 const [error, setError] = syncSignal('');
 const [open, setOpen] = syncSignal(false);
-let menu: HTMLElement | null = null;
 
 function saveCurrent(): void {
   flush(); // what was just set, not the value before
@@ -183,7 +183,6 @@ let fromTicks = false;
 
 export function closeFilterMenu(): void {
   window.clearTimeout(pause);
-  menu = null;
   setOpen(false);
 }
 function openFilterMenu(): void {
@@ -192,7 +191,6 @@ function openFilterMenu(): void {
   setMode('views');
   setOpen(true);
 }
-const toggleMenu = (): void => (open() ? closeFilterMenu() : openFilterMenu());
 
 // Opens the editor on a view (applied, so the board shows it), or on a new
 // one starting from the unsaved filter, if any.
@@ -743,67 +741,52 @@ function EditPane(): JSX.Element {
   );
 }
 
-// The open menu, on the page's body, under the Filter button.
-function FilterMenu(): JSX.Element {
-  return (
-    <Portal>
-      <div
-        class="row-menu tab-menu board-filter-menu"
-        role="dialog"
-        aria-label="Filter cards"
-        ref={(el) => {
-          const r = (document.getElementById('board-filter-btn') as HTMLElement).getBoundingClientRect();
-          el.style.top = `${r.bottom + 6}px`;
-          el.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
-          menu = el;
-        }}
-      >
-        <Show when={mode() === 'edit'} fallback={<ViewsPane />}>
-          <EditPane />
-        </Show>
-      </div>
-    </Portal>
-  );
-}
-
 // The active view's name (or "Custom filter") while a filter is on, then the
-// Filter button. Both open the menu. Shown only when `visible` says so.
+// Filter button. Both open the menu, the kit's popover under the Filter
+// button: a press outside or Esc closes it, and focus goes back to the button
+// that opened it. Shown only when `visible` says so.
 export function FilterControls(props: { visible: boolean }): JSX.Element {
   return (
     <>
-      <button
-        type="button"
-        class="btn view-chip"
-        data-variant="ghost"
-        data-size="sm"
-        id="board-view-chip"
-        title={query()}
-        hidden={!(props.visible && filterOn())}
-        onClick={toggleMenu}
-      >
-        {chipLabel()}
-        <Show when={modified()}>
-          <i class="modified" title="Edited since it was saved" />
-        </Show>
-      </button>
-      <button
-        type="button"
-        class="btn"
-        data-variant="ghost"
-        data-size="icon-sm"
-        aria-label="Filter"
-        title="Filter"
-        id="board-filter-btn"
-        aria-expanded={open() ? 'true' : 'false'}
-        aria-pressed={filterOn() ? 'true' : 'false'}
-        hidden={!props.visible}
-        onClick={toggleMenu}
-      >
-        {icons.listFilter()}
-      </button>
-      <Show when={open() && props.visible}>
-        <FilterMenu />
-      </Show>
+      <Popover open={open() && props.visible} onOpenChange={(next) => (next ? openFilterMenu() : closeFilterMenu())}>
+        <PopoverTrigger
+          class="btn view-chip"
+          data-variant="ghost"
+          data-size="sm"
+          id="board-view-chip"
+          title={query()}
+          hidden={!(props.visible && filterOn())}
+        >
+          {chipLabel()}
+          <Show when={modified()}>
+            <i class="modified" title="Edited since it was saved" />
+          </Show>
+        </PopoverTrigger>
+        <PopoverTrigger
+          class="btn aria-pressed:bg-muted aria-pressed:text-foreground [&[hidden]]:hidden"
+          data-variant="ghost"
+          data-size="icon-sm"
+          aria-label="Filter"
+          title="Filter"
+          id="board-filter-btn"
+          aria-pressed={filterOn() ? 'true' : 'false'}
+          hidden={!props.visible}
+        >
+          {icons.listFilter()}
+        </PopoverTrigger>
+        <PopoverContent
+          anchor="#board-filter-btn"
+          side="bottom"
+          align="end"
+          sideOffset={6}
+          aria-label="Filter cards"
+          class="board-filter-menu w-72 max-w-[calc(100vw-16px)] gap-0 p-1"
+        >
+          <Show when={mode() === 'edit'} fallback={<ViewsPane />}>
+            <EditPane />
+          </Show>
+        </PopoverContent>
+      </Popover>
       <Show when={toastText()}>
         <Portal>
           <div class="fm-toast" role="status">
@@ -816,19 +799,8 @@ export function FilterControls(props: { visible: boolean }): JSX.Element {
   );
 }
 
-// A click outside the menu (and its buttons) or Esc closes it; views saved in
-// another page show up here.
+// Views saved in another page show up here.
 export function initFilter(): void {
-  addEventListener('pointerdown', (e) => {
-    // The path as dispatched: a row the click redraws is gone from the menu
-    // by now, but was inside it.
-    const path = e.composedPath();
-    const buttons = ['board-filter-btn', 'board-view-chip'].map((id) => document.getElementById(id));
-    if (menu && !path.includes(menu) && !buttons.some((b) => b && path.includes(b))) closeFilterMenu();
-  });
-  addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeFilterMenu();
-  });
   addEventListener('storage', (e) => {
     if (e.key !== VIEWS_KEY && e.key !== null) return;
     setViews(load(VIEWS_KEY, parseViews));

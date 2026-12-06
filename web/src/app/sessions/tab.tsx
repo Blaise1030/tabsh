@@ -50,13 +50,15 @@ export function Tab(props: { session: Session; group?: string; copy?: boolean; g
       // Toggled one by one, so the strip's own classes (dragging, …) stay.
       data-group={group}
       role="tab"
+      // Focusable by its tag menu only, which hands focus back to it.
+      tabindex="-1"
       aria-selected={selected() ? 'true' : 'false'}
       title={name()}
       onClick={() => pick(s)}
       onAuxClick={(e) => e.button === 1 && closeSession(s)} // middle-click closes
       onContextMenu={(e) => {
         e.preventDefault();
-        openTagMenu(s, e.clientX, e.clientY);
+        openTagMenu(s, e.currentTarget as HTMLElement, e.clientX, e.clientY);
       }}
     >
       <i class="tab-status" aria-hidden="true" data-status={status()} title={statusTitle(card())}>

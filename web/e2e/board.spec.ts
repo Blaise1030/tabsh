@@ -29,7 +29,7 @@ const WRITES_PROMPT = "printf '%s' {prompt} > prompt.txt";
 // The welcome tour's preview reuses these classes, so the board is named.
 const card = (page: Page, name: string) => page.locator('#board .board-card').filter({ hasText: name });
 const col = (page: Page, status: string) => page.locator(`#board .board-col[data-status="${status}"]`);
-const visibleMenu = (page: Page) => page.locator('.move-menu [data-popover][aria-hidden="false"]');
+const visibleMenu = (page: Page) => page.getByRole('menu', { name: 'Card' });
 
 // Opens Archived, which starts folded (to a strip, in the columns layout).
 async function openArchived(page: Page): Promise<void> {
@@ -168,9 +168,6 @@ test('the board shortcut steps through columns and a list', async ({ page, daemo
   await expect(row.locator('.card-move')).toHaveCount(0);
   await row.click({ button: 'right' });
   await expect(visibleMenu(page)).toHaveCount(1);
-  // A list row's menu is placed at the pointer, so it appears without the
-  // dropdown's opening transition.
-  expect(await visibleMenu(page).evaluate((el) => getComputedStyle(el).transitionDuration)).toBe('0s');
   await page.keyboard.press('Escape');
   await expect(visibleMenu(page)).toHaveCount(0);
   const settings = await page.request.get(`${daemon.baseUrl}/api/settings`, {
@@ -267,7 +264,7 @@ test("a completed card is archived from its menu, and has no Archive button", as
   await expect(col(page, 'completed').locator('.board-card').filter({ hasText: 'Ship it' })).toBeVisible();
   await expect(card(page, 'Ship it').getByRole('button', { name: 'Archive' })).toHaveCount(0);
   await card(page, 'Ship it').click({ button: 'right' });
-  await page.locator('.move-menu [data-popover][aria-hidden="false"] [role="menuitem"]').filter({ hasText: 'Archive' }).click();
+  await visibleMenu(page).getByRole('menuitem', { name: 'Archive' }).click();
   await expect(col(page, 'completed').locator('.board-card')).toHaveCount(0);
   await openArchived(page);
   await expect(col(page, 'archived').locator('.board-card').filter({ hasText: 'Ship it' })).toBeVisible();
@@ -418,7 +415,7 @@ test('a card opens its terminal in a drawer beside the board', async ({ page, da
 });
 
 test("a card's Move menu sets its status, on the board and in the drawer", async ({ page, daemon, project }) => {
-  const shownMenu = page.locator('.move-menu [data-popover][aria-hidden="false"]');
+  const shownMenu = visibleMenu(page);
   const item = (name: string) => shownMenu.locator('[role^="menuitem"]').filter({ hasText: name });
   await openApp(page, daemon);
   await boardAlone(page);
@@ -468,34 +465,36 @@ test("a card's menu has a Tags submenu: tags made and toggled there show on the 
   daemon,
   project,
 }) => {
-  const submenu = page.locator('.tags-submenu:visible');
-  const tagRow = (tag: string) => submenu.getByRole('checkbox', { name: tag });
+  const submenu = page.getByRole('menu', { name: 'Tags' });
+  const tagRow = (tag: string) => submenu.getByRole('menuitemcheckbox', { name: tag });
+  const createRow = submenu.getByRole('menuitem', { name: /^Create/ });
+  const rows = submenu.getByRole('menuitemcheckbox');
   await openApp(page, daemon);
   await boardAlone(page);
   await col(page, 'backlog').locator('header .btn').click();
   await newCard(page, 'Tag from menu', project);
 
   await card(page, 'Tag from menu').click({ button: 'right' });
-  await page.locator('.move-menu [data-popover][aria-hidden="false"] .tags-row').click();
+  await visibleMenu(page).getByRole('menuitem', { name: 'Tags' }).click();
   await expect(submenu).toBeVisible();
   const field = submenu.getByRole('textbox', { name: 'Search or create tag' });
   await field.fill('bug');
-  await expect(submenu.locator('.tags-create')).toHaveText('Create “bug”');
+  await expect(createRow).toHaveText('Create “bug”');
   await field.press('Enter');
   await expect(card(page, 'Tag from menu').locator('.tag-badge')).toHaveText(['bug']);
   await expect(tagRow('bug')).toBeChecked();
 
   // The field searches the tags; the Create row makes one it doesn't find.
   await field.fill('docs');
-  await submenu.locator('.tags-create').click();
+  await createRow.click();
   await field.fill('BU');
-  await expect(submenu.locator('.menu-check')).toHaveText(['bug']);
-  await expect(submenu.locator('.tags-create')).toHaveCount(1); // "BU" is no tag yet
+  await expect(rows).toHaveText(['bug']);
+  await expect(createRow).toHaveCount(1); // "BU" is no tag yet
   await field.fill('DOCS');
-  await expect(submenu.locator('.menu-check')).toHaveText(['docs']);
-  await expect(submenu.locator('.tags-create')).toHaveCount(0); // names one, ignoring case
+  await expect(rows).toHaveText(['docs']);
+  await expect(createRow).toHaveCount(0); // names one, ignoring case
   await field.fill('');
-  await expect(submenu.locator('.menu-check')).toHaveText(['bug', 'docs']);
+  await expect(rows).toHaveText(['bug', 'docs']);
   await tagRow('docs').click();
   await expect(card(page, 'Tag from menu').locator('.tag-badge')).toHaveText(['bug']);
 
@@ -653,7 +652,7 @@ test('a hook moving a card to Needs input or Completed notifies; a move on the b
 
   // A move made on the board doesn't.
   await card(page, 'Notify me').click({ button: 'right' });
-  await page.locator('.move-menu [data-popover][aria-hidden="false"] [role^="menuitem"]').filter({ hasText: 'Needs input' }).click();
+  await visibleMenu(page).getByRole('menuitemradio', { name: 'Needs input' }).click();
   await expect(col(page, 'needs_input').locator('.board-card').filter({ hasText: 'Notify me' })).toBeVisible();
   const chimed = await oscillators();
   await page.waitForTimeout(300);
@@ -807,7 +806,7 @@ test("the group's tag starts as a chip, and taking it off leaves the card untagg
   await openApp(page, daemon);
   // The active tab, tagged, with tabs grouped by tag: a new card joins its group.
   await page.locator('#tabs .tab[aria-selected="true"]').click({ button: 'right' });
-  await page.locator('.tab-menu input[aria-label="Search or create tag"]').fill('deploy');
+  await page.getByRole('dialog', { name: 'Tab tags' }).getByRole('textbox', { name: 'Search or create tag' }).fill('deploy');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
   await page.locator('#tab-group-btn').click();
@@ -847,8 +846,8 @@ async function twoCards(page: Page, daemon: Daemon, twins: { alpha: string; beta
   await leaveBoard(page);
 
   await alphaTab.click({ button: 'right' });
-  const menu = page.locator('.tab-menu[aria-label="Tab tags"]');
-  await menu.locator('input[aria-label="Search or create tag"]').fill('ship');
+  const menu = page.getByRole('dialog', { name: 'Tab tags' });
+  await menu.getByRole('textbox', { name: 'Search or create tag' }).fill('ship');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
   await page.locator('#board-btn').click();

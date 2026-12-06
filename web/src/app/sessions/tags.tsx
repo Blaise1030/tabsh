@@ -3,9 +3,11 @@
 // shows its tags' colors, and the strip groups tabs by either (groups.tsx).
 
 import { type JSX, render } from '@solidjs/web';
-import { For, Show } from 'solid-js';
+import { createPopoverController } from '@ui-sdk/solid/popover';
+import { For, flush, Show } from 'solid-js';
 import { daemonFetch } from '../daemon/client.ts';
 import { listen } from '../kit/listen.ts';
+import { Popover, PopoverContent } from '../kit/popover.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { icons } from '../ui/icons.tsx';
 import {
@@ -23,7 +25,6 @@ import { onActivate, type Session, store } from './store.ts';
 
 const TAGS_KEY = 'tabsh.tags';
 const roots = new Map<string, string>(); // session id → project root
-let menu: { host: HTMLElement; dispose: () => void } | null = null;
 
 function storedTags(): Record<string, string[]> {
   try {
@@ -88,28 +89,21 @@ async function refreshRepo(s: Session): Promise<void> {
   } catch {}
 }
 
-function closeMenu(): void {
-  if (!menu) return;
-  menu.dispose();
-  menu.host.remove();
-  menu = null;
-}
-
-// A checkbox row, as Basecoat's label and checkbox: a tag gets its color's
-// dot.
-function CheckRow(props: {
-  kind: 'repo' | 'tag';
-  value: string;
-  on: boolean;
-  change: (on: boolean) => void;
-}): JSX.Element {
-  const dot = props.kind === 'tag' ? `background:${tagColor(props.value)}` : '';
+// A checkbox row, as Basecoat's checkbox: a tag gets its color's dot.
+function CheckRow(props: { value: string; on: boolean; change: (on: boolean) => void }): JSX.Element {
+  const dot = `background:${tagColor(props.value)}`;
   let box!: HTMLInputElement;
   return (
-    <label class={`label menu-check ${props.kind}`}>
-      <input ref={box} type="checkbox" class="input" checked={props.on} onChange={() => props.change(box.checked)} />
-      <i style={dot} />
-      <span>{props.value}</span>
+    <label class="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent">
+      <input
+        ref={box}
+        type="checkbox"
+        class="input m-0"
+        checked={props.on}
+        onChange={() => props.change(box.checked)}
+      />
+      <i class="size-2 shrink-0 rounded-full" style={dot} />
+      <span class="min-w-0 flex-1 truncate">{props.value}</span>
     </label>
   );
 }
@@ -158,7 +152,6 @@ function TagMenu(props: { session: Session }): JSX.Element {
     reread((n) => n + 1);
     field.focus();
   };
-  queueMicrotask(() => field.focus());
   return (
     <>
       <input
@@ -172,17 +165,16 @@ function TagMenu(props: { session: Session }): JSX.Element {
           }),
         ]}
         type="text"
-        class="input"
+        class="input mb-1"
         placeholder={SEARCH_TAGS}
         maxlength={24}
         autocomplete="off"
         aria-label="Search or create tag"
       />
-      <div class="menu-list">
+      <div class="flex flex-col">
         <For each={searchTags(tags(), typed())}>
           {(tag) => (
             <CheckRow
-              kind="tag"
               value={tag}
               on={mine().includes(tag)}
               change={(on) => setTags(s, toggleTag(storedTags()[s.id] ?? [], tag, on))}
@@ -209,19 +201,34 @@ export function adoptTag(id: string, tag: string): void {
   if (open) applyTags(open);
 }
 
-// A tab's right-click menu, at (x, y): its left edge there, kept inside the
-// window. The menu is its own host on the page's body.
-export function openTagMenu(s: Session, x: number, y: number): void {
-  closeMenu();
-  const host = document.createElement('div');
-  host.className = 'row-menu tab-menu';
-  host.setAttribute('role', 'dialog');
-  host.setAttribute('aria-label', 'Tab tags');
-  host.style.top = `${y}px`;
-  document.body.append(host);
-  const dispose = render(() => <TagMenu session={s} />, host);
-  host.style.left = `${Math.max(8, Math.min(x, innerWidth - host.offsetWidth - 8))}px`;
-  menu = { host, dispose };
+// A tab's right-click menu: the kit's popover, one for every tab, at the
+// pointer (kept inside the window). Its field takes focus; Esc or a press
+// outside closes it, handing focus back to the tab.
+const tagMenu = createPopoverController<Session>();
+const [tagged, setTagged] = syncSignal<{ s: Session; tab: HTMLElement } | null>(null);
+
+export function openTagMenu(s: Session, tab: HTMLElement, x: number, y: number): void {
+  setTagged({ s, tab });
+  flush();
+  void tagMenu.open({ payload: s, anchor: { x, y } });
+}
+
+function TagMenuHost(): JSX.Element {
+  return (
+    <Popover controller={tagMenu}>
+      <PopoverContent
+        aria-label="Tab tags"
+        side="bottom"
+        align="start"
+        class="w-64 gap-0 p-1"
+        finalFocus={() => tagged()?.tab}
+      >
+        <Show when={tagged()} keyed>
+          {(t) => <TagMenu session={t.s} />}
+        </Show>
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 // Gives a new tab its labels.
@@ -231,11 +238,11 @@ export function labelTab(s: Session): void {
 }
 
 export function initTabLabels(): void {
-  addEventListener('pointerdown', (e) => {
-    const t = e.target as Node;
-    if (menu && !menu.host.contains(t)) closeMenu();
-  });
-  addEventListener('keydown', (e) => e.key === 'Escape' && closeMenu());
+  // The tag menu lives on the page's body, outside the tab strip.
+  const host = document.createElement('div');
+  host.id = 'tag-menu-host';
+  document.body.append(host);
+  render(() => <TagMenuHost />, host);
   // Tags changed in another window of this browser reach these tabs.
   addEventListener('storage', (e) => {
     if (e.key !== TAGS_KEY && e.key !== null) return;
