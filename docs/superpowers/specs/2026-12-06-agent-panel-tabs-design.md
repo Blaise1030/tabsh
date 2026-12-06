@@ -1,6 +1,6 @@
 # Agent on the left, tabs on the right
 
-- Status: draft
+- Status: approved (2026-12-06)
 - Tracker: none yet (created with the plan)
 - Supersedes: the card session bar of [side-terminals](2026-10-17-side-terminals-design.md) (its `Agent` / side-terminal pills and `+`); that spec's "several files" and "file explorer as a tab" were out of scope there and are in scope here.
 - Conventions read: [docs/architecture.md](../../architecture.md), [file-explorer](2026-10-06-file-explorer-design.md), [worktree-cards](2026-12-06-worktree-cards-design.md), [ai-sdlc.md](../../conventions/ai-sdlc.md)
