@@ -1,7 +1,7 @@
 # Focus layout: the board as "what needs me, then the rest"
 
 - Status: approved (2026-12-06)
-- Tracker: none yet (made when the plan is tracked)
+- Tracker: [#259](https://github.com/Blaise1030/tabsh/issues/259)
 - Areas: `web/src/app/board/` (`model.ts`, `view.tsx`), `web/src/app/settings/schema.ts`, `web/src/app/palette/pages.ts` and `palette.tsx`, `web/src/app/ui/app.tsx` (the Board button's icon and the drawer-seam fade), `web/src/app/welcome/steps.ts` (`viewChoice`), `docs/architecture.md`. Tests: `model.test.ts`, `settings/schema.test.ts`, `web/e2e/board.spec.ts`, `web/e2e/palette.spec.ts`
 - Conventions read: [docs/architecture.md](../../architecture.md) (the `board/`, `palette/`, `ui/` and `welcome/` rows and its pure-files list), [testing.md](../../conventions/testing.md)
 

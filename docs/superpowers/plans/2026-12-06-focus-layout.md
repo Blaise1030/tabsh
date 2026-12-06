@@ -1,8 +1,8 @@
 # Focus layout: slice plan
 
-- Status: draft
+- Status: approved (2026-12-07)
 - Spec: [2026-12-06-focus-layout-design.md](../specs/2026-12-06-focus-layout-design.md)
-- Parent: none yet (made when the plan is tracked)
+- Parent: [#259](https://github.com/Blaise1030/tabsh/issues/259)
 
 One slice. The spec is one flow family on one component (`view.tsx`), and a split would merge a Focus with only its top list (Backlog, In progress and Archived cards shown nowhere) onto `main` while the Board button already cycles into it. The slice ends with `npm run check`, `npm run lint`, `npm test`, `npm run build` (committing the rebuilt `src/app.html` and `src/app-assets/`) and the board e2e ([verification.md](../../conventions/verification.md)).
 
@@ -10,7 +10,7 @@ Criteria coverage: all 26 spec criteria (F1.1, F1.2, F1.3, F1.4, F1.5, F1.6, F2.
 
 ## Slice 1: See what needs you in Focus, and park the rest
 
-- Tracker: none yet
+- Tracker: [#260](https://github.com/Blaise1030/tabsh/issues/260)
 - Depends on: none
 - Flow: you press the Board button, ⌘B or pick Focus in the palette → the board shows Needs input and Completed cards on top, and Backlog, Working and Settled as groups at the bottom
 - Acceptance criteria:
