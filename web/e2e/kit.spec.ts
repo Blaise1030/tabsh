@@ -14,24 +14,43 @@ const BOARD_KEY = process.platform === 'darwin' ? 'Meta+KeyB' : 'Control+Shift+K
 const PALETTE_KEY = process.platform === 'darwin' ? 'Meta+K' : 'Control+Shift+K';
 
 // What the page shows that isn't the kit: buttons without a slot, elements
-// with a Basecoat class, and Basecoat stylesheets or scripts.
-async function offKit(page: Page): Promise<{ bare: string[]; basecoat: string[]; assets: string[] }> {
+// with a Basecoat class, Basecoat stylesheets or scripts, and a `.btn` rule in
+// any stylesheet the page can read (Basecoat bundled in, not linked). `scanned`
+// counts the buttons looked at, so an empty screen can't pass.
+async function offKit(
+  page: Page,
+): Promise<{ bare: string[]; basecoat: string[]; assets: string[]; rules: string[]; scanned: number }> {
   return page.evaluate((names) => {
     const own = (el: Element) => el.closest('.xterm, .cm-editor') === null;
     const short = (el: Element) => el.outerHTML.slice(0, 160);
-    const bare = [...document.querySelectorAll('button')].filter((b) => own(b) && !b.hasAttribute('data-slot'));
+    const buttons = [...document.querySelectorAll('button')].filter(own);
+    const bare = buttons.filter((b) => !b.hasAttribute('data-slot'));
     const basecoat = [...document.querySelectorAll('[class]')].filter(
       (el) => own(el) && [...el.classList].some((c) => names.includes(c) || c.startsWith('btn-')),
     );
     const assets = [...document.querySelectorAll('link[href], script[src]')]
       .map((el) => el.getAttribute('href') ?? el.getAttribute('src') ?? '')
       .filter((url) => url.includes('basecoat'));
-    return { bare: bare.map(short), basecoat: basecoat.map(short), assets };
+    const rules: string[] = [];
+    const walk = (list: CSSRuleList) => {
+      for (const r of list) {
+        if (r instanceof CSSStyleRule && /(^|[\s,>+~(])\.btn\b/.test(r.selectorText)) rules.push(r.selectorText);
+        if ('cssRules' in r) walk((r as CSSGroupingRule).cssRules);
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      try {
+        walk(sheet.cssRules);
+      } catch {} // a cross-origin sheet (xterm's, on the CDN) can't be read
+    }
+    return { bare: bare.map(short), basecoat: basecoat.map(short), assets, rules, scanned: buttons.length };
   }, BASECOAT);
 }
 
 async function expectOnKit(page: Page): Promise<void> {
-  expect(await offKit(page)).toEqual({ bare: [], basecoat: [], assets: [] });
+  const { scanned, ...off } = await offKit(page);
+  expect(off).toEqual({ bare: [], basecoat: [], assets: [], rules: [] });
+  expect(scanned, 'buttons on the screen').toBeGreaterThan(0);
 }
 
 // Every request the page makes to Basecoat's package, from the first load on.
@@ -43,23 +62,34 @@ function basecoatRequests(page: Page): string[] {
   return seen;
 }
 
-// Tab until `target` has focus, as a keyboard user reaches it.
-async function tabTo(page: Page, target: ReturnType<Page['locator']>, max = 80): Promise<void> {
+type Ring = { focusVisible: boolean; outline: string; shadow: string };
+const ringOf = (target: ReturnType<Page['locator']>): Promise<Ring> =>
+  target.evaluate(async (el) => {
+    // As it ends up: the kit's ring fades in and out.
+    await Promise.all(el.getAnimations().map((a) => a.finished));
+    const s = getComputedStyle(el);
+    const outline = s.outlineStyle === 'none' || Number.parseFloat(s.outlineWidth) === 0 ? 'none' : s.outline;
+    return { focusVisible: el.matches(':focus-visible'), outline, shadow: s.boxShadow };
+  });
+
+// Tab until `target` has focus, as a keyboard user reaches it. Returns how
+// its outline and shadow looked before it had focus.
+async function tabTo(page: Page, target: ReturnType<Page['locator']>, max = 80): Promise<Ring> {
+  const before = await ringOf(target);
   for (let i = 0; i < max; i++) {
-    if (await target.evaluate((el) => el === document.activeElement)) return;
+    if (await target.evaluate((el) => el === document.activeElement)) return before;
     await page.keyboard.press('Tab');
   }
   throw new Error('Tab never reached the control');
 }
 
-// A focus ring: an outline, or the box-shadow ring the kit's classes draw.
-async function expectFocusRing(target: ReturnType<Page['locator']>): Promise<void> {
-  const ring = await target.evaluate((el) => {
-    const s = getComputedStyle(el);
-    const outline = s.outlineStyle !== 'none' && Number.parseFloat(s.outlineWidth) > 0;
-    return el.matches(':focus-visible') && (outline || s.boxShadow !== 'none');
-  });
-  expect(ring, 'a visible focus ring').toBe(true);
+// A focus ring: focused from the keyboard, it gains an outline or a shadow
+// (the kit's ring) that it didn't have before.
+async function expectFocusRing(target: ReturnType<Page['locator']>, before: Ring): Promise<void> {
+  const now = await ringOf(target);
+  expect(now.focusVisible, 'focused from the keyboard').toBe(true);
+  expect(now.outline !== before.outline || now.shadow !== before.shadow, 'a visible focus ring').toBe(true);
+  expect(now.outline !== 'none' || now.shadow !== 'none', 'a visible focus ring').toBe(true);
 }
 
 async function uiProviders(page: Page, daemon: Daemon): Promise<void> {
@@ -83,6 +113,7 @@ test('the terminals, explorer, pane and palette are all kit controls, with no Ba
 }) => {
   const requests = basecoatRequests(page);
   await openApp(page, daemon);
+  await expect(page.locator('#board-btn')).toBeVisible();
   await test.step('the tab bar and the terminal', () => expectOnKit(page));
 
   await test.step('the explorer', async () => {
@@ -172,15 +203,16 @@ test('an input shows focus and acts on Enter', async ({ browser, daemon }) => {
   // A browser that was never paired: the gate asks for the link.
   const context = await browser.newContext();
   const page = await context.newPage();
+  const requests = basecoatRequests(page);
   await page.goto(`${daemon.baseUrl}/app/`);
   const field = page.getByRole('textbox', { name: 'Pairing link or token' });
   await expect(field).toBeVisible();
   await expectOnKit(page);
-  await tabTo(page, field);
-  await expectFocusRing(field);
+  await expectFocusRing(field, await tabTo(page, field));
   await page.keyboard.type(`${daemon.baseUrl}/app/#token=${daemon.token}`);
   await page.keyboard.press('Enter');
   await expect(page.locator('#gate')).toBeHidden();
+  expect(requests).toEqual([]);
   await context.close();
 });
 
@@ -198,6 +230,7 @@ test.describe('on a phone', () => {
 
 test('a button and a menu row show focus and act from the keyboard', async ({ page, daemon, project }) => {
   await setOnboarded(page, daemon, true);
+  const requests = basecoatRequests(page);
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
   await page.locator('#drawer-close').click();
@@ -205,8 +238,7 @@ test('a button and a menu row show focus and act from the keyboard', async ({ pa
 
   await test.step('a button: Enter and Space press it', async () => {
     const add = page.getByRole('button', { name: 'New card in Backlog' });
-    await tabTo(page, add);
-    await expectFocusRing(add);
+    await expectFocusRing(add, await tabTo(page, add));
     await page.keyboard.press('Enter');
     await expect(dialog).toBeVisible();
     await page.keyboard.press('Escape');
@@ -237,8 +269,7 @@ test('a button and a menu row show focus and act from the keyboard', async ({ pa
     ] as const) {
       // From the drawer's close button: the terminal keeps Tab for the shell.
       await page.locator('#drawer-close').focus();
-      await tabTo(page, move);
-      await expectFocusRing(move);
+      await expectFocusRing(move, await tabTo(page, move));
       await page.keyboard.press('Enter');
       const menu = page.getByRole('menu', { name: 'Card' });
       await expect(menu).toBeVisible();
@@ -246,15 +277,15 @@ test('a button and a menu row show focus and act from the keyboard', async ({ pa
       for (let i = 0; i < 10 && !(await row.evaluate((el) => el === document.activeElement)); i++) {
         await page.keyboard.press('ArrowDown');
       }
-      // The highlighted row stands out from its menu.
-      const [rowBg, menuBg] = await row.evaluate((el) => [
-        getComputedStyle(el).backgroundColor,
-        getComputedStyle(el.closest('[role="menu"]')!).backgroundColor,
-      ]);
-      expect(rowBg).not.toBe(menuBg);
+      await expect(row).toBeFocused();
+      // The highlighted row stands out from a row that isn't.
+      const other = menu.getByRole('menuitemradio', { name: 'Completed' });
+      const bg = (l: typeof row) => l.evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(await bg(row)).not.toBe(await bg(other));
       await page.keyboard.press(key);
       await expect(menu).toBeHidden();
       await expect(column(to === 'Backlog' ? 'backlog' : 'needs_input')).toBeVisible();
     }
   });
+  expect(requests).toEqual([]);
 });

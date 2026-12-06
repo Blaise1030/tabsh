@@ -238,7 +238,13 @@ mod tests {
     fn the_cdn_serves_xterm_only() {
         const CDN: &str = "https://cdn.jsdelivr.net/";
         let demo = include_str!("../../web/src/pages/demo/index.astro");
-        for (page, html) in [("app", APP_HTML), ("demo", demo)] {
+        let app_source = include_str!("../../web/src/pages/app/index.astro");
+        for (page, html) in [
+            ("app", APP_HTML),
+            ("app source", app_source),
+            ("demo", demo),
+        ] {
+            assert!(!html.contains("basecoat"), "{page} still loads Basecoat");
             let urls: Vec<&str> = html
                 .split(CDN)
                 .skip(1)
@@ -255,6 +261,7 @@ mod tests {
             .filter_map(|l| l.trim().strip_prefix("Content-Security-Policy: "))
             .chain([APP_CSP]);
         for csp in policies {
+            let mut hosts: Vec<&str> = Vec::new();
             for d in csp.split(';').map(str::trim) {
                 let name = d.split(' ').next().unwrap();
                 let allowed = ["script-src", "style-src"].contains(&name);
@@ -262,7 +269,20 @@ mod tests {
                     allowed || !d.contains("cdn.jsdelivr.net"),
                     "{name} allows the CDN"
                 );
+                hosts.extend(d.split(' ').filter(|s| s.starts_with("https://")));
             }
+            hosts.sort_unstable();
+            hosts.dedup();
+            // The CDN for xterm, Google Fonts for Geist: nothing else.
+            assert_eq!(
+                hosts,
+                [
+                    "https://cdn.jsdelivr.net",
+                    "https://fonts.googleapis.com",
+                    "https://fonts.gstatic.com"
+                ],
+                "{csp}"
+            );
         }
     }
 
@@ -281,19 +301,19 @@ mod tests {
             .lines()
             .find_map(|l| l.trim().strip_prefix("Content-Security-Policy: "))
             .unwrap();
-        for name in [
-            "script-src",
-            "style-src",
-            "img-src",
-            "frame-src",
-            "default-src",
-            "manifest-src",
-            "worker-src",
-            "font-src",
-            "frame-ancestors",
-            "base-uri",
-            "form-action",
-        ] {
+        let names = |csp: &str| -> Vec<String> {
+            let mut v: Vec<String> = csp
+                .split(';')
+                .filter_map(|d| d.split_whitespace().next())
+                .filter(|n| *n != "connect-src")
+                .map(str::to_owned)
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(names(APP_CSP), names(hosted_csp), "the same directives");
+        for name in names(APP_CSP) {
+            let name = name.as_str();
             assert_eq!(
                 directive(APP_CSP, name),
                 directive(hosted_csp, name),
