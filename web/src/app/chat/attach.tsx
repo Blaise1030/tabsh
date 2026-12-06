@@ -1,8 +1,18 @@
-// Image attach for the chat composer toolbar. Pending files show as removable
-// badges; paths are uploaded on send (same as the New card flow).
+// Images for the Prompt Input: each pending file is an Attachment with a
+// thumbnail and a Remove action; the paperclip opens the picker. Paths are
+// uploaded on send (same as the New card flow).
 
 import type { JSX } from '@solidjs/web';
-import { For, Show } from 'solid-js';
+import { For } from 'solid-js';
+import {
+  Attachment,
+  AttachmentAction,
+  AttachmentActions,
+  AttachmentContent,
+  AttachmentMedia,
+  AttachmentTitle,
+} from '../kit/attachment.tsx';
+import { InputGroupButton } from '../kit/input-group.tsx';
 import { icons } from '../ui/icons.tsx';
 
 export type PendingImage = { file: File; url: string };
@@ -15,46 +25,41 @@ export function revokeImages(list: PendingImage[]): void {
   for (const x of list) URL.revokeObjectURL(x.url);
 }
 
-export function AttachBar(props: {
-  images: PendingImage[];
-  onAdd: (files: FileList | File[]) => void;
-  onRemove: (image: PendingImage) => void;
-}): JSX.Element {
-  let input: HTMLInputElement | undefined;
-
+export function Attachments(props: { images: PendingImage[]; onRemove: (image: PendingImage) => void }): JSX.Element {
   return (
-    <div class="chat-attach">
-      <Show when={props.images.length}>
-        <div class="chat-attach-badges">
-          <For each={props.images}>
-            {(x) => (
-              <span class="badge chat-attach-badge" title={x.file.name}>
-                {icons.paperclip()}
-                <span class="chat-attach-name">{x.file.name}</span>
-                <button
-                  type="button"
-                  class="chat-attach-off"
-                  aria-label={`Remove ${x.file.name}`}
-                  onClick={() => props.onRemove(x)}
-                >
-                  {icons.close()}
-                </button>
-              </span>
-            )}
-          </For>
-        </div>
-      </Show>
-      <button
-        type="button"
-        class="btn chat-attach-btn"
-        data-variant="outline"
-        data-size="icon-sm"
+    <For each={props.images}>
+      {(x) => (
+        <Attachment size="xs" title={x.file.name}>
+          <AttachmentMedia variant="image">
+            <img src={x.url} alt="" />
+          </AttachmentMedia>
+          <AttachmentContent>
+            <AttachmentTitle>{x.file.name}</AttachmentTitle>
+          </AttachmentContent>
+          <AttachmentActions>
+            <AttachmentAction aria-label={`Remove ${x.file.name}`} onClick={() => props.onRemove(x)}>
+              {icons.close()}
+            </AttachmentAction>
+          </AttachmentActions>
+        </Attachment>
+      )}
+    </For>
+  );
+}
+
+export function AttachButton(props: { onAdd: (files: FileList | File[]) => void }): JSX.Element {
+  let input: HTMLInputElement | undefined;
+  return (
+    <>
+      <InputGroupButton
+        size="icon-sm"
+        variant="ghost"
         aria-label="Attach images"
         title="Attach images"
         onClick={() => input?.click()}
       >
         {icons.paperclip()}
-      </button>
+      </InputGroupButton>
       <input
         ref={input}
         type="file"
@@ -66,6 +71,6 @@ export function AttachBar(props: {
           if (input) input.value = '';
         }}
       />
-    </div>
+    </>
   );
 }
