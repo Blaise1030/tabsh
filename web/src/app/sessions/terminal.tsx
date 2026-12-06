@@ -461,9 +461,9 @@ function connect(s: Session): Promise<boolean> {
     // bells inside it are left to the daemon's live Bell events. The text
     // frame before it says whether it is the whole scrollback, for a clean
     // screen, or only what this screen missed (`resumed`).
-    // Only a daemon that has answered a ping can be found dead by a missing
-    // pong: an older one never answers.
-    let answers = false;
+    // A missing pong means dead even before the first one: the daemon that
+    // served this page always answers, and a socket that stalls straight
+    // after connecting must still be replaced (#267).
     let resumed = false;
     ws.onopen = () => {
       s.stream = null;
@@ -472,7 +472,7 @@ function connect(s: Session): Promise<boolean> {
       sendSize(s);
       const hb = heartbeat(
         (n) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ ping: n })),
-        () => answers && dropped(),
+        () => dropped(),
         timers,
       );
       beats.set(ws, hb);
@@ -483,7 +483,6 @@ function connect(s: Session): Promise<boolean> {
       if (typeof e.data === 'string') {
         const msg = JSON.parse(e.data);
         if (typeof msg.pong === 'number') {
-          answers = true;
           beats.get(ws)?.pong(msg.pong);
         } else if (msg.stream) {
           s.stream = { epoch: msg.stream.epoch, at: msg.stream.at };
