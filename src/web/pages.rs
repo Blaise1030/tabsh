@@ -24,8 +24,8 @@ static APP_PAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     )
 });
 /// The hosted site's policy for /app/ (web/public/_headers), for our copy.
-const APP_CSP: &str = "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; \
-style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src https://fonts.gstatic.com; \
+const APP_CSP: &str = "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/@xterm/; \
+style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/@xterm/ https://fonts.googleapis.com; font-src https://fonts.gstatic.com; \
 img-src 'self' data: blob:; frame-src blob:; connect-src 'self' ws://tabsh.localhost:* ws://localhost:* ws://127.0.0.1:*; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 /// Opens the app in the default browser, unless there's no one at this
@@ -252,7 +252,17 @@ mod tests {
                 .collect();
             assert!(!urls.is_empty(), "{page}: xterm comes from the CDN");
             for url in urls {
-                assert!(url.starts_with("npm/@xterm/"), "{page} loads {CDN}{url}");
+                assert!(
+                    url.starts_with("npm/@xterm/") && !url.contains(".."),
+                    "{page} loads {CDN}{url}"
+                );
+            }
+            // Each CDN tag is pinned by its hash.
+            for tag in html.split('<').filter(|t| t.contains(CDN)) {
+                assert!(
+                    tag.contains(r#"integrity="sha384-"#) && tag.contains("crossorigin="),
+                    "{page}: no SRI on <{tag}"
+                );
             }
         }
         let hosted = include_str!("../../web/public/_headers");
@@ -269,15 +279,18 @@ mod tests {
                     allowed || !d.contains("cdn.jsdelivr.net"),
                     "{name} allows the CDN"
                 );
+                if allowed {
+                    assert!(d.contains(" https://cdn.jsdelivr.net/npm/@xterm/"), "{d}");
+                }
                 hosts.extend(d.split(' ').filter(|s| s.starts_with("https://")));
             }
             hosts.sort_unstable();
             hosts.dedup();
-            // The CDN for xterm, Google Fonts for Geist: nothing else.
+            // xterm's path on the CDN, Google Fonts for Geist: nothing else.
             assert_eq!(
                 hosts,
                 [
-                    "https://cdn.jsdelivr.net",
+                    "https://cdn.jsdelivr.net/npm/@xterm/",
                     "https://fonts.googleapis.com",
                     "https://fonts.gstatic.com"
                 ],
