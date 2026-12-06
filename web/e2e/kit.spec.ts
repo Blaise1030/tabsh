@@ -159,7 +159,7 @@ test('the board, its list and its drawer are all kit controls', async ({ page, d
   await test.step('the list', async () => {
     await page.locator('#board').click({ position: { x: 5, y: 5 } });
     await page.keyboard.press(BOARD_KEY);
-    await expect(page.locator('#board')).toHaveClass(/\blist\b/);
+    await expect(page.locator('#board')).toContainClass('list');
     await expectOnKit(page);
   });
   expect(requests).toEqual([]);

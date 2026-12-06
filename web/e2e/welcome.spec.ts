@@ -70,7 +70,7 @@ test('Kanban is where a later visit opens, unless the URL says otherwise', async
   await expect(welcome).toBeHidden();
   const board = page.locator('#board');
   await expect(board).toBeVisible();
-  await expect(board).not.toHaveClass(/\blist\b/);
+  await expect(board).not.toContainClass('list');
   // Both saves are fire-and-forget PUTs; the later visit mustn't beat them.
   const headers = auth(daemon);
   const saved = async () => {
@@ -116,7 +116,7 @@ test('Continue on Agents leaves the board setup screen', async ({ page, daemon }
   await expect.poll(saved).toBe('true false');
   // Finishing lands in the split: the board's list and a terminal beside it.
   await expect(page.locator('#board')).toBeVisible();
-  await expect(page.locator('#frame')).toHaveClass(/in-drawer/);
+  await expect(page.locator('#frame')).toContainClass('in-drawer');
   await expect(page.locator('.board-onboarding')).toContainText('Set up with Claude Code');
   await page.reload();
   await expect(welcome).toHaveCount(0);
@@ -138,8 +138,8 @@ test('Set up on Agents opens its card and marks the board onboarded', async ({ p
 
   // The board is a list in split with the setup card's terminal beside it.
   await expect(page.locator('#board')).toBeVisible();
-  await expect(page.locator('#board')).toHaveClass(/\blist\b/);
-  await expect(page.locator('#frame')).toHaveClass(/in-drawer/);
+  await expect(page.locator('#board')).toContainClass('list');
+  await expect(page.locator('#frame')).toContainClass('in-drawer');
   await expect(page.locator('#frame .drawer-title')).toHaveText('Set up tabsh hooks');
   await expect(page.locator('.board-onboarding')).toHaveCount(0);
   const setup = page.locator('#board .board-col[data-status="in_progress"] .board-card').filter({
@@ -193,4 +193,35 @@ test('Show welcome does not clear the board or leave the page when skipped', asy
   await expect(page.locator('#board')).toBeHidden();
   await page.locator('#board-btn').click();
   await expect(page.locator('.board-onboarding')).toHaveCount(0);
+});
+
+// The tour's screens are a split: the question over the preview and the
+// answer side by side, the preview a browser window at 16:10; a narrow window
+// stacks them.
+test('a welcome screen is a split that stacks on a narrow window', async ({ page, daemon }) => {
+  await page.setViewportSize({ width: 1400, height: 860 });
+  await openApp(page, daemon);
+  await page.locator('#settings-btn').click();
+  await page.locator('#palette-input').fill('welcome');
+  await page.locator('#palette').getByRole('option', { name: 'Show welcome' }).click();
+  const welcome = page.getByRole('dialog', { name: 'Welcome' });
+  await expect(welcome).toBeVisible();
+  const visual = welcome.locator('.welcome-visual');
+  const main = welcome.locator('.welcome-main');
+  const browser = welcome.locator('.welcome-browser');
+  await expect(browser).toBeVisible();
+  const v = (await visual.boundingBox())!;
+  const m = (await main.boundingBox())!;
+  expect(m.x).toBeGreaterThanOrEqual(v.x + v.width - 1); // side by side
+  expect(v.width).toBeGreaterThan(m.width); // two thirds and one third
+  const b = (await browser.boundingBox())!;
+  expect(b.width / b.height).toBeCloseTo(1.6, 1);
+
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect
+    .poll(async () => {
+      const [v2, m2] = [(await visual.boundingBox())!, (await main.boundingBox())!];
+      return m2.y >= v2.y + v2.height - 1;
+    })
+    .toBe(true);
 });

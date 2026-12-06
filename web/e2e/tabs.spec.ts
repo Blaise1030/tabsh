@@ -161,7 +161,7 @@ test('a rename mid-drag keeps the drag', async ({ page, daemon }) => {
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(from.x + from.width / 2 - 20, from.y + from.height / 2, { steps: 4 });
-  await expect(second).toHaveClass(/dragging/);
+  await expect(second).toContainClass('dragging');
   // Renamed while held: the same node keeps following the pointer.
   await rename(page, daemon, id, 'renamed-mid-drag');
   await expect.poll(() => node?.evaluate((t) => t.querySelector('.tab-name')?.textContent)).toBe('renamed-mid-drag');
@@ -171,7 +171,7 @@ test('a rename mid-drag keeps the drag', async ({ page, daemon }) => {
   await page.mouse.move(to.x + 4, to.y + to.height / 2, { steps: 10 });
   await page.mouse.up();
   await expect(tabs(page).first().locator('.tab-name')).toHaveText('renamed-mid-drag');
-  await expect(tabs(page).first()).not.toHaveClass(/dragging/);
+  await expect(tabs(page).first()).not.toContainClass('dragging');
   const headers = { Authorization: `Bearer ${daemon.token}` };
   await expect
     .poll(async () => ((await (await page.request.get(`${daemon.baseUrl}/api/sessions`, { headers })).json()) as { id: string }[])[0]?.id)
@@ -266,8 +266,8 @@ test("a tag added in another window shows on this window's tab", async ({ page, 
     await menu.getByRole('textbox', { name: 'Search or create tag' }).fill('elsewhere');
     await other.keyboard.press('Enter');
     await other.keyboard.press('Escape');
-    await expect(tabs(other).first()).toHaveClass(/tagged/);
-    await expect(tabs(page).first()).toHaveClass(/tagged/);
+    await expect(tabs(other).first()).toContainClass('tagged');
+    await expect(tabs(page).first()).toContainClass('tagged');
   } finally {
     await other.close();
     await page.evaluate(() => localStorage.removeItem('tabsh.tags'));
