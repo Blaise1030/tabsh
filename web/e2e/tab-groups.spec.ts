@@ -231,9 +231,9 @@ test('by repo, a tab dragged to another repo shows it cannot go, and goes back',
   await expect(tab(page, 'in-beta-drag')).toHaveAttribute('data-group', 'repo:beta', { timeout: 10_000 });
 
   await drag(page, alphaTab, chip(page, 'beta'), async () => {
-    await expect(alphaTab).toHaveClass(/no-drop/);
+    await expect(alphaTab).toContainClass('no-drop');
   });
-  await expect(alphaTab).not.toHaveClass(/dragging/);
+  await expect(alphaTab).not.toContainClass('dragging');
   await expect(alphaTab).toHaveAttribute('data-group', 'repo:alpha');
   await expect(page.locator('.tab-group-box[data-group="repo:alpha"] .tab').filter({ hasText: 'in-alpha-drag' })).toHaveCount(1);
 });

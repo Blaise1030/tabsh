@@ -43,8 +43,12 @@ export function setEditCard(fn: (s: Session) => void): void {
   editCard = fn;
 }
 
+// The status's glyph, amber for Needs input (the board's view.tsx draws the same).
+export const STATUS_GLYPH =
+  'status-glyph inline-flex shrink-0 text-muted-foreground data-[status^=needs]:text-needs-input';
+
 const StatusGlyph = (props: { status: Status }): JSX.Element => (
-  <i class="status-glyph" data-status={props.status}>
+  <i class={STATUS_GLYPH} data-status={props.status}>
     {glyph(props.status)}
   </i>
 );

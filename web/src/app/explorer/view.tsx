@@ -127,6 +127,7 @@ function rowMenu(
       <button
         type="button"
         role="menuitem"
+        class="box-border cursor-default rounded-[calc(var(--radius)-2px)] px-2 py-1.5 text-left outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground"
         ref={listen('click', () => {
           ctx.close({ restoreFocus: false });
           onAction(action, path);
@@ -142,7 +143,9 @@ function rowMenu(
   // if a key already moved it by then).
   const menu = (
     <div
-      class="row-menu"
+      // The palette's look: the popover surface, a border, rounded, and
+      // accent-highlighted items.
+      class="flex min-w-40 flex-col rounded-(--radius) border border-border bg-popover p-1 text-[.8125rem] text-popover-foreground shadow-[0_4px_16px_rgb(0_0_0/.25)]"
       role="menu"
       aria-label="File actions"
       ref={listen('keydown', (e) => {

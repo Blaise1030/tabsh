@@ -7,11 +7,15 @@ import { LOCAL_APP } from '../daemon/config.ts';
 import { Button, buttonVariants } from '../kit/button.tsx';
 import { Input } from '../kit/input.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
+import { cn } from '../kit/utils.ts';
+
+// The message over the terminals when there are none, and the gate's box.
+export const EMPTY = 'absolute inset-0 grid place-content-center gap-3 text-center text-muted-foreground';
 
 function Heading(props: { text: string }): JSX.Element {
   return (
-    <h2>
-      <span class="mark">#</span>
+    <h2 class="mb-4 font-semibold text-[1em] tracking-[.02em]">
+      <span class="text-muted-foreground">#</span>
       {` ${props.text}`}
     </h2>
   );
@@ -19,8 +23,8 @@ function Heading(props: { text: string }): JSX.Element {
 
 function Command(): JSX.Element {
   return (
-    <pre class="cmd">
-      <span class="mark">$</span>
+    <pre class="rounded-[4px] bg-muted px-4 py-3 [font:inherit]">
+      <span class="text-muted-foreground">$</span>
       {' tabsh'}
     </pre>
   );
@@ -31,12 +35,23 @@ export function Gate(): JSX.Element {
   const [invalid, setInvalid] = syncSignal(false);
   let input!: HTMLInputElement;
   return (
-    <div class="empty" id="gate" hidden={mode() === null}>
+    // Covers the terminals while the hosted UI can't talk to the daemon, in
+    // the landing page's look: a centred monospace column, left-aligned.
+    <div
+      class={cn(
+        EMPTY,
+        "z-1 bg-background p-4 text-left font-['Geist_Mono',ui-monospace,Menlo,monospace] text-[14px]/[1.6] text-foreground *:w-[min(34rem,calc(100vw-2rem))] [&_:is(p,pre)]:mb-4 [&_:is(p,pre)]:text-wrap",
+      )}
+      id="gate"
+      hidden={mode() === null}
+    >
       <div data-gate="offline" hidden={mode() !== 'offline'}>
         <Heading text="CAN'T REACH TABSH ON THIS COMPUTER" />
         <p>Start it in a terminal. This page connects as soon as it's up.</p>
         <Command />
-        <p class="mark">{'> If your browser asks to let this site reach apps on your device, allow it.'}</p>
+        <p class="text-muted-foreground">
+          {'> If your browser asks to let this site reach apps on your device, allow it.'}
+        </p>
       </div>
       <div data-gate="safari" hidden={mode() !== 'safari'}>
         <Heading text="OPEN TABSH FROM YOUR COMPUTER" />
@@ -50,7 +65,7 @@ export function Gate(): JSX.Element {
             Open tabsh
           </a>
         </p>
-        <p class="mark">{'> Add it to your Dock (File → Add to Dock) to open it like an app.'}</p>
+        <p class="text-muted-foreground">{'> Add it to your Dock (File → Add to Dock) to open it like an app.'}</p>
       </div>
       <div data-gate="pair" hidden={mode() !== 'pair'}>
         <Heading text="PAIR THIS BROWSER WITH TABSH" />
@@ -59,6 +74,7 @@ export function Gate(): JSX.Element {
       <form
         data-gate="pair"
         id="pair-form"
+        class="flex gap-2"
         hidden={mode() !== 'pair'}
         onSubmit={(e) => {
           e.preventDefault();

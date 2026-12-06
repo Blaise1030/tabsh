@@ -53,6 +53,6 @@ test('a side terminal bell marks its tab and the card', async ({ page, daemon })
   await typeInTerminal(page, "sleep 1; printf '\\a'");
   await page.keyboard.press('Enter');
   await bar.getByRole('tab', { name: 'Agent' }).click();
-  await expect(bar.getByRole('tab', { name: 'Terminal 1' })).toHaveClass(/bell/);
-  await expect(page.locator('#tabs .tab:not(.mirror)').first()).toHaveClass(/bell/);
+  await expect(bar.getByRole('tab', { name: 'Terminal 1' })).toContainClass('bell');
+  await expect(page.locator('#tabs .tab:not(.mirror)').first()).toContainClass('bell');
 });

@@ -57,8 +57,8 @@ test('a parked tab flooding output shows unread, rings, and catches up when acti
   await page.keyboard.press('Enter');
   await a.click();
   await expect(a).toHaveAttribute('aria-selected', 'true');
-  await expect(b).not.toHaveClass(/\bunread\b/);
-  await expect(b).not.toHaveClass(/\bbell\b/);
+  await expect(b).not.toContainClass('unread');
+  await expect(b).not.toContainClass('bell');
 
   // While B floods: A takes input, and the board opens and closes.
   await expect.poll(() => existsSync(started), { timeout: 15_000 }).toBe(true);
@@ -68,21 +68,21 @@ test('a parked tab flooding output shows unread, rings, and catches up when acti
   await leaveBoard(page);
   await expect(page.locator('#tabs')).toBeVisible();
   await renameByShell(page, 'tab-a-back');
-  await expect(b).toHaveClass(/\bunread\b/);
+  await expect(b).toContainClass('unread');
   expect(existsSync(done), 'the A interactions ran during the flood').toBe(false);
 
   // Once its flood has finished (however long a loaded machine takes), parked
   // B has heard its bell, and taken the title its shell set, still parked.
   await expect.poll(() => existsSync(done), { timeout: 60_000 }).toBe(true);
   const tail = tabs(page).filter({ hasText: 'flood-tail' });
-  await expect(tail).toHaveClass(/\bbell\b/);
+  await expect(tail).toContainClass('bell');
   await expect(tail).toHaveAttribute('aria-selected', 'false');
 
   // Activating B replays its flood: unread and bell clear, and it takes input.
   await tail.click();
   await expect(selectedName(page)).toHaveText('flood-tail', { timeout: 15_000 });
   const active = tail;
-  await expect(active).not.toHaveClass(/\bunread\b/);
-  await expect(active).not.toHaveClass(/\bbell\b/);
+  await expect(active).not.toContainClass('unread');
+  await expect(active).not.toContainClass('bell');
   await renameByShell(page, 'tab-b-typed');
 });

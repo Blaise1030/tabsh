@@ -27,7 +27,7 @@ import {
 } from '../kit/trace.tsx';
 import { type Icon, icons, providerIcon } from '../ui/icons.tsx';
 import { errorNotice, postApprove } from './client.ts';
-import { ZoomableImage } from './image-lightbox.tsx';
+import { USER_IMAGE, ZoomableImage } from './image-lightbox.tsx';
 import { Markdown } from './markdown.tsx';
 import {
   applyChunk,
@@ -98,7 +98,7 @@ export function Part(props: {
         <UserMessage text={text()} sessionId={props.sessionId} />
       </Match>
       <Match when={chunk().type === 'text_delta'}>
-        <Markdown class="chat-md" text={text()} sessionId={props.sessionId} />
+        <Markdown text={text()} sessionId={props.sessionId} />
       </Match>
       <Match when={chunk().type === 'thought_delta'}>{null}</Match>
       <Match when={chunk().type === 'tool_call' || chunk().type === 'tool_call_update'}>
@@ -279,9 +279,7 @@ function UserMessage(props: { text: string; sessionId?: string }): JSX.Element {
   const split = () => splitAttachedImages(props.text);
   return (
     <div class="flex w-full min-w-0 flex-col gap-2">
-      <Show when={split().body}>
-        {(body) => <Markdown class="chat-md" text={body()} sessionId={props.sessionId} />}
-      </Show>
+      <Show when={split().body}>{(body) => <Markdown text={body()} sessionId={props.sessionId} />}</Show>
       <Show when={split().images.length}>
         <div class="flex flex-wrap gap-2">
           <For each={split().images}>{(path) => <ChatImage path={path} />}</For>
@@ -320,12 +318,15 @@ function ChatImage(props: { path: string }): JSX.Element {
     <Show
       when={url()}
       fallback={
-        <code class="chat-md-codespan" title={props.path}>
+        <code
+          class="chat-md-codespan rounded-sm bg-muted px-[.35em] py-[.1em] font-mono text-[.875em] text-foreground"
+          title={props.path}
+        >
           {props.path}
         </code>
       }
     >
-      {(src) => <ZoomableImage class="chat-user-image" src={src()} alt="" title={props.path} />}
+      {(src) => <ZoomableImage class={USER_IMAGE} src={src()} alt="" title={props.path} />}
     </Show>
   );
 }

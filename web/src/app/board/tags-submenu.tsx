@@ -78,7 +78,7 @@ export function TagsPanel(
   ) as HTMLInputElement;
   const panel = (
     <div
-      class="tags-submenu"
+      class="tags-submenu fixed z-51 flex min-w-48 max-w-64 flex-col gap-1 rounded-lg border border-border bg-popover p-1 text-sm text-popover-foreground shadow-[0_4px_12px_rgb(0_0_0/.08)]"
       role="menu"
       aria-label="Tags"
       hidden={!shown()}
@@ -100,9 +100,9 @@ export function TagsPanel(
       })}
     >
       {field}
-      <div class="tags-submenu-list">
+      <div class="flex max-h-56 flex-col overflow-y-auto">
         <Show when={!offered().length && !typed().trim()}>
-          <div class="tags-submenu-empty">No tags yet</div>
+          <div class="tags-submenu-empty px-2 py-1.5 text-muted-foreground">No tags yet</div>
         </Show>
         <For each={searchTags(offered(), typed())}>
           {(tag) => {

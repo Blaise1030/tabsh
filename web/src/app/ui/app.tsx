@@ -17,9 +17,10 @@ import {
 } from '../board/view.tsx';
 import { ChatPanel } from '../chat/panel.tsx';
 import { open as explorerOpen, toggleExplorer } from '../explorer/explorer.ts';
-import { Sidebar } from '../explorer/sidebar.tsx';
+import { DIVIDER, Sidebar } from '../explorer/sidebar.tsx';
 import { paneShown } from '../files/open.tsx';
 import { Button } from '../kit/button.tsx';
+import { cn } from '../kit/utils.ts';
 import { go } from '../nav/router.ts';
 import { Palette } from '../palette/palette.tsx';
 import { grouping, TabStrip } from '../sessions/groups.tsx';
@@ -29,7 +30,7 @@ import { active, isChatCard, noTab, type Session, screen, sessionList } from '..
 import { TagMenuHost } from '../sessions/tags.tsx';
 import { TermHost, termSessions } from '../sessions/terminal.tsx';
 import { Welcome } from '../welcome/view.tsx';
-import { Gate } from './gate.tsx';
+import { EMPTY, Gate } from './gate.tsx';
 import { type Icon, icons } from './icons.tsx';
 
 // A ghost icon button in the tab bar.
@@ -68,6 +69,12 @@ function BoardIcon(): JSX.Element {
   return <>{shown() && board() === 'list' ? icons.rows() : icons.board()}</>;
 }
 
+// The tab bar's and the drawer bar's shared look: one height, so the split's
+// two headers line up and switching views doesn't move the buttons. On touch
+// screens their icon buttons get a thumb-sized target.
+const BAR =
+  'box-border flex h-[2.625rem] items-center gap-1.5 border-0 bg-background px-2 shadow-none pointer-coarse:[&_[data-size^=icon]]:size-11';
+
 // The tab bar spans the page: a tab owns the sidebar, terminal and file pane
 // under it. On the board it keeps the Board button, Filter (once onboarded)
 // and Settings.
@@ -76,7 +83,19 @@ function TabBar(): JSX.Element {
   const groups = grouping;
   const explorer = explorerOpen;
   return (
-    <div class={shown() ? 'tabbar on-board' : 'tabbar'}>
+    <div
+      class={cn(
+        'tabbar',
+        BAR,
+        // On the board it keeps only Board, the view chip, Filter and
+        // Settings, the last three at the right end.
+        shown() &&
+          'on-board [&>:not(#board-btn,.settings-btn,#board-filter-btn,#board-view-chip,[popover])]:hidden [&>#board-btn]:mr-auto',
+        // Over the board only, beside the drawer on a wide window; gone while
+        // the drawer covers the page or the connection gate shows.
+        'split:z-5 split:col-start-1 split:row-start-1 split:min-w-0 split:self-center drawer-full:hidden drawer-expanded:hidden [body:has(#gate:not([hidden]))_&]:invisible',
+      )}
+    >
       <Button
         variant="ghost"
         size="icon-sm"
@@ -94,6 +113,7 @@ function TabBar(): JSX.Element {
         label="Group tabs by repo or tag"
         title="Group tabs"
         id="tab-group-btn"
+        class="ml-auto shrink-0 aria-pressed:bg-muted aria-pressed:text-foreground"
         // Grouping is on: the button stays lit.
         pressed={groups() !== 'none'}
       />
@@ -123,7 +143,7 @@ function DrawerBar(): JSX.Element {
     return s ? s.name() : '';
   };
   return (
-    <header class="drawer-bar" hidden={!drawer()}>
+    <header class={cn('drawer-bar', BAR)} hidden={!drawer()}>
       <BarButton
         icon={icons.arrowRightToLine}
         label="Close drawer"
@@ -131,7 +151,7 @@ function DrawerBar(): JSX.Element {
         id="drawer-close"
         onClick={() => go({ drawer: false })}
       />
-      <span class="drawer-title">{title()}</span>
+      <span class="drawer-title min-w-0 flex-1 truncate text-base font-medium">{title()}</span>
       {/* It follows the active card itself. */}
       <DrawerMoveButton session={tab} />
       <BarButton
@@ -146,6 +166,8 @@ function DrawerBar(): JSX.Element {
         label={expanded() ? 'Collapse terminal' : 'Expand terminal'}
         title={expanded() ? 'Collapse terminal' : 'Expand terminal'}
         id="drawer-expand"
+        // The card's terminal covers the screen: Close is the way back.
+        class="max-[799px]:hidden"
         pressed={expanded()}
         onClick={toggleDrawerExpanded}
       />
@@ -163,11 +185,21 @@ function Workspace(): JSX.Element {
   // browsing other tabs so a switch never paints another card's messages.
   const chatCards = createMemo(() => sessionList().filter(isChatCard));
   return (
-    <div id="workspace">
-      <div id="main">
+    <div
+      id="workspace"
+      class="relative flex min-h-0 flex-1 [&.dragging]:cursor-col-resize [&.dragging]:select-none [&.dragging_iframe]:pointer-events-none"
+    >
+      {/* While you type in a terminal on a touch screen, it ends above the
+          keyboard, so the prompt stays in sight (iOS lays the keyboard over
+          the page); the body's safe-area padding already keeps it off the
+          bottom of the screen. */}
+      <div
+        id="main"
+        class="flex min-w-0 flex-1 flex-col pointer-coarse:[body:has(.chat_textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))] pointer-coarse:[body:has(.term_.xterm-helper-textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))]"
+      >
         <SessionBar />
-        <div id="terms">
-          <div class="empty" id="empty" hidden={!empty()}>
+        <div id="terms" class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div class={EMPTY} id="empty" hidden={!empty()}>
             <p>No terminals open.</p>
             <Button data-new-session="">New terminal</Button>
           </div>
@@ -180,7 +212,7 @@ function Workspace(): JSX.Element {
                 return !!on && on.id === s.id;
               };
               return (
-                <div class="chat-host" hidden={!visible()}>
+                <div class="chat-host absolute inset-0 min-h-0 min-w-0" hidden={!visible()}>
                   <ChatPanel sessionId={s.id} agentCommand={s.card().agent} active={visible()} />
                 </div>
               );
@@ -189,8 +221,14 @@ function Workspace(): JSX.Element {
         </div>
         <KeyBar />
       </div>
-      <div id="pane-divider" hidden={!pane()} />
-      <aside id="pane" hidden={!pane()} tabindex="-1" aria-label="File" />
+      <div id="pane-divider" class={cn(DIVIDER, 'max-[799px]:hidden')} hidden={!pane()} />
+      <aside
+        id="pane"
+        class="flex min-w-0 flex-[0_0_calc(var(--pane-width,.5)*100%)] flex-col bg-background focus:outline-none max-[799px]:absolute max-[799px]:inset-0 max-[799px]:z-5"
+        hidden={!pane()}
+        tabindex="-1"
+        aria-label="File"
+      />
       <Sidebar />
     </div>
   );
@@ -203,10 +241,42 @@ function Stage(): JSX.Element {
   const drawer = boardDrawer;
   const expanded = drawerExpanded;
   return (
-    <div id="stage" class={expanded() ? 'expanded' : ''}>
+    <div
+      id="stage"
+      class={cn(
+        'flex min-h-0 flex-1 [&.dragging]:cursor-col-resize [&.dragging]:select-none [&.dragging_iframe]:pointer-events-none',
+        // The drawer has the page: the board steps aside.
+        expanded() && 'expanded [&_#board]:hidden',
+        // Too narrow to share: the drawer covers the board. Wide: the board
+        // and drawer are the page grid's own cells.
+        'drawer-full:[&_#board]:hidden split:contents split:[&>#board]:col-start-1 split:[&>#board]:row-start-2 split:[&>#board]:min-h-0',
+      )}
+    >
       <Board />
-      <div id="drawer-divider" hidden={!drawer()} />
-      <div id="frame" class={drawer() ? 'in-drawer' : ''} hidden={shown() && !drawer()}>
+      <div
+        id="drawer-divider"
+        // On the seam, full height, so the drag handle reaches the top of the terminal.
+        class={cn(
+          DIVIDER,
+          'drawer-full:hidden drawer-expanded:hidden split:z-6 split:col-start-2 split:row-span-full split:-ml-px split:w-px split:justify-self-start',
+        )}
+        hidden={!drawer()}
+      />
+      <div
+        id="frame"
+        class={cn(
+          'flex min-h-0 min-w-0 flex-1 flex-col',
+          // Beside the board: a share of the page set by its divider
+          // (drawerWidth), a fade on the board's side of the seam rising
+          // from the top, so it doesn't meet the tab bar at a hard corner.
+          // The list layout has no columns cut off there: no fade.
+          drawer() &&
+            "in-drawer relative flex-[0_0_calc(var(--drawer-width,.5)*100%)] before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:z-4 before:w-24 before:bg-linear-to-r before:from-transparent before:to-background before:content-[''] before:[mask-image:linear-gradient(to_bottom,transparent,#000_4rem)] max-[799px]:basis-full [#stage:has(#board.list)_&]:before:hidden",
+          expanded() && 'flex-[1_1_100%] before:hidden',
+          'split:z-1 split:col-start-2 split:row-span-full split:w-auto split:min-w-0 split:flex-none',
+        )}
+        hidden={shown() && !drawer()}
+      >
         <DrawerBar />
         <Workspace />
       </div>
@@ -225,7 +295,13 @@ export function App(): JSX.Element {
       {/* The shared card and tab menus, outside the cards and tabs they serve. */}
       <CardMenuHost />
       <TagMenuHost />
-      <div id="drop-glow" aria-hidden="true" />
+      {/* A glowing frame around the window while a file is dragged over it:
+          drop it on the terminal to type its path at the prompt. */}
+      <div
+        id="drop-glow"
+        aria-hidden="true"
+        class="pointer-events-none fixed inset-1 z-100 rounded-2xl opacity-0 transition-opacity duration-200 ease-out [&.active]:animate-drop-glow [&.active]:opacity-100 motion-reduce:[&.active]:animate-none motion-reduce:[&.active]:shadow-[inset_0_0_0_2px_color-mix(in_srgb,#7dd3fc_70%,transparent),inset_0_0_40px_6px_color-mix(in_srgb,#7dd3fc_20%,transparent)]"
+      />
     </>
   );
 }

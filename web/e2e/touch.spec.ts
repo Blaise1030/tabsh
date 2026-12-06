@@ -81,7 +81,7 @@ test('a phone has no tab mode: the board as columns or a list, terminals in the 
   expect(layouts.map((c) => (/\blist\b/.test(c) ? 'list' : 'columns'))).toEqual(['columns', 'list', 'columns']);
   // A link to the terminals lands on the board, the terminal in its drawer.
   await page.goto(`${daemon.baseUrl}/app/?view=terms`);
-  await expect(page.locator('#frame')).toHaveClass(/in-drawer/);
+  await expect(page.locator('#frame')).toContainClass('in-drawer');
   await expect.poll(view).toBe('board');
 });
 
@@ -143,14 +143,14 @@ test('a long-press opens a card menu, and its trailing click does not open the c
 test('the key bar fades at an edge with more keys past it', async ({ page, daemon }) => {
   await openApp(page, daemon, { phone: true });
   const bar = page.getByRole('toolbar', { name: 'Terminal keys' });
-  await expect(bar).toHaveClass(/fade-right/);
-  await expect(bar).not.toHaveClass(/fade-left/);
+  await expect(bar).toContainClass('fade-right');
+  await expect(bar).not.toContainClass('fade-left');
   // The keys can still be laying out (growing the bar's scroll width) on a
   // slow machine, so scroll to the end again until it holds.
   await expect(async () => {
     await bar.evaluate((el) => el.scrollTo({ left: el.scrollWidth }));
-    await expect(bar).toHaveClass(/fade-left/, { timeout: 1_000 });
-    await expect(bar).not.toHaveClass(/fade-right/, { timeout: 1_000 });
+    await expect(bar).toContainClass('fade-left', { timeout: 1_000 });
+    await expect(bar).not.toContainClass('fade-right', { timeout: 1_000 });
   }).toPass({ timeout: 10_000 });
 });
 
@@ -262,7 +262,7 @@ test('a pinch sets this device’s font size, and fewer columns fit', async ({ p
 test("a card's terminal has the screen: no tab bar, no Expand", async ({ page, daemon }) => {
   const tabbar = page.locator('#app > .tabbar');
   await openApp(page, daemon, { phone: true });
-  await expect(page.locator('#frame')).toHaveClass(/in-drawer/);
+  await expect(page.locator('#frame')).toContainClass('in-drawer');
   await expect(tabbar).toBeHidden();
   await expect(page.locator('#drawer-expand')).toBeHidden();
   await expect(page.locator('.term.active .xterm-screen')).toBeVisible();

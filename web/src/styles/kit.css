@@ -171,3 +171,71 @@
   --shimmer-image: none;
   --shimmer-text-fill: currentColor;
 }
+/* The app's edge fades (the tab strip, the key bar, the board and its
+   columns, the welcome lists): a mask that shows only where content is
+   scrolled out of view. Script toggles `fade-left`/`fade-right`/`fade-top`/
+   `fade-bottom`, and a variant sets the length, e.g.
+   `fade-x [&.fade-left]:[--fade-l:2.5rem]`. The lengths are registered so a
+   fade eases in and out. `--fade-head` keeps a pinned heading solid. */
+@property --fade-l { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fade-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fade-t { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fade-b { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@utility fade-x {
+  mask-image: linear-gradient(to right,
+    transparent, rgb(0 0 0 / .5) calc(var(--fade-l) * .45), #000 var(--fade-l),
+    #000 calc(100% - var(--fade-r)), rgb(0 0 0 / .5) calc(100% - var(--fade-r) * .45), transparent);
+  transition: --fade-l .2s ease, --fade-r .2s ease;
+}
+@utility fade-y {
+  mask-image: linear-gradient(to bottom,
+    #000 var(--fade-head, 0px), transparent var(--fade-head, 0px),
+    rgb(0 0 0 / .35) calc(var(--fade-head, 0px) + var(--fade-t) * .45), #000 calc(var(--fade-head, 0px) + var(--fade-t)),
+    #000 calc(100% - var(--fade-b)), rgb(0 0 0 / .35) calc(100% - var(--fade-b) * .45), transparent);
+  transition: --fade-t .2s ease, --fade-b .2s ease;
+}
+
+/* Hides a scrollbar while the element still scrolls. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; width: 0; height: 0; }
+}
+
+/* The app's own animations, as `animate-*` utilities. */
+@theme {
+  --animate-bell-pulse: bell-pulse 1s ease-out 3;
+  --animate-status-pulse: status-pulse 1.6s ease-in-out infinite;
+  --animate-caret: caret 1.05s steps(1) infinite;
+  --animate-drop-glow: drop-glow 1.6s ease-in-out infinite;
+  --color-needs-input: #f59e0b;
+  --color-bell: #f97316;
+  @keyframes bell-pulse { 0% { box-shadow: 0 0 0 0 #f97316aa; } 100% { box-shadow: 0 0 0 6px #f9731600; } }
+  @keyframes status-pulse { 50% { opacity: .45; } }
+  @keyframes caret { 50% { opacity: 0; } }
+  @keyframes drop-glow {
+    0%, 100% { box-shadow: inset 0 0 0 1px color-mix(in srgb, #7dd3fc 50%, transparent),
+                           inset 0 0 24px 2px color-mix(in srgb, #7dd3fc 15%, transparent); }
+    50% { box-shadow: inset 0 0 0 2px color-mix(in srgb, #7dd3fc 85%, transparent),
+                      inset 0 0 64px 12px color-mix(in srgb, #7dd3fc 28%, transparent); }
+  }
+}
+
+/* The page's layouts with the board's drawer open (tokens.css's base layer
+   turns the body into their grid). `split`: a wide window, the drawer beside
+   the board and not expanded; `drawer-full`: a narrow one, where the drawer covers the board;
+   `drawer-expanded`: the drawer has the page. */
+@custom-variant split {
+  @media (width >= 800px) { body:has(#frame.in-drawer):not(:has(#stage.expanded)) & { @slot; } }
+}
+@custom-variant drawer-full {
+  @media (width < 800px) { body:has(#frame.in-drawer) & { @slot; } }
+}
+@custom-variant drawer-expanded {
+  body:has(#stage.expanded) & { @slot; }
+}
+
+/* The welcome preview's backdrop. A utility here, not a class in the
+   component, so Vite resolves the image beside this file and bundles it. */
+@utility bg-preview-ground {
+  background: #c4b49a url('../../public/preview-ground.jpg') center / cover no-repeat;
+}

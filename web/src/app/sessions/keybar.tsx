@@ -54,7 +54,14 @@ export function KeyBar(): JSX.Element {
   };
   const view = (
     <>
-      <div ref={bar} class="keybar" role="toolbar" aria-label="Terminal keys" hidden={!pty()}>
+      <div
+        ref={bar}
+        // Touch screens only; an edge fades while keys are scrolled past it.
+        class="keybar no-scrollbar fade-x hidden flex-none gap-1.5 overflow-x-auto px-2 py-1.5 pointer-coarse:flex [&.fade-left]:[--fade-l:2.5rem] [&.fade-right]:[--fade-r:2.5rem]"
+        role="toolbar"
+        aria-label="Terminal keys"
+        hidden={!pty()}
+      >
         <Attach />
         {pasteButton}
         {key(...esc)}
