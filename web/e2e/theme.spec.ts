@@ -10,7 +10,9 @@ const palette = (page: Page) => page.getByRole('dialog', { name: 'Command menu' 
 const active = (page: Page) => palette(page).locator('[data-slot="command-item"][data-highlighted]');
 
 // The theme's own colours (settings/catalog.ts).
-const DARK = { name: 'Default Dark', bg: '#0a0a0a', fg: '#e5e5e5', dark: true };
+// Nord's colours differ from the kit's own dark defaults, so a bridge that
+// ignored the theme couldn't pass.
+const DARK = { name: 'Nord', bg: '#2e3440', fg: '#d8dee9', dark: true };
 const LIGHT = { name: 'GitHub Light', bg: '#ffffff', fg: '#1f2328', dark: false };
 
 // Picks a theme on the palette's Theme page.
@@ -132,7 +134,7 @@ test('every surface follows the terminal theme, dark and light', async ({ page, 
   await expect(page.locator('#board')).toBeVisible();
   try {
     // From a third theme, so each pick is a change.
-    await pickTheme(page, 'Nord');
+    await pickTheme(page, 'Default Dark');
     await pickTheme(page, DARK.name);
     await expectThemed(page, DARK);
     await pickTheme(page, LIGHT.name);

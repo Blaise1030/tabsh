@@ -242,6 +242,8 @@ test('a list heading folds its rows as a Collapsible and each row is an Item', a
     await page.keyboard.press('Tab');
   }
   await expect(toggle).toBeFocused();
+  // Reached by Tab, the heading shows its focus outline.
+  expect(await toggle.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid');
   await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(card(page, 'Fold me')).toBeHidden();
