@@ -227,6 +227,7 @@ test('a list heading folds its rows as a Collapsible and each row is an Item', a
   await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'Row me', project);
   await expect(card(page, 'Row me')).toBeVisible();
+  await expect(page.locator('#new-card')).toBeHidden(); // the shortcut does nothing while a dialog is open
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toContainClass('list');
 
