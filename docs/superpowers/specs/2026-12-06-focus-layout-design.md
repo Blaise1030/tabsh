@@ -1,6 +1,6 @@
 # Focus layout: the board as "what needs me, then the rest"
 
-- Status: draft
+- Status: approved (2026-12-06)
 - Tracker: none yet (made when the plan is tracked)
 - Areas: `web/src/app/board/` (`model.ts`, `view.tsx`), `web/src/app/settings/schema.ts`, `web/src/app/palette/pages.ts` and `palette.tsx`, `web/src/app/ui/app.tsx` (the Board button's icon and the drawer-seam fade), `web/src/app/welcome/steps.ts` (`viewChoice`), `docs/architecture.md`. Tests: `model.test.ts`, `settings/schema.test.ts`, `web/e2e/board.spec.ts`, `web/e2e/palette.spec.ts`
 - Conventions read: [docs/architecture.md](../../architecture.md) (the `board/`, `palette/`, `ui/` and `welcome/` rows and its pure-files list), [testing.md](../../conventions/testing.md)
@@ -50,7 +50,7 @@ Working and Settled are Focus-only display names, the words from the request. Fi
 ### F2: See what needs you
 `you open Focus → sees Needs input and Completed cards as one list at the top, no headings`
 
-- F2.1: Given cards in every status, when Focus is shown, then the top holds exactly the Needs input and Completed cards: Needs input first, then Completed, each ordered by `statusAt` (the time in its status), newest first.
+- F2.1: Given cards in every status, when Focus is shown, then the top holds exactly the Needs input and Completed cards: Needs input first, then Completed, each ordered by `statusAt` (the time in its status, whole seconds), newest first. Cards with the same `statusAt` go later-in-the-tab-order first, since a hook-moved card goes to the end of its column.
 - F2.2: Each top row is the list layout's row (status glyph, name, note, tags, folder, agent, time in status). Clicking it opens the card in the drawer as in the other layouts.
 - F2.3: Given a hook moves a card to Needs input or Completed while Focus is shown, then its row appears at the top of its group without a reload. Given a card leaves those statuses, its row leaves the top and appears in its new group.
 - F2.4: Given no card is in either status, the top shows "Nothing needs you" instead of rows.
@@ -82,9 +82,10 @@ Working and Settled are Focus-only display names, the words from the request. Fi
 - F5.2: Given the filter hides every card, then the top shows "Nothing needs you" and every count is 0; the chip still says why.
 
 ### F6: What doesn't change
-- F6.1: Columns and list: same headings, drag and drop and defaults. Only the Board button's and ⌘B's step after the list changes (F1.1): it was columns, it is now focus. The e2e that steps through the layouts (`the board shortcut steps through columns and a list`) is updated to the three-step cycle; the other e2e clicks of `#board-btn` open a hidden board, which keeps its layout, so they are unaffected.
+- F6.1: Columns and list: same headings, drag and drop and defaults. Only the Board button's and ⌘B's step after the list changes (F1.1): it was columns, it is now focus. The two e2e that step through the layouts (`board.spec.ts`'s `the board shortcut steps through columns and a list` and `touch.spec.ts`'s phone test) are updated to the three-step cycle; the other e2e clicks of `#board-btn` open a hidden board, which keeps its layout, so they are unaffected.
 - F6.2: Given a phone, Focus works as the list does (the open card in the drawer); it adds no phone rule.
 - F6.3: The welcome tour keeps two choices. Given Focus is saved when "Show welcome" opens, `viewChoice` reads it as List (today it would read anything but list as kanban), and picking a choice there replaces Focus. Accepted.
+- F6.4: Until the board is onboarded (`boardOnboarded` false), the board shows its setup screen in every layout, Focus included.
 
 ## Approach
 
