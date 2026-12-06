@@ -2,7 +2,15 @@
 // worktree on tabsh/<id>; a plain card lands in the repo root; a failed
 // creation shows the git error in the dialog and leaves no card.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -12,6 +20,14 @@ import { expect, openApp, setOnboarded, termText, TEST_PROVIDERS, test, typeInTe
 const PRINT = 'pwd; git branch --show-current; echo';
 const col = (page: Page, status: string) => page.locator(`#board .board-col[data-status="${status}"]`);
 const card = (page: Page, name: string) => page.locator('#board .board-card').filter({ hasText: name });
+
+async function openArchived(page: Page): Promise<void> {
+  const toggle = col(page, 'archived').locator('.col-toggle');
+  if (await col(page, 'archived').evaluate((el) => el.classList.contains('folded'))) {
+    await toggle.click();
+  }
+  await expect(col(page, 'archived').locator('.board-cards')).toBeVisible();
+}
 
 function makeRepo(): string {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-wt-repo-')));
@@ -234,6 +250,183 @@ test('Create PR shows a gh auth error on the card', async ({ page }) => {
     rmSync(repo, { recursive: true, force: true });
     rmSync(bare, { recursive: true, force: true });
     rmSync(ghDir, { recursive: true, force: true });
+  }
+});
+
+async function openCardMenu(page: Page, target: ReturnType<typeof card>): Promise<void> {
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  expect(box).toBeTruthy();
+  await target.dispatchEvent('contextmenu', {
+    clientX: box!.x + box!.width / 2,
+    clientY: box!.y + 8,
+    button: 2,
+  });
+  await expect(visibleMenu(page)).toBeVisible();
+}
+
+test('clean worktree delete removes the directory and keeps the branch', async ({ page, daemon }) => {
+  test.setTimeout(60_000);
+  const repo = makeRepo();
+  try {
+    await openApp(page, daemon);
+    await boardAlone(page);
+    await col(page, 'in_progress').locator('header .btn').click();
+    await fillDialog(page, 'Clean delete', repo, true);
+    await page.locator('#new-card button[type="submit"]').click();
+    await expect(card(page, 'Clean delete')).toBeVisible();
+    const id = await card(page, 'Clean delete').getAttribute('data-id');
+    expect(id).toBeTruthy();
+    const wt = path.join(daemon.dir, 'worktrees', id!);
+    await expect.poll(() => existsSync(wt), { timeout: 15_000 }).toBe(true);
+
+    await boardAlone(page);
+    await openCardMenu(page, card(page, 'Clean delete'));
+    await visibleMenu(page).getByRole('menuitem', { name: 'Delete session', exact: true }).click();
+    await expect(card(page, 'Clean delete')).toHaveCount(0, { timeout: 15_000 });
+    await expect.poll(() => existsSync(wt), { timeout: 15_000 }).toBe(false);
+    const branch = execFileSync('git', ['-C', repo, 'branch', '--list', `tabsh/${id}`], {
+      encoding: 'utf8',
+    });
+    expect(branch).toContain(`tabsh/${id}`);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('dirty archive keeps the worktree with a reason; restore starts in it', async ({
+  page,
+  daemon,
+}) => {
+  test.setTimeout(90_000);
+  const repo = makeRepo();
+  try {
+    await openApp(page, daemon);
+    await boardAlone(page);
+    await col(page, 'in_progress').locator('header .btn').click();
+    await fillDialog(page, 'Dirty archive', repo, true);
+    await page.locator('#new-card button[type="submit"]').click();
+    await expect(card(page, 'Dirty archive')).toBeVisible();
+    const id = await card(page, 'Dirty archive').getAttribute('data-id');
+    expect(id).toBeTruthy();
+    const wt = path.join(daemon.dir, 'worktrees', id!);
+    await card(page, 'Dirty archive').click();
+    await typeInTerminal(page, `echo dirt > dirt.txt && echo dirty-done`);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => termText(page), { timeout: 15_000 }).toContain('dirty-done');
+
+    await boardAlone(page);
+    await openCardMenu(page, card(page, 'Dirty archive'));
+    await visibleMenu(page).getByRole('menuitem', { name: 'Archive', exact: true }).click();
+    await openArchived(page);
+    const archived = col(page, 'archived').locator('.board-card').filter({ hasText: 'Dirty archive' });
+    await expect(archived.locator('.card-cleanup-note')).toContainText('kept: local changes', {
+      timeout: 15_000,
+    });
+    expect(existsSync(wt)).toBe(true);
+
+    await openCardMenu(page, archived);
+    await visibleMenu(page).getByRole('menuitem', { name: 'Restore', exact: true }).click();
+    await expect(card(page, 'Dirty archive')).toBeVisible();
+    await card(page, 'Dirty archive').click();
+    await typeInTerminal(page, `pwd; echo restored-in-wt`);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => termText(page).replace(/\s+/g, ''), { timeout: 15_000 }).toContain(
+      `/worktrees/${id}`,
+    );
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('clean archive removes the worktree; restore recreates it before the shell starts', async ({
+  page,
+  daemon,
+}) => {
+  test.setTimeout(90_000);
+  const repo = makeRepo();
+  try {
+    await openApp(page, daemon);
+    await boardAlone(page);
+    await col(page, 'in_progress').locator('header .btn').click();
+    await fillDialog(page, 'Clean archive', repo, true);
+    await page.locator('#new-card button[type="submit"]').click();
+    await expect(card(page, 'Clean archive')).toBeVisible();
+    const id = await card(page, 'Clean archive').getAttribute('data-id');
+    expect(id).toBeTruthy();
+    const wt = path.join(daemon.dir, 'worktrees', id!);
+    await expect.poll(() => existsSync(wt), { timeout: 15_000 }).toBe(true);
+
+    await boardAlone(page);
+    await openCardMenu(page, card(page, 'Clean archive'));
+    await visibleMenu(page).getByRole('menuitem', { name: 'Archive', exact: true }).click();
+    await expect.poll(() => existsSync(wt), { timeout: 15_000 }).toBe(false);
+    const branch = execFileSync('git', ['-C', repo, 'branch', '--list', `tabsh/${id}`], {
+      encoding: 'utf8',
+    });
+    expect(branch).toContain(`tabsh/${id}`);
+
+    await openArchived(page);
+    await openCardMenu(
+      page,
+      col(page, 'archived').locator('.board-card').filter({ hasText: 'Clean archive' }),
+    );
+    await visibleMenu(page).getByRole('menuitem', { name: 'Restore', exact: true }).click();
+    await openCardMenu(page, card(page, 'Clean archive'));
+    await visibleMenu(page).getByRole('menuitem', { name: 'In progress', exact: true }).click();
+    await card(page, 'Clean archive').click();
+    await expect.poll(() => existsSync(wt), { timeout: 15_000 }).toBe(true);
+    await typeInTerminal(page, `pwd; git branch --show-current; echo recreated-ok`);
+    await page.keyboard.press('Enter');
+    const flat = async () => (await termText(page)).replace(/\s+/g, '');
+    await expect.poll(flat, { timeout: 15_000 }).toContain(`/worktrees/${id}`);
+    await expect.poll(() => termText(page), { timeout: 15_000 }).toContain(`tabsh/${id}`);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('restoring after a moved repo reports missing repo and starts no shell', async ({ page, daemon }) => {
+  test.setTimeout(90_000);
+  const repo = makeRepo();
+  const moved = `${repo}.moved`;
+  try {
+    await openApp(page, daemon);
+    await boardAlone(page);
+    await col(page, 'in_progress').locator('header .btn').click();
+    await fillDialog(page, 'Missing repo', repo, true);
+    await page.locator('#new-card button[type="submit"]').click();
+    await expect(card(page, 'Missing repo')).toBeVisible();
+    const id = await card(page, 'Missing repo').getAttribute('data-id');
+    expect(id).toBeTruthy();
+    const wt = path.join(daemon.dir, 'worktrees', id!);
+
+    await boardAlone(page);
+    await openCardMenu(page, card(page, 'Missing repo'));
+    await visibleMenu(page).getByRole('menuitem', { name: 'Archive', exact: true }).click();
+    await expect.poll(() => existsSync(wt), { timeout: 15_000 }).toBe(false);
+
+    renameSync(repo, moved);
+    await openArchived(page);
+    await openCardMenu(page, col(page, 'archived').locator('.board-card').filter({ hasText: 'Missing repo' }));
+    await visibleMenu(page).getByRole('menuitem', { name: 'Restore', exact: true }).click();
+    // Move to In progress so ensure runs before spawn.
+    await openCardMenu(page, card(page, 'Missing repo'));
+    await visibleMenu(page).getByRole('menuitem', { name: 'In progress', exact: true }).click();
+    await expect(card(page, 'Missing repo').locator('.card-cleanup-note')).toContainText(
+      'repo missing',
+      { timeout: 15_000 },
+    );
+    expect(existsSync(wt)).toBe(false);
+    const headers = { Authorization: `Bearer ${daemon.token}` };
+    const list = (await (
+      await page.request.get(`${daemon.baseUrl}/api/sessions`, { headers })
+    ).json()) as { id: string; cleanup_note?: string | null }[];
+    const row = list.find((s) => s.id === id);
+    expect(row?.cleanup_note).toMatch(/repo missing/);
+  } finally {
+    rmSync(moved, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
   }
 });
 

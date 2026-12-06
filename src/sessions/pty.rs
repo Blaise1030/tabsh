@@ -148,7 +148,24 @@ pub(crate) fn get_or_spawn(st: &AppState, id: &str) -> Result<Option<Arc<Session
         }
         crate::chat::PtyClaim::Acquired | crate::chat::PtyClaim::AlreadyPty => {}
     }
-    let row = match st
+    let info = match super::store::info(&st.db.lock().unwrap(), id) {
+        Ok(info) => info,
+        Err(e) => {
+            st.chats.release_pty(id);
+            return Err(e.into());
+        }
+    };
+    let Some(info) = info else {
+        st.chats.release_pty(id);
+        return Ok(None);
+    };
+    // Recreate a cleaned-up worktree (or report a missing repo/branch)
+    // before any shell starts in a wrong directory.
+    if let Err(e) = crate::git::ensure_session_worktree(st, &info) {
+        st.chats.release_pty(id);
+        return Err(e.into());
+    }
+    let (cwd, scrollback, status, prompt, pending, resume) = match st
         .db
         .lock()
         .unwrap()
@@ -166,18 +183,12 @@ pub(crate) fn get_or_spawn(st: &AppState, id: &str) -> Result<Option<Arc<Session
                     r.get::<_, Option<String>>(5)?,
                 ))
             },
-        )
-        .optional()
-    {
+        ) {
         Ok(row) => row,
         Err(e) => {
             st.chats.release_pty(id);
             return Err(e.into());
         }
-    };
-    let Some((cwd, scrollback, status, prompt, pending, resume)) = row else {
-        st.chats.release_pty(id);
-        return Ok(None);
     };
     let shell = user_shell();
     let session = match spawn_session(
@@ -801,7 +812,7 @@ mod tests {
         };
         holder.join().unwrap();
         let _ = opening.join().unwrap();
-        closing.join().unwrap();
+        let _ = closing.join().unwrap();
         assert!(
             eventually(|| !st.live.lock().unwrap().contains_key(&id)),
             "no shell left running"

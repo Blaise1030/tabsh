@@ -247,6 +247,111 @@ pub(crate) fn remove_created_worktree(
     Ok(())
 }
 
+/// Why a worktree was kept instead of removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeepReason {
+    LocalChanges,
+    SessionActive,
+    NotTabshManaged,
+}
+
+impl KeepReason {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::LocalChanges => "kept: local changes",
+            Self::SessionActive => "kept: session active",
+            Self::NotTabshManaged => "kept: not tabsh-managed",
+        }
+    }
+}
+
+/// The cleanup gate's pure decision: remove only when managed, idle, and clean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CleanupDecision {
+    Remove,
+    Keep(KeepReason),
+}
+
+/// Pure cleanup gate. `managed_root` is `{data_dir}/worktrees/{id}`; a path
+/// that is not that directory is not tabsh-managed. `active` is re-checked
+/// under the session's starting turn after stop (a restart race keeps it).
+pub(crate) fn cleanup_decision(
+    dirty: bool,
+    active: bool,
+    has_worktree: bool,
+    worktree_path: &Path,
+    managed_root: &Path,
+) -> CleanupDecision {
+    if !has_worktree {
+        return CleanupDecision::Keep(KeepReason::NotTabshManaged);
+    }
+    if worktree_path != managed_root {
+        return CleanupDecision::Keep(KeepReason::NotTabshManaged);
+    }
+    if active {
+        return CleanupDecision::Keep(KeepReason::SessionActive);
+    }
+    if dirty {
+        return CleanupDecision::Keep(KeepReason::LocalChanges);
+    }
+    CleanupDecision::Remove
+}
+
+/// `git status --porcelain`: tracked or untracked changes are dirty;
+/// ignored files do not count.
+pub(crate) fn worktree_dirty(worktree: &Path) -> Result<bool, GitError> {
+    let wt_s = worktree.to_string_lossy().into_owned();
+    let out = run_git(&["-C", &wt_s, "status", "--porcelain"])?;
+    Ok(!out.is_empty())
+}
+
+/// Removes a tabsh-managed worktree without `--force`, then prunes.
+/// The branch is kept. A dirty tree fails and is left in place.
+pub(crate) fn remove_worktree(repo_root: &Path, worktree: &Path) -> Result<(), GitError> {
+    let root_s = repo_root.to_string_lossy().into_owned();
+    let wt_s = worktree.to_string_lossy().into_owned();
+    run_git(&["-C", &root_s, "worktree", "remove", &wt_s])?;
+    run_git(&["-C", &root_s, "worktree", "prune"])?;
+    Ok(())
+}
+
+/// Recreates `{worktree}` on `branch` when the directory is gone. The
+/// branch must already exist (cleanup keeps it). A missing repo or branch
+/// is a typed error — never a fallback checkout elsewhere.
+pub(crate) fn ensure_worktree(
+    repo_root: &Path,
+    worktree: &Path,
+    branch: &str,
+) -> Result<(), GitError> {
+    if !valid_branch(branch) {
+        return Err(GitError(format!("invalid branch name: {branch}")));
+    }
+    if !repo_root.is_dir() {
+        return Err(GitError(format!(
+            "repo missing: {} no longer resolves",
+            repo_root.display()
+        )));
+    }
+    if worktree.is_dir() {
+        return Ok(());
+    }
+    let root_s = repo_root.to_string_lossy().into_owned();
+    if run_git(&["-C", &root_s, "branch", "--list", branch])?.is_empty() {
+        return Err(GitError(format!(
+            "branch missing: {branch} is gone; cannot recreate the worktree"
+        )));
+    }
+    if let Some(parent) = worktree.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| GitError(format!("could not create {}: {e}", parent.display())))?;
+    }
+    let wt_s = worktree.to_string_lossy().into_owned();
+    run_git(&[
+        "-C", &root_s, "worktree", "add", "--", &wt_s, branch,
+    ])?;
+    Ok(())
+}
+
 pub(crate) fn create_worktree(
     repo_root: &Path,
     worktree: &Path,
@@ -554,5 +659,123 @@ mod tests {
             .unwrap()
             .is_empty()
         );
+    }
+
+    #[test]
+    fn worktree_dirty_tracked_untracked_and_ignored_only() {
+        let repo = make_repo();
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/dirty", "main").unwrap();
+        assert!(!worktree_dirty(&wt).unwrap(), "fresh worktree is clean");
+        // Ignored files do not count as dirty.
+        std::fs::write(wt.join(".gitignore"), "noise\n").unwrap();
+        git(&wt, &["add", ".gitignore"]);
+        git(&wt, &["commit", "-qm", "ignore"]);
+        std::fs::write(wt.join("noise"), "x\n").unwrap();
+        assert!(!worktree_dirty(&wt).unwrap(), "ignored-only is clean");
+        // Untracked counts.
+        std::fs::write(wt.join("new.txt"), "u\n").unwrap();
+        assert!(worktree_dirty(&wt).unwrap(), "untracked is dirty");
+        std::fs::remove_file(wt.join("new.txt")).unwrap();
+        assert!(!worktree_dirty(&wt).unwrap());
+        // Tracked modification counts.
+        std::fs::write(wt.join("f.txt"), "changed\n").unwrap();
+        assert!(worktree_dirty(&wt).unwrap(), "tracked change is dirty");
+    }
+
+    #[test]
+    fn cleanup_decision_covers_each_keep_reason_and_remove() {
+        let managed = PathBuf::from("/data/worktrees/abc");
+        let other = PathBuf::from("/elsewhere/wt");
+        assert_eq!(
+            cleanup_decision(false, true, true, &managed, &managed),
+            CleanupDecision::Keep(KeepReason::SessionActive),
+            "active wins even when clean and managed"
+        );
+        assert_eq!(
+            cleanup_decision(false, false, true, &other, &managed),
+            CleanupDecision::Keep(KeepReason::NotTabshManaged),
+        );
+        assert_eq!(
+            cleanup_decision(true, false, true, &managed, &managed),
+            CleanupDecision::Keep(KeepReason::LocalChanges),
+        );
+        assert_eq!(
+            cleanup_decision(false, false, true, &managed, &managed),
+            CleanupDecision::Remove,
+        );
+        // Simulated restart after stop: still active → keep.
+        let after_restart_active = true;
+        assert_eq!(
+            cleanup_decision(false, after_restart_active, true, &managed, &managed),
+            CleanupDecision::Keep(KeepReason::SessionActive),
+        );
+        assert_eq!(KeepReason::LocalChanges.as_str(), "kept: local changes");
+        assert_eq!(KeepReason::SessionActive.as_str(), "kept: session active");
+        assert_eq!(
+            KeepReason::NotTabshManaged.as_str(),
+            "kept: not tabsh-managed"
+        );
+    }
+
+    #[test]
+    fn remove_worktree_keeps_the_branch_and_never_uses_force() {
+        let repo = make_repo();
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/keep-branch", "main").unwrap();
+        remove_worktree(&repo, &wt).unwrap();
+        assert!(!wt.exists(), "worktree directory is gone");
+        assert!(
+            !run_git(&[
+                "-C",
+                &repo.to_string_lossy(),
+                "branch",
+                "--list",
+                "tabsh/keep-branch"
+            ])
+            .unwrap()
+            .is_empty(),
+            "branch must remain"
+        );
+        // A dirty worktree refuses remove (no --force).
+        let wt2 = crate::test_support::scratch().join("wt2");
+        create_worktree(&repo, &wt2, "tabsh/dirty-rm", "main").unwrap();
+        std::fs::write(wt2.join("x.txt"), "x\n").unwrap();
+        let err = remove_worktree(&repo, &wt2).unwrap_err();
+        assert!(!err.0.is_empty());
+        assert!(wt2.exists(), "dirty worktree kept without --force");
+    }
+
+    #[test]
+    fn ensure_worktree_recreates_from_branch_and_reports_missing() {
+        let repo = make_repo();
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/ensure", "main").unwrap();
+        // Remove the directory as cleanup would, keeping the branch.
+        remove_worktree(&repo, &wt).unwrap();
+        assert!(!wt.exists());
+        ensure_worktree(&repo, &wt, "tabsh/ensure").unwrap();
+        assert!(wt.is_dir());
+        assert_eq!(
+            run_git(&["-C", &wt.to_string_lossy(), "branch", "--show-current"]).unwrap(),
+            "tabsh/ensure"
+        );
+        // Branch gone → typed error, no wrong directory.
+        remove_worktree(&repo, &wt).unwrap();
+        run_git(&[
+            "-C",
+            &repo.to_string_lossy(),
+            "branch",
+            "-D",
+            "tabsh/ensure",
+        ])
+        .unwrap();
+        let err = ensure_worktree(&repo, &wt, "tabsh/ensure").unwrap_err();
+        assert!(err.0.contains("branch"), "{err}");
+        assert!(!wt.exists(), "must not create a wrong directory");
+        // Repo gone → typed error.
+        let gone = crate::test_support::scratch().join("vanished");
+        let err = ensure_worktree(&gone, &wt, "tabsh/x").unwrap_err();
+        assert!(err.0.contains("repo") || err.0.contains("repository"), "{err}");
     }
 }

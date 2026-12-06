@@ -29,6 +29,8 @@ export interface Card {
   prUrl: string | null;
   prState: string | null;
   prError: string | null;
+  /** Why a worktree was kept, or a missing-repo/branch report. */
+  cleanupNote: string | null;
 }
 
 export const asStatus = (v: unknown): Status => (STATUSES.includes(v as Status) ? (v as Status) : 'backlog');

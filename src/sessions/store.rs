@@ -331,6 +331,19 @@ pub(crate) fn set_pr(
     Ok(())
 }
 
+/// Writes why a worktree was kept, or clears it (`None`).
+pub(crate) fn set_cleanup_note(
+    db: &Connection,
+    id: &str,
+    note: Option<&str>,
+) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE sessions SET cleanup_note = ?1 WHERE id = ?2",
+        params![note, id],
+    )?;
+    Ok(())
+}
+
 /// Sets the tab order: `ids` first, in that order, then any other sessions in
 /// their old order.
 pub(crate) fn reorder(db: &mut Connection, ids: &[String]) -> rusqlite::Result<()> {

@@ -758,7 +758,7 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
     if (method === 'DELETE') {
       shells.splice(shells.indexOf(sh), 1);
       sh.socket?.deliver(JSON.stringify({ exit: 0 }));
-      return empty(204);
+      return json({ cleanup_note: null });
     }
     if (method === 'POST' && action === 'pr') {
       return json({ error: 'Create PR is not available in the demo' }, 400);

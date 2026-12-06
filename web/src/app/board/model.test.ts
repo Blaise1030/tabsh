@@ -28,6 +28,7 @@ const card = (status: Card['status'], cwd: string | null = null, statusAt = 0): 
   prUrl: null,
   prState: null,
   prError: null,
+  cleanupNote: null,
 });
 const item = (id: string, status: Card['status'], cwd: string | null = null, statusAt = 0) => ({
   id,

@@ -392,6 +392,9 @@ function Row(props: { session: Session }): JSX.Element {
             </a>
           )}
         </Show>
+        <Show when={card().cleanupNote}>
+          {(text) => <span class="row-note card-cleanup-note">{text()}</span>}
+        </Show>
         <Show when={card().prError}>{(err) => <span class="row-note card-pr-error">{err()}</span>}</Show>
         <span class="card-meta">
           <AgentIcon session={s} />
@@ -606,6 +609,9 @@ function Card(props: { session: Session }): JSX.Element {
       </Show>
       {tagBox(tags(), false)}
       <Show when={note()}>{(text) => <div class="card-note">{text()}</div>}</Show>
+      <Show when={card().cleanupNote}>
+        {(text) => <div class="card-note card-cleanup-note">{text()}</div>}
+      </Show>
       <Show when={card().prError}>{(err) => <div class="card-note card-pr-error">{err()}</div>}</Show>
       <Show when={cut() || open()}>
         <button

@@ -198,6 +198,9 @@ pub(crate) struct StatusEvent {
     /// Who changed it: "user" (the board) or "hook" (the agent, through
     /// `tabsh status`). Pages notify only for a hook's change.
     pub(crate) source: &'static str,
+    /// Worktree cleanup / ensure message, when set on this change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cleanup_note: Option<String>,
 }
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -298,7 +301,7 @@ fn apply_status(
         .note
         .map(|n| n.trim().chars().take(NOTE_CHARS).collect::<String>())
         .filter(|n| !n.is_empty());
-    let mut db = st.db.lock().unwrap();
+    let db = st.db.lock().unwrap();
     let row: Option<(String, Option<String>, Option<String>, String)> = db
         .query_row(
             "SELECT status, resume_command, parent, mode FROM sessions WHERE id = ?1",
@@ -341,6 +344,14 @@ fn apply_status(
         .map_err(internal_error)?;
     }
     let apply = rules::applies(&current, source, body.unless.as_deref());
+    let archiving = apply && body.status == "archived" && current != "archived";
+    // Archive stops the shell/chat first, then runs worktree cleanup under
+    // the starting turn (same gate as delete). Drop the db lock first.
+    drop(db);
+    if archiving {
+        let _ = crate::sessions::stop_and_cleanup(st, id);
+    }
+    let mut db = st.db.lock().unwrap();
     if apply {
         db.execute(
             "UPDATE sessions SET note = ?2,
@@ -378,6 +389,7 @@ fn apply_status(
                 Source::User => "user",
                 Source::Hook => "hook",
             },
+            cleanup_note: info.cleanup_note.clone(),
         }));
     }
     Ok(Json(info))
@@ -436,6 +448,7 @@ pub(crate) fn note_acp_status(
             status_at: info.status_at,
             note: info.note,
             source: "hook",
+            cleanup_note: None,
         }));
     }
 }
@@ -485,6 +498,7 @@ pub(crate) fn note_acp_prompt(
             status_at: info.status_at,
             note: info.note,
             source: "hook",
+            cleanup_note: None,
         }));
     }
 }
@@ -744,7 +758,11 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{sessions::store::insert_session, state::router, test_support::test_state};
+    use crate::{
+        sessions::store::{self, insert_session},
+        state::router,
+        test_support::test_state,
+    };
     use axum::http::{Method, Request, StatusCode};
     use tower::ServiceExt;
 
@@ -981,6 +999,7 @@ mod tests {
             status_at: 7,
             note: None,
             source: "hook",
+            cleanup_note: None,
         });
         assert_eq!(
             serde_json::to_value(&status).unwrap(),
@@ -1118,6 +1137,88 @@ mod tests {
         )
         .await;
         assert_eq!(body["status"], "completed");
+    }
+
+    #[tokio::test]
+    async fn archive_cleans_a_worktree_only_after_stop_and_keeps_dirty() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = {
+            let d = crate::test_support::scratch();
+            let git = |args: &[&str]| {
+                assert!(
+                    std::process::Command::new("git")
+                        .args(args)
+                        .current_dir(&d)
+                        .output()
+                        .unwrap()
+                        .status
+                        .success()
+                );
+            };
+            git(&["init", "-q", "-b", "main"]);
+            git(&["config", "user.email", "t@t.t"]);
+            git(&["config", "user.name", "T"]);
+            std::fs::write(d.join("f.txt"), "hi\n").unwrap();
+            git(&["add", "."]);
+            git(&["commit", "-qm", "i"]);
+            d
+        };
+        let (id, wt) = {
+            let db = st.db.lock().unwrap();
+            let card = store::insert_card(
+                &db,
+                &store::NewCard {
+                    cwd: Some(&repo.to_string_lossy()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let branch = format!("tabsh/{}", card.id);
+            let wt = crate::git::ops::worktrees_dir(&st.db_path).join(&card.id);
+            crate::git::ops::create_worktree(&repo, &wt, &branch, "main").unwrap();
+            db.execute(
+                "UPDATE sessions SET cwd=?1, repo_root=?2, worktree_path=?3, branch=?4 WHERE id=?5",
+                params![
+                    wt.to_string_lossy(),
+                    repo.to_string_lossy(),
+                    wt.to_string_lossy(),
+                    branch,
+                    card.id
+                ],
+            )
+            .unwrap();
+            (card.id, wt)
+        };
+        let (code, body) = patch(
+            &st,
+            &id,
+            serde_json::json!({"status": "archived", "source": "user"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["status"], "archived");
+        assert!(body["cleanup_note"].is_null(), "{body}");
+        assert!(!wt.exists(), "clean archive removes the worktree");
+        // Dirty: recreate, dirty, archive → kept with reason.
+        crate::git::ops::ensure_worktree(&repo, &wt, &format!("tabsh/{id}")).unwrap();
+        std::fs::write(wt.join("x.txt"), "x\n").unwrap();
+        let (code, _) = patch(
+            &st,
+            &id,
+            serde_json::json!({"status": "completed", "source": "user"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        let (code, body) = patch(
+            &st,
+            &id,
+            serde_json::json!({"status": "archived", "source": "user"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["cleanup_note"], "kept: local changes");
+        assert!(wt.exists(), "dirty archive keeps the worktree");
     }
 
     #[tokio::test]

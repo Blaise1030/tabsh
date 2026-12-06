@@ -24,7 +24,7 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use tokio::sync::{broadcast, watch};
 
 use super::{
@@ -988,32 +988,21 @@ pub(crate) fn launch_ui(st: &AppState, id: &str) {
 }
 
 async fn launch_ui_async(st: AppState, id: String) {
-    let row = st
-        .db
-        .lock()
-        .unwrap()
-        .query_row(
-            "SELECT mode, acp_command, pending_prompt, cwd FROM sessions WHERE id = ?1",
-            params![id],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                ))
-            },
-        )
-        .optional()
+    let info = crate::sessions::store::info(&st.db.lock().unwrap(), &id)
         .ok()
         .flatten();
-    let Some((mode, acp_command, pending_prompt, cwd)) = row else {
+    let Some(info) = info else {
         return;
     };
-    if mode != "ui" {
+    if info.mode != "ui" {
         return;
     }
-    let Some(acp) = acp_command.filter(|c| !c.trim().is_empty()) else {
+    if let Err(e) = crate::git::ensure_session_worktree(&st, &info) {
+        eprintln!("chat: worktree ensure failed for {id}: {e}");
+        st.chats.note_failure(&id, &e.0);
+        return;
+    }
+    let Some(acp) = info.acp_command.filter(|c| !c.trim().is_empty()) else {
         let message = "no ACP command stored for this card";
         eprintln!("chat: UI card {id} has {message}");
         st.chats.note_failure(&id, message);
@@ -1028,7 +1017,11 @@ async fn launch_ui_async(st: AppState, id: String) {
             .note_failure(&id, "This card already has a terminal running.");
         return;
     }
-    let cwd = cwd.map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let pending_prompt = info.pending_prompt;
+    let cwd = info
+        .cwd
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
     match st
         .chats
         .ensure_started(&id, &acp, &cwd, pending_prompt.as_deref())

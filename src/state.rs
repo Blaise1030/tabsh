@@ -5,7 +5,7 @@ use axum::{Router, middleware};
 use rusqlite::Connection;
 use sessions::Session;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
 };
 
@@ -19,6 +19,9 @@ pub(crate) struct AppState {
     pub(crate) live: Arc<Mutex<HashMap<String, Arc<Session>>>>,
     /// Sessions whose shell is being started, restarted or closed.
     pub(crate) starting: Arc<sessions::pty::Starting>,
+    /// Sessions whose close/archive is waiting out the shell exit so it can
+    /// run worktree cleanup itself: the reader must not delete the row.
+    pub(crate) defer_delete: Arc<Mutex<HashSet<String>>>,
     pub(crate) db_path: Arc<str>,
     pub(crate) started: std::time::Instant,
     /// Secret the hosted UI must present.
