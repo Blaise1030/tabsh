@@ -1,54 +1,35 @@
-// Click-to-zoom for chat images: a native <dialog> lightbox (no Spotlight.js).
+// Click-to-zoom for chat images: the kit's Dialog as a lightbox, the image
+// over a dark page; Esc, the close button or a press beside it closes it.
 
-import { type JSX, Portal } from '@solidjs/web';
+import type { JSX } from '@solidjs/web';
 import { Show } from 'solid-js';
-import { icons } from '../ui/icons.tsx';
+import { Dialog, DialogContent, DialogTitle } from '../kit/dialog.tsx';
+import { syncSignal } from '../kit/sync-signal.ts';
 
 export function ZoomableImage(props: { src: string; alt?: string; title?: string; class?: string }): JSX.Element {
-  let sheet!: HTMLDialogElement;
-
-  const open = () => {
-    if (!sheet.open) sheet.showModal();
-  };
-  const close = () => {
-    if (sheet.open) sheet.close();
-  };
-
+  const [open, setOpen] = syncSignal(false);
   return (
     <>
       <button
         type="button"
-        class="chat-image-zoom"
+        class="inline-block max-w-full cursor-zoom-in appearance-none rounded-md border-0 bg-transparent p-0 leading-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         aria-label="View image larger"
         title={props.title ?? 'View image'}
-        onClick={open}
+        onClick={() => setOpen(true)}
       >
         <img class={props.class ?? 'chat-user-image'} src={props.src} alt={props.alt ?? ''} title={props.title} />
       </button>
-      <Portal>
-        {/* biome-ignore lint/a11y/useKeyWithClickEvents: backdrop click; Esc closes from the keyboard */}
-        <dialog
-          ref={sheet}
-          class="chat-image-lightbox"
-          aria-label={props.alt || props.title || 'Image'}
-          onClick={(e) => {
-            if (e.target === sheet) close();
-          }}
-        >
-          <button
-            type="button"
-            class="btn chat-image-lightbox-close"
-            data-variant="ghost"
-            data-size="icon-sm"
-            aria-label="Close"
-            title="Close"
-            onClick={close}
-          >
-            {icons.circleX()}
-          </button>
-          <img src={props.src} alt={props.alt ?? ''} title={props.title} />
-        </dialog>
-      </Portal>
+      <Dialog open={open()} onOpenChange={(next) => setOpen(next)}>
+        <DialogContent class="grid size-fit max-w-[96vw] place-items-center bg-transparent p-0 ring-0 sm:max-w-[96vw]">
+          <DialogTitle class="sr-only">{props.alt || props.title || 'Image'}</DialogTitle>
+          <img
+            class="max-h-[92vh] max-w-full rounded-md object-contain shadow-[0_8px_40px_rgb(0_0_0/.45)]"
+            src={props.src}
+            alt={props.alt ?? ''}
+            title={props.title}
+          />
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

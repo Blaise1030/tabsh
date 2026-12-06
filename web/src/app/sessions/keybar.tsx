@@ -4,7 +4,11 @@
 // only (CSS). Its buttons never take focus, so the keyboard stays up.
 import type { JSX } from '@solidjs/web';
 import { uploadFile } from '../daemon/client.ts';
+import { Button } from '../kit/button.tsx';
+import { Dialog, DialogContent, DialogTitle } from '../kit/dialog.tsx';
 import { listen } from '../kit/listen.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
+import { Textarea } from '../kit/textarea.tsx';
 import { shellQuote } from '../ui/drop-paths.ts';
 import { icons } from '../ui/icons.tsx';
 import type { ExtraKey } from './extra-keys.ts';
@@ -120,56 +124,66 @@ function Attach(): JSX.Element {
 
 // Paste reads the clipboard where the page may (HTTPS, localhost). Over plain
 // HTTP there is no clipboard API, and the terminal's long press selects
-// rather than offering the system's Paste, so a sheet opens with a real text
-// box: the phone's own Paste works there and goes straight to the terminal.
-// A keyboard's clipboard chip types instead of pasting, so Send takes that.
+// rather than offering the system's Paste, so a sheet (the kit's Dialog on
+// the screen's bottom edge, above the keyboard) opens with a real text box:
+// the phone's own Paste works there and goes straight to the terminal. A
+// keyboard's clipboard chip types instead of pasting, so Send takes that.
 function Paste(): [JSX.Element, JSX.Element] {
   let target: Session | null = null;
   let box!: HTMLTextAreaElement;
-  let sheet!: HTMLDialogElement;
+  const [open, setOpen] = syncSignal(false);
+  const close = () => setOpen(false);
+  // Once it has closed and the page is live again, the terminal takes focus.
+  const closed = () => {
+    box.value = '';
+    target?.term.focus();
+    target = null;
+  };
   const deliver = (text: string) => {
     if (text && target && !target.closed) target.term.paste(text);
-    sheet.close();
+    close();
   };
   const dialog = (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: a click on the backdrop; Esc closes it from the keyboard
-    <dialog
-      ref={sheet}
-      class="paste-sheet"
-      aria-label="Paste"
-      onClick={(e) => e.target === sheet && sheet.close()} // the backdrop
-      onClose={() => {
-        box.value = '';
-        target?.term.focus();
-        target = null;
+    <Dialog
+      open={open()}
+      onOpenChange={(next) => setOpen(next)}
+      onOpenChangeComplete={(next) => {
+        if (!next) closed();
       }}
     >
-      <textarea
-        ref={box}
-        aria-label="Paste text"
-        placeholder="Long-press here and Paste"
-        rows={4}
-        spellcheck="false"
-        autocapitalize="off"
-        autocorrect="off"
-        onPaste={(e) => {
-          const text = e.clipboardData?.getData('text/plain') ?? '';
-          if (!text) return;
-          e.preventDefault();
-          deliver(text);
-        }}
-      />
-      <div class="paste-actions">
-        <button type="button" class="btn" data-variant="ghost" onClick={() => sheet.close()}>
-          Cancel
-        </button>
-        <button type="button" class="btn" onClick={() => deliver(box.value)}>
-          Send
-        </button>
-      </div>
-    </dialog>
+      <DialogContent
+        showCloseButton={false}
+        initialFocus={() => box}
+        finalFocus="none"
+        class="top-auto bottom-(--keyboard,0px) left-0 w-full max-w-none translate-x-0 translate-y-0 gap-2 rounded-b-none p-3 pb-[calc(.75rem+max(0px,env(safe-area-inset-bottom)-var(--keyboard,0px)))] sm:max-w-none"
+      >
+        <DialogTitle class="sr-only">Paste</DialogTitle>
+        <Textarea
+          ref={box}
+          aria-label="Paste text"
+          placeholder="Long-press here and Paste"
+          rows={4}
+          spellcheck="false"
+          autocapitalize="off"
+          autocorrect="off"
+          class="resize-none bg-background font-mono text-base"
+          onPaste={(e) => {
+            const text = e.clipboardData?.getData('text/plain') ?? '';
+            if (!text) return;
+            e.preventDefault();
+            deliver(text);
+          }}
+        />
+        <div class="flex justify-end gap-2">
+          <Button variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button onClick={() => deliver(box.value)}>Send</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
-  const open = async () => {
+  const ask = async () => {
     const s = onScreen();
     if (!s) return;
     if (navigator.clipboard?.readText) {
@@ -185,11 +199,10 @@ function Paste(): [JSX.Element, JSX.Element] {
       }
     }
     target = s;
-    sheet.showModal();
-    box.focus();
+    setOpen(true);
   };
   const pasteButton = (
-    <button type="button" aria-label="Paste" ref={listen('pointerdown', keep)} onClick={() => void open()}>
+    <button type="button" aria-label="Paste" ref={listen('pointerdown', keep)} onClick={() => void ask()}>
       {icons.clipboardPaste()}
     </button>
   );

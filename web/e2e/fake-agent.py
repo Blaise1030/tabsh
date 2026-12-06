@@ -124,6 +124,17 @@ while True:
                     break
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "cancelled"}})
             continue
+        if text.startswith("image"):
+            # A reply with a markdown image: the chat shows it zoomable.
+            update(
+                sid,
+                {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "![A tabsh icon](/app/icon-192.png)"},
+                },
+            )
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if text.startswith("markdown "):
             # A reply in markdown: every block the chat renders, a file path
             # (the prompt's) and raw HTML that must stay text.

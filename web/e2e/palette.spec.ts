@@ -187,7 +187,7 @@ test('page shortcuts do nothing while the palette is open', async ({ page, daemo
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+KeyC' : 'Alt+Shift+KeyN');
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+KeyB' : 'Control+Shift+KeyB');
     await page.waitForTimeout(300);
-    await expect(page.locator('#new-card')).not.toHaveAttribute('open');
+    await expect(page.locator('#new-card')).toBeHidden();
     expect(await page.locator('#board').isVisible()).toBe(board);
     expect(await paletteOpen(page)).toBe(true);
   } finally {

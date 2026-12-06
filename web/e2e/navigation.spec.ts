@@ -397,10 +397,10 @@ test('the Back key does nothing behind a dialog', async ({ page, daemon }) => {
   await page.locator('#board-btn').click();
   await page.locator('#board .board-col[data-status="backlog"] header .btn').click();
   const dialog = page.locator('#new-card');
-  await expect(dialog).toHaveAttribute('open', '');
+  await expect(dialog).toBeVisible();
   await page.keyboard.press(backKey);
   await page.waitForTimeout(300);
-  await expect(dialog).toHaveAttribute('open', '');
+  await expect(dialog).toBeVisible();
   expect(urlTab(page)).toBe(b);
 });
 

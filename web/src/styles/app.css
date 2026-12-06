@@ -633,42 +633,12 @@ file-tree-container {
 }
 .chat-user-msg { display: flex; flex-direction: column; gap: .5rem; min-width: 0; width: 100%; }
 .chat-user-images { display: flex; flex-wrap: wrap; gap: .5rem; }
-.chat-image-zoom {
-  display: inline-block; padding: 0; margin: 0; border: 0; background: transparent;
-  cursor: zoom-in; border-radius: .375rem; max-width: 100%; line-height: 0;
-  -webkit-appearance: none; appearance: none;
-}
-.chat-image-zoom:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.chat-image-zoom img,
 .chat-user-image, .chat-md-image {
   display: block; max-width: min(100%, 20rem); max-height: 14rem;
   border-radius: .375rem; border: 1px solid var(--border); object-fit: contain;
   background: var(--muted); pointer-events: none;
 }
 .chat-md-image { max-width: min(100%, 24rem); }
-/* Native dialog lightbox — click thumbnail to open, backdrop / image / Esc to close. */
-.chat-image-lightbox {
-  position: fixed; inset: 0; margin: 0; max-width: none; max-height: none;
-  width: 100%; height: 100%; padding: 1.5rem; border: 0;
-  background: rgb(0 0 0 / .88); box-sizing: border-box; color: #fff;
-}
-.chat-image-lightbox::backdrop { background: rgb(0 0 0 / .6); }
-.chat-image-lightbox[open] {
-  display: flex; align-items: center; justify-content: center;
-}
-.chat-image-lightbox img {
-  max-width: min(100%, 96vw); max-height: min(100%, 92vh);
-  object-fit: contain; border-radius: .375rem; cursor: zoom-out;
-  pointer-events: auto; border: 0; background: transparent;
-  box-shadow: 0 8px 40px rgb(0 0 0 / .45);
-}
-.chat-image-lightbox-close {
-  position: fixed; top: max(.75rem, env(safe-area-inset-top));
-  right: max(.75rem, env(safe-area-inset-right));
-  z-index: 1; color: #fff; background: rgb(0 0 0 / .35);
-}
-.chat-image-lightbox-close:hover { background: rgb(0 0 0 / .55); color: #fff; }
-.chat-image-lightbox-close svg { width: 16px; height: 16px; }
 .chat-ops { margin: 0; font-size: .925em; color: var(--muted-foreground); }
 .chat-ops-summary {
   display: flex; align-items: center; gap: .35rem;
@@ -783,7 +753,7 @@ file-tree-container {
   border-radius: var(--radius, .5rem);
 }
 .chat-attach-btn svg { width: 14px; height: 14px; }
-/* Model/mode chip reuses New card Tags/Folder chip chrome (nc-chip / nc-pop). */
+/* Model/mode chip shares the chip chrome below (nc-trigger / nc-pop). */
 .chat-select-menu { display: inline-flex; position: relative; flex: none; }
 .chat-select-chip {
   max-width: 16rem; height: 1.875rem; box-sizing: border-box;
@@ -917,21 +887,6 @@ file-tree-container {
   /* Long press opens a card's menu (board/view.ts), not the callout. */
   .board-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 }
-/* The key bar's paste sheet: a text box on the screen's bottom edge, above
-   the keyboard, where the phone's own Paste works. */
-.paste-sheet {
-  inset: auto 0 var(--keyboard, 0px); margin: 0; width: 100%; max-width: none; box-sizing: border-box;
-  padding: .75rem .75rem calc(.75rem + max(0px, env(safe-area-inset-bottom) - var(--keyboard, 0px)));
-  border: 1px solid var(--border); border-bottom: 0; border-radius: 1rem 1rem 0 0;
-  background: var(--popover); color: var(--popover-foreground);
-}
-.paste-sheet::backdrop { background: rgb(0 0 0 / .4); }
-.paste-sheet textarea {
-  display: block; width: 100%; box-sizing: border-box; resize: none; padding: .5rem;
-  border: 1px solid var(--input); border-radius: calc(var(--radius, .5rem) - 2px);
-  background: var(--background); color: var(--foreground); font: 16px ui-monospace, Menlo, monospace;
-}
-.paste-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .5rem; }
 /* Glowing frame around the window while a file is dragged over it: drop it
    on the terminal to type its path at the prompt. */
 #drop-glow {
@@ -968,18 +923,7 @@ body:has(#gate:not([hidden])) .tabbar { visibility: hidden; }
 #gate .cmd { padding: .75rem 1rem; border-radius: 4px; background: var(--muted); font: inherit; }
 #gate form { display: flex; gap: .5rem; }
 
-/* The welcome tour: a full-page opaque screen (a dialog shown modally), so
-   nothing behind it reads as reachable. A centred column holds the screen's
-   text; the footer is pinned to the bottom, dots on the left, buttons on the
-   right. */
-#welcome {
-  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
-  margin: 0; border: 0; border-radius: 0; overflow: hidden; box-sizing: border-box;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-  background: var(--background); color: var(--foreground);
-}
-#welcome[open] { display: flex; align-items: stretch; justify-content: center; }
-#welcome:not([open]) { display: none; }
+/* The welcome tour's screens (the dialog itself is the kit's, in welcome/view.tsx). */
 .welcome-page { flex: 0 1 34rem; min-width: 0; max-width: calc(100vw - 2rem); min-height: 0; display: flex; flex-direction: column; }
 .welcome-main { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; }
 .welcome-question { display: flex; flex-direction: column; justify-content: center; gap: .75rem; min-width: 0; min-height: 0; padding: clamp(1.25rem, 4vh, 2.5rem) clamp(1.25rem, 2.5vw, 2rem); }
@@ -1057,7 +1001,6 @@ body:has(#gate:not([hidden])) .tabbar { visibility: hidden; }
 .welcome-page[data-layout="split"] .welcome-choice-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; mask-image: none; }
 .welcome-page[data-layout="split"] .welcome-title { font-size: clamp(2rem, 3.2vw, 2.75rem); line-height: 1.15; letter-spacing: -.03em; }
 .welcome-page[data-layout="split"] .welcome-text { font-size: 1.125rem; line-height: 1.75rem; padding-bottom: 1.25rem; }
-.welcome-page[data-layout="split"] .welcome-foot { padding: 1rem 0 0; }
 .welcome-intro-message { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: .75rem; overflow-y: auto; padding-right: .25rem; scrollbar-width: thin; }
 .welcome-intro-kicker {
   color: var(--muted-foreground); font-size: .875rem; font-weight: 400; letter-spacing: 0;
@@ -1133,13 +1076,6 @@ body:has(#gate:not([hidden])) .tabbar { visibility: hidden; }
   border: 1px solid var(--border); border-radius: calc(var(--radius, .5rem) - 2px); background: var(--background);
   font-family: var(--choice-font); font-size: .9375rem; font-weight: 700;
 }
-.welcome-foot { display: flex; align-items: center; gap: .75rem; padding: 1rem 0 1.25rem; }
-.welcome-dots { display: flex; align-items: center; gap: .375rem; }
-.welcome-dot { width: .5rem; height: .5rem; border-radius: 999px; background: var(--border); transition: background .15s ease; }
-.welcome-dot[aria-current="step"] { background: var(--foreground); }
-.welcome-actions { margin-left: auto; display: flex; align-items: center; gap: .5rem; }
-/* Basecoat's .btn display would keep a hidden button on screen. */
-#welcome .btn[hidden] { display: none; }
 
 /* The kanban board's one colour: a card that needs you. */
 :root { --needs-input: #f59e0b; }
@@ -1451,31 +1387,8 @@ button.fm-row:hover, button.fm-row:focus-visible { background: var(--accent); co
 .board-onboarding-more:hover { text-decoration: underline; }
 
 
-/* New card, after Linear's New issue: folder and agent as chips at the top,
-   the prompt as a borderless body, the column and tags as chips under it,
-   then attach, Create more and Create. */
-/* Basecoat centres the form (the dialog's child) as the panel; the dialog
-   itself is only the overlay. */
-#new-card-form { width: min(44rem, 100% - 2rem); max-width: none; gap: .75rem; padding: .875rem 1rem 1rem; border-radius: calc(var(--radius, .5rem) + 6px); overflow: visible; }
-#new-card.big #new-card-form { width: min(64rem, 100% - 2rem); }
-#new-card .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-#new-card .nc-head { display: flex; flex-direction: row; align-items: flex-start; gap: .5rem; margin: 0; padding: 0; }
-.nc-crumbs { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
-.nc-sep { display: inline-flex; color: var(--muted-foreground); }
-.nc-sep svg { width: 14px; height: 14px; }
-.nc-tools { display: flex; gap: .125rem; margin: -.25rem -.375rem 0 0; }
-/* A chip: a rounded box, an icon then its value. */
-.nc-chip {
-  position: relative; display: inline-flex; align-items: center; gap: .375rem; min-width: 0;
-  height: 1.875rem; padding: 0 .625rem; border: 1px solid var(--border); border-radius: var(--radius, .5rem);
-  font-size: .8125rem; color: var(--foreground); background: transparent; cursor: text;
-}
-.nc-chip:hover { background: var(--accent); }
-.nc-chip:focus-within { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 35%, transparent); }
-.nc-chip > svg { flex: none; width: 14px; height: 14px; color: var(--muted-foreground); }
-/* A combobox chip (Folder, Tags): the button shows the value, and its
-   popover holds the search box and the list. */
-.nc-pick { position: relative; display: inline-flex; min-width: 0; }
+/* The chips the chat's pickers share (chat/select-picker.tsx): a button
+   showing the value, its popover holding the search box and the list. */
 .nc-trigger { cursor: pointer; font: inherit; font-size: .8125rem; max-width: 24rem; }
 .nc-trigger[aria-expanded="true"] { background: var(--accent); }
 .nc-trigger-body { display: inline-flex; align-items: center; gap: .375rem; min-width: 0; }
@@ -1491,129 +1404,10 @@ button.fm-row:hover, button.fm-row:focus-visible { background: var(--accent); co
 .nc-pop[hidden] { display: none; }
 .nc-search { width: 100%; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; font-size: .8125rem; padding: .375rem .5rem; }
 .nc-pop > .nc-search { border-bottom: 1px solid var(--border); }
-/* The Tags chip's popover is the card menu's Tags panel, under the chip. */
-.nc-pop:has(> .tags-submenu) { width: auto; padding: 0; border: 0; background: none; box-shadow: none; }
-.nc-pop > .tags-submenu { position: static; min-width: 14rem; box-shadow: 0 8px 24px rgb(0 0 0 / .3); }
-.nc-pop .nc-options { position: static; border: 0; box-shadow: none; padding: 0; max-height: 16rem; background: transparent; }
-/* The agent and column chips' menus (Basecoat's dropdown): a row's name
-   fills it, the current one checked. */
-.nc-menu [role="menuitemradio"] > span { flex: 1; }
-.nc-menu [data-popover] { min-width: 10rem; }
-.nc-agent-menu [data-popover] { min-width: 12rem; }
-.nc-menu-sep {
-  height: 1px; margin: .25rem .5rem; border: 0; padding: 0;
-  background: var(--border);
-}
-.nc-mode-row {
-  display: flex; align-items: center; justify-content: space-between; gap: .75rem;
-  padding: .4rem .75rem .5rem; font-size: .8125rem; cursor: default;
-}
-.nc-mode-row-label { color: var(--foreground); }
-.nc-mode-row-control {
-  display: inline-flex; align-items: center; gap: .375rem;
-  font-size: .75rem; color: var(--muted-foreground);
-}
-.nc-mode-row-control > span.on { color: var(--foreground); font-weight: 500; }
-.nc-mode-row-control > .input { margin: 0; }
-.nc-mode-row:has(input:disabled) { opacity: .55; }
-.nc-mode-tag {
-  flex: none; margin-left: .125rem; padding: 0 .35rem; border-radius: .25rem;
-  font-size: .6875rem; font-weight: 500; color: var(--muted-foreground);
-  background: color-mix(in srgb, var(--foreground) 8%, transparent);
-}
 .nc-trigger-body > svg:last-child:not(:first-child) { width: 12px; height: 12px; }
-.nc-body { display: flex; flex-direction: column; gap: .75rem; }
-.nc-prompt {
-  width: 100%; min-height: calc(2lh + .5rem); resize: none; field-sizing: content; max-height: 50vh;
-  border: 0; outline: 0; padding: .25rem 0; background: transparent; color: inherit;
-  font: inherit; font-size: 1.0625rem; line-height: 1.5;
-}
-#new-card.big .nc-prompt { min-height: 16rem; max-height: 65vh; }
-.nc-prompt::placeholder { color: var(--muted-foreground); }
-.nc-thumbs { display: flex; flex-wrap: wrap; gap: .5rem; }
-.nc-thumbs[hidden] { display: none; }
-.nc-thumb { position: relative; width: 4.5rem; height: 4.5rem; border: 1px solid var(--border); border-radius: var(--radius, .5rem); overflow: hidden; background: var(--muted); }
-.nc-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.nc-thumb-off {
-  position: absolute; top: .25rem; right: .25rem; display: inline-flex; padding: .125rem; border: 0; border-radius: 999px;
-  background: rgb(0 0 0 / .6); color: #fff; cursor: pointer; opacity: 0;
-}
-.nc-thumb:hover .nc-thumb-off, .nc-thumb-off:focus-visible { opacity: 1; }
-.nc-thumb-off svg { width: 12px; height: 12px; }
-.nc-props { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
-#new-card .nc-foot { display: flex; flex-direction: row; justify-content: flex-start; align-items: center; gap: .75rem; margin: 0; padding: 0; }
-.nc-attach { border-radius: var(--radius, .5rem); }
-.nc-more { display: inline-flex; align-items: center; gap: .5rem; margin-left: auto; font-size: .8125rem; color: var(--muted-foreground); cursor: pointer; }
-.nc-more[hidden] { display: none; }
-/* Editing a card: no Create more, so Save keeps to the right. */
-.nc-more[hidden] + [type="submit"] { margin-left: auto; }
-.nc-column { display: contents; }
-.nc-column[hidden] { display: none; }
-/* An edited card's folder, which can't change. */
-.nc-fixed { cursor: default; color: var(--muted-foreground); }
-.nc-fixed:hover { background: transparent; }
-.nc-foot [type="submit"] { border-radius: var(--radius, .5rem); }
-/* Files dragged over the dialog: a dashed outline and a hint over it all. */
-.nc-drop {
-  position: absolute; inset: .375rem; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: center; gap: .5rem;
-  border: 2px dashed var(--ring); border-radius: var(--radius, .5rem); pointer-events: none;
-  background: color-mix(in srgb, var(--background) 88%, transparent); color: var(--foreground); font-size: .875rem; font-weight: 500;
-}
-.nc-drop svg { width: 20px; height: 20px; }
-#new-card.dragging .nc-drop { display: flex; }
-/* The folder list, in the row menu's look (in the Folder chip's popover). */
-.picker-options {
-  position: absolute; top: calc(100% + .25rem); left: 0; right: 0; z-index: 10;
-  margin: 0; padding: .25rem; list-style: none; max-height: 14rem; overflow-y: auto;
-  background: var(--popover); color: var(--popover-foreground);
-  border: 1px solid var(--border); border-radius: var(--radius, .5rem);
-  box-shadow: 0 4px 16px rgb(0 0 0 / .25); font-size: .8125rem;
-}
-.picker-options[hidden] { display: none; }
-.picker-options [role="option"] {
-  cursor: default; padding: .375rem .5rem; border-radius: calc(var(--radius, .5rem) - 2px);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.picker-options [role="option"]:hover { background: var(--accent); color: var(--accent-foreground); }
-/* The folder list highlights its one pick. */
-#new-card-folders [role="option"][aria-selected="true"] { background: var(--accent); color: var(--accent-foreground); }
-.new-card-error { color: var(--destructive, #ef4444); font-size: .8125rem; margin: 0; }
-.new-card-error[hidden] { display: none; }
 
-/* On a phone New card rises from the bottom as a sheet, in thumb reach,
-   with a grab bar on top. Basecoat's centring translate and zoom are
-   replaced by a slide. */
 @media (max-width: 799px) {
   /* iOS Safari zooms the page into a focused field whose text is under 16px
      (the palette focuses its search on opening). */
   input, textarea, select { font-size: max(16px, 1em); }
-  #new-card #new-card-form, #new-card.big #new-card-form {
-    top: auto; bottom: var(--keyboard, 0px); left: 0; width: 100%; max-width: none;
-    translate: 0 100%; scale: none;
-    border-bottom-width: 0; border-radius: 1rem 1rem 0 0;
-    transition-duration: .4s; transition-timing-function: cubic-bezier(.32, .72, 0, 1);
-  }
-  /* Clear of the home indicator, unless the keyboard is up and covers it. */
-  #new-card #new-card-form {
-    --sheet-inset: max(0px, env(safe-area-inset-bottom) - var(--keyboard, 0px));
-  }
-  #new-card #new-card-form { max-height: calc(92dvh - var(--keyboard, 0px)); padding-top: 1.375rem; padding-bottom: calc(1rem + var(--sheet-inset)); }
-  #new-card[open] #new-card-form { translate: 0 0; }
-  @starting-style {
-    #new-card[open] #new-card-form { translate: 0 100%; }
-  }
-  #new-card #new-card-form::before {
-    content: ''; position: absolute; top: .375rem; left: 50%; translate: -50% 0;
-    width: 2.25rem; height: 4px; border-radius: 2px; background: var(--border); pointer-events: none;
-  }
-  /* Expand has no room to grow into: the sheet is already full width. */
-  #new-card .nc-tools > button:first-child { display: none; }
-  #new-card.big .nc-prompt { min-height: calc(2lh + .5rem); max-height: 50vh; }
-  /* The sheet sits on the screen's bottom edge: chip menus open upward. */
-  #new-card .nc-pop { top: auto; bottom: calc(100% + .375rem); }
-  #new-card .nc-menu [data-popover] { top: auto; bottom: 100%; margin: 0 0 var(--spacing, .25rem); }
-}
-@media (max-width: 799px) and (prefers-reduced-motion: reduce) {
-  #new-card #new-card-form { transition-duration: 0s; }
-
 }
