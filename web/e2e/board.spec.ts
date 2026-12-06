@@ -1085,9 +1085,9 @@ test("images attached to a new card reach its agent's prompt as paths", async ({
     { name: 'shot.png', mimeType: 'image/png', buffer: png },
     { name: 'other.png', mimeType: 'image/png', buffer: png },
   ]);
-  await expect(dialog.locator('img')).toHaveCount(2);
+  await expect(dialog.getByRole('img', { name: /\.png$/ })).toHaveCount(2);
   await dialog.getByRole('button', { name: 'Remove other.png' }).click();
-  await expect(dialog.locator('img')).toHaveAttribute('alt', 'shot.png');
+  await expect(dialog.getByRole('img', { name: /\.png$/ })).toHaveAttribute('alt', 'shot.png');
   // The agent writes its prompt to a file, so the test can read it.
   await newCard(page, 'Look at this', project, WRITES_PROMPT);
   await expect(card(page, 'Look at this')).toBeVisible();

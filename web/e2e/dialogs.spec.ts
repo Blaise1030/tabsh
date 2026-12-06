@@ -5,6 +5,8 @@
 import type { Locator, Page } from '@playwright/test';
 import { dropSessions, expect, openApp, setOnboarded, test } from './fixture.ts';
 
+// A 1×1 PNG.
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const PALETTE = process.platform === 'darwin' ? 'Meta+KeyK' : 'Control+Shift+KeyK';
 
 test('New card: a folder that is not there shows the error, and reopening clears it', async ({ page, daemon }) => {
@@ -41,7 +43,7 @@ test('the New card shortcut opens the dialog on Backlog', async ({ page, daemon 
   await page.keyboard.press(newCardKey);
   const dialog = page.locator('#new-card');
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator('button[aria-label="Column"]')).toContainText('Backlog');
+  await expect(dialog.getByRole('combobox', { name: 'Column' })).toContainText('Backlog');
 });
 
 test('New card closes when its backdrop is clicked', async ({ page, daemon }) => {
@@ -104,12 +106,28 @@ async function expectKitDialog(page: Page, open: () => Promise<Locator>, closes 
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAttribute('role', 'dialog');
   await expect(dialog).toHaveAttribute('data-slot', 'dialog-content');
-  for (let i = 0; i < 12; i++) {
-    await page.keyboard.press('Tab');
-    expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  // Tab goes round the dialog's controls and back to where it started,
+  // never leaving it; so does Shift+Tab.
+  const focused = () =>
+    dialog.evaluate((el) => (el.contains(document.activeElement) ? document.activeElement?.outerHTML : null));
+  for (const key of ['Tab', 'Shift+Tab']) {
+    await page.keyboard.press(key);
+    const first = await focused();
+    expect(first).not.toBeNull();
+    let back = false;
+    for (let i = 0; i < 40 && !back; i++) {
+      await page.keyboard.press(key);
+      const now = await focused();
+      expect(now).not.toBeNull();
+      back = now === first;
+    }
+    expect(back).toBe(true);
   }
   await page.keyboard.press('Escape');
   if (!closes) {
+    await expect(dialog).toBeVisible();
+    // Nor does a press at the page's corner close it.
+    await page.mouse.click(4, 4);
     await expect(dialog).toBeVisible();
     return;
   }
@@ -217,12 +235,26 @@ test('New card with Create more stays open and empty after Create', async ({ pag
     await dialog.getByRole('button', { name: 'Folder' }).click();
     await dialog.locator('input[name="cwd"]').fill(project);
     await dialog.locator('textarea[name="prompt"]').fill('First of many');
+    await dialog.locator('input[type="file"]').setInputFiles([
+      { name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
+    ]);
+    await expect(dialog.getByRole('img', { name: 'shot.png' })).toBeVisible();
     await dialog.getByRole('switch', { name: 'Create more' }).check();
     await dialog.getByRole('button', { name: 'Create card' }).click();
     await expect(page.locator('#board .board-card').filter({ hasText: 'First of many' })).toBeVisible();
+    // Open and empty for the next card: a fresh prompt, no images; the same
+    // folder, column and Create more.
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('textarea[name="prompt"]')).toHaveValue('');
     await expect(dialog.locator('textarea[name="prompt"]')).toBeFocused();
+    await expect(dialog.getByRole('img', { name: 'shot.png' })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Folder' })).toHaveText(project);
+    await expect(dialog.getByRole('combobox', { name: 'Column' })).toHaveText('Backlog');
+    await expect(dialog.getByRole('switch', { name: 'Create more' })).toBeChecked();
+    await dialog.locator('textarea[name="prompt"]').fill('Second of many');
+    await dialog.getByRole('button', { name: 'Create card' }).click();
+    await expect(page.locator('#board .board-card').filter({ hasText: 'Second of many' })).toBeVisible();
+    await expect(dialog).toBeVisible();
   } finally {
     await dropSessions(page, daemon);
   }
@@ -231,7 +263,11 @@ test('New card with Create more stays open and empty after Create', async ({ pag
 // F3.4: New card's chips are the kit's: the agent chip a Dropdown Menu, the
 // column chip a Select, the tags and folder chips Popovers, each with today's
 // choices.
-test("New card's chips open the kit's menu, select and popovers with today's choices", async ({ page, daemon }) => {
+test("New card's chips open the kit's menu, select and popovers with today's choices", async ({
+  page,
+  daemon,
+  project,
+}) => {
   await setOnboarded(page, daemon, true);
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
@@ -257,7 +293,12 @@ test("New card's chips open the kit's menu, select and popovers with today's cho
   await dialog.getByRole('button', { name: 'Tags' }).click();
   const tags = page.getByRole('dialog', { name: 'Tags' });
   await expect(tags).toHaveAttribute('data-slot', 'popover-content');
-  await expect(tags.getByRole('textbox', { name: 'Search or create tag' })).toBeFocused();
+  const field = tags.getByRole('textbox', { name: 'Search or create tag' });
+  await expect(field).toBeFocused();
+  await field.fill('bug');
+  await field.press('Enter'); // a new tag, ticked
+  await expect(tags.getByRole('checkbox', { name: 'bug' })).toBeChecked();
+  await expect(dialog.getByRole('button', { name: 'Tags' })).toHaveText('bug');
   await page.keyboard.press('Escape');
   await expect(tags).toBeHidden();
   await expect(dialog).toBeVisible();
@@ -265,7 +306,10 @@ test("New card's chips open the kit's menu, select and popovers with today's cho
   await dialog.getByRole('button', { name: 'Folder' }).click();
   const folders = page.getByRole('dialog', { name: 'Folder' });
   await expect(folders).toHaveAttribute('data-slot', 'popover-content');
-  await expect(folders.getByRole('combobox', { name: 'Folder' })).toBeFocused();
+  const search = folders.getByRole('combobox', { name: 'Folder' });
+  await expect(search).toBeFocused();
+  await search.fill(`${project}/`);
+  await expect(folders.getByRole('option')).toHaveText(['docs', 'src', 'target'].map((d) => `${project}/${d}`));
   await page.keyboard.press('Escape');
   await expect(folders).toBeHidden();
   await expect(dialog).toBeVisible();
