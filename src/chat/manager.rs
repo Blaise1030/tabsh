@@ -273,8 +273,7 @@ impl ChatManager {
             .remove(session_id);
     }
 
-    /// Whether a PTY claim is held for the card (tests).
-    #[cfg(test)]
+    /// Whether a PTY claim is held for the card (mid-start, before `live`).
     pub(crate) fn pty_claimed(&self, session_id: &str) -> bool {
         self.inner
             .surfaces

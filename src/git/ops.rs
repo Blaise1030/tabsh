@@ -1,12 +1,13 @@
 //! Git operations for worktree cards: fixed argv, never a shell string.
 
 use std::{
-    collections::HashMap,
     fmt,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
+    time::Duration,
 };
+#[cfg(test)]
+use std::{collections::HashMap, time::Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GitError(pub(crate) String);
@@ -90,6 +91,8 @@ pub(crate) const MERGE_CLEANUP_THROTTLE: Duration = Duration::from_secs(5 * 60);
 
 /// Records `now` for `id` and returns whether a check should run. A second
 /// call inside `window` returns false; a process restart clears the map.
+/// Production stamps the map in `check_merged_cleanups` after an outcome.
+#[cfg(test)]
 pub(crate) fn throttle_allows(
     map: &mut HashMap<String, Instant>,
     id: &str,
@@ -259,11 +262,15 @@ pub(crate) fn delete_local_branch(repo: &Path, branch: &str) -> Result<(), GitEr
 }
 
 /// Whether a PR view qualifies for merge cleanup (F4.1 / F4.2).
+/// Ancestry alone is not enough when the worktree tip has local-only
+/// commits: those would be lost by `branch -D`. Squash/rebase still
+/// qualifies when the worktree sits exactly at `headRefOid`.
 pub(crate) fn merge_qualifies(
     view: &PrView,
     default_branch: &str,
     included_in_default: bool,
     worktree_at_pr_head: bool,
+    worktree_tip_in_default: bool,
 ) -> bool {
     if view.state != "merged" {
         return false;
@@ -271,7 +278,10 @@ pub(crate) fn merge_qualifies(
     if view.base_ref != default_branch {
         return false;
     }
-    included_in_default || worktree_at_pr_head
+    if worktree_at_pr_head {
+        return true;
+    }
+    included_in_default && worktree_tip_in_default
 }
 
 /// Merge-triggered cleanup from an already-fetched `pr view`. Decides
@@ -290,7 +300,9 @@ pub(crate) fn try_merge_cleanup_from_view(
     let included = is_ancestor(repo, &view.head_oid, &origin_default).unwrap_or(false);
     let wt_head = head_oid(worktree).unwrap_or_default();
     let at_head = !wt_head.is_empty() && wt_head == view.head_oid;
-    if !merge_qualifies(view, default_branch, included, at_head) {
+    let tip_in_default =
+        !wt_head.is_empty() && is_ancestor(repo, &wt_head, &origin_default).unwrap_or(false);
+    if !merge_qualifies(view, default_branch, included, at_head, tip_in_default) {
         return Ok(MergeCleanupOutcome::Untouched);
     }
     let dirty = worktree_dirty(worktree).unwrap_or(true);
@@ -1005,8 +1017,9 @@ mod tests {
     }
 
     /// Break: a merged PR whose head is in origin/<default> must remove the
-    /// worktree and delete the local branch (F4.1). The worktree HEAD is
-    /// moved past headRefOid so only the ancestry path can qualify.
+    /// worktree and delete the local branch (F4.1). The worktree is reset to
+    /// an older ancestor of origin/main so only the ancestry path qualifies
+    /// (not squash-at-head), without local-only commits that would be lost.
     #[test]
     fn merged_and_included_removes_worktree_and_deletes_branch() {
         let _g = GH_LOCK.lock().unwrap();
@@ -1018,13 +1031,12 @@ mod tests {
         git(&wt, &["add", "."]);
         git(&wt, &["commit", "-qm", "work"]);
         let head = run_git(&["-C", &wt.to_string_lossy(), "rev-parse", "HEAD"]).unwrap();
+        let parent = run_git(&["-C", &wt.to_string_lossy(), "rev-parse", "HEAD~1"]).unwrap();
         // Merge the tip into origin/main (as a merged PR's commits land).
         git(&repo, &["merge", "-q", "--ff-only", "tabsh/m1"]);
         git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
-        // Advance past the PR head so at-head cannot save a missing ancestry check.
-        std::fs::write(wt.join("f.txt"), "local-only\n").unwrap();
-        git(&wt, &["add", "."]);
-        git(&wt, &["commit", "-qm", "past pr head"]);
+        // Leave the worktree at the parent: still in origin/main, not at headRefOid.
+        git(&wt, &["reset", "--hard", &parent]);
         let wt_head = run_git(&["-C", &wt.to_string_lossy(), "rev-parse", "HEAD"]).unwrap();
         assert_ne!(wt_head, head, "worktree must not still sit at headRefOid");
         let (gh, log) = fake_gh(
@@ -1057,6 +1069,36 @@ mod tests {
                 "state,url,baseRefName,headRefOid"
             ]]
         );
+    }
+
+    /// Break: PR head is in origin/main but the worktree has local-only
+    /// commits ahead — must keep so `branch -D` does not destroy them.
+    #[test]
+    fn merged_with_local_only_commits_ahead_is_untouched() {
+        let _g = GH_LOCK.lock().unwrap();
+        let repo = make_repo();
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/ahead", "main").unwrap();
+        std::fs::write(wt.join("f.txt"), "pr\n").unwrap();
+        git(&wt, &["add", "."]);
+        git(&wt, &["commit", "-qm", "pr"]);
+        let head = run_git(&["-C", &wt.to_string_lossy(), "rev-parse", "HEAD"]).unwrap();
+        git(&repo, &["merge", "-q", "--ff-only", "tabsh/ahead"]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        std::fs::write(wt.join("f.txt"), "local-only\n").unwrap();
+        git(&wt, &["add", "."]);
+        git(&wt, &["commit", "-qm", "local only"]);
+        let (gh, _log) = fake_gh(
+            &crate::test_support::scratch(),
+            &format!(
+                "if [ \"$2\" = view ]; then echo '{{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/11\",\"baseRefName\":\"main\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\nexit 1"
+            ),
+        );
+        let outcome =
+            try_merge_cleanup(&gh, &repo, &wt, "tabsh/ahead", "main", false, &wt).unwrap();
+        assert_eq!(outcome, MergeCleanupOutcome::Untouched);
+        assert!(wt.is_dir());
     }
 
     /// Break: MERGED into a non-default base must not remove (F4.1).

@@ -268,9 +268,10 @@ async fn list_sessions(State(st): State<AppState>) -> Result<Json<Vec<SessionInf
             .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
             .map_err(internal_error)?
     };
-    // Session sync: throttled merge-cleanup check (F4.3). Off the request path.
+    // Session sync (`GET /api/sessions`): throttled merge-cleanup off the
+    // request path. Dedicated thread (same as startup), not the blocking pool.
     let check = st.clone();
-    tokio::task::spawn_blocking(move || crate::git::check_merged_cleanups(&check));
+    std::thread::spawn(move || crate::git::check_merged_cleanups(&check));
     Ok(Json(rows))
 }
 
@@ -693,9 +694,13 @@ pub(crate) fn stop_session(st: &AppState, id: &str) -> bool {
 }
 
 /// Whether a shell or chat is live/starting for this card or a side terminal
-/// (cleanup race after stop). Also used by merge-cleanup checks.
+/// (cleanup race after stop). Also used by merge-cleanup checks. Includes a
+/// PTY claim so a shell mid-start (before `live`) keeps the worktree.
 pub(crate) fn session_active(st: &AppState, id: &str) -> bool {
-    if st.live.lock().unwrap().contains_key(id) || st.chats.is_live_or_starting(id) {
+    if st.live.lock().unwrap().contains_key(id)
+        || st.chats.is_live_or_starting(id)
+        || st.chats.pty_claimed(id)
+    {
         return true;
     }
     let sides: Vec<String> = st
@@ -709,7 +714,9 @@ pub(crate) fn session_active(st: &AppState, id: &str) -> bool {
         })
         .unwrap_or_default();
     sides.iter().any(|side| {
-        st.live.lock().unwrap().contains_key(side) || st.chats.is_live_or_starting(side)
+        st.live.lock().unwrap().contains_key(side)
+            || st.chats.is_live_or_starting(side)
+            || st.chats.pty_claimed(side)
     })
 }
 

@@ -24,7 +24,7 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 /// Throttled merge-cleanup pass over every worktree card that has a PR.
-/// Called at daemon startup and on session sync (F4.3).
+/// Called at daemon startup and on session sync (`GET /api/sessions`, F4.3).
 pub(crate) fn check_merged_cleanups(st: &AppState) {
     let cards: Vec<SessionInfo> = {
         let db = st.db.lock().unwrap();
@@ -42,16 +42,30 @@ pub(crate) fn check_merged_cleanups(st: &AppState) {
     let now = Instant::now();
     for info in cards {
         {
-            let mut map = st.merge_cleanup_at.lock().unwrap();
-            if !ops::throttle_allows(&mut map, &info.id, now, ops::MERGE_CLEANUP_THROTTLE) {
+            let map = st.merge_cleanup_at.lock().unwrap();
+            if let Some(last) = map.get(&info.id)
+                && now.duration_since(*last) < ops::MERGE_CLEANUP_THROTTLE
+            {
                 continue;
             }
         }
-        let _ = check_merged_cleanup_one(st, &info);
+        match check_merged_cleanup_one(st, &info) {
+            // Stamp throttle only after a definitive outcome (not on errors).
+            Ok(()) => {
+                st.merge_cleanup_at
+                    .lock()
+                    .unwrap()
+                    .insert(info.id.clone(), now);
+            }
+            Err(e) => {
+                eprintln!("merge cleanup for {}: {e}", info.id);
+            }
+        }
     }
 }
 
 /// One card: view the PR, update its state, and remove when eligible.
+/// Holds the session's starting turn so remove cannot race spawn/ensure.
 fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops::GitError> {
     let (Some(wt), Some(repo), Some(branch), Some(pr_url)) = (
         info.worktree_path.as_deref(),
@@ -61,17 +75,35 @@ fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops
     ) else {
         return Ok(());
     };
+    let _turn = st.starting.turn(&info.id);
+    let active = crate::sessions::session_active(st, &info.id);
     let wt_path = std::path::Path::new(wt);
-    if !wt_path.is_dir() {
-        return Ok(());
-    }
     let default_branch = match ops::repo_info(std::path::Path::new(repo))? {
         Some(r) => r.default_branch,
         None => return Ok(()),
     };
     let managed = ops::worktrees_dir(&st.db_path).join(&info.id);
-    let active = crate::sessions::session_active(st, &info.id);
     let gh = ops::gh_path();
+
+    // Directory already gone (partial remove): still view the PR from the
+    // repo, delete the local branch when merged into default, and clear fields.
+    if !wt_path.is_dir() {
+        let view = ops::pr_view(&gh, std::path::Path::new(repo))?;
+        if view.state == "merged" && view.base_ref == default_branch {
+            let _ = ops::delete_local_branch(std::path::Path::new(repo), branch);
+            let _ = store::clear_merged_worktree(&st.db.lock().unwrap(), &info.id, repo);
+            let _ = store::set_pr(&st.db.lock().unwrap(), &info.id, &view.url, "merged");
+            let _ = st.events.send(BoardEvent::Pr {
+                pr: crate::board::PrEvent {
+                    session: info.id.clone(),
+                    pr_url: view.url,
+                    pr_state: "merged".into(),
+                },
+            });
+        }
+        return Ok(());
+    }
+
     let view = ops::pr_view(&gh, wt_path)?;
     if view.url != pr_url || info.pr_state.as_deref() != Some(view.state.as_str()) {
         let _ = store::set_pr(&st.db.lock().unwrap(), &info.id, &view.url, &view.state);
@@ -83,6 +115,8 @@ fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops
             },
         });
     }
+    // Re-check under the turn after gh (spawn may have started meanwhile).
+    let active = active || crate::sessions::session_active(st, &info.id);
     let outcome = ops::try_merge_cleanup_from_view(
         &view,
         std::path::Path::new(repo),
@@ -113,7 +147,7 @@ fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops
                     status: info.status.clone(),
                     status_at: info.status_at,
                     note: info.note.clone(),
-                    source: "user",
+                    source: "hook",
                     cleanup_note: Some(note),
                 }));
         }
