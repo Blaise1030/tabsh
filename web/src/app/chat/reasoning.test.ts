@@ -25,3 +25,15 @@ test('thinking before any user message belongs to turn zero', () => {
 test('no chunks, no turns but the first', () => {
   assert.deepEqual(turnThoughts([]), ['']);
 });
+
+test('thinking after a turn ends stays in that turn until the next user message', () => {
+  assert.deepEqual(
+    turnThoughts([
+      { type: 'user_text', text: 'one' },
+      { type: 'turn_end' },
+      { type: 'thought_delta', text: 'late' },
+      { type: 'user_text', text: 'two' },
+    ]),
+    ['', 'late', ''],
+  );
+});

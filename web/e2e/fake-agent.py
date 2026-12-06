@@ -141,10 +141,16 @@ while True:
             call = {"toolCallId": "tool-1", "title": "Read", "kind": "read", "status": "in_progress",
                     "rawInput": {"command": "cat notes.txt"}}
             update(sid, dict(call, sessionUpdate="tool_call"))
+            time.sleep(1.5)
             update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "tool-1",
                          "status": "completed", "rawOutput": "tool output text"})
             update(sid, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "tools done"}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
+        if "which config" in text:
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text",
+                         "text": "config: mode=%s model=%s" % (MODE["current"], MODEL["current"])}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
         if "think please" in text:

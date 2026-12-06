@@ -110,6 +110,7 @@ test('the mode Select and the Model Selector list the agent choices and change t
   await expect(mode).toContainText('Ask');
   await mode.click();
   const modes = page.getByRole('listbox');
+  await expectInViewport(page, modes);
   await expect(modes.getByRole('option')).toHaveText(['Ask', 'Code']);
   await modes.getByRole('option', { name: 'Code' }).click();
   await expect(mode).toContainText('Code');
@@ -119,11 +120,27 @@ test('the mode Select and the Model Selector list the agent choices and change t
   await expect(model).toContainText('Fast');
   await model.click();
   const models = page.getByRole('menu');
+  await expectInViewport(page, models);
   await expect(models.getByRole('menuitemradio')).toHaveText(['Fast', 'Smart', 'Claude Sonnet 4.5', 'GPT-5']);
   await expect(models.getByRole('menuitemradio', { name: 'Fast' })).toHaveAttribute('aria-checked', 'true');
   await models.getByRole('menuitemradio', { name: 'Smart' }).click();
   await expect(model).toContainText('Smart');
+  // The agent itself is now on those choices.
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('config: mode=code model=smart');
 });
+
+// The whole popup is on screen: a chat edge or the dock never clips it.
+async function expectInViewport(page: Page, popup: ReturnType<Page['locator']>): Promise<void> {
+  await expect(popup).toBeVisible();
+  const box = await popup.boundingBox();
+  const view = page.viewportSize();
+  expect(box && view).toBeTruthy();
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(view!.height);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(view!.width);
+}
 
 test('Allow all answers permission requests without asking', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
@@ -144,6 +161,7 @@ test('Allow all answers permission requests without asking', async ({ page, daem
   await sendChat(page, 'needs permission');
   await expect(confirmation(page)).toContainText('Fake tool');
   await confirmation(page).getByRole('button', { name: 'Allow' }).click();
+  await expect(chat(page).getByText('permission outcome: selected:allow')).toHaveCount(2);
 });
 
 const confirmation = (page: Page) => chat(page).getByRole('group', { name: 'Permission request' });
@@ -166,6 +184,7 @@ test('Deny in the Confirmation rejects a permission request', async ({ page, dae
   await sendChat(page, 'needs permission');
   await confirmation(page).getByRole('button', { name: 'Deny' }).click();
   await expect(chat(page)).toContainText('permission outcome: selected:deny');
+  await expect(confirmation(page)).toHaveCount(0);
 });
 
 test('Stop ends the running turn and the composer works again', async ({ page, daemon, project }) => {
@@ -255,6 +274,36 @@ test('a pasted image shows as an Attachment and its path follows the prompt', as
   await expect(chat(page)).toContainText(/fake reply: look at this\s*\/\S+-shot\.png/);
 });
 
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+test('an image picked with the paperclip or dropped on the page is an Attachment', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const chooser = page.waitForEvent('filechooser');
+  await chat(page).getByRole('button', { name: 'Attach images' }).click();
+  await (await chooser).setFiles({ name: 'picked.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
+  await expect(chat(page).getByRole('button', { name: 'Remove picked.png' })).toBeVisible();
+
+  await page.evaluate((b64) => {
+    const png = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const data = new DataTransfer();
+    data.items.add(new File([png], 'dropped.png', { type: 'image/png' }));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
+  }, PNG);
+  await expect(chat(page).getByRole('button', { name: 'Remove dropped.png' })).toBeVisible();
+
+  // Remove takes one away; the other goes with the prompt.
+  await chat(page).getByRole('button', { name: 'Remove picked.png' }).click();
+  await expect(chat(page).getByRole('button', { name: 'Remove picked.png' })).toHaveCount(0);
+  await sendChat(page, 'two images');
+  await expect(chat(page)).toContainText(/fake reply: two images\s*\/\S+-dropped\.png/);
+  await expect(chat(page)).not.toContainText('picked.png');
+});
+
 test('a message sent while a turn runs waits in the Queue, then goes', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await openUiCard(page, project, 'Say hello');
@@ -275,9 +324,11 @@ test('a tool call shows as a collapsed Tool with name, status and output', async
   await openApp(page, daemon);
   await openUiCard(page, project, 'Say hello');
   await sendChat(page, 'tools please');
-  await expect(chat(page)).toContainText('tools done');
   const tool = chat(page).getByRole('button', { name: /Read/ });
+  await expect(tool).toContainText('in progress');
+  await expect(chat(page)).toContainText('tools done');
   await expect(tool).toContainText('completed');
+  await expect(tool).not.toContainText('in progress');
   await expect(tool).toHaveAttribute('aria-expanded', 'false');
   await expect(chat(page).getByText('tool output text')).toBeHidden();
   await tool.click();
@@ -293,6 +344,7 @@ test('agent thinking and a plan update show as Reasoning and Plan', async ({ pag
   await expect(chat(page)).toContainText('thinking done');
   const reasoning = chat(page).getByRole('button', { name: 'Thought' });
   await expect(reasoning).toHaveAttribute('aria-expanded', 'false');
+  await expect(chat(page).getByText('pondering the problem')).toBeHidden();
   await reasoning.click();
   await expect(chat(page).getByText('pondering the problem')).toBeVisible();
   const plan = chat(page).getByRole('button', { name: /Plan/ });
@@ -312,17 +364,27 @@ test('a long reply keeps the Chat at the bottom unless the user scrolled up', as
   await openUiCard(page, project, 'Say hello');
   const viewport = chat(page).locator('[data-slot="scroll-area-viewport"]');
   const gap = () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  const end = chat(page).getByText('long reply end');
   await sendChat(page, 'long please');
-  await expect(chat(page)).toContainText('long line 60');
-  await expect.poll(gap).toBeLessThan(8);
-  // The user scrolls up mid-stream; more lines arrive and the view stays put.
+  // At two points mid-stream the view follows the end, each read well before
+  // the reply ends: within the line or two that land between frames (a line
+  // is about 28px), where a scroller that only caught up at turn end would be
+  // hundreds of pixels behind.
+  for (const line of ['long line 30', 'long line 70']) {
+    await expect(chat(page)).toContainText(line);
+    expect(await gap()).toBeLessThan(60);
+    await expect(end).toHaveCount(0);
+  }
+  // The user scrolls up while the reply still streams; more lines arrive and
+  // the view stays where they put it.
   await viewport.evaluate((el) => {
     el.dispatchEvent(new WheelEvent('wheel', { deltaY: -400, bubbles: true }));
     el.scrollTop = 0;
   });
-  await expect(chat(page)).toContainText('long reply end');
+  await expect(end).toHaveCount(0);
+  await expect(end).toHaveCount(1, { timeout: 15_000 });
   expect(await viewport.evaluate((el) => el.scrollTop)).toBeLessThan(40);
-  // Back to the bottom with the scroll button; the next reply stays there.
+  // The scroll button takes them back to the bottom.
   await chat(page).getByRole('button', { name: 'Scroll to end' }).click();
   await expect.poll(gap).toBeLessThan(8);
 });
