@@ -1,0 +1,241 @@
+// The whole app is on the Solid UI kit, and Basecoat is gone: on every
+// screen each button is one the kit rendered (UI SDK gives every part it
+// renders a `data-slot`; a hand-built button has none), no element carries a
+// Basecoat class, and the page fetches nothing from `basecoat-css`. A button,
+// an input and a menu row each show their focus and act from the keyboard.
+// xterm, CodeMirror and the file tree draw their own controls, so the scan
+// skips them (the tree sits in a shadow root the scan never enters).
+import type { Page } from '@playwright/test';
+import type { Daemon } from './daemon.ts';
+import { cdInTerminal, dropSessions, expect, openApp, setOnboarded, TEST_PROVIDERS, test } from './fixture.ts';
+
+const BASECOAT = ['btn', 'badge', 'input', 'select', 'card', 'kbd', 'dropdown-menu', 'command', 'popover', 'tabs'];
+const BOARD_KEY = process.platform === 'darwin' ? 'Meta+KeyB' : 'Control+Shift+KeyB';
+const PALETTE_KEY = process.platform === 'darwin' ? 'Meta+K' : 'Control+Shift+K';
+
+// What the page shows that isn't the kit: buttons without a slot, elements
+// with a Basecoat class, and Basecoat stylesheets or scripts.
+async function offKit(page: Page): Promise<{ bare: string[]; basecoat: string[]; assets: string[] }> {
+  return page.evaluate((names) => {
+    const own = (el: Element) => el.closest('.xterm, .cm-editor') === null;
+    const short = (el: Element) => el.outerHTML.slice(0, 160);
+    const bare = [...document.querySelectorAll('button')].filter((b) => own(b) && !b.hasAttribute('data-slot'));
+    const basecoat = [...document.querySelectorAll('[class]')].filter(
+      (el) => own(el) && [...el.classList].some((c) => names.includes(c) || c.startsWith('btn-')),
+    );
+    const assets = [...document.querySelectorAll('link[href], script[src]')]
+      .map((el) => el.getAttribute('href') ?? el.getAttribute('src') ?? '')
+      .filter((url) => url.includes('basecoat'));
+    return { bare: bare.map(short), basecoat: basecoat.map(short), assets };
+  }, BASECOAT);
+}
+
+async function expectOnKit(page: Page): Promise<void> {
+  expect(await offKit(page)).toEqual({ bare: [], basecoat: [], assets: [] });
+}
+
+// Every request the page makes to Basecoat's package, from the first load on.
+function basecoatRequests(page: Page): string[] {
+  const seen: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes('basecoat-css')) seen.push(r.url());
+  });
+  return seen;
+}
+
+// Tab until `target` has focus, as a keyboard user reaches it.
+async function tabTo(page: Page, target: ReturnType<Page['locator']>, max = 80): Promise<void> {
+  for (let i = 0; i < max; i++) {
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+    await page.keyboard.press('Tab');
+  }
+  throw new Error('Tab never reached the control');
+}
+
+// A focus ring: an outline, or the box-shadow ring the kit's classes draw.
+async function expectFocusRing(target: ReturnType<Page['locator']>): Promise<void> {
+  const ring = await target.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const outline = s.outlineStyle !== 'none' && Number.parseFloat(s.outlineWidth) > 0;
+    return el.matches(':focus-visible') && (outline || s.boxShadow !== 'none');
+  });
+  expect(ring, 'a visible focus ring').toBe(true);
+}
+
+async function uiProviders(page: Page, daemon: Daemon): Promise<void> {
+  await setOnboarded(page, daemon, true);
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+  const providers = [
+    ...TEST_PROVIDERS,
+    { name: 'Fake ACP', command: 'true', resume: '', acp: 'npx --yes @agentclientprotocol/claude-agent-acp' },
+  ];
+  const put = await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...now, providers } });
+  expect(put.status()).toBe(204);
+}
+
+test.afterEach(async ({ page, daemon }) => dropSessions(page, daemon));
+
+test('the terminals, explorer, pane and palette are all kit controls, with no Basecoat', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  const requests = basecoatRequests(page);
+  await openApp(page, daemon);
+  await test.step('the tab bar and the terminal', () => expectOnKit(page));
+
+  await test.step('the explorer', async () => {
+    await cdInTerminal(page, project, 'in-project');
+    await page.locator('#explorer-btn').click();
+    await expect(page.locator('#explorer')).toBeVisible();
+    await expectOnKit(page);
+  });
+
+  await test.step('the file pane', async () => {
+    await page.locator('#explorer').getByRole('treeitem', { name: 'README.md', exact: true }).click();
+    await expect(page.locator('#pane')).toBeVisible();
+    await expectOnKit(page);
+  });
+
+  await test.step('the palette', async () => {
+    await page.keyboard.press(PALETTE_KEY);
+    await expect(page.getByRole('dialog', { name: 'Command menu' })).toBeVisible();
+    await expectOnKit(page);
+    await page.keyboard.press('Escape');
+  });
+
+  expect(requests).toEqual([]);
+});
+
+test('the board, its list and its drawer are all kit controls', async ({ page, daemon }) => {
+  await setOnboarded(page, daemon, true);
+  const requests = basecoatRequests(page);
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  await expect(page.locator('#board')).toBeVisible();
+  await expect(page.locator('#frame')).toBeVisible();
+  await test.step('the columns and the drawer', () => expectOnKit(page));
+
+  await test.step('the list', async () => {
+    await page.locator('#board').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press(BOARD_KEY);
+    await expect(page.locator('#board')).toHaveClass(/\blist\b/);
+    await expectOnKit(page);
+  });
+  expect(requests).toEqual([]);
+});
+
+test('the chat is all kit controls', async ({ page, daemon, project }) => {
+  await uiProviders(page, daemon);
+  const requests = basecoatRequests(page);
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  await page.locator('#drawer-close').click();
+  await page.getByRole('button', { name: 'New card in In progress' }).click();
+  const dialog = page.locator('#new-card');
+  await dialog.getByRole('button', { name: 'Folder' }).click();
+  await dialog.locator('input[name="cwd"]').fill(project);
+  await dialog.locator('textarea[name="prompt"]').fill('Kit chat');
+  await dialog.getByRole('button', { name: 'Agent' }).click();
+  await dialog.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Agent' }).click();
+  await dialog.getByRole('switch', { name: 'UI mode' }).check();
+  await expectOnKit(page);
+  await dialog.getByRole('button', { name: 'Create card' }).click();
+  await page.locator('#board .board-card').filter({ hasText: 'Kit chat' }).click();
+  const chat = page.getByRole('region', { name: 'Chat' });
+  await expect(chat.getByRole('textbox', { name: 'Message' })).toBeEnabled();
+  await expectOnKit(page);
+  expect(requests).toEqual([]);
+});
+
+test('the welcome tour is all kit controls', async ({ page, daemon }) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+  const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+    headers,
+    data: { ...now, welcomeSeen: false, boardOnboarded: false, boardLayout: 'list', providers: TEST_PROVIDERS },
+  });
+  expect(put.status()).toBe(204);
+  const requests = basecoatRequests(page);
+  await page.goto(`${daemon.baseUrl}/app/#token=${daemon.token}`);
+  const welcome = page.getByRole('dialog', { name: 'Welcome' });
+  await expect(welcome).toBeVisible();
+  await expectOnKit(page);
+  await welcome.getByRole('button', { name: 'Continue' }).click();
+  await expectOnKit(page);
+  expect(requests).toEqual([]);
+});
+
+test('the phone key bar is all kit controls', async ({ page, daemon }) => {
+  const requests = basecoatRequests(page);
+  await openApp(page, daemon, { phone: true });
+  await expect(page.getByRole('toolbar', { name: 'Terminal keys' })).toBeVisible();
+  await expectOnKit(page);
+  expect(requests).toEqual([]);
+});
+
+test('a button, an input and a menu row show focus and act from the keyboard', async ({ page, daemon, project }) => {
+  await setOnboarded(page, daemon, true);
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  await page.locator('#drawer-close').click();
+  const dialog = page.locator('#new-card');
+
+  await test.step('a button: Enter and Space press it', async () => {
+    const add = page.getByRole('button', { name: 'New card in Backlog' });
+    await tabTo(page, add);
+    await expectFocusRing(add);
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await tabTo(page, add);
+    await page.keyboard.press('Space');
+    await expect(dialog).toBeVisible();
+  });
+
+  await test.step('an input: Enter submits its form', async () => {
+    await dialog.locator('textarea[name="prompt"]').fill('Keyboard card');
+    await dialog.getByRole('button', { name: 'Folder' }).click();
+    const cwd = dialog.locator('input[name="cwd"]');
+    await cwd.fill(project);
+    await page.keyboard.press('Shift+Tab');
+    await tabTo(page, cwd);
+    await expectFocusRing(cwd);
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('#board .board-card').filter({ hasText: 'Keyboard card' })).toBeVisible();
+  });
+
+  await test.step('a menu row: Enter and Space pick it', async () => {
+    await page.locator('#board .board-card').filter({ hasText: 'Keyboard card' }).click();
+    const move = page.locator('#frame').getByRole('button', { name: 'Move to…' });
+    const column = (status: string) =>
+      page.locator(`#board .board-col[data-status="${status}"] .board-card`).filter({ hasText: 'Keyboard card' });
+    for (const [key, to] of [
+      ['Enter', 'Needs input'],
+      ['Space', 'Backlog'],
+    ] as const) {
+      await tabTo(page, move);
+      await expectFocusRing(move);
+      await page.keyboard.press('Enter');
+      const menu = page.getByRole('menu', { name: 'Card' });
+      await expect(menu).toBeVisible();
+      const row = menu.getByRole('menuitemradio', { name: to });
+      for (let i = 0; i < 10 && !(await row.evaluate((el) => el === document.activeElement)); i++) {
+        await page.keyboard.press('ArrowDown');
+      }
+      // The highlighted row stands out from its menu.
+      const [rowBg, menuBg] = await row.evaluate((el) => [
+        getComputedStyle(el).backgroundColor,
+        getComputedStyle(el.closest('[role="menu"]')!).backgroundColor,
+      ]);
+      expect(rowBg).not.toBe(menuBg);
+      await page.keyboard.press(key);
+      await expect(menu).toBeHidden();
+      await expect(column(to === 'Backlog' ? 'backlog' : 'needs_input')).toBeVisible();
+    }
+  });
+});

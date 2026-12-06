@@ -231,6 +231,41 @@ mod tests {
         }
     }
 
+    /// The CDN is in the policy for xterm alone: every asset the app and the
+    /// demo pages load from it is xterm's, and only scripts and styles may
+    /// come from it.
+    #[test]
+    fn the_cdn_serves_xterm_only() {
+        const CDN: &str = "https://cdn.jsdelivr.net/";
+        let demo = include_str!("../../web/src/pages/demo/index.astro");
+        for (page, html) in [("app", APP_HTML), ("demo", demo)] {
+            let urls: Vec<&str> = html
+                .split(CDN)
+                .skip(1)
+                .map(|rest| rest.split('"').next().unwrap())
+                .collect();
+            assert!(!urls.is_empty(), "{page}: xterm comes from the CDN");
+            for url in urls {
+                assert!(url.starts_with("npm/@xterm/"), "{page} loads {CDN}{url}");
+            }
+        }
+        let hosted = include_str!("../../web/public/_headers");
+        let policies = hosted
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("Content-Security-Policy: "))
+            .chain([APP_CSP]);
+        for csp in policies {
+            for d in csp.split(';').map(str::trim) {
+                let name = d.split(' ').next().unwrap();
+                let allowed = ["script-src", "style-src"].contains(&name);
+                assert!(
+                    allowed || !d.contains("cdn.jsdelivr.net"),
+                    "{name} allows the CDN"
+                );
+            }
+        }
+    }
+
     /// Our copy of the page gets the same policy as the hosted one, apart
     /// from where it may connect.
     #[test]
@@ -254,6 +289,10 @@ mod tests {
             "default-src",
             "manifest-src",
             "worker-src",
+            "font-src",
+            "frame-ancestors",
+            "base-uri",
+            "form-action",
         ] {
             assert_eq!(
                 directive(APP_CSP, name),
