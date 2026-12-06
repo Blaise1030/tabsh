@@ -66,19 +66,38 @@ test("the bars' icon buttons are thumb-sized", async ({ page, daemon }) => {
   for (const [name, w, h] of board) expect([name, w >= 44 && h >= 44]).toEqual([name, true]);
 });
 
-test('a phone has no tab mode: the board as columns or a list, terminals in the drawer', async ({ page, daemon }) => {
+test('a phone has no tab mode: the board as columns, a list or focus', async ({ page, daemon, project }) => {
   const view = () => new URL(page.url()).searchParams.get('view');
+  await setOnboarded(page, daemon, true);
+  const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers: { Authorization: `Bearer ${daemon.token}` },
+    data: { prompt: 'Phone focus', command: 'true', cwd: project },
+  });
+  expect(made.status()).toBe(200);
   await openApp(page, daemon, { phone: true });
   expect(view()).toBe('board');
   await page.locator('#drawer-close').tap();
-  const layouts: string[] = [];
-  for (let i = 0; i < 3; i++) {
+  const layout = async () => {
+    const c = (await page.locator('#board').getAttribute('class')) ?? '';
+    return /\bfocus\b/.test(c) ? 'focus' : /\blist\b/.test(c) ? 'list' : 'columns';
+  };
+  await expect(page.locator('#board')).toBeVisible();
+  // It starts as a list; each tap steps to the next layout, wrapping.
+  const layouts = [await layout()];
+  for (let i = 0; i < 2; i++) {
     await page.locator('#board-btn').tap();
-    await expect(page.locator('#board')).toBeVisible();
-    layouts.push((await page.locator('#board').getAttribute('class')) ?? '');
+    await expect.poll(layout).not.toBe(layouts.at(-1));
+    layouts.push(await layout());
   }
-  // It starts as a list; each tap switches to the other layout.
-  expect(layouts.map((c) => (/\blist\b/.test(c) ? 'list' : 'columns'))).toEqual(['columns', 'list', 'columns']);
+  expect(layouts).toEqual(['list', 'focus', 'columns']);
+  await page.locator('#board-btn').tap();
+  await expect.poll(layout).toBe('list');
+  // Focus works as the list does: the open card shows in the drawer.
+  await page.locator('#board-btn').tap();
+  await expect.poll(layout).toBe('focus');
+  await page.locator('#board.focus .board-card').filter({ hasText: 'Phone focus' }).tap();
+  await expect(page.locator('#frame')).toContainClass('in-drawer');
+  await expect(page.locator('#frame .drawer-title')).toHaveText('Phone focus');
   // A link to the terminals lands on the board, the terminal in its drawer.
   await page.goto(`${daemon.baseUrl}/app/?view=terms`);
   await expect(page.locator('#frame')).toContainClass('in-drawer');

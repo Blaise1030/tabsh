@@ -7,6 +7,7 @@ import type { RemoteView } from '../remote/share.ts';
 import { CARD_SOUNDS, FONT_SIZES, FONTS, THEMES, type ThemeColors, TYPING_SOUNDS } from '../settings/catalog.ts';
 import { type KeyId, keyLabel } from '../settings/keys.ts';
 import {
+  type BoardLayout,
   MAX_PROVIDERS,
   type Provider,
   providerNameProblem,
@@ -17,6 +18,13 @@ import { current, KEYBINDINGS, saveSetting } from '../settings/settings.ts';
 import type { AboutRow } from '../ui/about.ts';
 import { isMac } from '../ui/dom.ts';
 import { glyph, type Icon, icons, providerIcon } from '../ui/icons.tsx';
+
+// One Board layout row each, in the order the Board button steps through them.
+const BOARD_LAYOUT_ROWS: [BoardLayout, string][] = [
+  ['columns', 'Columns'],
+  ['list', 'List'],
+  ['focus', 'Focus'],
+];
 
 // An item either opens another page (`go`, after running `run` if it has
 // one), picks a setting (`key` + `value`, previewed while highlighted),
@@ -76,7 +84,7 @@ export function pages(ctx: {
   performance: AboutRow[] | null;
   toggleExplorer(): void;
   toggleBoard(): void;
-  toggleBoardLayout(): void;
+  setBoardLayout(layout: BoardLayout): void;
   // The board's saved views, the active one, and picking one (null clears).
   views: { id: string; name: string }[];
   activeView: string | null;
@@ -174,13 +182,13 @@ export function pages(ctx: {
               keywords: 'kanban cards tasks status overview',
               run: ctx.toggleBoard,
             },
-            {
-              label: 'Board layout',
+            ...BOARD_LAYOUT_ROWS.map(([layout, name]) => ({
+              label: `Board layout: ${name}`,
               icon: icons.boardPage,
-              hint: saved.boardLayout === 'list' ? 'List' : 'Columns',
-              keywords: 'kanban list rows columns vertical view',
-              run: ctx.toggleBoardLayout,
-            },
+              hint: saved.boardLayout === layout ? 'Active' : undefined,
+              keywords: 'kanban list rows columns vertical view focus needs input',
+              run: () => ctx.setBoardLayout(layout),
+            })),
             ...ctx.views.map((v) => ({
               label: `View: ${v.name}`,
               icon: icons.listFilter,

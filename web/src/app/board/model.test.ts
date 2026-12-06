@@ -6,6 +6,7 @@ import {
   clippedTooltip,
   dropOrder,
   fittingCount,
+  focusRegions,
   folderName,
   foldersOf,
   group,
@@ -111,4 +112,71 @@ test('tags that fit stay visible, and the overflow chip takes a slot once any ar
 test('attached images follow the prompt, one path a line', () => {
   assert.equal(withImages('Fix the header', []), 'Fix the header');
   assert.equal(withImages('Fix the header', ['/u/a.png', '/u/b.png']), 'Fix the header\n\n/u/a.png\n/u/b.png');
+});
+
+const ids = (xs: { id: string }[]) => xs.map((x) => x.id);
+
+test('focusRegions puts each status in its place: Needs input then Completed on top', () => {
+  const r = focusRegions([
+    item('b', 'backlog'),
+    item('w', 'in_progress'),
+    item('c', 'completed', null, 5),
+    item('n', 'needs_input', null, 1),
+    item('s', 'archived'),
+  ]);
+  assert.deepEqual(ids(r.top), ['n', 'c']);
+  assert.deepEqual(ids(r.backlog), ['b']);
+  assert.deepEqual(ids(r.working), ['w']);
+  assert.deepEqual(ids(r.settled), ['s']);
+});
+
+test('focusRegions orders each top status by statusAt, newest first', () => {
+  const r = focusRegions([
+    item('n-old', 'needs_input', null, 10),
+    item('c-new', 'completed', null, 90),
+    item('n-new', 'needs_input', null, 50),
+    item('c-old', 'completed', null, 20),
+  ]);
+  assert.deepEqual(ids(r.top), ['n-new', 'n-old', 'c-new', 'c-old']);
+});
+
+test('focusRegions puts the later card in the tab order first when statusAt is equal', () => {
+  const r = focusRegions([
+    item('first', 'needs_input', null, 7),
+    item('mid', 'needs_input', null, 7),
+    item('last', 'needs_input', null, 7),
+  ]);
+  assert.deepEqual(ids(r.top), ['last', 'mid', 'first']);
+});
+
+test('focusRegions keeps the tab order in the bottom groups, whatever statusAt says', () => {
+  const r = focusRegions([
+    item('b1', 'backlog', null, 1),
+    item('w1', 'in_progress', null, 1),
+    item('b2', 'backlog', null, 99),
+    item('w2', 'in_progress', null, 50),
+    item('s1', 'archived', null, 5),
+    item('s2', 'archived', null, 500),
+  ]);
+  assert.deepEqual(ids(r.backlog), ['b1', 'b2']);
+  assert.deepEqual(ids(r.working), ['w1', 'w2']);
+  assert.deepEqual(ids(r.settled), ['s1', 's2']);
+});
+
+test('focusRegions gives empty arrays for a place with no cards, and for no cards at all', () => {
+  assert.deepEqual(focusRegions([item('b', 'backlog')]), {
+    top: [],
+    backlog: [item('b', 'backlog')],
+    working: [],
+    settled: [],
+  });
+  assert.deepEqual(focusRegions([]), { top: [], backlog: [], working: [], settled: [] });
+});
+
+test('focusRegions places only the cards it is given, so a filtered list counts as given', () => {
+  const all = [item('n1', 'needs_input', null, 1), item('n2', 'needs_input', null, 2), item('w1', 'in_progress')];
+  const filtered = all.filter((x) => x.id !== 'n2' && x.id !== 'w1');
+  const r = focusRegions(filtered);
+  assert.deepEqual(ids(r.top), ['n1']);
+  assert.equal(r.working.length, 0);
 });

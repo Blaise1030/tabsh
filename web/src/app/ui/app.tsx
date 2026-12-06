@@ -61,12 +61,12 @@ function BarButton(props: {
   );
 }
 
-// The Board button's icon: the list's while the board shows as a list, else
-// the columns'.
+// The Board button's icon: the list's while the board shows as a list or as
+// Focus, else the columns'.
 function BoardIcon(): JSX.Element {
   const shown = boardShown;
   const board = layout;
-  return <>{shown() && board() === 'list' ? icons.rows() : icons.board()}</>;
+  return <>{shown() && board() !== 'columns' ? icons.rows() : icons.board()}</>;
 }
 
 // A UI card's chat, its code (with Markdown and the AI Elements) loaded
@@ -275,9 +275,9 @@ function Stage(): JSX.Element {
           // Beside the board: a share of the page set by its divider
           // (drawerWidth), a fade on the board's side of the seam rising
           // from the top, so it doesn't meet the tab bar at a hard corner.
-          // The list layout has no columns cut off there: no fade.
+          // The list layout and Focus have no columns cut off there: no fade.
           drawer() &&
-            "in-drawer relative flex-[0_0_calc(var(--drawer-width,.5)*100%)] before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:z-4 before:w-24 before:bg-linear-to-r before:from-transparent before:to-background before:content-[''] before:[mask-image:linear-gradient(to_bottom,transparent,#000_4rem)] max-[799px]:basis-full [#stage:has(#board.list)_&]:before:hidden",
+            "in-drawer relative flex-[0_0_calc(var(--drawer-width,.5)*100%)] before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:z-4 before:w-24 before:bg-linear-to-r before:from-transparent before:to-background before:content-[''] before:[mask-image:linear-gradient(to_bottom,transparent,#000_4rem)] max-[799px]:basis-full [#stage:has(#board.list)_&]:before:hidden [#stage:has(#board.focus)_&]:before:hidden",
           expanded() && 'flex-[1_1_100%] before:hidden',
           'split:z-1 split:col-start-2 split:row-span-full split:w-auto split:min-w-0 split:flex-none',
         )}

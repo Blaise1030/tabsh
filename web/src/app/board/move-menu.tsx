@@ -163,11 +163,14 @@ const MENU_CLASS = 'min-w-48';
 const [subject, setSubject] = syncSignal<Session | null>(null);
 const cardMenu = createMenuController<Session>();
 
-// Whether a card's box `c` shows: inside its column's scrolling list, the
-// board, and the window.
+// Whether a card's box `c` shows: inside every scrolling list around it (its
+// column's; in Focus the group's, then the stack of groups or the top list
+// holding it), the board, and the window.
 function inView(card: HTMLElement, c: DOMRect): boolean {
   if (!c.width) return false;
-  const boxes = [card.closest('.board-cards'), document.getElementById('board')].map((b) => b?.getBoundingClientRect());
+  const lists: Element[] = [];
+  for (let l = card.closest('.board-cards'); l; l = l.parentElement?.closest('.board-cards') ?? null) lists.push(l);
+  const boxes = [...lists, document.getElementById('board')].map((b) => b?.getBoundingClientRect());
   boxes.push(new DOMRect(0, 0, innerWidth, innerHeight));
   return boxes.every((b) => !b || (c.bottom > b.top && c.top < b.bottom && c.right > b.left && c.left < b.right));
 }

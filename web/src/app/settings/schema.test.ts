@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanSettings, DEFAULT_PROVIDERS, defaults, EXPLORER_WIDTH, providerNameProblem } from './schema.ts';
+import {
+  BOARD_LAYOUTS,
+  cleanSettings,
+  DEFAULT_PROVIDERS,
+  defaults,
+  EXPLORER_WIDTH,
+  nextLayout,
+  providerNameProblem,
+} from './schema.ts';
 
 test('cleanSettings keeps valid values and drops unknown ones', () => {
   const d = defaults(true);
@@ -82,6 +90,16 @@ test('the board is laid out as a list unless columns is saved', () => {
   assert.equal(defaults(true).boardLayout, 'list');
   assert.equal(cleanSettings({ boardLayout: 'columns' }, true).boardLayout, 'columns');
   assert.equal(cleanSettings({ boardLayout: 'grid' }, true).boardLayout, 'list');
+});
+test('a stored focus layout is kept, and the layouts are columns, list and focus', () => {
+  assert.deepEqual([...BOARD_LAYOUTS], ['columns', 'list', 'focus']);
+  assert.equal(cleanSettings({ boardLayout: 'focus' }, true).boardLayout, 'focus');
+  assert.equal(cleanSettings({ boardLayout: 'Focus' }, true).boardLayout, 'list');
+});
+test('nextLayout steps columns, list, focus and wraps back to columns', () => {
+  assert.equal(nextLayout('columns'), 'list');
+  assert.equal(nextLayout('list'), 'focus');
+  assert.equal(nextLayout('focus'), 'columns');
 });
 test('welcomeSeen keeps only the allowed value and there is no start view', () => {
   const d = defaults(true);

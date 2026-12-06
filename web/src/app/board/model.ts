@@ -42,6 +42,27 @@ export function group<T extends { card: Card }>(items: T[]): Record<Status, T[]>
   return out;
 }
 
+// Focus's places for the cards (already filtered): `top` is Needs input then
+// Completed, each by `statusAt`, newest first, and the card later in the tab
+// order first when they tie (a hook-moved card goes to the end of its
+// column); the other places keep the order given (the tab order).
+export function focusRegions<T extends { card: Card }>(
+  items: T[],
+): { top: T[]; backlog: T[]; working: T[]; settled: T[] } {
+  const g = group(items);
+  const newest = (list: T[]) =>
+    list
+      .map((x, i) => ({ x, i }))
+      .sort((a, b) => b.x.card.statusAt - a.x.card.statusAt || b.i - a.i)
+      .map(({ x }) => x);
+  return {
+    top: [...newest(g.needs_input), ...newest(g.completed)],
+    backlog: g.backlog,
+    working: g.in_progress,
+    settled: g.archived,
+  };
+}
+
 // How long a card has been in its status: now, 5m, 3h, 2d.
 export function since(statusAt: number, nowSec: number): string {
   const s = Math.max(0, nowSec - statusAt);

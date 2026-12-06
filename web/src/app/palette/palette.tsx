@@ -6,7 +6,7 @@
 import type { JSX } from '@solidjs/web';
 import { createMemo, For, flush, Show } from 'solid-js';
 import { activeViewId, applyView, boardViews } from '../board/filter-menu.tsx';
-import { toggleBoard, toggleBoardLayout } from '../board/view.tsx';
+import { setBoardLayout, toggleBoard } from '../board/view.tsx';
 import { focusAgentSurface } from '../chat/deliver.ts';
 import { daemonFetch } from '../daemon/client.ts';
 import { searchFiles, toggleExplorer } from '../explorer/explorer.ts';
@@ -94,7 +94,7 @@ function palettePages(): ReturnType<typeof pages> {
     performance: performanceView,
     toggleExplorer,
     toggleBoard: () => toggleBoard(),
-    toggleBoardLayout,
+    setBoardLayout,
     views: boardViews(),
     activeView: activeViewId(),
     applyView,
