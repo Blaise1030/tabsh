@@ -12,7 +12,7 @@ test('safeHref allows http(s), relative, and tabsh-file; rejects javascript', ()
   assert.equal(safeHref(''), null);
 });
 
-test('transformLinkUri drops unsafe schemes for solid-markdown', () => {
+test('transformLinkUri drops unsafe schemes', () => {
   assert.equal(transformLinkUri('https://ok.example'), 'https://ok.example');
   assert.equal(transformLinkUri('javascript:alert(1)'), '');
 });

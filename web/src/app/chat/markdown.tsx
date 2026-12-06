@@ -1,74 +1,224 @@
-// Efficient chat markdown via solid-markdown: Solid elements (no markup
-// injection) and reconcile so streaming only re-renders changed AST nodes.
-import remarkGfm from 'remark-gfm';
-import type { JSX } from 'solid-js';
-import { SolidMarkdown } from 'solid-markdown';
+// Chat markdown, drawn from `chatTree`'s syntax tree as Solid elements: no
+// markup string is ever parsed, and the agent's raw HTML is already gone.
+// Rows are matched by position, so a streaming reply patches the blocks it
+// grows instead of redrawing the message.
+import type { JSX } from '@solidjs/web';
+import type { AlignType, Heading, Image, Link, List, ListItem, Nodes, Parent, Table, Text } from 'mdast';
+import { createMemo, For, Match, Show, Switch } from 'solid-js';
 import { openInPane } from '../files/open.tsx';
 import { MarkdownImage } from './image-lightbox.tsx';
-import { encodeFileHref, parseFileHref, remarkAutolinkPaths, transformLinkUri } from './markdown.ts';
+import { chatTree, encodeFileHref, parseFileHref } from './markdown.ts';
 
 export function Markdown(props: { text: string; class?: string; sessionId?: string }): JSX.Element {
+  const tree = createMemo(() => chatTree(props.text));
   return (
-    <SolidMarkdown
-      class={props.class ?? 'chat-md'}
-      renderingStrategy="reconcile"
-      skipHtml
-      remarkPlugins={[remarkGfm, remarkAutolinkPaths]}
-      transformLinkUri={transformLinkUri}
-      linkTarget="_blank"
-      components={{
-        a: (p) => {
-          const file = parseFileHref(p.href);
-          if (file && props.sessionId) {
-            return (
-              <a
-                href={p.href || encodeFileHref(file.text, file.line)}
-                title={p.title ?? file.text}
-                class="badge chat-md-path"
-                onClick={(e) => {
-                  e.preventDefault();
-                  openInPane({ id: props.sessionId!, closed: false }, file);
-                }}
-              >
-                {p.children}
-              </a>
-            );
-          }
-          // Absolute paths from markdown links (e.g. `/Users/…/a.ts`) open in the pane.
-          const href = p.href?.trim() ?? '';
-          if (props.sessionId && href.startsWith('/') && !href.startsWith('//') && !/^https?:/i.test(href)) {
-            return (
-              <a
-                href={href}
-                title={p.title ?? href}
-                class="badge chat-md-path"
-                onClick={(e) => {
-                  e.preventDefault();
-                  openInPane({ id: props.sessionId!, closed: false }, { text: href });
-                }}
-              >
-                {p.children}
-              </a>
-            );
-          }
-          return (
-            <a href={p.href} title={p.title} target="_blank" rel="noopener noreferrer">
-              {p.children}
-            </a>
-          );
-        },
-        pre: (p) => <pre class="chat-md-code">{p.children}</pre>,
-        code: (p) =>
-          p.inline ? <code class="chat-md-codespan">{p.children}</code> : <code class={p.class}>{p.children}</code>,
-        table: (p) => (
-          <div class="chat-md-table">
-            <table>{p.children}</table>
-          </div>
-        ),
-        img: (p) => <MarkdownImage src={p.src} alt={p.alt} title={p.title} />,
-      }}
+    <div class={props.class ?? 'chat-md'}>
+      <MdNodes nodes={tree().children} sessionId={props.sessionId} />
+    </div>
+  );
+}
+
+function MdNodes(props: { nodes: Nodes[]; sessionId?: string }): JSX.Element {
+  return (
+    <For each={props.nodes} keyed={false}>
+      {(node) => <MdNode node={node()} sessionId={props.sessionId} />}
+    </For>
+  );
+}
+
+const kids = (node: Nodes): Nodes[] => (node as Parent).children ?? [];
+
+function MdNode(props: { node: Nodes; sessionId?: string }): JSX.Element {
+  const inner = () => <MdNodes nodes={kids(props.node)} sessionId={props.sessionId} />;
+  return (
+    <Switch>
+      <Match when={props.node.type === 'text'}>{(props.node as Text).value}</Match>
+      <Match when={props.node.type === 'paragraph'}>
+        <p>{inner()}</p>
+      </Match>
+      <Match when={props.node.type === 'heading'}>
+        <MdHeading depth={(props.node as Heading).depth}>{inner()}</MdHeading>
+      </Match>
+      <Match when={props.node.type === 'emphasis'}>
+        <em>{inner()}</em>
+      </Match>
+      <Match when={props.node.type === 'strong'}>
+        <strong>{inner()}</strong>
+      </Match>
+      <Match when={props.node.type === 'delete'}>
+        <del>{inner()}</del>
+      </Match>
+      <Match when={props.node.type === 'inlineCode'}>
+        <code class="chat-md-codespan">{(props.node as Text).value}</code>
+      </Match>
+      <Match when={props.node.type === 'code'}>
+        <pre class="chat-md-code">
+          <code
+            class={
+              (props.node as { lang?: string | null }).lang
+                ? `language-${(props.node as { lang?: string }).lang}`
+                : undefined
+            }
+          >
+            {(props.node as Text).value}
+          </code>
+        </pre>
+      </Match>
+      <Match when={props.node.type === 'blockquote'}>
+        <blockquote>{inner()}</blockquote>
+      </Match>
+      <Match when={props.node.type === 'list'}>
+        <Show when={(props.node as List).ordered} fallback={<ul>{inner()}</ul>}>
+          <ol start={(props.node as List).start ?? undefined}>{inner()}</ol>
+        </Show>
+      </Match>
+      <Match when={props.node.type === 'listItem'}>
+        <li>
+          <Show when={(props.node as ListItem).checked != null}>
+            <input type="checkbox" disabled checked={!!(props.node as ListItem).checked} />{' '}
+          </Show>
+          {/* A tight list's paragraphs are its items' text, as in HTML. */}
+          <Show
+            when={(props.node as ListItem).spread}
+            fallback={<MdNodes nodes={tightKids(props.node)} sessionId={props.sessionId} />}
+          >
+            {inner()}
+          </Show>
+        </li>
+      </Match>
+      <Match when={props.node.type === 'thematicBreak'}>
+        <hr />
+      </Match>
+      <Match when={props.node.type === 'break'}>
+        <br />
+      </Match>
+      <Match when={props.node.type === 'link'}>
+        <MdLink node={props.node as Link} sessionId={props.sessionId}>
+          {inner()}
+        </MdLink>
+      </Match>
+      <Match when={props.node.type === 'image'}>
+        <MarkdownImage
+          src={(props.node as Image).url || undefined}
+          alt={(props.node as Image).alt ?? undefined}
+          title={(props.node as Image).title ?? undefined}
+        />
+      </Match>
+      <Match when={props.node.type === 'table'}>
+        <MdTable node={props.node as Table} sessionId={props.sessionId} />
+      </Match>
+      {/* Footnotes and anything else: their text, in order. */}
+      <Match when={'children' in props.node}>{inner()}</Match>
+    </Switch>
+  );
+}
+
+// A tight list item's paragraphs drawn as their contents.
+const tightKids = (node: Nodes): Nodes[] => kids(node).flatMap((n) => (n.type === 'paragraph' ? n.children : [n]));
+
+function MdHeading(props: { depth: number; children: JSX.Element }): JSX.Element {
+  return (
+    <Switch fallback={<h6>{props.children}</h6>}>
+      <Match when={props.depth === 1}>
+        <h1>{props.children}</h1>
+      </Match>
+      <Match when={props.depth === 2}>
+        <h2>{props.children}</h2>
+      </Match>
+      <Match when={props.depth === 3}>
+        <h3>{props.children}</h3>
+      </Match>
+      <Match when={props.depth === 4}>
+        <h4>{props.children}</h4>
+      </Match>
+      <Match when={props.depth === 5}>
+        <h5>{props.children}</h5>
+      </Match>
+    </Switch>
+  );
+}
+
+// A file path opens in the pane; so does an absolute path written as a
+// markdown link (`/Users/…/a.ts`). Anything else opens in a new tab.
+function MdLink(props: { node: Link; sessionId?: string; children: JSX.Element }): JSX.Element {
+  const href = () => props.node.url;
+  const file = () => {
+    const parsed = parseFileHref(href());
+    if (parsed) return parsed;
+    const h = href().trim();
+    return h.startsWith('/') && !h.startsWith('//') ? { text: h } : null;
+  };
+  return (
+    <Show
+      when={props.sessionId ? file() : null}
+      fallback={
+        <a href={href() || undefined} title={props.node.title ?? undefined} target="_blank" rel="noopener noreferrer">
+          {props.children}
+        </a>
+      }
     >
-      {props.text}
-    </SolidMarkdown>
+      {(f) => (
+        <a
+          href={href() || encodeFileHref(f().text, f().line)}
+          title={props.node.title ?? f().text}
+          class="badge chat-md-path"
+          onClick={(e) => {
+            e.preventDefault();
+            if (props.sessionId) openInPane({ id: props.sessionId, closed: false }, f());
+          }}
+        >
+          {props.children}
+        </a>
+      )}
+    </Show>
+  );
+}
+
+const ALIGN: Record<NonNullable<AlignType>, 'left' | 'right' | 'center'> = {
+  left: 'left',
+  right: 'right',
+  center: 'center',
+};
+
+function MdTable(props: { node: Table; sessionId?: string }): JSX.Element {
+  const align = (i: number) => {
+    const a = props.node.align?.[i];
+    return a ? { 'text-align': ALIGN[a] } : undefined;
+  };
+  return (
+    <div class="chat-md-table">
+      <table>
+        <thead>
+          <Show when={props.node.children[0]}>
+            {(head) => (
+              <tr>
+                <For each={head().children} keyed={false}>
+                  {(cell, i) => (
+                    <th style={align(i)}>
+                      <MdNodes nodes={cell().children} sessionId={props.sessionId} />
+                    </th>
+                  )}
+                </For>
+              </tr>
+            )}
+          </Show>
+        </thead>
+        <tbody>
+          <For each={props.node.children.slice(1)} keyed={false}>
+            {(row) => (
+              <tr>
+                <For each={row().children} keyed={false}>
+                  {(cell, i) => (
+                    <td style={align(i)}>
+                      <MdNodes nodes={cell().children} sessionId={props.sessionId} />
+                    </td>
+                  )}
+                </For>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+    </div>
   );
 }

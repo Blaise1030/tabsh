@@ -1,9 +1,12 @@
-// Link hygiene for chat markdown. Rendering uses `solid-markdown` with
-// `renderingStrategy="reconcile"` so streaming updates only patch changed nodes.
-// GFM autolinks cover bare URLs; remarkAutolinkPaths also wraps file paths from
-// the same finder the terminal uses.
-import type { Link, Parents, Root, Text } from 'mdast';
-import { visit } from 'unist-util-visit';
+// Chat markdown as a syntax tree, and its link hygiene. `chatTree` parses a
+// message (remark, with GFM), wraps file paths and bare URLs in links (the
+// same finder the terminal uses), drops raw HTML, and keeps only safe link
+// targets; `markdown.tsx` draws the tree as Solid elements, never as markup.
+import type { Definition, Link, Parents, Root, Text } from 'mdast';
+import remarkGfm from 'remark-gfm';
+import remarkParse from 'remark-parse';
+import { unified } from 'unified';
+import { SKIP, visit } from 'unist-util-visit';
 import { findLinks } from '../links/links.ts';
 
 const FILE_SCHEME = 'tabsh-file:';
@@ -18,7 +21,7 @@ export function safeHref(href: string | undefined | null): string | null {
   return null;
 }
 
-/** `solid-markdown` transformLinkUri: keep http(s), file links, and relative; drop the rest. */
+/** A link or image target: keep http(s), file links, and relative; drop the rest. */
 export function transformLinkUri(href: string): string {
   return safeHref(href) ?? '';
 }
@@ -68,4 +71,36 @@ export function remarkAutolinkPaths() {
       return index + kids.length;
     });
   };
+}
+
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkAutolinkPaths).freeze();
+
+/** A message's markdown as the tree the chat draws: GFM, file paths and URLs
+ * as links, raw HTML gone, references resolved, unsafe targets emptied. */
+export function chatTree(text: string): Root {
+  const tree = parser.runSync(parser.parse(text)) as Root;
+  const definitions = new Map<string, Definition>();
+  visit(tree, 'definition', (node: Definition) => {
+    definitions.set(node.identifier, node);
+  });
+  visit(tree, (node, index, parent: Parents | undefined) => {
+    if (index == null || !parent) return;
+    // The agent's raw HTML never reaches the page, not even as an element.
+    if (node.type === 'html' || node.type === 'definition') {
+      parent.children.splice(index, 1);
+      return [SKIP, index];
+    }
+    if (node.type === 'linkReference' || node.type === 'imageReference') {
+      const def = definitions.get(node.identifier);
+      const url = transformLinkUri(def?.url ?? '');
+      const title = def?.title ?? null;
+      parent.children[index] =
+        node.type === 'linkReference'
+          ? { type: 'link', url, title, children: node.children }
+          : { type: 'image', url, title, alt: node.alt ?? '' };
+      return;
+    }
+    if (node.type === 'link' || node.type === 'image') node.url = transformLinkUri(node.url);
+  });
+  return tree;
 }
