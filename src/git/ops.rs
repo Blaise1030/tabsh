@@ -735,6 +735,11 @@ mod tests {
             .is_empty(),
             "branch must remain"
         );
+        let listed = run_git(&["-C", &repo.to_string_lossy(), "worktree", "list"]).unwrap();
+        assert!(
+            !listed.contains(&wt.to_string_lossy().as_ref()),
+            "prune must drop the registration: {listed}"
+        );
         // A dirty worktree refuses remove (no --force).
         let wt2 = crate::test_support::scratch().join("wt2");
         create_worktree(&repo, &wt2, "tabsh/dirty-rm", "main").unwrap();
@@ -742,6 +747,26 @@ mod tests {
         let err = remove_worktree(&repo, &wt2).unwrap_err();
         assert!(!err.0.is_empty());
         assert!(wt2.exists(), "dirty worktree kept without --force");
+    }
+
+    #[test]
+    fn ignored_only_worktree_is_removed_by_cleanup_decision() {
+        let repo = make_repo();
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/ign", "main").unwrap();
+        std::fs::write(wt.join(".gitignore"), "noise\n").unwrap();
+        git(&wt, &["add", ".gitignore"]);
+        git(&wt, &["commit", "-qm", "ignore"]);
+        std::fs::write(wt.join("noise"), "x\n").unwrap();
+        assert!(!worktree_dirty(&wt).unwrap());
+        let managed = wt.clone();
+        assert_eq!(
+            cleanup_decision(false, false, true, &wt, &managed),
+            CleanupDecision::Remove,
+            "ignored-only must be removable"
+        );
+        remove_worktree(&repo, &wt).unwrap();
+        assert!(!wt.exists());
     }
 
     #[test]

@@ -307,6 +307,38 @@ test('clean worktree delete removes the directory and keeps the branch', async (
   }
 });
 
+test('dirty delete shows the kept reason before the card leaves', async ({ page, daemon }) => {
+  test.setTimeout(60_000);
+  const repo = makeRepo();
+  try {
+    await openApp(page, daemon);
+    await boardAlone(page);
+    await col(page, 'in_progress').locator('header .btn').click();
+    await fillDialog(page, 'Dirty delete', repo, true);
+    await page.locator('#new-card button[type="submit"]').click();
+    await expect(card(page, 'Dirty delete')).toBeVisible();
+    const id = await card(page, 'Dirty delete').getAttribute('data-id');
+    expect(id).toBeTruthy();
+    const wt = path.join(daemon.dir, 'worktrees', id!);
+    await card(page, 'Dirty delete').click();
+    await typeInTerminal(page, `echo dirt > dirt.txt && echo dirty-done`);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => termText(page), { timeout: 15_000 }).toContain('dirty-done');
+
+    await boardAlone(page);
+    await openCardMenu(page, card(page, 'Dirty delete'));
+    await clickMenuItem(page, 'Delete session');
+    await expect(card(page, 'Dirty delete').locator('.card-cleanup-note')).toContainText(
+      'kept: local changes',
+      { timeout: 5_000 },
+    );
+    await expect(card(page, 'Dirty delete')).toHaveCount(0, { timeout: 15_000 });
+    expect(existsSync(wt)).toBe(true);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test('dirty archive keeps the worktree with a reason; restore starts in it', async ({
   page,
   daemon,

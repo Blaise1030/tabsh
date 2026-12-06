@@ -1140,7 +1140,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn archive_cleans_a_worktree_only_after_stop_and_keeps_dirty() {
+    async fn archive_cleans_a_clean_worktree_and_keeps_a_dirty_one() {
         let dir = crate::test_support::scratch();
         let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
         let repo = {

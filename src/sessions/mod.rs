@@ -1406,6 +1406,80 @@ mod tests {
     }
 
     #[test]
+    fn not_tabsh_managed_worktree_is_kept_with_reason() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo();
+        let elsewhere = crate::test_support::scratch().join("foreign-wt");
+        crate::git::ops::create_worktree(&repo, &elsewhere, "tabsh/foreign", "main").unwrap();
+        let id = {
+            let db = st.db.lock().unwrap();
+            let card = store::insert_card(
+                &db,
+                &store::NewCard {
+                    cwd: Some(&elsewhere.to_string_lossy()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE sessions SET cwd=?1, repo_root=?2, worktree_path=?3, branch=?4 WHERE id=?5",
+                params![
+                    elsewhere.to_string_lossy(),
+                    repo.to_string_lossy(),
+                    elsewhere.to_string_lossy(),
+                    "tabsh/foreign",
+                    card.id
+                ],
+            )
+            .unwrap();
+            card.id
+        };
+        let Json(body) = close(&st, &id).unwrap();
+        assert_eq!(body["cleanup_note"], "kept: not tabsh-managed");
+        assert!(elsewhere.exists(), "foreign worktree must stay");
+    }
+
+    #[test]
+    fn ensure_reports_a_missing_branch_and_does_not_spawn() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo();
+        let (id, wt) = insert_worktree_card(&st, &repo);
+        crate::git::ops::remove_worktree(&repo, &wt).unwrap();
+        let branch = format!("tabsh/{id}");
+        assert!(
+            std::process::Command::new("git")
+                .args(["-C", repo.to_str().unwrap(), "branch", "-D", &branch])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let info = store::info(&st.db.lock().unwrap(), &id).unwrap().unwrap();
+        let err = crate::git::ensure_session_worktree(&st, &info).unwrap_err();
+        assert!(err.0.contains("branch missing"), "{err}");
+        assert!(!wt.exists());
+        assert!(pty::get_or_spawn(&st, &id).is_err());
+        assert!(!st.live.lock().unwrap().contains_key(&id));
+    }
+
+    #[test]
+    fn delete_stops_a_live_shell_before_removing_a_clean_worktree() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo();
+        let (id, wt) = insert_worktree_card(&st, &repo);
+        pty::get_or_spawn(&st, &id).unwrap().unwrap();
+        assert!(st.live.lock().unwrap().contains_key(&id));
+        let Json(body) = close(&st, &id).unwrap();
+        assert!(body["cleanup_note"].is_null(), "{body}");
+        assert!(!st.live.lock().unwrap().contains_key(&id), "shell stopped");
+        assert!(!wt.exists(), "removed only after stop");
+        assert!(!exists(&st, &id));
+    }
+
+    #[test]
     fn ensure_worktree_reports_a_moved_repo_and_does_not_spawn() {
         let dir = crate::test_support::scratch();
         let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
