@@ -608,16 +608,10 @@ test('a card opens a Solid UI menu: move, tag, stay anchored; the Filter menu is
     if (!m || !c) throw new Error('no box for the menu or the card');
     return `${Math.round(m.x - c.x)},${Math.round(m.y - c.y)}`;
   };
-  // Read once its opening animation has settled.
-  let before = await gap();
-  await expect
-    .poll(async () => {
-      const now = await gap();
-      const settled = now === before;
-      before = now;
-      return settled;
-    })
-    .toBe(true);
+  // Read once its opening animation (a slide and a zoom) has finished: two
+  // reads alike can come from the same frame, mid-slide.
+  await menu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const before = await gap();
   const cardX = (await beta.boundingBox())?.x ?? 0;
   await page.locator('#board').evaluate((el) => el.scrollBy({ left: 120 }));
   await expect.poll(async () => (await beta.boundingBox())?.x).not.toBe(cardX);

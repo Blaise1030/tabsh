@@ -144,8 +144,12 @@ export function TagsPanel(
       setTyped('');
     }
     setShown(true);
-    // Once it's laid out (and placed, by a submenu's frame queued first).
-    if (focus) requestAnimationFrame(() => items()[0]?.focus());
+    // Once it's laid out; not when focus is already in it (its popover's
+    // own first focus): keys pressed since would be undone.
+    if (focus)
+      requestAnimationFrame(() => {
+        if (!panel.contains(document.activeElement)) items()[0]?.focus();
+      });
   }
   function close() {
     setShown(false);
