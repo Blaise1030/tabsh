@@ -417,7 +417,10 @@ test('clean archive removes the worktree; restore recreates it before the shell 
       col(page, 'archived').locator('.board-card').filter({ hasText: 'Clean archive' }),
     );
     await clickMenuItem(page, 'Restore');
-    await openCardMenu(page, card(page, 'Clean archive'));
+    // Restored to Backlog: open its menu there, not on the archived copy leaving.
+    const restored = col(page, 'backlog').locator('.board-card').filter({ hasText: 'Clean archive' });
+    await expect(restored).toBeVisible();
+    await openCardMenu(page, restored);
     await clickMenuItem(page, 'In progress', 'menuitemradio');
     await card(page, 'Clean archive').click();
     await expect.poll(() => existsSync(wt), { timeout: 15_000 }).toBe(true);
@@ -455,8 +458,10 @@ test('restoring after a moved repo reports missing repo and starts no shell', as
     await openArchived(page);
     await openCardMenu(page, col(page, 'archived').locator('.board-card').filter({ hasText: 'Missing repo' }));
     await clickMenuItem(page, 'Restore');
-    // Move to In progress so ensure runs before spawn.
-    await openCardMenu(page, card(page, 'Missing repo'));
+    // Move to In progress so ensure runs before spawn, once it is back in Backlog.
+    const restored = col(page, 'backlog').locator('.board-card').filter({ hasText: 'Missing repo' });
+    await expect(restored).toBeVisible();
+    await openCardMenu(page, restored);
     await clickMenuItem(page, 'In progress', 'menuitemradio');
     await expect(card(page, 'Missing repo').locator('.card-cleanup-note')).toContainText(
       'repo missing',
