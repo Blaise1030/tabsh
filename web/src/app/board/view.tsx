@@ -2,10 +2,14 @@
 // to its terminal; dragging one sets its status and its place in the tab
 // order. Its columns, cards and setup screen follow the sessions' states.
 // Names and notes are user text: child strings only.
-import { batch, createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, Show } from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
+import { createEffect, createMemo, For, flush, onCleanup, Show, untrack } from 'solid-js';
 import { DOCS_URL } from '../../site.ts';
 import { focusAgentSurface } from '../chat/deliver.ts';
 import { api } from '../daemon/client.ts';
+import { listen } from '../kit/listen.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { go, here, onPlace } from '../nav/router.ts';
 import { tagColor } from '../sessions/labels.ts';
 import {
@@ -48,14 +52,14 @@ import { prBadge } from './worktree.ts';
 
 // Whether the board is shown (else the terminals are): set only by the
 // router's view step.
-export const [shown, setShown] = createSignal(false);
+export const [shown, setShown] = syncSignal(false);
 // Whether the active tab's terminal shows in a drawer beside the board: set
 // only by the router's drawer step.
-export const [drawer, setDrawer] = createSignal(false);
+export const [drawer, setDrawer] = syncSignal(false);
 // The drawer takes the whole page: the board and list step out of its way,
 // and the drawer bar stays for the way back. It is not a workspace mode, so
 // it does not change the place.
-export const [drawerExpanded, setDrawerExpanded] = createSignal(false);
+export const [drawerExpanded, setDrawerExpanded] = syncSignal(false);
 export function toggleDrawerExpanded(): void {
   if (!drawer()) return;
   setDrawerExpanded(!drawerExpanded());
@@ -64,13 +68,13 @@ export function toggleDrawerExpanded(): void {
 // view: the board then fits and focuses it. Written by the last of those
 // steps to run, after `shown` and `drawer`, so observers see those (and the
 // page shows them) before this is heard.
-const [viewTurn, setViewTurn] = createSignal({});
+const [viewTurn, setViewTurn] = syncSignal({});
 // Unix seconds, ticking every 30 s: keeps "time in status" fresh.
-const [now, setNow] = createSignal(Math.floor(Date.now() / 1000));
+const [now, setNow] = syncSignal(Math.floor(Date.now() / 1000));
 // Until the board is onboarded it shows its setup screen.
-const [onboarded, setOnboarded] = createSignal(current.saved.boardOnboarded);
+const [onboarded, setOnboarded] = syncSignal(current.saved.boardOnboarded);
 // Columns side by side, or one list of rows under each status's heading.
-export const [layout, setLayout] = createSignal<BoardLayout>(current.saved.boardLayout);
+export const [layout, setLayout] = syncSignal<BoardLayout>(current.saved.boardLayout);
 // The folded statuses, kept in this browser: any heading in the list layout,
 // and Archived in the columns layout too. Archived starts folded, so done
 // work stays out of the way until it's opened.
@@ -83,12 +87,13 @@ function loadCollapsed(): Status[] {
     return [];
   }
 }
-const [collapsed, setCollapsed] = createSignal<Status[]>(loadCollapsed());
+const [collapsed, setCollapsed] = syncSignal<Status[]>(loadCollapsed());
 function toggleCollapsed(status: Status): void {
   const rest = collapsed().filter((x) => x !== status);
-  setCollapsed(rest.length < collapsed().length ? rest : [...rest, status]);
+  const next = rest.length < collapsed().length ? rest : [...rest, status];
+  setCollapsed(next);
   try {
-    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsed()));
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next));
   } catch {}
 }
 
@@ -151,11 +156,9 @@ function showBoard(open: boolean): void {
   }
   closeFilterMenu();
   // With the drawer open, the drawer step follows to close it, and turns then.
-  batch(() => {
-    setShown(false);
-    setDrawerExpanded(false);
-    if (!drawer()) setViewTurn({});
-  });
+  setShown(false);
+  setDrawerExpanded(false);
+  if (!drawer()) setViewTurn({});
 }
 
 const StatusGlyph = (props: { status: Status }): JSX.Element => (
@@ -232,12 +235,20 @@ function CardFrame(props: {
   menu.anchorAt(() => el);
   return (
     <article
-      ref={(node) => {
-        el = node;
-        props.ref(node);
-      }}
+      ref={[
+        (node) => {
+          el = node;
+          props.ref(node);
+        },
+        listen('click', (e) => {
+          if (performance.now() < ignoreClickUntil) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }),
+      ]}
       class={props.class}
-      draggable={true}
+      draggable="true"
       tabindex="0"
       aria-haspopup="menu"
       aria-keyshortcuts="Shift+F10 ContextMenu"
@@ -265,15 +276,9 @@ function CardFrame(props: {
       onPointerUp={(e) => {
         if (press && e.pointerId === press.id) cancelPress();
       }}
-      on:pointercancel={cancelPress}
+      onPointerCancel={cancelPress}
       // Native, so stopping it here keeps it from the page: Basecoat's
       // outside click on the document would close the menu just opened.
-      on:click={(e) => {
-        if (performance.now() < ignoreClickUntil) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      }}
       onClick={() => go({ tab: s.id, drawer: true })}
       onKeyDown={(e) => {
         if (e.target !== el) return;
@@ -286,11 +291,11 @@ function CardFrame(props: {
         const r = el.getBoundingClientRect();
         menu.openAt(r.right - 8, r.top + 8, true);
       }}
-      on:dragstart={(e) => {
+      onDragStart={(e) => {
         e.dataTransfer?.setData(CARD_DRAG, s.id);
         el.classList.add('dragging');
       }}
-      on:dragend={() => {
+      onDragEnd={() => {
         el.classList.remove('dragging');
         clearDropMarks();
       }}
@@ -347,9 +352,10 @@ function Row(props: { session: Session }): JSX.Element {
   let row!: HTMLElement;
   const fit = () => fitRowEnd(row, tags());
   createEffect(
-    on([tags, cwd], () => {
+    () => [tags(), cwd()],
+    () => {
       requestAnimationFrame(fit);
-    }),
+    },
   );
   return (
     <CardFrame
@@ -379,7 +385,7 @@ function Row(props: { session: Session }): JSX.Element {
               data-state={badge().state}
               target="_blank"
               rel="noopener noreferrer"
-              on:click={(e) => e.stopPropagation()}
+              ref={listen('click', (e) => e.stopPropagation())}
             >
               {badge().label}
             </a>
@@ -541,8 +547,8 @@ function Card(props: { session: Session }): JSX.Element {
   // Only a change of status redraws the glyph (a new note doesn't).
   const status = createMemo(() => card().status);
   const note = createMemo(() => card().note);
-  const [open, setOpen] = createSignal(false);
-  const [cut, setCut] = createSignal(false);
+  const [open, setOpen] = syncSignal(false);
+  const [cut, setCut] = syncSignal(false);
   let el!: HTMLElement;
   // A clamped box reports no overflow in scrollHeight, so this compares its
   // text's height with the clamp lifted. Hidden (height 0), nothing is cut.
@@ -556,11 +562,14 @@ function Card(props: { session: Session }): JSX.Element {
     el.classList.toggle('expanded', open());
     setCut(full.some((h, j) => h > clamped[j] + 1));
   };
-  createEffect(() => el.classList.toggle('expanded', open()));
+  createEffect(open, (o) => {
+    el.classList.toggle('expanded', o);
+  });
   createEffect(
-    on([name, note], () => {
+    () => [name(), note()],
+    () => {
       requestAnimationFrame(measure); // once the new text is laid out
-    }),
+    },
   );
   return (
     <CardFrame
@@ -588,7 +597,7 @@ function Card(props: { session: Session }): JSX.Element {
             data-state={badge().state}
             target="_blank"
             rel="noopener noreferrer"
-            on:click={(e) => e.stopPropagation()}
+            ref={listen('click', (e) => e.stopPropagation())}
           >
             {badge().label}
           </a>
@@ -602,11 +611,14 @@ function Card(props: { session: Session }): JSX.Element {
           type="button"
           class="card-more"
           // Native and stopped: the card's own click must not open it.
-          on:click={(e) => {
-            e.stopPropagation();
-            setOpen(!open());
-          }}
-          on:keydown={(e) => e.stopPropagation()} // Enter/Space on the button must not open the card
+          ref={[
+            listen('click', (e) => {
+              e.stopPropagation();
+              setOpen(!open());
+            }),
+            listen('keydown', (e) => e.stopPropagation()),
+          ]}
+          // Enter/Space on the button must not open the card
         >
           {open() ? 'Show less' : 'Show more'}
         </button>
@@ -723,7 +735,12 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
     resized.unobserve(col);
   });
   const header = foldable ? (
-    <button type="button" class="col-toggle" aria-expanded={!folded()} onClick={() => toggleCollapsed(status)}>
+    <button
+      type="button"
+      class="col-toggle"
+      aria-expanded={!folded() ? 'true' : 'false'}
+      onClick={() => toggleCollapsed(status)}
+    >
       {icons.chevronDown()}
       <StatusGlyph status={status} />
       <span class="col-name">{name}</span>
@@ -737,12 +754,12 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
     </>
   );
   const node = (
+    // biome-ignore lint/a11y/noStaticElementInteractions: a drop target for dragged cards; the keyboard moves cards through their menu
     <section
       ref={col}
-      class="board-col"
-      classList={{ folded: folded() }}
+      class={['board-col', { folded: folded() }]}
       data-status={status}
-      on:dragover={(e) => {
+      onDragOver={(e) => {
         e.preventDefault();
         clearDropMarks();
         if (folded()) return void col.classList.add('drop-into');
@@ -750,8 +767,8 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
         if (before) before.classList.add('drop-before');
         else list.classList.add('drop-end');
       }}
-      on:dragleave={(e) => !col.contains(e.relatedTarget as Node) && clearDropMarks()}
-      on:drop={(e) => {
+      onDragLeave={(e) => !col.contains(e.relatedTarget as Node) && clearDropMarks()}
+      onDrop={(e) => {
         e.preventDefault();
         const before = folded() ? null : (cardBefore(list, e.clientY)?.dataset.id ?? null); // while the dragged card is still marked
         endDrag();
@@ -805,7 +822,7 @@ export async function openSetupCard(opts: {
 }
 
 function Onboarding(): JSX.Element {
-  const [busy, setBusy] = createSignal(false);
+  const [busy, setBusy] = syncSignal(false);
   async function setUp(): Promise<void> {
     setBusy(true);
     const s = await openSetupCard({ command: DEFAULT_COMMAND, focus: false });
@@ -873,9 +890,10 @@ export function Board(): JSX.Element {
   let el!: HTMLElement;
   // Columns replacing the setup screen change the scroll width without resizing the board.
   createEffect(
-    on([ready, isShown, shape], () => {
+    () => [ready(), isShown(), shape()],
+    () => {
       requestAnimationFrame(updateBoardFades);
-    }),
+    },
   );
   // Each view turn, once the board's and the drawer's changes are on the
   // page: the terminal now in view gets its size and the keyboard. A memo,
@@ -883,16 +901,15 @@ export function Board(): JSX.Element {
   // keyboard back.
   const turn = createMemo(viewTurn);
   createEffect(
-    on(
-      turn,
-      () => {
+    turn,
+    () =>
+      untrack(() => {
         const term = onScreen();
         if (!term || (isShown() && !inDrawer())) return;
         sendSize(term);
         focusAgentSurface(isChatCard(term), term.id, term.term);
-      },
-      { defer: true },
-    ),
+      }),
+    { defer: true },
   );
   onCleanup(() => resized.unobserve(el));
   return (
@@ -906,7 +923,7 @@ export function Board(): JSX.Element {
       id="board"
       aria-label="Board"
       hidden={!isShown()}
-      classList={{ list: shape() === 'list' }}
+      class={{ list: shape() === 'list' }}
       // A click on the board's empty space closes the drawer; one on a card
       // opens that card in it instead, and controls keep their own clicks.
       onClick={(e) => {
@@ -945,6 +962,7 @@ export function initBoard(): void {
     const board = to.view === 'board' || !!fix;
     if (!board) setDrawerExpanded(false);
     showBoard(board);
+    flush(); // the terminals read the board as now shown
     // Board alone parks terminals so a drag that launches an agent does not
     // flood xterm while the cards are on screen.
     syncTerminalVisibility();
@@ -952,11 +970,10 @@ export function initBoard(): void {
   });
   phone.addEventListener('change', openTerminalOnPhone);
   onPlace('drawer', (to) => {
-    batch(() => {
-      setDrawer(to.drawer);
-      if (!to.drawer) setDrawerExpanded(false);
-      if (to.drawer || !shown()) setViewTurn({});
-    });
+    setDrawer(to.drawer);
+    if (!to.drawer) setDrawerExpanded(false);
+    if (to.drawer || !shown()) setViewTurn({});
+    flush(); // the terminals read the drawer as now open or shut
     syncTerminalVisibility();
     return undefined;
   });

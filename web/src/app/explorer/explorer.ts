@@ -4,10 +4,11 @@
 // open is part of the place (the setting only follows it); how wide is a
 // setting. The tree's library loads on first use. The sidebar's chrome
 // (sidebar.tsx) follows the states below.
-import { createSignal } from 'solid-js';
+import { flush } from 'solid-js';
 import { deliverAgentText, focusAgentSurface } from '../chat/deliver.ts';
 import { daemonFetch } from '../daemon/client.ts';
 import { openInPane } from '../files/open.tsx';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { go, here, onPlace } from '../nav/router.ts';
 import { isChatCard, newTabAt, onActivate, onScreen, store } from '../sessions/store.ts';
 import { matchesKey } from '../settings/keys.ts';
@@ -33,19 +34,19 @@ type View = typeof import('./view.tsx');
 type Draw = { mine: number; view: View; paths: string[] };
 
 // Whether the sidebar is open: assigned only by the router's explorer step.
-export const [open, setOpen] = createSignal(false);
+export const [open, setOpen] = syncSignal(false);
 // The listed root, for the heading (its name, the path as its title).
-export const [root, setRoot] = createSignal<{ name: string; path: string } | null>(null);
+export const [root, setRoot] = syncSignal<{ name: string; path: string } | null>(null);
 // Only folders are shown (too many files to list).
-export const [note, setNote] = createSignal(false);
+export const [note, setNote] = syncSignal(false);
 // A message in place of the tree; null while the tree shows. Before the
 // first listing it is '', so neither shows.
-export const [message, setMessage] = createSignal<string | null>('');
+export const [message, setMessage] = syncSignal<string | null>('');
 // The sidebar's width in px, from the settings or a drag; null until they apply.
-export const [width, setWidth] = createSignal<number | null>(null);
+export const [width, setWidth] = syncSignal<number | null>(null);
 
 // The last listing's tree; sidebar.tsx draws it once its host shows.
-const [toDraw, setToDraw] = createSignal<Draw | null>(null);
+const [toDraw, setToDraw] = syncSignal<Draw | null>(null);
 export const treeToDraw = toDraw;
 let drawn: Draw | null = null;
 let view: Promise<View> | null = null;
@@ -123,6 +124,7 @@ export function initExplorer(): void {
     const heldFocus =
       wasOpen && !to.explorer && !!document.getElementById('explorer')?.contains(document.activeElement);
     setOpen(to.explorer);
+    flush(); // refresh and watch read it
     if (to.explorer && !wasOpen) void refresh();
     watch();
     const shownTerm = onScreen();

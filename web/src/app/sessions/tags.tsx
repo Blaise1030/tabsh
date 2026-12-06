@@ -1,9 +1,12 @@
 // Tab labels: the repo a tab's shell is in, read from the daemon, and the tags
 // checked in the tab's right-click menu (kept in this browser). A tagged tab
 // shows its tags' colors, and the strip groups tabs by either (groups.tsx).
-import { createSignal, For, type JSX, Show } from 'solid-js';
-import { render } from 'solid-js/web';
+
+import { type JSX, render } from '@solidjs/web';
+import { For, Show } from 'solid-js';
 import { daemonFetch } from '../daemon/client.ts';
+import { listen } from '../kit/listen.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { icons } from '../ui/icons.tsx';
 import {
   exactTag,
@@ -104,7 +107,7 @@ function CheckRow(props: {
   let box!: HTMLInputElement;
   return (
     <label class={`label menu-check ${props.kind}`}>
-      <input ref={box} type="checkbox" class="input" checked={props.on} on:change={() => props.change(box.checked)} />
+      <input ref={box} type="checkbox" class="input" checked={props.on} onChange={() => props.change(box.checked)} />
       <i style={dot} />
       <span>{props.value}</span>
     </label>
@@ -122,8 +125,7 @@ export function CreateTagRow(props: { typed: string; make: () => void }): JSX.El
       tabindex="-1"
       // As a tag row: a press mustn't move focus, which a chip's popover
       // would take for leaving it.
-      on:mousedown={(e) => e.preventDefault()}
-      on:click={() => props.make()}
+      ref={[listen('mousedown', (e) => e.preventDefault()), listen('click', () => props.make())]}
     >
       {icons.plus()}
       <span>Create “{props.typed.trim()}”</span>
@@ -137,8 +139,8 @@ export function CreateTagRow(props: { typed: string; make: () => void }): JSX.El
 function TagMenu(props: { session: Session }): JSX.Element {
   const s = props.session;
   // Bumped to read the stored tags again, once a typed one is added.
-  const [read, reread] = createSignal(0);
-  const [typed, setTyped] = createSignal('');
+  const [read, reread] = syncSignal(0);
+  const [typed, setTyped] = syncSignal('');
   const tags = () => {
     read();
     return usedTags();
@@ -160,19 +162,21 @@ function TagMenu(props: { session: Session }): JSX.Element {
   return (
     <>
       <input
-        ref={field}
+        ref={[
+          (el) => (field = el as HTMLInputElement),
+          listen('input', () => setTyped(field.value)),
+          listen('keydown', (e) => {
+            if (e.key !== 'Enter' || e.isComposing) return;
+            e.preventDefault();
+            pick();
+          }),
+        ]}
         type="text"
         class="input"
         placeholder={SEARCH_TAGS}
-        maxLength={24}
+        maxlength={24}
         autocomplete="off"
         aria-label="Search or create tag"
-        on:input={() => setTyped(field.value)}
-        on:keydown={(e) => {
-          if (e.key !== 'Enter' || e.isComposing) return;
-          e.preventDefault();
-          pick();
-        }}
       />
       <div class="menu-list">
         <For each={searchTags(tags(), typed())}>

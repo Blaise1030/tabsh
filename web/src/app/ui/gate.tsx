@@ -1,8 +1,10 @@
 // The screens shown while the daemon can't be reached: start it, open its
 // own copy of the page (Safari), or pair this browser with it.
-import { createSignal, type JSX } from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
 import { gateMode, pairWith } from '../daemon/client.ts';
 import { LOCAL_APP } from '../daemon/config.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
 
 function Heading(props: { text: string }): JSX.Element {
   return (
@@ -24,7 +26,7 @@ function Command(): JSX.Element {
 
 export function Gate(): JSX.Element {
   const mode = gateMode;
-  const [invalid, setInvalid] = createSignal(false);
+  const [invalid, setInvalid] = syncSignal(false);
   let input!: HTMLInputElement;
   return (
     <div class="empty" id="gate" hidden={mode() === null}>
@@ -56,7 +58,7 @@ export function Gate(): JSX.Element {
         data-gate="pair"
         id="pair-form"
         hidden={mode() !== 'pair'}
-        on:submit={(e) => {
+        onSubmit={(e) => {
           e.preventDefault();
           if (pairWith(input.value)) input.value = '';
           else setInvalid(true);

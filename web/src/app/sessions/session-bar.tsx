@@ -1,6 +1,9 @@
 // The card's own bar: Agent, its side terminals, and + for another shell.
-import { For, type JSX, Show } from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
+import { For, Show } from 'solid-js';
 import { api } from '../daemon/client.ts';
+import { listen } from '../kit/listen.ts';
 import { go } from '../nav/router.ts';
 import { icons } from '../ui/icons.tsx';
 import { active, closeSession, isChatCard, onScreen, type Session, type SessionInfo, screen } from './store.ts';
@@ -39,10 +42,9 @@ function AgentTab(props: { card: Session }): JSX.Element {
   return (
     <button
       type="button"
-      class="side-tab"
-      classList={{ active: shown(), bell: card.bell(), unread: card.unread() }}
+      class={['side-tab', { active: shown(), bell: card.bell(), unread: card.unread() }]}
       role="tab"
-      aria-selected={shown()}
+      aria-selected={shown() ? 'true' : 'false'}
       onClick={() => {
         if (onScreen() === card) {
           if (!isChatCard(card)) card.term.focus();
@@ -61,15 +63,14 @@ function SideTab(props: { side: Session }): JSX.Element {
     // biome-ignore lint/a11y/useFocusableInteractive: a div, as it holds its Close button, which a button can't
     // biome-ignore lint/a11y/useKeyWithClickEvents: a div, as it holds its Close button, which a button can't
     <div
-      class="side-tab"
-      classList={{ active: shown(), bell: side.bell(), unread: side.unread() }}
+      class={['side-tab', { active: shown(), bell: side.bell(), unread: side.unread() }]}
       role="tab"
-      aria-selected={shown()}
+      aria-selected={shown() ? 'true' : 'false'}
       onClick={() => {
         if (onScreen() === side) side.term.focus();
         else go({ term: side.id });
       }}
-      on:auxclick={(e) => e.button === 1 && closeSession(side)}
+      onAuxClick={(e) => e.button === 1 && closeSession(side)}
     >
       <span class="tab-name">{side.name()}</span>
       <button
@@ -79,10 +80,10 @@ function SideTab(props: { side: Session }): JSX.Element {
         data-size="icon-xs"
         aria-label="Close terminal"
         // Native: stopped here, the click reaches neither the tab nor the page.
-        on:click={(e) => {
+        ref={listen('click', (e) => {
           e.stopPropagation();
           void closeSession(side);
-        }}
+        })}
       >
         {icons.close()}
       </button>

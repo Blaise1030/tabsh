@@ -1,7 +1,7 @@
 // Every icon in the app, as SVG elements: Lucide icons (ISC), the agents' marks
 // (Simple Icons, CC0) and the status glyphs. Each call returns a fresh <svg>, so one can sit in many places.
 // Functions only: nothing here touches the DOM until an icon is built.
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import type { Status } from '../board/model.ts';
 
 // A DOM node, not just JSX: VanJS views still put icons in their tags.

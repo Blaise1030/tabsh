@@ -2,9 +2,12 @@
 // following its session's states. A click picks it, a middle-click or its
 // button closes it, a right-click opens its tag menu. A copy (`.mirror`) is
 // another group's place for a tab with several tags, and acts for it.
-import { createMemo, createRenderEffect, type JSX } from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
+import { createMemo, createRenderEffect } from 'solid-js';
 import { STATUS_NAMES } from '../board/glyph.ts';
 import type { Card } from '../board/model.ts';
+import { listen } from '../kit/listen.ts';
 import { glyph, icons } from '../ui/icons.tsx';
 import { tagBar } from './labels.ts';
 import { active, closeSession, pick, type Session } from './store.ts';
@@ -33,22 +36,24 @@ export function Tab(props: { session: Session; group?: string; copy?: boolean; g
     // biome-ignore lint/a11y/useFocusableInteractive: a div, as it holds its Close button, which a button can't
     // biome-ignore lint/a11y/useKeyWithClickEvents: a div, as it holds its Close button, which a button can't
     <div
-      class={base}
+      class={[
+        base,
+        {
+          active: selected(),
+          bell: s.bell(),
+          unread: s.unread(),
+          archived: status() === 'archived',
+          tagged: tags().length > 0,
+          leaving: s.leaving(),
+        },
+      ]}
       // Toggled one by one, so the strip's own classes (dragging, …) stay.
-      classList={{
-        active: selected(),
-        bell: s.bell(),
-        unread: s.unread(),
-        archived: status() === 'archived',
-        tagged: tags().length > 0,
-        leaving: s.leaving(),
-      }}
       data-group={group}
       role="tab"
-      aria-selected={selected()}
+      aria-selected={selected() ? 'true' : 'false'}
       title={name()}
       onClick={() => pick(s)}
-      on:auxclick={(e) => e.button === 1 && closeSession(s)} // middle-click closes
+      onAuxClick={(e) => e.button === 1 && closeSession(s)} // middle-click closes
       onContextMenu={(e) => {
         e.preventDefault();
         openTagMenu(s, e.clientX, e.clientY);
@@ -65,10 +70,10 @@ export function Tab(props: { session: Session; group?: string; copy?: boolean; g
         data-size="icon-xs"
         aria-label="Close terminal"
         // Native: stopped here, the click never reaches the tab's own handler.
-        on:click={(e) => {
+        ref={listen('click', (e) => {
           e.stopPropagation();
           void closeSession(s);
-        }}
+        })}
       >
         {icons.close()}
       </button>
@@ -76,10 +81,10 @@ export function Tab(props: { session: Session; group?: string; copy?: boolean; g
   );
   const t = node as HTMLDivElement;
   // A tagged tab shows a bar in its tags' colors.
-  createRenderEffect(() => {
-    const list = tags();
+  createRenderEffect(tags, (list) => {
     if (list.length) t.style.setProperty('--tag', tagBar(list));
   });
+
   tabSessions.set(t, s);
   if (!grow) return t;
   // It grows in from nothing: the collapsed state is drawn first, then let go.

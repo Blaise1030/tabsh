@@ -4,9 +4,12 @@
 // agent: Allow or Deny posts to the daemon, and a 204 for an id the agent
 // already left is not an error. Consecutive tool calls fold into one
 // "N operations" collapsible.
-import { createEffect, createSignal, For, type JSX, Match, onCleanup, Show, Switch } from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
+import { createEffect, For, Match, Show, Switch } from 'solid-js';
 import { daemonFetch } from '../daemon/client.ts';
 import { rawBlobUrl } from '../files/api.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { type Icon, icons, providerIcon } from '../ui/icons.tsx';
 import { errorNotice, postApprove } from './client.ts';
 import { ZoomableImage } from './image-lightbox.tsx';
@@ -187,28 +190,30 @@ function UserMessage(props: { text: string; sessionId?: string }): JSX.Element {
 }
 
 function ChatImage(props: { path: string }): JSX.Element {
-  const [url, setUrl] = createSignal<string | null>(null);
-  createEffect(() => {
-    const path = props.path;
-    const hit = imageUrlReady.get(path);
-    if (hit) {
-      setUrl(hit);
-      return;
-    }
-    let cancelled = false;
-    setUrl(null);
-    void cachedImageUrl(path).then(
-      (u) => {
-        if (!cancelled) setUrl(u);
-      },
-      () => {
-        if (!cancelled) setUrl(null);
-      },
-    );
-    onCleanup(() => {
-      cancelled = true;
-    });
-  });
+  const [url, setUrl] = syncSignal<string | null>(null);
+  createEffect(
+    () => props.path,
+    (path) => {
+      const hit = imageUrlReady.get(path);
+      if (hit) {
+        setUrl(hit);
+        return;
+      }
+      let cancelled = false;
+      setUrl(null);
+      void cachedImageUrl(path).then(
+        (u) => {
+          if (!cancelled) setUrl(u);
+        },
+        () => {
+          if (!cancelled) setUrl(null);
+        },
+      );
+      return () => {
+        cancelled = true;
+      };
+    },
+  );
   return (
     <Show
       when={url()}
@@ -229,7 +234,7 @@ function PermissionRow(props: {
   tool: unknown;
   onError?: (message: string | null) => void;
 }): JSX.Element {
-  const [done, setDone] = createSignal(false);
+  const [done, setDone] = syncSignal(false);
   const answer = async (allow: boolean) => {
     if (done() || !props.sessionId || !props.requestId) return;
     setDone(true);

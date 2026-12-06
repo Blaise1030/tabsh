@@ -7,17 +7,10 @@
 // walk the shown tabs in strip order. Archived cards' tabs stay out of the
 // strip and its groups. Dragged into another tag's group (or
 // onto its label), a tab trades the tag it was dragged by for that one.
-import {
-  type Accessor,
-  children,
-  createEffect,
-  createMemo,
-  createRenderEffect,
-  createSignal,
-  type JSX,
-  onCleanup,
-  untrack,
-} from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
+import { type Accessor, children, createEffect, createMemo, createRenderEffect, onCleanup, untrack } from 'solid-js';
+import { syncSignal } from '../kit/sync-signal.ts';
 import type { TabGrouping } from '../settings/schema.ts';
 import { current, onApply } from '../settings/settings.ts';
 import { Presence } from '../ui/presence.tsx';
@@ -38,9 +31,9 @@ function loadCollapsed(): ReadonlySet<string> {
 }
 
 // The collapsed groups' keys, kept in this browser.
-export const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(loadCollapsed());
+export const [collapsed, setCollapsed] = syncSignal<ReadonlySet<string>>(loadCollapsed());
 // Applied, not saved, so the palette's preview regroups the strip too.
-export const [grouping, setGrouping] = createSignal<TabGrouping>(current.applied.tabGrouping);
+export const [grouping, setGrouping] = syncSignal<TabGrouping>(current.applied.tabGrouping);
 let activeGroup: string | null = null; // the group the active tab was picked in
 
 const strip = () => document.getElementById('tabs') as HTMLElement;
@@ -202,9 +195,12 @@ const exitTab = (node: Element): Promise<void> => (sessionOfTab(node)?.closed ? 
 function LoneTab(props: { session: Session }): HTMLElement {
   const s = props.session;
   const t = (<PlacedTab session={s} />) as HTMLElement;
-  createRenderEffect(() => {
-    t.hidden = !onStrip(s, followed);
-  });
+  createRenderEffect(
+    () => !onStrip(s, followed),
+    (hidden) => {
+      t.hidden = hidden;
+    },
+  );
   return t;
 }
 
@@ -237,9 +233,12 @@ function GroupBox(props: { group: Group; layout: Accessor<Layout> }): HTMLElemen
     >
       {(p) => {
         const t = (<PlacedTab session={p.s} group={key} copy={p.copy} />) as HTMLElement;
-        createRenderEffect(() => {
-          t.hidden = shut() && shown() !== p.s;
-        });
+        createRenderEffect(
+          () => shut() && shown() !== p.s,
+          (hidden) => {
+            t.hidden = hidden;
+          },
+        );
         nodes.set(p, t);
         return t;
       }}
@@ -247,14 +246,14 @@ function GroupBox(props: { group: Group; layout: Accessor<Layout> }): HTMLElemen
   ));
   let label!: HTMLButtonElement;
   const box = (
-    <div class="tab-group-box" classList={{ collapsed: shut() }} role="presentation" data-group={key}>
+    <div class={['tab-group-box', { collapsed: shut() }]} role="presentation" data-group={key}>
       <button
         ref={label}
         type="button"
         class="badge tab-group"
         data-variant="secondary"
         title={`${shut() ? 'Expand' : 'Collapse'} ${name}`}
-        aria-expanded={!shut()}
+        aria-expanded={!shut() ? 'true' : 'false'}
         onClick={() => toggleCollapsed(key)}
       >
         <i />
@@ -268,15 +267,18 @@ function GroupBox(props: { group: Group; layout: Accessor<Layout> }): HTMLElemen
   listed(() => box, { toArray: () => [label, ...rows.toArray()] });
   // Its narrowest: the label, and its shown tabs at their minimum width,
   // measured once the update is drawn.
-  createEffect(() => {
-    mine();
-    shut();
-    shown();
-    requestAnimationFrame(() => {
-      box.style.setProperty('--label', `${label.offsetWidth}px`);
-      box.style.setProperty('--tabs', String(box.querySelectorAll(':scope > .tab:not([hidden]):not(.leaving)').length));
-    });
-  });
+  createEffect(
+    () => [mine(), shut(), shown()],
+    () => {
+      requestAnimationFrame(() => {
+        box.style.setProperty('--label', `${label.offsetWidth}px`);
+        box.style.setProperty(
+          '--tabs',
+          String(box.querySelectorAll(':scope > .tab:not([hidden]):not(.leaving)').length),
+        );
+      });
+    },
+  );
   return box;
 }
 
@@ -320,10 +322,10 @@ export function TabStrip(): JSX.Element {
     </div>
   ) as HTMLElement;
   listed(() => el, rows);
-  createEffect(() => {
-    layout();
+  createEffect(layout, () => {
     requestAnimationFrame(updateFades);
   });
+
   return el;
 }
 

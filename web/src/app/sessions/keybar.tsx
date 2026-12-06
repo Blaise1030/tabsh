@@ -2,8 +2,9 @@
 // the keys a phone keyboard lacks (Esc, Ctrl, Tab, arrows), Space and Enter
 // in reach, and symbols it hides a page away. Shown on touch screens
 // only (CSS). Its buttons never take focus, so the keyboard stays up.
-import type { JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import { uploadFile } from '../daemon/client.ts';
+import { listen } from '../kit/listen.ts';
 import { shellQuote } from '../ui/drop-paths.ts';
 import { icons } from '../ui/icons.tsx';
 import type { ExtraKey } from './extra-keys.ts';
@@ -52,8 +53,8 @@ export function KeyBar(): JSX.Element {
         <button
           type="button"
           aria-label="Control"
-          aria-pressed={ctrl()}
-          on:pointerdown={keep}
+          aria-pressed={ctrl() ? 'true' : 'false'}
+          ref={listen('pointerdown', keep)}
           onClick={() => {
             setCtrlHeld(!ctrlHeld());
           }}
@@ -78,7 +79,7 @@ export function KeyBar(): JSX.Element {
 
 function key(id: ExtraKey, label: string, name: string): JSX.Element {
   return (
-    <button type="button" aria-label={name} on:pointerdown={keep} onClick={() => typeKey(id)}>
+    <button type="button" aria-label={name} ref={listen('pointerdown', keep)} onClick={() => typeKey(id)}>
       {label}
     </button>
   );
@@ -90,7 +91,7 @@ function Attach(): JSX.Element {
   let picker!: HTMLInputElement;
   return (
     <>
-      <button type="button" aria-label="Attach files" on:pointerdown={keep} onClick={() => picker.click()}>
+      <button type="button" aria-label="Attach files" ref={listen('pointerdown', keep)} onClick={() => picker.click()}>
         {icons.paperclip()}
       </button>
       <input
@@ -98,7 +99,7 @@ function Attach(): JSX.Element {
         type="file"
         multiple
         hidden
-        on:change={async () => {
+        onChange={async () => {
           const files = [...(picker.files ?? [])];
           picker.value = '';
           const target = onScreen();
@@ -137,7 +138,7 @@ function Paste(): [JSX.Element, JSX.Element] {
       class="paste-sheet"
       aria-label="Paste"
       onClick={(e) => e.target === sheet && sheet.close()} // the backdrop
-      on:close={() => {
+      onClose={() => {
         box.value = '';
         target?.term.focus();
         target = null;
@@ -151,7 +152,7 @@ function Paste(): [JSX.Element, JSX.Element] {
         spellcheck="false"
         autocapitalize="off"
         autocorrect="off"
-        on:paste={(e) => {
+        onPaste={(e) => {
           const text = e.clipboardData?.getData('text/plain') ?? '';
           if (!text) return;
           e.preventDefault();
@@ -188,7 +189,7 @@ function Paste(): [JSX.Element, JSX.Element] {
     box.focus();
   };
   const pasteButton = (
-    <button type="button" aria-label="Paste" on:pointerdown={keep} onClick={() => void open()}>
+    <button type="button" aria-label="Paste" ref={listen('pointerdown', keep)} onClick={() => void open()}>
       {icons.clipboardPaste()}
     </button>
   );

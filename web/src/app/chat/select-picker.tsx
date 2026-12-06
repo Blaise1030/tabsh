@@ -2,8 +2,12 @@
 // modes (how it asks permission). Hidden when the agent advertises none.
 // The popover is position:fixed and placed against the viewport so a sticky
 // composer dock or short card does not clip it.
-import { createEffect, createMemo, createSignal, For, type JSX, onCleanup, Show } from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
+import { createEffect, createMemo, For, Show } from 'solid-js';
 import { ApiError } from '../daemon/client.ts';
+import { listen } from '../kit/listen.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { icons, providerIcon } from '../ui/icons.tsx';
 import {
   type ChatSelect,
@@ -66,16 +70,16 @@ export function SelectPicker(props: {
         return agentMark()();
     }
   };
-  const [select, setSelect] = createSignal<ChatSelect | null>(null);
-  const [pending, setPending] = createSignal(false);
-  const [query, setQuery] = createSignal('');
+  const [select, setSelect] = syncSignal<ChatSelect | null>(null);
+  const [pending, setPending] = syncSignal(false);
+  const [query, setQuery] = syncSignal('');
   let trigger: HTMLButtonElement | undefined;
   let popover: HTMLDivElement | undefined;
   let optionsEl: HTMLDivElement | undefined;
 
-  const load = async (id: string): Promise<boolean> => {
+  const load = async (id: string, kind: SelectKind): Promise<boolean> => {
     try {
-      const next = props.kind === 'model' ? await fetchModels(id) : await fetchModes(id);
+      const next = kind === 'model' ? await fetchModels(id) : await fetchModes(id);
       if (next.options.length) {
         setSelect(next);
         return true;
@@ -89,44 +93,46 @@ export function SelectPicker(props: {
   // The list only exists after the ACP agent is live. Wake it (no prompt),
   // then poll until the list appears — otherwise the chip stays hidden next
   // to attach. Both pickers do this; start answers 204 once one is up.
-  createEffect(() => {
-    const id = props.sessionId;
-    setSelect(null);
-    let tries = 0;
-    let done = false;
-    let cancelled = false;
-    const tick = () => {
-      if (done || cancelled) return;
-      void load(id).then((ok) => {
-        if (ok) done = true;
-      });
-    };
-    void ensureChat(id)
-      .catch(() => {
-        /* backlog / conflict — still poll in case it is already live */
-      })
-      .finally(() => {
-        if (!cancelled) tick();
-      });
-    const iv = window.setInterval(() => {
-      tries += 1;
-      if (done || cancelled || tries > 40) {
+  createEffect(
+    () => ({ id: props.sessionId, kind: props.kind }),
+    ({ id, kind }) => {
+      setSelect(null);
+      let tries = 0;
+      let done = false;
+      let cancelled = false;
+      const tick = () => {
+        if (done || cancelled) return;
+        void load(id, kind).then((ok) => {
+          if (ok) done = true;
+        });
+      };
+      void ensureChat(id)
+        .catch(() => {
+          /* backlog / conflict — still poll in case it is already live */
+        })
+        .finally(() => {
+          if (!cancelled) tick();
+        });
+      const iv = window.setInterval(() => {
+        tries += 1;
+        if (done || cancelled || tries > 40) {
+          window.clearInterval(iv);
+          return;
+        }
+        tick();
+      }, 500);
+      return () => {
+        cancelled = true;
+        done = true;
         window.clearInterval(iv);
-        return;
-      }
-      tick();
-    }, 500);
-    onCleanup(() => {
-      cancelled = true;
-      done = true;
-      window.clearInterval(iv);
-    });
-  });
+      };
+    },
+  );
 
-  createEffect(() => {
-    props.busy;
-    void load(props.sessionId);
-  });
+  createEffect(
+    () => ({ busy: props.busy, id: props.sessionId, kind: props.kind }),
+    ({ id, kind }) => void load(id, kind),
+  );
 
   const placePopover = () => {
     const btn = trigger;
@@ -167,40 +173,43 @@ export function SelectPicker(props: {
     el.toggleAttribute('data-fade-bottom', fades.bottom);
   };
 
-  createEffect(() => {
-    if (!select()) return;
-    let obs: MutationObserver | undefined;
-    let cancelled = false;
-    const bind = () => {
-      if (cancelled) return;
-      const btn = trigger;
-      if (!btn) {
-        requestAnimationFrame(bind);
-        return;
-      }
-      obs = new MutationObserver(() => {
-        if (btn.getAttribute('aria-expanded') === 'true') {
-          setQuery('');
-          schedulePlace();
-          requestAnimationFrame(syncFades);
+  createEffect(
+    () => !!select(),
+    (shown) => {
+      if (!shown) return;
+      let obs: MutationObserver | undefined;
+      let cancelled = false;
+      const bind = () => {
+        if (cancelled) return;
+        const btn = trigger;
+        if (!btn) {
+          requestAnimationFrame(bind);
+          return;
         }
-      });
-      obs.observe(btn, { attributes: true, attributeFilter: ['aria-expanded'] });
-    };
-    bind();
-    const onReposition = () => {
-      placePopover();
-      syncFades();
-    };
-    window.addEventListener('resize', onReposition);
-    window.addEventListener('scroll', onReposition, true);
-    onCleanup(() => {
-      cancelled = true;
-      obs?.disconnect();
-      window.removeEventListener('resize', onReposition);
-      window.removeEventListener('scroll', onReposition, true);
-    });
-  });
+        obs = new MutationObserver(() => {
+          if (btn.getAttribute('aria-expanded') === 'true') {
+            setQuery('');
+            schedulePlace();
+            requestAnimationFrame(syncFades);
+          }
+        });
+        obs.observe(btn, { attributes: true, attributeFilter: ['aria-expanded'] });
+      };
+      bind();
+      const onReposition = () => {
+        placePopover();
+        syncFades();
+      };
+      window.addEventListener('resize', onReposition);
+      window.addEventListener('scroll', onReposition, true);
+      return () => {
+        cancelled = true;
+        obs?.disconnect();
+        window.removeEventListener('resize', onReposition);
+        window.removeEventListener('scroll', onReposition, true);
+      };
+    },
+  );
 
   const current = () => {
     const m = select();
@@ -222,14 +231,18 @@ export function SelectPicker(props: {
     return m.options.filter((o) => o.name.toLowerCase().includes(q) || o.id.toLowerCase().includes(q));
   });
 
-  createEffect(() => {
-    filtered();
-    query();
-    if (trigger?.getAttribute('aria-expanded') === 'true') {
-      schedulePlace();
-      requestAnimationFrame(syncFades);
-    }
-  });
+  createEffect(
+    () => {
+      filtered();
+      query();
+    },
+    () => {
+      if (trigger?.getAttribute('aria-expanded') === 'true') {
+        schedulePlace();
+        requestAnimationFrame(syncFades);
+      }
+    },
+  );
 
   const selectChoice = async (choice: ChatSelectChoice) => {
     if (props.busy || pending() || choice.id === select()?.current) return;
@@ -254,11 +267,11 @@ export function SelectPicker(props: {
       {(m) => (
         <div
           class="dropdown-menu chat-select-menu"
-          on:keydown={(e) => {
+          ref={listen('keydown', (e) => {
             if (e.key !== 'Escape' || !(e.currentTarget as Element).querySelector('[aria-expanded="true"]')) return;
             e.preventDefault();
             e.stopPropagation();
-          }}
+          })}
         >
           <button
             ref={trigger}
@@ -306,8 +319,8 @@ export function SelectPicker(props: {
                     <div
                       class="menu-check"
                       role="menuitemradio"
-                      aria-checked={opt.id === m().current}
-                      on:click={() => void selectChoice(opt)}
+                      aria-checked={opt.id === m().current ? 'true' : 'false'}
+                      ref={listen('click', () => void selectChoice(opt))}
                     >
                       <span class="chat-select-option">
                         <span class="chat-select-option-icon">{choiceIcon(opt)}</span>
