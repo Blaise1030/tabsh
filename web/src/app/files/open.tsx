@@ -1,7 +1,9 @@
 // The file step: the place's file is the active tab's, shown in the file
 // pane. The pane (with CodeMirror) is fetched on first use.
-import { createEffect, createRoot, createSignal } from 'solid-js';
-import { render } from 'solid-js/web';
+
+import { render } from '@solidjs/web';
+import { createEffect, createRoot, untrack } from 'solid-js';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { fileAction, type Place } from '../nav/place.ts';
 import { go, here, onLeave, onPlace } from '../nav/router.ts';
 import type { Host } from './pane.tsx';
@@ -21,7 +23,7 @@ let errorDispose: (() => void) | undefined;
 
 // Whether #pane and its divider show: the active tab has a file (pane.ts
 // derives it), or the editor couldn't load (the message says so).
-export const [paneShown, setPaneShown] = createSignal(false);
+export const [paneShown, setPaneShown] = syncSignal(false);
 
 export function initFilePane(h: Host, active: () => string | null): void {
   host = h;
@@ -43,11 +45,10 @@ export function initFilePane(h: Host, active: () => string | null): void {
   // runs outside main's createRoot, and before the pane module's render root.
   createRoot(() => {
     let shown = false;
-    createEffect(() => {
-      const v = paneShown();
+    createEffect(paneShown, (v) => {
       if (v === shown) return;
       shown = v;
-      host.layout();
+      untrack(() => host.layout());
     });
   });
 }

@@ -16,8 +16,10 @@
 // biome-ignore-all lint/a11y/useSemanticElements: Basecoat's dropdown markup, which its script and styles read
 // biome-ignore-all lint/a11y/useAriaPropsForRole: Basecoat's dropdown markup, which its script and styles read
 // biome-ignore-all lint/a11y/noRedundantRoles: Basecoat's dropdown markup, which its script and styles read
-import { createMemo, type JSX, onCleanup, Show } from 'solid-js';
+import type { JSX } from '@solidjs/web';
+import { createMemo, onCleanup, Show } from 'solid-js';
 import { ApiError, api } from '../daemon/client.ts';
+import { listen } from '../kit/listen.ts';
 import { closeSession, type Session, type SessionInfo } from '../sessions/store.ts';
 import { glyph, icons } from '../ui/icons.tsx';
 import { STATUS_NAMES } from './glyph.ts';
@@ -106,9 +108,9 @@ function MoveMenu(s: () => Session | null, trigger: Record<string, string>, face
   const stages = COLUMNS.map(({ status }) => (
     <div
       role="menuitemradio"
-      aria-checked={now() === status}
-      aria-disabled={now() === status}
-      on:click={() => moveTo(status)}
+      aria-checked={now() === status ? 'true' : 'false'}
+      aria-disabled={now() === status ? 'true' : 'false'}
+      ref={listen('click', () => moveTo(status))}
     >
       <StatusGlyph status={status} />
       <span>{STATUS_NAMES[status]}</span>
@@ -122,10 +124,10 @@ function MoveMenu(s: () => Session | null, trigger: Record<string, string>, face
         aria-label="Card"
         tabindex="-1"
         // Pointing at another row closes the Tags submenu.
-        on:mouseover={(e) => {
+        ref={listen('mouseover', (e) => {
           const row = (e.target as Element).closest('[role^="menuitem"]');
           if (row && row !== tags.row) tags.close();
-        }}
+        })}
       >
         <div role="group" aria-label="Move to">
           <div role="heading">Move to</div>
@@ -135,37 +137,37 @@ function MoveMenu(s: () => Session | null, trigger: Record<string, string>, face
         {tags.row}
         <Show when={editable()} keyed fallback={<span hidden />}>
           {(session) => (
-            <div role="menuitem" class="menu-edit" on:click={() => editCard(session)}>
+            <div role="menuitem" class="menu-edit" ref={listen('click', () => editCard(session))}>
               {icons.edit()}
               <span>Edit card</span>
             </div>
           )}
         </Show>
         <Show when={worktree()} fallback={<span hidden />}>
-          <div role="menuitem" on:click={() => createPr(false)}>
+          <div role="menuitem" ref={listen('click', () => createPr(false))}>
             {icons.arrowUpRight()}
             <span>Create PR</span>
           </div>
         </Show>
         <Show when={worktree()} fallback={<span hidden />}>
-          <div role="menuitem" on:click={() => createPr(true)}>
+          <div role="menuitem" ref={listen('click', () => createPr(true))}>
             {icons.arrowUpRight()}
             <span>Create draft PR</span>
           </div>
         </Show>
         <hr role="separator" />
         {/* Archive, or for an archived card, Restore (to Backlog). */}
-        <div role="menuitem" on:click={() => moveTo(archived() ? 'backlog' : 'archived')}>
+        <div role="menuitem" ref={listen('click', () => moveTo(archived() ? 'backlog' : 'archived'))}>
           <StatusGlyph status={archived() ? 'backlog' : 'archived'} />
           <span>{archived() ? 'Restore' : 'Archive'}</span>
         </div>
         <div
           role="menuitem"
           class="menu-danger"
-          on:click={() => {
+          ref={listen('click', () => {
             const session = s();
             if (session) void closeSession(session);
-          }}
+          })}
         >
           {icons.trash()}
           <span>Delete session</span>
@@ -180,7 +182,7 @@ function MoveMenu(s: () => Session | null, trigger: Record<string, string>, face
       aria-haspopup="menu"
       aria-expanded="false"
       // Runs before Basecoat's own click (added later).
-      on:click={() => placeUnderTrigger()}
+      ref={listen('click', () => placeUnderTrigger())}
     >
       {faced}
     </button>
@@ -205,13 +207,15 @@ function MoveMenu(s: () => Session | null, trigger: Record<string, string>, face
   const root = (
     <div
       class="dropdown-menu move-menu"
-      on:click={(e) => e.stopPropagation()}
-      on:keydown={(e) => e.stopPropagation()}
+      ref={[
+        listen('click', (e) => e.stopPropagation()),
+        listen('keydown', (e) => e.stopPropagation()),
+        listen('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }),
+      ]}
       // A right-click inside the open menu keeps it where it is.
-      on:contextmenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-      }}
     >
       {open}
       {popover}

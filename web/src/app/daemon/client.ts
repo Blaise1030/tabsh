@@ -1,6 +1,7 @@
 // Talking to the daemon: authenticated requests, the sessions API, and the
 // gate shown while the daemon can't be reached.
-import { createSignal } from 'solid-js';
+
+import { syncSignal } from '../kit/sync-signal.ts';
 import { DAEMON, MIXED_BLOCKED } from './config.ts';
 import { adoptToken, getToken } from './token.ts';
 
@@ -61,7 +62,7 @@ export function watchUrl(session: string): string {
 
 // Why the daemon can't be reached; null once it answers, hiding the gate.
 export type GateMode = 'offline' | 'safari' | 'pair';
-export const [gateMode, setGateMode] = createSignal<GateMode | null>(null);
+export const [gateMode, setGateMode] = syncSignal<GateMode | null>(null);
 let wake = () => {};
 
 // Holds startup until the daemon answers, showing why it can't be reached.

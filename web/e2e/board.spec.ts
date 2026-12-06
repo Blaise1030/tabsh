@@ -713,7 +713,7 @@ test("the group's tag starts as a chip, and taking it off leaves the card untagg
   daemon,
   project,
 }) => {
-  const grouping = (label: string) => page.locator(`#palette [role="menuitem"][data-filter="${label}"]`);
+  const grouping = (label: string) => page.locator(`#palette [data-slot="command-item"][data-filter="${label}"]`);
   await openApp(page, daemon);
   // The active tab, tagged, with tabs grouped by tag: a new card joins its group.
   await page.locator('#tabs .tab[aria-selected="true"]').click({ button: 'right' });
@@ -1011,7 +1011,7 @@ test('a card follows its terminal while the board is open', async ({ page, daemo
 
 test("an archived card's tab leaves the strip, grouped or not", async ({ page, daemon, project }) => {
   const oldTab = page.locator('#tabs .tab:not(.mirror)').filter({ hasText: 'Old work' });
-  const grouping = (label: string) => page.locator(`#palette [role="menuitem"][data-filter="${label}"]`);
+  const grouping = (label: string) => page.locator(`#palette [data-slot="command-item"][data-filter="${label}"]`);
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
   await col(page, 'backlog').locator('header .btn').click();

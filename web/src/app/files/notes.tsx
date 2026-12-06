@@ -3,8 +3,9 @@
 // live in the page. The editor draws the highlights. Comment text goes into
 // the DOM only as child strings and a textarea's value.
 import type { ChangeSet, Text } from '@codemirror/state';
-import { type Accessor, createRoot, createSignal, type JSX } from 'solid-js';
-import { render } from 'solid-js/web';
+import { type JSX, render } from '@solidjs/web';
+import { type Accessor, createRoot } from 'solid-js';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { isMac } from '../ui/dom.ts';
 import { type Icon, icons } from '../ui/icons.tsx';
 import { type Comment, commentMessage, mapComments, projectMessage, quoteParts, shortLines } from './comments.ts';
@@ -70,11 +71,11 @@ function SmallButton(props: { icon: Icon; label: string; onClick: () => void }):
 }
 
 export function createNotes(host: NotesHost): Notes {
-  const [comments, setComments] = createSignal<readonly Comment[]>([]);
-  const [files, setFiles] = createSignal<readonly FileBucket[]>([]);
-  const [hovered, setHovered] = createSignal<Comment | null>(null);
-  const [quoteLead, setQuoteLead] = createSignal('');
-  const [quoteRest, setQuoteRest] = createSignal('');
+  const [comments, setComments] = syncSignal<readonly Comment[]>([]);
+  const [files, setFiles] = syncSignal<readonly FileBucket[]>([]);
+  const [hovered, setHovered] = syncSignal<Comment | null>(null);
+  const [quoteLead, setQuoteLead] = syncSignal('');
+  const [quoteRest, setQuoteRest] = syncSignal('');
   let editor: Editor | null = null;
   let lostText = '';
   let picked: RestedSelection | null = null;
@@ -387,8 +388,10 @@ export function createNotes(host: NotesHost): Notes {
       const file = host.file();
       filePath = file.path;
       fileLabel = file.label;
-      setComments(files().find((f) => f.path === filePath)?.comments ?? []);
-      if (jumpId != null && !comments().some((c) => c.id === jumpId)) jumpId = null;
+      const shown = files().find((f) => f.path === filePath)?.comments ?? [];
+      setComments(shown);
+      if (jumpId != null && !shown.some((c) => c.id === jumpId)) jumpId = null;
+
       const i = files().findIndex((f) => f.path === filePath);
       if (i >= 0 && files()[i].label !== fileLabel) {
         setFiles(files().map((f, n) => (n === i ? { ...f, label: fileLabel } : f)));

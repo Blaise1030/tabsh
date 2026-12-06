@@ -4,9 +4,12 @@
 // the daemon replays finished turns before the new ones. A send paints the
 // user line at once; while a turn is open, further sends join a queue that
 // drains after turn_end (Steer stops first, then sends that text next).
-import { createEffect, createMemo, createSignal, For, type JSX, onCleanup, Show } from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
+import { createEffect, createMemo, For, Show, untrack } from 'solid-js';
 import { withImages } from '../board/model.ts';
 import { ApiError, uploadFile } from '../daemon/client.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { icons } from '../ui/icons.tsx';
 import { ApprovalsToggle } from './approvals-toggle.tsx';
 import { AttachBar, isImageFile, type PendingImage, revokeImages } from './attach.tsx';
@@ -26,17 +29,17 @@ export function ChatPanel(props: {
   /** When false, the panel stays mounted but drops its stream (tab not visible). */
   active?: boolean;
 }): JSX.Element {
-  const [transcript, setTranscript] = createSignal<Transcript>(emptyTranscript());
+  const [transcript, setTranscript] = syncSignal<Transcript>(emptyTranscript());
   // POSTed, waiting for the matching SSE user_text.
-  const [pendingUser, setPendingUser] = createSignal<string[]>([]);
+  const [pendingUser, setPendingUser] = syncSignal<string[]>([]);
   // Not POSTed yet; shown like user lines, drained when the turn is idle.
   // Hydrated from this browser so a refresh keeps the queue.
-  const [queue, setQueue] = createSignal<string[]>(loadQueue(props.sessionId));
-  const [notice, setNotice] = createSignal<string | null>(null);
-  const [images, setImages] = createSignal<PendingImage[]>([]);
+  const [queue, setQueue] = syncSignal<string[]>(untrack(() => loadQueue(props.sessionId)));
+  const [notice, setNotice] = syncSignal<string | null>(null);
+  const [images, setImages] = syncSignal<PendingImage[]>([]);
   // Follow new output only while the user is near the bottom.
-  const [pinned, setPinned] = createSignal(true);
-  const [showJump, setShowJump] = createSignal(false);
+  const [pinned, setPinned] = syncSignal(true);
+  const [showJump, setShowJump] = syncSignal(false);
   let scroller: HTMLDivElement | undefined;
   let posting = false;
   const isActive = () => props.active !== false;
@@ -72,7 +75,7 @@ export function ChatPanel(props: {
   const scrollToBottom = (force = false) => {
     const el = scroller;
     if (!el) return;
-    if (!force && !pinned()) return;
+    if (!force && !untrack(pinned)) return;
     requestAnimationFrame(() => {
       el.scrollTop = el.scrollHeight;
       setPinned(true);
@@ -116,111 +119,115 @@ export function ChatPanel(props: {
   };
 
   // Persist the not-yet-sent queue across reloads (and keep it while inactive).
-  createEffect(() => {
-    saveQueue(props.sessionId, queue());
-  });
+  createEffect(
+    () => ({ id: props.sessionId, list: queue() }),
+    ({ id, list }) => saveQueue(id, list),
+  );
 
-  createEffect(() => {
-    const id = props.sessionId;
-    // Inactive panels keep transcript + queue; only the visible card streams.
-    if (!isActive()) {
+  createEffect(
+    () => ({ id: props.sessionId, active: isActive() }),
+    ({ id, active }) => {
+      // Inactive panels keep transcript + queue; only the visible card streams.
+      if (!active) {
+        setPendingUser([]);
+        posting = false;
+        return;
+      }
       setPendingUser([]);
+      setNotice(null);
+      setPinned(true);
+      setShowJump(false);
+      // setImages updater does not subscribe this effect to `images`.
+      clearImages();
       posting = false;
-      return;
-    }
-    setPendingUser([]);
-    setNotice(null);
-    setPinned(true);
-    setShowJump(false);
-    // setImages updater does not subscribe this effect to `images`.
-    clearImages();
-    posting = false;
-    const ac = new AbortController();
-    let gone = false;
-    // Trailing timer while coalescing the SSE replay across TCP reads.
-    let replayTimer: ReturnType<typeof setTimeout> | null = null;
-    onCleanup(() => {
-      gone = true;
-      ac.abort();
-      if (replayTimer) {
-        clearTimeout(replayTimer);
-        replayTimer = null;
-      }
-    });
-    void (async () => {
-      // A stream error clears once the next connection delivers a chunk.
-      // A send error stays until the composer clears it.
-      let streamError = false;
-      while (!gone) {
-        // First idle window of each connection replaces; later flushes apply at the tip.
-        // A single queueMicrotask flush after the first read painted a partial replay
-        // (outdated transcript) before the rest of the history arrived.
-        let replacing = true;
-        let batch: ChatChunk[] = [];
-        let applyScheduled = false;
-        const flush = () => {
-          applyScheduled = false;
-          if (replayTimer) {
-            clearTimeout(replayTimer);
-            replayTimer = null;
-          }
-          if (gone || !batch.length) return;
-          const next = batch;
-          batch = [];
-          if (replacing) {
-            replacing = false;
-            setTranscript(replaceTranscript(next));
-            if (streamError) {
-              streamError = false;
-              setNotice(null);
-            }
-          } else {
-            setTranscript((t) => applyChunks(t, next));
-          }
-        };
-        const scheduleFlush = () => {
-          if (replacing) {
-            if (replayTimer) clearTimeout(replayTimer);
-            replayTimer = setTimeout(() => {
-              replayTimer = null;
-              flush();
-            }, 48);
-            return;
-          }
-          if (!applyScheduled) {
-            applyScheduled = true;
-            queueMicrotask(flush);
-          }
-        };
-        try {
-          await readChatStream(id, ac.signal, (chunk) => {
-            if (gone) return;
-            if (chunk.type === 'user_text' && typeof chunk.text === 'string') {
-              setPendingUser((list) => takePending(list, chunk.text ?? ''));
-            }
-            batch.push(chunk);
-            scheduleFlush();
-          });
-          // Connection ended mid-replay debounce: commit what we have.
-          if (!gone && batch.length) flush();
-        } catch (e) {
-          if (gone || ac.signal.aborted) return;
-          if (batch.length) flush();
-          streamError = true;
-          setNotice(e instanceof ApiError ? e.message : 'The chat stream stopped.');
+      const ac = new AbortController();
+      let gone = false;
+      // Trailing timer while coalescing the SSE replay across TCP reads.
+      let replayTimer: ReturnType<typeof setTimeout> | null = null;
+      const stop = () => {
+        gone = true;
+        ac.abort();
+        if (replayTimer) {
+          clearTimeout(replayTimer);
+          replayTimer = null;
         }
-        if (gone || ac.signal.aborted) return;
-        await wait(1000, ac.signal);
-      }
-    })();
-  });
+      };
+      void (async () => {
+        // A stream error clears once the next connection delivers a chunk.
+        // A send error stays until the composer clears it.
+        let streamError = false;
+        while (!gone) {
+          // First idle window of each connection replaces; later flushes apply at the tip.
+          // A single queueMicrotask flush after the first read painted a partial replay
+          // (outdated transcript) before the rest of the history arrived.
+          let replacing = true;
+          let batch: ChatChunk[] = [];
+          let applyScheduled = false;
+          const flush = () => {
+            applyScheduled = false;
+            if (replayTimer) {
+              clearTimeout(replayTimer);
+              replayTimer = null;
+            }
+            if (gone || !batch.length) return;
+            const next = batch;
+            batch = [];
+            if (replacing) {
+              replacing = false;
+              setTranscript(replaceTranscript(next));
+              if (streamError) {
+                streamError = false;
+                setNotice(null);
+              }
+            } else {
+              setTranscript((t) => applyChunks(t, next));
+            }
+          };
+          const scheduleFlush = () => {
+            if (replacing) {
+              if (replayTimer) clearTimeout(replayTimer);
+              replayTimer = setTimeout(() => {
+                replayTimer = null;
+                flush();
+              }, 48);
+              return;
+            }
+            if (!applyScheduled) {
+              applyScheduled = true;
+              queueMicrotask(flush);
+            }
+          };
+          try {
+            await readChatStream(id, ac.signal, (chunk) => {
+              if (gone) return;
+              if (chunk.type === 'user_text' && typeof chunk.text === 'string') {
+                setPendingUser((list) => takePending(list, chunk.text ?? ''));
+              }
+              batch.push(chunk);
+              scheduleFlush();
+            });
+            // Connection ended mid-replay debounce: commit what we have.
+            if (!gone && batch.length) flush();
+          } catch (e) {
+            if (gone || ac.signal.aborted) return;
+            if (batch.length) flush();
+            streamError = true;
+            setNotice(e instanceof ApiError ? e.message : 'The chat stream stopped.');
+          }
+          if (gone || ac.signal.aborted) return;
+          await wait(1000, ac.signal);
+        }
+      })();
+      return stop;
+    },
+  );
 
-  const postOne = async (text: string) => {
+  const postOne = async (text: string, id: string) => {
     setPendingUser((list) => [...list, text]);
     scrollToBottom(true);
     posting = true;
     try {
-      await postMessage(props.sessionId, text);
+      await postMessage(id, text);
       setNotice(null);
     } catch (e) {
       setPendingUser((list) => takePending(list, text));
@@ -232,19 +239,22 @@ export function ChatPanel(props: {
   };
 
   // When the agent is idle and something is queued, send the next line.
-  createEffect(() => {
-    if (busy() || posting) return;
-    const next = queue()[0];
-    if (!next) return;
-    setQueue((list) => list.slice(1));
-    void postOne(next);
-  });
+  createEffect(
+    () => ({ id: props.sessionId, open: busy(), next: queue()[0] }),
+    ({ id, open, next }) => {
+      if (open || posting || !next) return;
+      setQueue((list) => list.slice(1));
+      void postOne(next, id);
+    },
+  );
 
-  createEffect(() => {
-    viewChunks();
-    notice();
-    scrollToBottom();
-  });
+  createEffect(
+    () => {
+      viewChunks();
+      notice();
+    },
+    () => scrollToBottom(),
+  );
 
   return (
     <section class="chat" aria-label="Chat">
@@ -321,7 +331,7 @@ export function ChatPanel(props: {
                     scrollToBottom(true);
                     return;
                   }
-                  void postOne(body);
+                  void postOne(body, props.sessionId);
                 });
               }}
               onSteer={(text) => {

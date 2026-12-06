@@ -2,11 +2,15 @@
 // opened on first load (initWelcome) and again from the palette's Show
 // welcome, walked with Continue, left with Skip.
 // The view, theme, font, sound and agents screens carry their choices.
-import { createEffect, createSignal, For, type JSX, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
+import { createEffect, For, Match, onSettled, Show, Switch, untrack } from 'solid-js';
 import { SETUP_PROMPT, type Status } from '../board/model.ts';
 import { setStatus } from '../board/status.ts';
 import { openSetupCard } from '../board/view.tsx';
 import { gateMode } from '../daemon/client.ts';
+import { listen } from '../kit/listen.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { go } from '../nav/router.ts';
 import { FONTS, fontStack, THEMES, TYPING_SOUNDS } from '../settings/catalog.ts';
 import { current, saveSetting, saveSettings } from '../settings/settings.ts';
@@ -26,19 +30,19 @@ import {
 } from './steps.ts';
 
 // Which screen is on show; showWelcome resets it.
-const [step, setStep] = createSignal(0);
+const [step, setStep] = syncSignal(0);
 // The view picked on this opening, null until one is: its being set is also
 // what makes closing move the app there.
-const [pickedView, setPickedView] = createSignal<'kanban' | 'list' | null>(null);
+const [pickedView, setPickedView] = syncSignal<'kanban' | 'list' | null>(null);
 // The agents screen's providers and the chosen one.
-const [providers, setProviders] = createSignal<string[]>([]);
-const [provider, setProvider] = createSignal('');
+const [providers, setProviders] = syncSignal<string[]>([]);
+const [provider, setProvider] = syncSignal('');
 // The agents screen's setup card is on its way: Set up, Back and the two
 // finish buttons wait.
-const [busy, setBusy] = createSignal(false);
-const [chosenTheme, setChosenTheme] = createSignal(current.saved.theme);
-const [chosenFont, setChosenFont] = createSignal(current.saved.font);
-const [chosenSound, setChosenSound] = createSignal<string | null>(null);
+const [busy, setBusy] = syncSignal(false);
+const [chosenTheme, setChosenTheme] = syncSignal(current.saved.theme);
+const [chosenFont, setChosenFont] = syncSignal(current.saved.font);
+const [chosenSound, setChosenSound] = syncSignal<string | null>(null);
 
 const on = () => WELCOME_SCREENS[step()];
 // Every screen is a split. The title and description sit above the preview.
@@ -77,7 +81,7 @@ interface PreviewFrame {
 
 const OUTPUT_COUNT = 5;
 const fullPreview = (): PreviewFrame => ({ chars: PREVIEW_COMMAND.length, lines: OUTPUT_COUNT, caret: false });
-const [typedPreview, setTypedPreview] = createSignal(fullPreview());
+const [typedPreview, setTypedPreview] = syncSignal(fullPreview());
 let typingTimer = 0;
 let typingToken = 0;
 
@@ -134,7 +138,7 @@ function Ghost(props: { icon: Icon; extra?: string }): JSX.Element {
 function PreviewTab(props: { status: Status; name: string; selected?: boolean }): JSX.Element {
   return (
     // biome-ignore lint/a11y/useFocusableInteractive: preview chrome only; aria-hidden on the stage
-    <div class="tab" role="tab" aria-selected={!!props.selected}>
+    <div class="tab" role="tab" aria-selected={props.selected ? 'true' : 'false'}>
       <i class="tab-status" data-status={props.status}>
         {glyph(props.status)}
       </i>
@@ -298,7 +302,12 @@ function ChoiceCard(props: {
   onclick: () => void;
 }): JSX.Element {
   return (
-    <button type="button" class="welcome-choice-card" aria-pressed={props.selected()} on:click={props.onclick}>
+    <button
+      type="button"
+      class="welcome-choice-card"
+      aria-pressed={props.selected() ? 'true' : 'false'}
+      ref={listen('click', props.onclick)}
+    >
       <span class="welcome-choice-radio" aria-hidden="true" />
       <span class="welcome-choice-copy">
         <span class="welcome-choice-name">{props.label}</span>
@@ -317,12 +326,12 @@ function ScrollChoiceList(props: { children: JSX.Element }): JSX.Element {
     list.classList.toggle('fade-top', list.scrollTop > 1);
     list.classList.toggle('fade-bottom', end > 1 && list.scrollTop < end - 1);
   };
-  onMount(() => {
+  onSettled(() => {
     const observer = new ResizeObserver(update);
     observer.observe(list);
     list.addEventListener('scroll', update, { passive: true });
     update();
-    onCleanup(() => observer.disconnect());
+    return () => observer.disconnect();
   });
   return (
     <div ref={list} class="welcome-choice-list welcome-scroll-list">
@@ -466,7 +475,7 @@ function SoundChoices(props: { chosen: () => string | null }): JSX.Element {
 }
 
 function AgentChoices(props: { names: () => string[]; chosen: () => string }): JSX.Element {
-  const [copied, setCopied] = createSignal(false);
+  const [copied, setCopied] = syncSignal(false);
   let copyTimer = 0;
   const copyPrompt = () => {
     navigator.clipboard.writeText(SETUP_PROMPT).then(
@@ -507,7 +516,12 @@ function AgentChoices(props: { names: () => string[]; chosen: () => string }): J
       <pre class="welcome-prompt">
         <span class="welcome-prompt-mark">{'>'}</span>
         {` ${SETUP_PROMPT}  `}
-        <button type="button" class="welcome-prompt-copy" aria-label="Copy setup prompt" on:click={copyPrompt}>
+        <button
+          type="button"
+          class="welcome-prompt-copy"
+          aria-label="Copy setup prompt"
+          ref={listen('click', copyPrompt)}
+        >
           {copied() ? '[copied]' : '[copy]'}
         </button>
       </pre>
@@ -741,9 +755,12 @@ export function Welcome(): JSX.Element {
   const screen = () => WELCOME_SCREENS[step$()];
   const selected = (): 'kanban' | 'list' => picked$() ?? chosenView();
 
-  createEffect(() => {
-    if (screen().id !== 'sound') stopTyping();
-  });
+  createEffect(
+    () => screen().id !== 'sound',
+    (away) => {
+      if (away) untrack(stopTyping);
+    },
+  );
 
   const titleStyle = () => {
     if (screen().id !== 'font') return undefined;
@@ -756,7 +773,7 @@ export function Welcome(): JSX.Element {
       id="welcome"
       aria-label="Welcome"
       // A person expects Escape to dismiss a dialog; this one stays up.
-      on:cancel={(e) => e.preventDefault()}
+      onCancel={(e) => e.preventDefault()}
     >
       <div class="welcome-page" data-layout="split" data-screen={screen().id}>
         <div class="welcome-question">
@@ -804,9 +821,9 @@ export function Welcome(): JSX.Element {
                 data-variant="ghost"
                 hidden={step$() === 0}
                 disabled={busy()}
-                on:click={() => {
+                ref={listen('click', () => {
                   setStep(clampStep(step() - 1));
-                }}
+                })}
               >
                 Back
               </button>
@@ -816,10 +833,10 @@ export function Welcome(): JSX.Element {
                 data-variant="ghost"
                 hidden={!screen().skip}
                 disabled={busy()}
-                on:click={() => {
+                ref={listen('click', () => {
                   saveSetting('welcomeSeen', dismissWelcome().welcomeSeen);
                   closeWelcome();
-                }}
+                })}
               >
                 Skip
               </button>
@@ -831,14 +848,20 @@ export function Welcome(): JSX.Element {
                   class="btn"
                   data-variant="ghost"
                   disabled={busy()}
-                  on:click={() => {
+                  ref={listen('click', () => {
                     saveSettings(dismissWelcome());
                     closeWelcome(true);
-                  }}
+                  })}
                 >
                   Finish without setup
                 </button>
-                <button type="button" class="btn" autofocus disabled={busy()} on:click={() => void setUpAgent()}>
+                <button
+                  type="button"
+                  class="btn"
+                  autofocus
+                  disabled={busy()}
+                  ref={listen('click', () => void setUpAgent())}
+                >
                   {busy() ? 'Setting up…' : 'Set up'}
                 </button>
               </Show>
@@ -850,7 +873,7 @@ export function Welcome(): JSX.Element {
                   // at step 0), and an accidental Enter there ends the tour for
                   // good: focus lands on the safe button instead.
                   autofocus
-                  on:click={() => setStep(clampStep(step() + 1))}
+                  ref={listen('click', () => setStep(clampStep(step() + 1)))}
                 >
                   Continue
                 </button>
@@ -867,10 +890,7 @@ export function Welcome(): JSX.Element {
 // connection comes first.
 export function showWelcome(): void {
   if (gateMode() !== null) return;
-  // The palette is a modal too, so it goes first — opening the tour over it
-  // would throw. Its close listener walks the place back, exactly as Esc does.
-  const palette = document.getElementById('palette') as HTMLDialogElement | null;
-  if (palette?.open) palette.close();
+  // The palette, a modal too, closes itself before calling this.
   setStep(0);
   setPickedView(null);
   setBusy(false);

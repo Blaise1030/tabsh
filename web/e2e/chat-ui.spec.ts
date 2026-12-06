@@ -156,3 +156,34 @@ test('Stop ends the running turn and the composer works again', async ({ page, d
   await expect(page.locator('.chat-composer textarea')).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Stop' })).toBeHidden();
 });
+
+// F6.7: the agent's markdown renders through the in-repo renderer: each block
+// as its element, raw HTML only as text, and a file path opening in the pane.
+test('agent markdown renders its blocks, keeps raw HTML out, and opens file paths', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const readme = `${project}/README.md`;
+  await sendChat(page, `markdown ${readme}`);
+  const reply = page.locator('.chat-transcript .chat-md').filter({ hasText: 'Heading two' });
+  await expect(reply.getByRole('heading', { level: 2, name: 'Heading two' })).toBeVisible();
+  await expect(reply.getByRole('listitem')).toHaveText(['first item', 'second item']);
+  await expect(reply.getByRole('table')).toBeVisible();
+  await expect(reply.getByRole('cell', { name: 'b1' })).toBeVisible();
+  await expect(reply.locator('pre code')).toHaveText('let code = 1;');
+  const docs = reply.getByRole('link', { name: 'the docs' });
+  await expect(docs).toHaveAttribute('href', 'https://example.com/docs');
+  await expect(docs).toHaveAttribute('target', '_blank');
+  // The agent's raw <b> never becomes an element.
+  await expect(reply.locator('b')).toHaveCount(0);
+  await expect(reply).toContainText('bold stays text');
+  await expect(reply).toContainText('image tag.');
+  await expect(reply.locator('img')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as { __agentHtmlRan?: number }).__agentHtmlRan)).toBeUndefined();
+  // The file path is a link that opens the file in the pane.
+  await reply.getByRole('link', { name: readme }).click();
+  await expect(page.locator('#pane .pane-view:not([hidden]) .pane-head')).toContainText('README.md');
+});

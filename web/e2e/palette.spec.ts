@@ -1,18 +1,21 @@
-// The command palette, end to end: Basecoat's command menu caches its items,
-// so after a page change the arrow keys and the filter must work on the new
-// page's items, not the old page's.
+// The command palette, end to end: Solid UI's Command in a Solid UI Dialog.
+// After a page change the arrow keys and the filter must work on the new
+// page's rows, not the old page's.
 import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
 import { dropSessions, expect, openApp, setOnboarded, test } from './fixture.ts';
 
-const items = (page: Page) => page.locator('#palette-menu [role="menuitem"]');
-const shown = (page: Page) => page.locator('#palette-menu [role="menuitem"]:not([aria-hidden="true"])');
-const active = (page: Page) => page.locator('#palette-menu [role="menuitem"].active');
+// The palette's rows are the Command's items (`data-slot="command-item"`);
+// only the rows the search matches are on the page, so every row is shown.
+const palette = (page: Page) => page.getByRole('dialog', { name: 'Command menu' });
+const items = (page: Page) => palette(page).locator('[data-slot="command-item"]');
+const shown = items;
+const active = (page: Page) => palette(page).locator('[data-slot="command-item"][data-highlighted]');
 
 test('arrow keys work after changing page', async ({ page, daemon }) => {
   await openApp(page, daemon);
   await page.locator('#settings-btn').click();
-  await expect.poll(() => page.locator('#palette').evaluate((d) => (d as HTMLDialogElement).open)).toBe(true);
+  await expect(palette(page)).toBeVisible();
   await page.locator('#palette-input').fill('theme');
   await expect(active(page)).toHaveAttribute('data-filter', 'Theme…');
   await page.keyboard.press('Enter');
@@ -33,8 +36,9 @@ test('arrow keys work after changing page', async ({ page, daemon }) => {
   await expect(shown(page).nth(1)).toHaveAttribute('data-filter', 'Solarized Light');
 });
 
-const sessionRows = (page: Page) => page.locator('#palette-menu [role="menuitem"][data-session]:not([aria-hidden="true"])');
-const paletteOpen = (page: Page) => page.locator('#palette').evaluate((d) => (d as HTMLDialogElement).open);
+const sessionRows = (page: Page) => items(page).and(page.locator('[data-session]'));
+// The dialog stays on the page while closed: a missing one fails, not passes.
+const paletteOpen = (page: Page) => page.locator('#palette').evaluate((d) => d.checkVisibility());
 const urlTab = (page: Page) => new URL(page.url()).searchParams.get('tab');
 
 // A named card, made on the daemon; the app picks it up from the board events.
@@ -110,6 +114,51 @@ test.describe('sessions in the palette', () => {
     await expect.poll(() => urlTab(page)).toBe(a);
   });
 
+  // The slice's flow: the shortcut opens a Solid UI Command; a title narrows
+  // it to that session, `>` to sessions only; on a sub-page ↓ ↓ Enter runs the
+  // highlighted row.
+  test('the palette is a Solid UI Command: search, > for sessions, arrows on a sub-page', async ({ page, daemon }) => {
+    const headers = { Authorization: `Bearer ${daemon.token}` };
+    const settings = async () => (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    const before = await settings();
+    await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...before, tabGrouping: 'none' } });
+    try {
+      await openApp(page, daemon);
+      const login = await namedSession(page, daemon, 'fix login bug');
+      await namedSession(page, daemon, 'write release notes');
+      await openPaletteWithKeys(page);
+      await expect(palette(page).locator('[data-slot="command"]')).toBeVisible();
+      await expect(palette(page).getByRole('combobox')).toBeFocused();
+
+      await page.keyboard.type('login bug');
+      await expect(items(page)).toHaveCount(1);
+      await expect(items(page).first()).toHaveAttribute('data-session', login);
+      await expect(items(page).first()).toHaveAttribute('role', 'option');
+
+      await page.locator('#palette-input').fill('>');
+      await expect(sessionRows(page)).toHaveCount(3);
+      await expect(items(page)).toHaveCount(3);
+
+      await page.locator('#palette-input').fill('group tabs');
+      await expect(active(page)).toHaveAttribute('data-filter', 'Group tabs…');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#palette-input')).toHaveAttribute('placeholder', /Group tabs/);
+      await expect(items(page)).toHaveCount(3);
+      await expect(active(page)).toHaveAttribute('data-filter', 'No grouping');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('ArrowDown');
+      await expect(active(page)).toHaveAttribute('data-filter', 'By tag');
+      await page.keyboard.press('Enter');
+      await expect.poll(() => paletteOpen(page)).toBe(false);
+      await expect.poll(async () => (await settings()).tabGrouping).toBe('tag');
+    } finally {
+      await page.request.put(`${daemon.baseUrl}/api/settings`, {
+        headers,
+        data: { ...(await settings()), tabGrouping: before.tabGrouping },
+      });
+    }
+  });
+
   test('on the board, going to a session opens its card in the drawer', async ({ page, daemon }) => {
     await openApp(page, daemon);
     const login = await namedSession(page, daemon, 'fix login bug');
@@ -125,6 +174,25 @@ test.describe('sessions in the palette', () => {
     await expect.poll(() => new URL(page.url()).searchParams.get('drawer')).toBe('1');
     await expect(page.locator('#board')).toBeVisible();
   });
+});
+
+// The page's own shortcuts wait while the palette, a modal, is open: New card
+// would open a second modal over it, and Toggle board change the page under it.
+test('page shortcuts do nothing while the palette is open', async ({ page, daemon }) => {
+  await setOnboarded(page, daemon, true);
+  try {
+    await openApp(page, daemon);
+    await openPaletteWithKeys(page);
+    const board = await page.locator('#board').isVisible();
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+KeyC' : 'Alt+Shift+KeyN');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+KeyB' : 'Control+Shift+KeyB');
+    await page.waitForTimeout(300);
+    await expect(page.locator('#new-card')).not.toHaveAttribute('open');
+    expect(await page.locator('#board').isVisible()).toBe(board);
+    expect(await paletteOpen(page)).toBe(true);
+  } finally {
+    await setOnboarded(page, daemon, false);
+  }
 });
 
 // Saved board views are in the palette: picking one applies it; Clear view

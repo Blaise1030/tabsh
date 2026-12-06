@@ -70,7 +70,7 @@ test('search filters the tree by name, opens a match and restores the tree', asy
     await page.keyboard.press('ControlOrMeta+Shift+KeyE');
     await expect(page.locator('#explorer')).toBeHidden();
     await page.getByRole('button', { name: 'Settings' }).click();
-    await page.getByRole('menuitem', { name: /^Search files(?!…)/ }).click();
+    await page.locator('#palette').getByRole('option', { name: /^Search files(?!…)/ }).click();
     await expect(page.locator('#explorer')).toBeVisible();
     await expect(field).toBeFocused();
   });

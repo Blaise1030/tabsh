@@ -55,7 +55,7 @@ it in `state::router()`, and add its routes to `every_route_is_guarded`.
 | `daemon/` | `config.ts` (which daemon), `token.ts` and `parse.ts` (pairing), `client.ts` (`daemonFetch`, `api`, the connection gate) |
 | `settings/` | `catalog.ts` (themes, fonts, sounds), `keys.ts` (keybindings), `schema.ts` (`Settings`, cleanup, the agent providers: a name, a startup command with `{prompt}`, a resume command with `{session}`, an optional ACP command for UI mode), `settings.ts` (current values, apply, save, `keyHint`, `onApply` and `onSaved`) |
 | `sessions/` | `store.ts` (tabs and the active tab as states, sync; `sessionList` is cards only, each card's `sides` are its side terminals, `onScreen()` is the place's `term` or else the active card), `session-bar.ts` (Agent, those side terminals, and `+`, above the terminal in the terminals view and the board's drawer), `terminal.ts` (xterm, socket; only the on-screen terminal holds a socket — the place's `term`, or the active card, while terms or the board drawer show; a UI-mode card shows chat instead and does not attach — so sleep, tab switches and a drag that launches an agent do not replay every scrollback at once; reconnects still drain one at a time; the on-screen tab's live output reaches xterm once a frame, the replay at once; a reattach resumes after the bytes the screen holds rather than clearing it, and a parked tab's unpainted output is painted, not dropped), `coalesce.ts` (that per-frame write coalescing, pure), `keybar.ts` (the touch key bar under the terminal: a paperclip whose picked files are uploaded and their paths typed, as a drop's are, Paste (the clipboard API where the page may read it; over plain HTTP a sheet with a text box, where the phone's own Paste goes straight to the terminal and Send takes typed text), Esc, a sticky Ctrl, a one-tap ^C, Shift+Tab (back-tab, Claude Code's mode switch), Tab, Space, Enter, arrows and a few symbols, typed through xterm; its buttons never take focus; touch screens only, and while a terminal has focus the workspace ends above the keyboard, `--keyboard`), `extra-keys.ts` (what those keys type, arrows by cursor-key mode, and a Ctrl chord; pure), `touch.ts` (a terminal's touch gestures in place of xterm's: one finger scrolls the scrollback by whole lines, full-screen programs keep xterm's handling; a long press selects a word, a drag extends it, lifting copies it; two fingers pinch this device's font size, `setDeviceFontSize`, kept in the browser and cleared by choosing a size in the palette), `gestures.ts` (their arithmetic; pure), `heartbeat.ts` (a ping every 15 s and on waking, `online` or `pageshow`; no pong within 4 s drops the socket and reattaches, once its daemon has answered one; pure), `reconnect.ts` (coalesced sync, reconnect queue and in-view check, pure), `tab.ts` (a tab, drawn from its session's states), `tabs.ts` (tab strip, dragging tabs into order), `order.ts` (where a dragged tab lands), `tags.ts` (each tab's repo and tags, the tag menu: its field searches the tags in use and makes a new one), `groups.ts` (`TabStrip`, the strip drawn from state: grouping it by repo or tag, labels, collapsing, copies of multi-tag tabs; archived cards' tabs kept out of the strip and its groups), `labels.ts` (their pure logic), `bell.ts` and `bell-scan.ts`, `activity.ts` (what a board-events activity signal does to a tab: unread for a parked, inactive one, and a ring for any parked one, `ring()` deciding whether you're looking; pure; a signal's `title` renames a parked, unpinned tab in `board/events.ts`, as xterm's title does an attached one) |
-| `chat/` | A UI-mode card's agent surface: `client.ts` (SSE `data:` lines into the locked `UiChunk` shape, plus an `error` for a spawn or auth failure; one connection's replay replaces the transcript so a reconnect does not show finished turns twice; `POST …/chat/message`, `POST …/chat/stop`, `POST …/chat/approve`, `GET …/chat/models`, and `POST …/chat/model` through `daemonFetch`), `turn.ts` (a turn is open from `user_text` until `turn_end` or `error`), `panel.tsx` (`ChatPanel` with `{ sessionId }`), `composer.tsx`, `select-picker.tsx` (model and agent-mode chips when the agent advertises them; each model wears its vendor's mark, falling back to the card agent's), `model-brand.ts` (that inference, pure), `approvals-toggle.tsx` (Approve or Allow all for permission requests), `parts.tsx` (Solid JSX). `ui/app.tsx` mounts it instead of that card's `TermHost` when the on-screen card's `mode` is `ui` and the place names no side terminal |
+| `chat/` | A UI-mode card's agent surface: `client.ts` (SSE `data:` lines into the locked `UiChunk` shape, plus an `error` for a spawn or auth failure; one connection's replay replaces the transcript so a reconnect does not show finished turns twice; `POST …/chat/message`, `POST …/chat/stop`, `POST …/chat/approve`, `GET …/chat/models`, and `POST …/chat/model` through `daemonFetch`), `turn.ts` (a turn is open from `user_text` until `turn_end` or `error`), `panel.tsx` (`ChatPanel` with `{ sessionId }`), `composer.tsx`, `select-picker.tsx` (model and agent-mode chips when the agent advertises them; each model wears its vendor's mark, falling back to the card agent's), `model-brand.ts` (that inference, pure), `approvals-toggle.tsx` (Approve or Allow all for permission requests), `parts.tsx` (Solid JSX), `markdown.ts` (`chatTree`: a message's markdown as a remark syntax tree with GFM, file paths and URLs as links, raw HTML dropped, references resolved and unsafe targets emptied; pure) and `markdown.tsx` (that tree drawn as Solid elements, matched by position so a streaming reply patches what grew; a file path opens in the pane). `ui/app.tsx` mounts it instead of that card's `TermHost` when the on-screen card's `mode` is `ui` and the place names no side terminal |
 | `links/` | `links.ts` (finding URLs and paths), `provider.ts` (xterm link provider) |
 | `files/` | `api.ts` (file API client), `open.ts` (the file step and its unsaved-edits guard: the place's file is the active tab's, by the absolute path the daemon resolved; loads the pane on first use, reopens the other tabs' files after a reload), `remember.ts` (each tab's file, in `localStorage`), `pane.ts` and `editor.ts` (pane and CodeMirror), `comments.ts` (a source comment's range and the message Send pastes; `mapComments` moves a range with an edit and marks it lost when its quote no longer matches), `notes.ts` (the Comment button over a rested selection, the box and the hover card). The box shows the selection, its first line then the rest. Cancel sits on the left. Queue (Shift+Enter, outline) keeps the comment on the list, and Send directly (Enter, solid) pastes that one comment and leaves the others. The pane header's paper plane wears the comment count and opens the list for every file noted in this tab (each row is the muted file name and the lines, then the note, then the quote, each on its own line; choosing one opens that file and jumps to the passage). Opening another file keeps the comments. Send to terminal stays at the top of the list while the rows scroll, and pastes them through `Host.paste` only when that terminal is in bracketed-paste mode, then clears the list. The Markdown preview, still without script, draws each comment on the block it covers without scrolling the preview away, and a selection there offers Comment the same way the source does, including when the pointer is released at once. Unsent comments count as unsaved work (`hasUnsaved`, `isDirty`, `confirmDiscard`) |
 | `explorer/` | `explorer.ts` (the sidebar: its states `open`, `root`, `note`, `message`, `width`; toggle, divider drag, fetch on open and on tab switch, `/`, "Search files" and its keybinding opening the search), `sidebar.ts` (`Sidebar()`: the aside's root, note and message lines and the tree's host, made once, and the divider, from those states), `view.ts` (the tree, its search and its row menu, drawn by `@pierre/trees`), `listing.ts` (the listing as what the sidebar shows, row paths, pasted paths and `cd` commands, a row menu's entries, whether a key opens the search), `api.ts` (the listing request), `socket.ts` (the live socket, open while the sidebar is, reconnecting), `changes.ts` (a live message as tree operations, or a re-fetch for a new root) |
@@ -64,7 +64,8 @@ it in `state::router()`, and add its routes to `every_route_is_guarded`.
 | `remote/` | `model.ts` (which screen the palette's Open on another device page shows from the daemon's answer, its message, and a device's last-seen text; pure), `api.ts` (the four `/api/remote` calls through `daemonFetch`), `qr.ts` (the pairing QR as SVG elements, reaching `uqr` only through `import()`), `share.ts` (what those pages show and their changes, one at a time: the sharing switch, Add device, the QR and link shown once, revoking; the palette draws it and redraws on `onRemoteChange`, and `forgetRemote` drops it all once the pages are left; the link, which holds the device's token, is never stored, put in the address bar or logged) |
 | `welcome/` | `steps.ts` (the tour's screens as data — title, body, whether the screen offers Skip, whether it is the agents setup — with the step clamp, the settings a view choice saves and the choice the saved settings name, and what a dismissal and a finished setup write — pure), `view.ts` (the dialog: one full-page screen per step with its choices, opened on first load and again from the palette's Show welcome, which closes the palette first — both are modals; a layout picked during an opening moves the app to the board on close, Skip marks only the tour seen, and the agents screen's Set up opens the provider's setup card and ends the tour in split with that card once it opened) |
 | `pwa/` | `register.ts` (installability: `serviceWorkerUrl` says only `/app/` gets the worker at `/app/sw.js` — never the demo — and `initPwa` registers it; the manifest, worker and icons live in `web/public/app/`, served by the hosted site and embedded by the daemon; the worker caches the page shell and hashed `/_astro/` bundles cache-first, navigations network-first, and never intercepts `/api/`, `/ws` or `/sounds/`) |
-| `palette/` | `pages.ts` (what the palette offers; the root page leads with a Sessions group, the cards most recent first, archived last, picking one goes to its tab or, on the board, its card in the drawer), `search.ts` (what the search shows: a leading `>` narrows the root page to sessions matched by title, otherwise a session matches its title, folder name or note and a setting its label or keywords; an empty search lists the five most recent sessions; the visit order — pure; the menu filters manually (`data-filter="manual"`) so the palette applies it), `palette.ts` (dialog, preview, shortcuts, a text edit in its input (the agent providers' pages), the grouping page the group button and its keybinding open; Esc on a page returns to the page that opened it, the providers list from a provider; About tabsh and Performance are pages too, their rows copied on click; Performance is fetched from `/api/performance` each time it opens; Open on another device (`remote`, from Help) is a page, each device's own page (`remote:<id>`) holding Revoke, Esc there returning to the devices) |
+| `palette/` | `pages.ts` (what the palette offers; the root page leads with a Sessions group, the cards most recent first, archived last, picking one goes to its tab or, on the board, its card in the drawer), `search.ts` (what the search shows: a leading `>` narrows the root page to sessions matched by title, otherwise a session matches its title, folder name or note and a setting its label or keywords; an empty search lists the five most recent sessions; the visit order — pure; the Command gets `filter={false}` and shows only the rows this matches), `palette.tsx` (the kit's Command in the kit's Dialog, kept on the page while closed (`#palette`, `#palette-input`, `#palette-menu`); preview of the highlighted row, shortcuts, a text edit in its input (the agent providers' pages), the grouping page the group button and its keybinding open; Esc on a page returns to the page that opened it, the providers list from a provider; About tabsh and Performance are pages too, their rows copied on click; Performance is fetched from `/api/performance` each time it opens; Open on another device (`remote`, from Help) is a page, each device's own page (`remote:<id>`) holding Revoke, Esc there returning to the devices) |
+| `kit/` | The Solid UI components, copied in by `solidui-cli` (`web/components.json` points its aliases here) and owned here: `command.tsx`, `dialog.tsx`, `button.tsx` and what they use (`input-group.tsx`, `input.tsx`, `textarea.tsx`, `utils.ts`'s `cn`). Their behaviour (focus, keys, ARIA, `data-slot`) comes from UI SDK (`@ui-sdk/solid`, `@ui-sdk/core`, pinned exactly), their look from Tailwind classes; `styles/kit.css` holds the variants and utilities those classes need. `listen.ts`: a native listener as a ref, `ref={listen('click', h)}`. `sync-signal.ts`: `syncSignal`, the app's signal (below, Timing). `kit` is the bottom of the dependency chain: every feature may import it, and it imports none |
 | `ui/` | `dom.ts` (`isMac`, `phone`: a touch screen under 800px), `icons.tsx` (every icon, as SVG in JSX), `presence.tsx` (lists by key that keep leaving items while they exit), `app.tsx` (the page shell: the board replaces the workspace — terminals, file pane, then the file sidebar on the right — and the tab bar keeps only its Board button, the Filter button once the board is onboarded, and Settings; a clicked card (or the open tab, when the board is opened) shows the workspace in a drawer beside the board, and a click on the board's empty space closes it, `drawer=1` in the URL, with its own bar and a divider whose width is the `drawerWidth` setting; on a wide window that terminal column is the full height of the page, and the tab bar (Board, Filter, Settings) covers only the board, in columns and in the list; the drawer's close is arrow-right-to-line and its expand button hides the board, list and the board's bar, giving the drawer the page, with its own bar staying for the way back; the file explorer's button sits on the right of the tab bar and the drawer's bar, over the sidebar), `gate.tsx` (the connection gate's screens, from `daemon/client.ts`'s `gateMode`), `divider.ts`, `about.ts` (About tabsh's rows, fetched from `/api/about` each time the palette's About page opens), `drop.ts` and `drop-paths.ts`, `keyboard.ts` (`--keyboard`: how much an iOS on-screen keyboard covers, so the phone sheets sit above it), `no-markup.test.ts` (the guard: no `innerHTML` in the app) |
 
 **The demo (`web/src/demo/`, `web/src/pages/demo/`).** The landing page
@@ -85,8 +86,11 @@ and a new daemon endpoint may need an answer in `demo/daemon.ts`.
 The page's CSS is in `web/src/styles/app.css`. Shared design tokens (shadcn-shaped
 CSS variables plus a Tailwind `@theme` bridge) live in `web/src/styles/tokens.css`:
 `settings` sets `--term-bg` / `--term-fg` on `<html>`, `html.themed` derives
-`--background`, `--foreground`, `--muted`, and the rest, and Basecoat consumes
-those same variables. The page's `<head>` is in `web/src/pages/app/index.astro`;
+`--background`, `--foreground`, `--muted`, and the rest, and Basecoat and the
+kit's Tailwind classes consume those same variables. `web/src/styles/kit.css`
+adds what the kit's classes need (Solid UI's data-state variants,
+`tw-animate-css`, `scroll-fade-y`) and `@ui-sdk/core/layer.css` comes first.
+Basecoat stays loaded for the views not yet on the kit. The page's `<head>` is in `web/src/pages/app/index.astro`;
 its body is one mount point, `#app`, and `main.ts` mounts `ui/app.tsx`'s `App()`
 into it first, so the markup comes from components.
 
@@ -95,6 +99,7 @@ into it first, so the markup comes from components.
   - `nav` → `daemon` → `settings` → `sound`
   - `nav` → `daemon` → `chat` → `sessions` → `explorer` → `palette` and `ui` → `main`
   - `nav` → `daemon` → `files` → `links` → `sessions`
+  - `kit` is below them all: any feature may import it; it imports none.
 
   A lower feature never imports a higher one:
   - `settings` tells others about changes through `onApply` and `onSaved`;
@@ -109,23 +114,56 @@ into it first, so the markup comes from components.
   reload then walk the same places.
 - **Pure logic stays testable:** files that `node --test` loads don't touch
   the DOM when imported: `links.ts`, `files/api.ts`, `files/comments.ts`, `daemon/parse.ts`,
-  `chat/client.ts`, `chat/deliver.ts`, `chat/model-brand.ts`,
+  `chat/client.ts`, `chat/deliver.ts`, `chat/markdown.ts`, `chat/model-brand.ts`,
   `settings/catalog.ts`, `keys.ts`, `schema.ts`, `sessions/bell-scan.ts`, `sessions/activity.ts`,
   `sessions/coalesce.ts`, `sessions/extra-keys.ts`, `sessions/gestures.ts`, `sessions/heartbeat.ts`, `sessions/labels.ts`, `sessions/order.ts`, `sessions/reconnect.ts`,
   `explorer/listing.ts`, `explorer/changes.ts`, `board/folders.ts`, `board/query.ts`, `board/views.ts`, `palette/search.ts`, `welcome/steps.ts`, `remote/model.ts`, `pwa/register.ts`, `ui/drop-paths.ts`, `ui/presence.ts`, `ui/performance.ts`, `nav/place.ts`, and `ui/no-markup.test.ts`'s rule (it only reads files). Their tests sit beside them as `*.test.ts`.
-- **Components:** a component is a function returning JSX in a `.tsx` file.
-  Props are typed and not destructured. Lists and conditionals use `<For>`
-  and `<Show>`. Prefer `on:` handlers where stopPropagation or capture
-  matters. User text goes in as a child string or an attribute value, never
-  as markup.
+- **Components (Solid 2):** a component is a function returning JSX in a
+  `.tsx` file. Props are typed and not destructured. Lists and conditionals
+  use `<For>` (`keyed={false}` for rows matched by position) and `<Show>`.
+  New controls come from `kit/`. User text goes in as a child string or an
+  attribute value, never as markup.
+  - **Events:** `onClick`, `onKeyDown` and the other bubbling events are
+    delegated to the page root, so they run after native listeners on an
+    ancestor. A handler that must act first (stopPropagation inside a
+    clickable parent, a menu row before the menu's own script) listens on
+    its element: `ref={listen('click', h)}` (`kit/listen.ts`). There is no
+    `on:` or `oncapture:`.
+  - **Attributes** are lowercase (`tabindex`, `maxlength`); a boolean is
+    presence, so ARIA states take strings (`aria-pressed={on ? 'true' :
+    'false'}`), and so does `spellcheck="false"`. Classes toggle with
+    `class={['base', { on: on() }]}`; there is no `classList`.
 - **State:** each feature owns its `createSignal` pairs; the router's steps
   assign them. Signals are assigned whole (`setX(next)`), never mutated in
-  place. There is no global store. Read signals in JSX or in effects
-  (`createEffect`, `createComputed`), not once in a component body for a
-  value that should update.
-- **Timing:** do not wait for a framework to apply state. Use `ref`,
-  `onMount` and `createEffect` for work that needs the DOM after render.
-  xterm, CodeMirror and the tree stay in hosts created once.
+  place. There is no global store. Read signals in JSX, a memo or an
+  effect's first function, not once in a component body for a value that
+  should update (the dev build warns `STRICT_READ_UNTRACKED`). A value
+  derived and also written is `createSignal(prev => …)`.
+- **Effects:** `createEffect(read, apply)`: the first function reads what it
+  follows, the second acts on what it returned and may return a cleanup.
+  The second reads nothing reactive itself; when it calls code that does,
+  for the state at that moment, it wraps the call in `untrack`. Signals are
+  written from event handlers, router steps, an effect's second function or
+  async callbacks, never from a component body, a memo or an effect's first
+  function (`REACTIVE_WRITE_IN_OWNED_SCOPE`).
+- **Timing:** Solid 2 applies a write on the next microtask: with
+  `createSignal`, `setX(1); x()` still reads the old value. The app's
+  signals are `syncSignal` (`kit/sync-signal.ts`), which keeps the last
+  value written: an untracked read (an event handler, a router step, an
+  effect's second function, `untrack`) gets it at once, as on Solid 1; a
+  tracked read (JSX, a memo, an effect's first function) follows Solid's
+  flush. So a memo read right after a write, and the DOM, are still the old
+  ones until the flush: code that needs them calls `flush()` (the router
+  does after each step; the palette before moving focus). Only a value
+  derived and written (`createSignal(prev => …)`) stays a plain signal.
+  There is no `batch`. Use `ref`, `onSettled` (it returns its cleanup) and
+  effects for work that needs the DOM after render. xterm, CodeMirror and
+  the tree stay in hosts created once.
+
+- **Dev diagnostics fail the e2e suite:** `npm run build:dev` builds the app
+  with Solid's development build (never committed), and `e2e/fixture.ts`
+  fails any spec whose page logs a Solid diagnostic.
+
 - **The editor stays lazy:** `files/pane.ts` and `editor.ts` (CodeMirror,
   `marked`) are only reached through `import()`. The daemon test
   `entry_script_does_not_bundle_the_editor` fails if the page's first load

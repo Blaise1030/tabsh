@@ -7,9 +7,12 @@
 // drag that starts an agent (or a wake after sleep) does not replay every
 // tab's scrollback on the main thread. Reconnects still drain one at a time
 // with backoff if the visible socket drops.
-import { createEffect, createMemo, createRenderEffect, createSignal, type JSX, untrack } from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
+import { createEffect, createMemo, createRenderEffect, untrack } from 'solid-js';
 import { cardOf } from '../board/status.ts';
 import { socketUrl } from '../daemon/client.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { linkProvider } from '../links/provider.ts';
 import { here } from '../nav/router.ts';
 import { current, terminalOptions } from '../settings/settings.ts';
@@ -85,7 +88,7 @@ function inView(s: Session): boolean {
 }
 
 // The touch key bar's Ctrl: held for the next key typed.
-export const [ctrlHeld, setCtrlHeld] = createSignal(false);
+export const [ctrlHeld, setCtrlHeld] = syncSignal(false);
 
 // Types an extra key into the on-screen terminal, as if from its keyboard.
 export function typeKey(key: ExtraKey): void {
@@ -304,14 +307,14 @@ export function openSession(info: SessionInfo): Session {
     term.focus();
   });
 
-  const [readName, writeName] = createSignal(name);
-  const [readBell, writeBell] = createSignal(false);
-  const [readUnread, writeUnread] = createSignal(false);
-  const [readCard, writeCard] = createSignal(cardOf(info));
-  const [readTags, writeTags] = createSignal<string[]>([]);
-  const [readRepo, writeRepo] = createSignal<string | null>(null);
-  const [readLeaving, writeLeaving] = createSignal(false);
-  const [readSides, writeSides] = createSignal<Session[]>([]);
+  const [readName, writeName] = syncSignal(name);
+  const [readBell, writeBell] = syncSignal(false);
+  const [readUnread, writeUnread] = syncSignal(false);
+  const [readCard, writeCard] = syncSignal(cardOf(info));
+  const [readTags, writeTags] = syncSignal<string[]>([]);
+  const [readRepo, writeRepo] = syncSignal<string | null>(null);
+  const [readLeaving, writeLeaving] = syncSignal(false);
+  const [readSides, writeSides] = syncSignal<Session[]>([]);
   const s: Session = {
     id,
     name: readName,
@@ -397,20 +400,27 @@ export function TermHost(props: { session: Session }): JSX.Element {
   const tab = active;
   // A render effect: Solid runs these before any effect, so the terminal
   // shows before the one below fits or focuses it.
-  createRenderEffect(() => s.el.classList.toggle('active', shown()?.id === s.id));
+  createRenderEffect(
+    () => shown()?.id === s.id,
+    (on) => {
+      s.el.classList.toggle('active', on);
+    },
+  );
   // Each time the tab or term step puts a terminal on screen (a new
   // `shownTurn`): if it's this one, fit it to the view it now has and give it
   // the keyboard. A memo, so a mirror that fires again without a new turn
   // doesn't take the keyboard back.
   const turn = createMemo(shownTurn);
-  createEffect(() => {
-    const t = turn();
-    const card = untrack(tab);
-    if (untrack(shown) !== s || !card) return;
-    if (t.tab) scrollToTab(card);
-    sendSize(s);
-    s.term.focus();
-  });
+  createEffect(turn, (t) =>
+    untrack(() => {
+      const card = tab();
+      if (shown() !== s || !card) return;
+      if (t.tab) scrollToTab(card);
+      sendSize(s);
+      s.term.focus();
+    }),
+  );
+
   return s.el;
 }
 

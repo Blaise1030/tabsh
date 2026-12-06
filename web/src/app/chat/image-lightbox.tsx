@@ -1,6 +1,7 @@
 // Click-to-zoom for chat images: a native <dialog> lightbox (no Spotlight.js).
-import { type JSX, Show } from 'solid-js';
-import { Portal } from 'solid-js/web';
+
+import { type JSX, Portal } from '@solidjs/web';
+import { Show } from 'solid-js';
 import { icons } from '../ui/icons.tsx';
 
 export function ZoomableImage(props: { src: string; alt?: string; title?: string; class?: string }): JSX.Element {

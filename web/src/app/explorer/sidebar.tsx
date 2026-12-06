@@ -4,7 +4,9 @@
 // All of it follows explorer.ts's states; the tree's host is made once here
 // and filled by view.tsx. The root's name and path come from the disk: text
 // and an attribute value only.
-import { createRenderEffect, type JSX, untrack } from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
+import { createRenderEffect, untrack } from 'solid-js';
 import { drawTree, message, note, open, root, treeToDraw, width } from './explorer.ts';
 
 export function Sidebar(): JSX.Element {
@@ -17,12 +19,14 @@ export function Sidebar(): JSX.Element {
   // One effect shows the host and then draws the listing's tree into it, so
   // the tree is never drawn into a hidden host, whatever order Solid runs its
   // effects in.
-  createRenderEffect(() => {
-    const treeShown = msg() === null;
-    host.hidden = !treeShown;
-    const tree = treeToDraw();
-    if (tree && treeShown && shown()) untrack(() => drawTree(host, tree));
-  });
+  createRenderEffect(
+    () => ({ treeShown: msg() === null, tree: treeToDraw(), on: shown() }),
+    ({ treeShown, tree, on }) => {
+      host.hidden = !treeShown;
+      if (tree && treeShown && on) untrack(() => drawTree(host, tree));
+    },
+  );
+
   return (
     <>
       <div id="explorer-divider" hidden={!shown()} />

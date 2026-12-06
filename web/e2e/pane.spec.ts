@@ -8,15 +8,15 @@ const shown = (page: Page) => page.locator('#pane .pane-view:not([hidden])');
 // Picks `name` from the palette's theme page.
 async function pickTheme(page: Page, name: string): Promise<void> {
   await page.locator('#settings-btn').click();
-  await expect.poll(() => page.locator('#palette').evaluate((d) => (d as HTMLDialogElement).open)).toBe(true);
+  await expect.poll(() => page.locator('#palette').evaluate((d) => d.checkVisibility())).toBe(true);
   await page.locator('#palette-input').fill('theme');
-  await expect(page.locator('#palette-menu [role="menuitem"].active')).toHaveAttribute('data-filter', 'Theme…');
+  await expect(page.locator('#palette-menu [data-slot="command-item"][data-highlighted]')).toHaveAttribute('data-filter', 'Theme…');
   await page.keyboard.press('Enter');
   await expect(page.locator('#palette-input')).toHaveAttribute('placeholder', /Search themes/);
   await page.locator('#palette-input').fill(name);
-  await expect(page.locator('#palette-menu [role="menuitem"].active')).toHaveAttribute('data-filter', name);
+  await expect(page.locator('#palette-menu [data-slot="command-item"][data-highlighted]')).toHaveAttribute('data-filter', name);
   await page.keyboard.press('Enter');
-  await expect.poll(() => page.locator('#palette').evaluate((d) => (d as HTMLDialogElement).open)).toBe(false);
+  await expect.poll(() => page.locator('#palette').evaluate((d) => d.checkVisibility())).toBe(false);
 }
 
 // One frame or one editor, never both or two.

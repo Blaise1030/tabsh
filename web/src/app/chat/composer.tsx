@@ -1,7 +1,10 @@
 // The footer of a UI card: Enter sends (or queues while busy); ⌘Enter steers.
 // Stop cancels an open turn so a hung agent does not queue forever.
-import { createEffect, createSignal, type JSX, onCleanup, Show } from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
+import { createEffect, Show } from 'solid-js';
 import { ApiError } from '../daemon/client.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { icons } from '../ui/icons.tsx';
 import { isImageFile } from './attach.tsx';
 import { postStop } from './client.ts';
@@ -19,7 +22,7 @@ export function Composer(props: {
   /** Stop the turn, then send this text next (skip the queue front). */
   onSteer: (text: string) => void;
 }): JSX.Element {
-  const [text, setText] = createSignal('');
+  const [text, setText] = syncSignal('');
   let field: HTMLTextAreaElement | undefined;
   const fitField = () => {
     const el = field;
@@ -27,21 +30,16 @@ export function Composer(props: {
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
   };
-  createEffect(() => {
-    const id = props.sessionId;
-    const attachImages = props.onPasteImages;
-    onCleanup(
+  createEffect(
+    () => ({ id: props.sessionId, attachImages: props.onPasteImages }),
+    ({ id, attachImages }) =>
       registerComposer(id, {
         insert: (incoming) => setText((cur) => insertIntoComposer(cur, incoming)),
         focus: () => field?.focus(),
         attachImages,
       }),
-    );
-  });
-  createEffect(() => {
-    text();
-    queueMicrotask(fitField);
-  });
+  );
+  createEffect(text, () => queueMicrotask(fitField));
 
   const take = (): string | null => {
     const value = text().trim();

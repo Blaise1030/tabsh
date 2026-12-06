@@ -2,12 +2,14 @@
 // tab this browser has selected is kept locally.
 import type { FitAddon as Fit } from '@xterm/addon-fit';
 import type { Terminal as XTerm } from '@xterm/xterm';
-import { type Accessor, batch, createSignal, type Setter } from 'solid-js';
+import { type Accessor, flush, type Setter } from 'solid-js';
+
 import type { Card } from '../board/model.ts';
 import { applyCard, cardOf } from '../board/status.ts';
 import { focusAgentSurface } from '../chat/deliver.ts';
 import { api } from '../daemon/client.ts';
 import { loadedPane } from '../files/open.tsx';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { go, here, onPlace } from '../nav/router.ts';
 import { clearBell, updateBadge } from './bell.ts';
 import type { Coalescer } from './coalesce.ts';
@@ -95,15 +97,15 @@ export function onActivate(fn: () => void): void {
 
 // The open tabs in strip order, replaced on open, close and reorder; and the
 // active one, which only the router's tab step sets (through activate).
-export const [sessionList, setSessionList] = createSignal<Session[]>([]);
-export const [active, setActive] = createSignal<Session | null>(null);
+export const [sessionList, setSessionList] = syncSignal<Session[]>([]);
+export const [active, setActive] = syncSignal<Session | null>(null);
 // The terminal on screen: a side terminal named by the place, else the active card.
-export const [screen, setScreen] = createSignal<Session | null>(null);
+export const [screen, setScreen] = syncSignal<Session | null>(null);
 // A new value each time the tab or term step puts a terminal on screen, even
 // the one already there: TermHost then fits and focuses it, and after the
 // tab step brings its tab into view. Written after `screen`, so the
 // terminal shows before this is heard.
-export const [shownTurn, setShownTurn] = createSignal<{ tab: boolean }>({ tab: false });
+export const [shownTurn, setShownTurn] = syncSignal<{ tab: boolean }>({ tab: false });
 export function onScreen(): Session | null {
   return screen();
 }
@@ -132,7 +134,7 @@ export const store: { readonly sessions: Session[]; readonly active: Session | n
 };
 // The tab step found no tab to show: the empty state's cue. False until
 // that step first runs, so the empty state stays hidden while tabs restore.
-export const [noTab, setNoTab] = createSignal(false);
+export const [noTab, setNoTab] = syncSignal(false);
 export function setSessions(next: Session[]): void {
   setSessionList(next);
 }
@@ -241,18 +243,17 @@ export function sendSize(s: Session): void {
 
 // Only the router's tab step calls this; everything else calls go().
 export function activate(s: Session | null): void {
-  batch(() => {
-    setActive(s);
-    setNoTab(!s);
-    const termId = here().term;
-    const side = s && termId ? s.sides().find((x) => x.id === termId) : undefined;
-    setScreen(side ?? s);
-    if (s) {
-      const shown = screen() ?? s;
-      shown.setUnread(false);
-      setShownTurn({ tab: true });
-    }
-  });
+  const termId = here().term;
+  const side = s && termId ? s.sides().find((x) => x.id === termId) : undefined;
+  setActive(s);
+  setNoTab(!s);
+  setScreen(side ?? s);
+  if (s) {
+    (side ?? s).setUnread(false);
+    setShownTurn({ tab: true });
+  }
+  // What follows, and the listeners, read the new tab.
+  flush();
   loadedPane()?.show(s?.id ?? null);
   updateBadge();
   if (s) {

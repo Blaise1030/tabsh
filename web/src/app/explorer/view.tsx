@@ -4,6 +4,7 @@
 // and are untrusted: the library renders them as text, and nothing here puts
 // one in markup.
 import { type ContextMenuItem, type ContextMenuOpenContext, FileTree } from '@pierre/trees';
+import { listen } from '../kit/listen.ts';
 import type { Op } from './changes.ts';
 import { enterAction, menuStep, type RowAction, rowActions } from './listing.ts';
 
@@ -126,10 +127,10 @@ function rowMenu(
       <button
         type="button"
         role="menuitem"
-        on:click={() => {
+        ref={listen('click', () => {
           ctx.close({ restoreFocus: false });
           onAction(action, path);
-        }}
+        })}
       >
         {label}
       </button>
@@ -144,7 +145,7 @@ function rowMenu(
       class="row-menu"
       role="menu"
       aria-label="File actions"
-      on:keydown={(e) => {
+      ref={listen('keydown', (e) => {
         const at = items.indexOf(document.activeElement as HTMLButtonElement);
         const to = menuStep(at, items.length, e.key);
         if (e.key !== 'Escape' && to === null) return;
@@ -152,7 +153,7 @@ function rowMenu(
         e.stopPropagation();
         if (to === null) ctx.close({ restoreFocus: true });
         else items[to]?.focus();
-      }}
+      })}
     >
       {items}
     </div>

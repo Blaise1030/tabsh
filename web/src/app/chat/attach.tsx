@@ -1,6 +1,8 @@
 // Image attach for the chat composer toolbar. Pending files show as removable
 // badges; paths are uploaded on send (same as the New card flow).
-import { For, type JSX, Show } from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
+import { For, Show } from 'solid-js';
 import { icons } from '../ui/icons.tsx';
 
 export type PendingImage = { file: File; url: string };

@@ -2,8 +2,11 @@
 // come from, and the menu that edits both. The query and the views are kept
 // in this browser; the views are shared by its open pages, the query isn't.
 // Names and tags are user text: child strings and attribute values only.
-import { createSignal, For, type JSX, Show } from 'solid-js';
-import { Portal } from 'solid-js/web';
+
+import { type JSX, Portal } from '@solidjs/web';
+import { For, flush, Show } from 'solid-js';
+import { listen } from '../kit/listen.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { tagColor } from '../sessions/labels.ts';
 import { sessionList } from '../sessions/store.ts';
 import { icons } from '../ui/icons.tsx';
@@ -55,27 +58,28 @@ function keep(key: string, value: unknown): void {
   } catch {}
 }
 
-const [views, setViews] = createSignal<View[]>(load(VIEWS_KEY, parseViews));
+const [views, setViews] = syncSignal<View[]>(load(VIEWS_KEY, parseViews));
 const initial = load(FILTER_KEY, parseCurrent);
 // The applied query: always one that parses.
-const [query, setQuery] = createSignal(parseQuery(initial.query).ok ? initial.query : '');
-const [viewId, setViewId] = createSignal<string | null>(
+const [query, setQuery] = syncSignal(parseQuery(initial.query).ok ? initial.query : '');
+const [viewId, setViewId] = syncSignal<string | null>(
   views().some((v) => v.id === initial.viewId) ? initial.viewId : null,
 );
 // The tags and folders ticked (folders as `shortPath` shows them): a quick
 // filter of its own, on top of any view, never written into its query.
-const [tickTags, setTickTags] = createSignal<string[]>(initial.tags);
-const [tickFolders, setTickFolders] = createSignal<string[]>(initial.folders.map((f) => shortPath(f) || f));
+const [tickTags, setTickTags] = syncSignal<string[]>(initial.tags);
+const [tickFolders, setTickFolders] = syncSignal<string[]>(initial.folders.map((f) => shortPath(f) || f));
 // The ticks as the query that means the same: any ticked tag, any ticked folder.
 const tickQuery = (): string => migrateFilter({ tags: tickTags(), folders: tickFolders() });
 const ticked = (): number => tickTags().length + tickFolders().length;
 // The query field's text, which may be half typed or wrong.
-const [draft, setDraft] = createSignal(query());
-const [error, setError] = createSignal('');
-const [open, setOpen] = createSignal(false);
+const [draft, setDraft] = syncSignal(query());
+const [error, setError] = syncSignal('');
+const [open, setOpen] = syncSignal(false);
 let menu: HTMLElement | null = null;
 
 function saveCurrent(): void {
+  flush(); // what was just set, not the value before
   keep(FILTER_KEY, { query: query(), viewId: viewId(), tags: tickTags(), folders: tickFolders() });
 }
 function saveViews(next: View[]): void {
@@ -123,9 +127,11 @@ export const activeViewId = (): string | null => viewId();
 // Picks a view, or with null clears the filter.
 export function applyView(id: string | null): void {
   const v = views().find((x) => x.id === id);
-  setQuery(v && parseQuery(v.query).ok ? v.query : '');
+  const next = v && parseQuery(v.query).ok ? v.query : '';
+  setQuery(next);
   setViewId(v ? v.id : null);
-  setDraft(query());
+  setDraft(next);
+
   setError('');
   saveCurrent();
 }
@@ -142,7 +148,7 @@ const known = (): Known => {
 
 // A short message at the bottom of the page: what's wrong with the query or
 // the name, when Enter or Save meets it.
-const [toastText, setToastText] = createSignal('');
+const [toastText, setToastText] = syncSignal('');
 let toastTimer = 0;
 function showToast(text: string): void {
   window.clearTimeout(toastTimer);
@@ -168,8 +174,8 @@ function apply(text: string, loud = false): void {
 
 // The menu shows the saved views; the query editor opens only for New view or
 // a view's Edit. `editing` is the view being edited (null: a new one).
-const [mode, setMode] = createSignal<'views' | 'edit'>('views');
-const [editing, setEditing] = createSignal<string | null>(null);
+const [mode, setMode] = syncSignal<'views' | 'edit'>('views');
+const [editing, setEditing] = syncSignal<string | null>(null);
 // The filter as it was when the editor opened, for Cancel; and whether the
 // editor is turning the ticks into a view (they're cleared once it's saved).
 let before = { query: '', viewId: null as string | null, tags: [] as string[], folders: [] as string[] };
@@ -242,25 +248,25 @@ const folderLabel = (f: string): string => folderName(f) || f;
 // term in the applied filter at once (a picked view then shows as edited).
 // A search narrows them once there are more than a few.
 function QuickTicks(): JSX.Element {
-  const k = known();
-  const [typed, setTyped] = createSignal('');
+  const k = known;
+  const [typed, setTyped] = syncSignal('');
   const match = (x: string): boolean => x.toLowerCase().includes(typed().trim().toLowerCase());
   const flip = (list: string[], value: string): string[] =>
     list.includes(value) ? list.filter((x) => x !== value) : [...list, value];
-  const tags = () => k.tags.filter(match);
-  const folders = () => k.folders.filter((f) => match(f));
+  const tags = () => k().tags.filter(match);
+  const folders = () => k().folders.filter((f) => match(f));
   return (
     <>
       <div class="fm-sep" />
-      <Show when={k.tags.length + k.folders.length > 8}>
+      <Show when={k().tags.length + k().folders.length > 8}>
         <input
           type="text"
           class="fm-search"
           placeholder="Search tags and folders…"
           aria-label="Search tags and folders"
           autocomplete="off"
-          spellcheck={false}
-          on:input={(e) => setTyped(e.currentTarget.value)}
+          spellcheck="false"
+          ref={listen('input', (e) => setTyped((e.currentTarget as HTMLInputElement).value))}
         />
       </Show>
       <div class="fm-list">
@@ -269,7 +275,7 @@ function QuickTicks(): JSX.Element {
           when={tags().length}
           fallback={
             <div class="fm-empty">
-              {k.tags.length ? 'No matching tags' : "No tags yet. Add them from a card's ⋯ menu."}
+              {k().tags.length ? 'No matching tags' : "No tags yet. Add them from a card's ⋯ menu."}
             </div>
           }
         >
@@ -287,7 +293,7 @@ function QuickTicks(): JSX.Element {
         <div class="fm-heading">Folders</div>
         <Show
           when={folders().length}
-          fallback={<div class="fm-empty">{k.folders.length ? 'No matching folders' : 'No folders yet'}</div>}
+          fallback={<div class="fm-empty">{k().folders.length ? 'No matching folders' : 'No folders yet'}</div>}
         >
           <For each={folders()}>
             {(f) => (
@@ -313,7 +319,13 @@ function QuickTicks(): JSX.Element {
 
 function TickRow(props: { label: string; title?: string; color?: string; checked: boolean; pick: () => void }) {
   return (
-    <button type="button" class="fm-row" aria-pressed={props.checked} title={props.title} onClick={props.pick}>
+    <button
+      type="button"
+      class="fm-row"
+      aria-pressed={props.checked ? 'true' : 'false'}
+      title={props.title}
+      onClick={props.pick}
+    >
       <span class="fm-box" data-checked={props.checked ? '' : undefined}>
         {props.checked ? icons.check() : null}
       </span>
@@ -338,7 +350,7 @@ function ViewsPane(): JSX.Element {
                   type="button"
                   role="menuitemradio"
                   class="fm-view"
-                  aria-checked={viewId() === v.id}
+                  aria-checked={viewId() === v.id ? 'true' : 'false'}
                   onClick={() => applyView(viewId() === v.id ? null : v.id)}
                 >
                   <span class="fm-check">{viewId() === v.id ? icons.check() : null}</span>
@@ -399,12 +411,12 @@ function ViewsPane(): JSX.Element {
 
 function EditPane(): JSX.Element {
   const view = views().find((v) => v.id === editing()) ?? null;
-  const [caret, setCaret] = createSignal(draft().length);
+  const [caret, setCaret] = syncSignal(draft().length);
   // The highlighted row: none (-1) until an arrow key, so Enter applies.
-  const [pick, setPick] = createSignal(-1);
-  const [nameBad, setNameBad] = createSignal(false);
+  const [pick, setPick] = syncSignal(-1);
+  const [nameBad, setNameBad] = syncSignal(false);
   // Which values the list offers to tick: all, or one field's (its button).
-  const [scope, setScope] = createSignal<'all' | 'tag' | 'folder' | 'status'>('all');
+  const [scope, setScope] = syncSignal<'all' | 'tag' | 'folder' | 'status'>('all');
   let field!: HTMLInputElement;
   let nameField!: HTMLInputElement;
   queueMicrotask(() => (view ? field : nameField).focus());
@@ -563,58 +575,66 @@ function EditPane(): JSX.Element {
           {icons.back()}
         </button>
         <input
-          ref={nameField}
+          ref={[
+            (el) => {
+              nameField = el as HTMLInputElement;
+              // Set once, not bound: a bound value is written again whenever
+              // another attribute here changes, erasing what was typed.
+              nameField.value = view?.name ?? '';
+            },
+            listen('input', () => setNameBad(false)),
+            listen('keydown', (e) => {
+              if (e.key === 'Enter') save();
+            }),
+          ]}
           type="text"
           class="fm-name-field"
           placeholder="View name"
           aria-label="View name"
-          aria-invalid={nameBad()}
-          value={view?.name ?? ''}
+          aria-invalid={nameBad() ? 'true' : 'false'}
           autocomplete="off"
-          on:input={() => setNameBad(false)}
-          on:keydown={(e) => {
-            if (e.key === 'Enter') save();
-          }}
         />
       </div>
       <input
-        ref={field}
+        ref={[
+          (el) => (field = el as HTMLInputElement),
+          listen('input', () => edit(field.value, field.selectionStart ?? field.value.length)),
+          listen('click', () => setCaret(field.selectionStart ?? 0)),
+          listen('keyup', (e) => {
+            if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) setCaret(field.selectionStart ?? 0);
+          }),
+          listen('keydown', (e) => {
+            const list = items();
+            if (e.isComposing) return;
+            if (list.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+              e.preventDefault();
+              const from = pick() < 0 ? (e.key === 'ArrowDown' ? -1 : 0) : pick();
+              setPick((from + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length);
+            } else if (list.length && e.key === 'Enter' && pick() >= 0) {
+              e.preventDefault();
+              list[Math.min(pick(), list.length - 1)].run();
+            } else if (e.key === 'Tab' && completionAt(draft(), caret()) && list.length) {
+              e.preventDefault();
+              list[Math.max(pick(), 0)].run();
+            } else if (e.key === 'Enter') {
+              if (e.metaKey || e.ctrlKey) save();
+              else apply(field.value, true);
+            }
+          }),
+        ]}
         type="text"
         role="combobox"
         aria-controls="fm-list"
-        aria-expanded={items().length > 0}
+        aria-expanded={items().length > 0 ? 'true' : 'false'}
         aria-autocomplete="list"
         class="fm-query-field"
         placeholder="tag:bug and -tag:wip"
         autocomplete="off"
-        spellcheck={false}
+        spellcheck="false"
         aria-label="Filter query"
-        aria-invalid={!!error()}
+        aria-invalid={error() ? 'true' : 'false'}
         value={draft()}
-        on:input={() => edit(field.value, field.selectionStart ?? field.value.length)}
-        on:click={() => setCaret(field.selectionStart ?? 0)}
-        on:select={() => setCaret(field.selectionStart ?? 0)}
-        on:keyup={(e) => {
-          if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) setCaret(field.selectionStart ?? 0);
-        }}
-        on:keydown={(e) => {
-          const list = items();
-          if (e.isComposing) return;
-          if (list.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-            e.preventDefault();
-            const from = pick() < 0 ? (e.key === 'ArrowDown' ? -1 : 0) : pick();
-            setPick((from + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length);
-          } else if (list.length && e.key === 'Enter' && pick() >= 0) {
-            e.preventDefault();
-            list[Math.min(pick(), list.length - 1)].run();
-          } else if (e.key === 'Tab' && completionAt(draft(), caret()) && list.length) {
-            e.preventDefault();
-            list[Math.max(pick(), 0)].run();
-          } else if (e.key === 'Enter') {
-            if (e.metaKey || e.ctrlKey) save();
-            else apply(field.value, true);
-          }
-        }}
+        onSelect={() => setCaret(field.selectionStart ?? 0)}
       />
       <div class="fm-ops" role="toolbar" aria-label="Insert into the query">
         <button type="button" class="fm-op" title="Both must match" onClick={() => insert('and', { space: true })}>
@@ -630,7 +650,7 @@ function EditPane(): JSX.Element {
         <button
           type="button"
           class="fm-op"
-          aria-pressed={scope() === 'tag'}
+          aria-pressed={scope() === 'tag' ? 'true' : 'false'}
           title="Show only tags to tick"
           onClick={() => {
             setScope(scope() === 'tag' ? 'all' : 'tag');
@@ -642,7 +662,7 @@ function EditPane(): JSX.Element {
         <button
           type="button"
           class="fm-op"
-          aria-pressed={scope() === 'folder'}
+          aria-pressed={scope() === 'folder' ? 'true' : 'false'}
           title="Show only folders to tick"
           onClick={() => {
             setScope(scope() === 'folder' ? 'all' : 'folder');
@@ -654,7 +674,7 @@ function EditPane(): JSX.Element {
         <button
           type="button"
           class="fm-op"
-          aria-pressed={scope() === 'status'}
+          aria-pressed={scope() === 'status' ? 'true' : 'false'}
           title="Show only statuss to tick"
           onClick={() => {
             setScope(scope() === 'status' ? 'all' : 'status');
@@ -671,16 +691,17 @@ function EditPane(): JSX.Element {
               <Show when={i() === 0 || items()[i() - 1]?.kind !== it.kind}>
                 <div class="fm-heading">{HEADINGS[it.kind] ?? it.kind}</div>
               </Show>
+              {/* biome-ignore lint/a11y/useFocusableInteractive: tabindex=-1 makes it focusable; the rule reads only tabIndex */}
               <div
                 role="option"
-                tabIndex={-1}
+                tabindex={-1}
                 class="fm-row"
                 title={it.title}
-                aria-selected={i() === pick()}
-                on:pointerdown={(e) => {
+                aria-selected={i() === pick() ? 'true' : 'false'}
+                ref={listen('pointerdown', (e) => {
                   e.preventDefault(); // keep the field's focus
                   it.run();
-                }}
+                })}
               >
                 <Show when={it.kind !== 'field'}>
                   <span class="fm-box" data-checked={it.checked ? '' : undefined}>
@@ -725,16 +746,18 @@ function EditPane(): JSX.Element {
 // The open menu, on the page's body, under the Filter button.
 function FilterMenu(): JSX.Element {
   return (
-    <Portal
-      ref={(host) => {
-        const el = host.firstElementChild as HTMLElement;
-        const r = (document.getElementById('board-filter-btn') as HTMLElement).getBoundingClientRect();
-        el.style.top = `${r.bottom + 6}px`;
-        el.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
-        menu = el;
-      }}
-    >
-      <div class="row-menu tab-menu board-filter-menu" role="dialog" aria-label="Filter cards">
+    <Portal>
+      <div
+        class="row-menu tab-menu board-filter-menu"
+        role="dialog"
+        aria-label="Filter cards"
+        ref={(el) => {
+          const r = (document.getElementById('board-filter-btn') as HTMLElement).getBoundingClientRect();
+          el.style.top = `${r.bottom + 6}px`;
+          el.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+          menu = el;
+        }}
+      >
         <Show when={mode() === 'edit'} fallback={<ViewsPane />}>
           <EditPane />
         </Show>
@@ -771,8 +794,8 @@ export function FilterControls(props: { visible: boolean }): JSX.Element {
         aria-label="Filter"
         title="Filter"
         id="board-filter-btn"
-        aria-expanded={open()}
-        aria-pressed={filterOn()}
+        aria-expanded={open() ? 'true' : 'false'}
+        aria-pressed={filterOn() ? 'true' : 'false'}
         hidden={!props.visible}
         onClick={toggleMenu}
       >

@@ -185,7 +185,7 @@ test('Show welcome does not clear the board or leave the page when skipped', asy
   await page.reload();
   await page.locator('#settings-btn').click();
   await page.locator('#palette-input').fill('welcome');
-  await page.getByRole('menuitem', { name: 'Show welcome' }).click();
+  await page.locator('#palette').getByRole('option', { name: 'Show welcome' }).click();
   const welcome = page.getByRole('dialog', { name: 'Welcome' });
   await expect(welcome).toContainText('Welcome to Tabsh.');
   await welcome.getByRole('button', { name: 'Skip' }).click();

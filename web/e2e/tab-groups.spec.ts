@@ -13,8 +13,8 @@ import { cdInTerminal, expect, newTab, openApp, test, typeInTerminal } from './f
 const tab = (page: Page, name: string) => page.locator('#tabs .tab:not(.mirror)').filter({ hasText: name });
 const chip = (page: Page, name: string) =>
   page.locator('#tabs .tab-group').filter({ has: page.locator('.tab-group-name', { hasText: new RegExp(`^${name}$`) }) });
-const item = (page: Page, name: string) => page.locator(`#palette [role="menuitem"][data-filter="${name}"]`);
-const paletteOpen = (page: Page) => page.locator('#palette').evaluate((d) => (d as HTMLDialogElement).open);
+const item = (page: Page, name: string) => page.locator(`#palette [data-slot="command-item"][data-filter="${name}"]`);
+const paletteOpen = (page: Page) => page.locator('#palette').evaluate((d) => d.checkVisibility());
 
 // The names of the shown tabs (copies included) under a group, in order.
 const inGroup = (page: Page, key: string) =>

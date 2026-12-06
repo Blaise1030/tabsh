@@ -8,8 +8,10 @@
 // Its handlers are native: the menu stops clicks and keys at its root, before
 // Solid's delegated handlers on the document would see them.
 // biome-ignore-all lint/a11y/useFocusableInteractive: Basecoat's rows: the menu keeps focus and marks the active row
-import { createSignal, For, Show } from 'solid-js';
+import { For, Show } from 'solid-js';
 import { menuStep } from '../explorer/listing.ts';
+import { listen } from '../kit/listen.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { exactTag, pickLeftover, pickTyped, searchTags, tagColor, toggleTag } from '../sessions/labels.ts';
 import type { Session } from '../sessions/store.ts';
 import { CreateTagRow, SEARCH_TAGS, setTags, usedTags } from '../sessions/tags.tsx';
@@ -39,12 +41,12 @@ export function TagsPanel(
   back: () => void,
   left = false,
 ): TagsPanel {
-  const [shown, setShown] = createSignal(false);
+  const [shown, setShown] = syncSignal(false);
   // The tags offered: those in use when it opened, and any made since.
-  const [offered, setOffered] = createSignal<string[]>([]);
+  const [offered, setOffered] = syncSignal<string[]>([]);
   const has = (tag: string) => get().includes(tag);
   // What's typed in the field: the list shows the tags holding it.
-  const [typed, setTyped] = createSignal('');
+  const [typed, setTyped] = syncSignal('');
 
   const items = (): HTMLElement[] => [...panel.querySelectorAll<HTMLElement>('input, .tags-create')];
   // Ticks the tag typed, making it when it's new.
@@ -61,16 +63,18 @@ export function TagsPanel(
     <input
       class="input"
       placeholder={SEARCH_TAGS}
-      maxLength={24}
+      maxlength={24}
       autocomplete="off"
-      spellcheck={false}
+      spellcheck="false"
       aria-label="Search or create tag"
-      on:input={() => setTyped(field.value)}
-      on:keydown={(e) => {
-        if (e.key !== 'Enter' || e.isComposing) return;
-        e.preventDefault();
-        pick();
-      }}
+      ref={[
+        listen('input', () => setTyped(field.value)),
+        listen('keydown', (e) => {
+          if (e.key !== 'Enter' || e.isComposing) return;
+          e.preventDefault();
+          pick();
+        }),
+      ]}
     />
   ) as HTMLInputElement;
   const panel = (
@@ -80,7 +84,7 @@ export function TagsPanel(
       aria-label="Tags"
       hidden={!shown()}
       // Arrows, Home and End move; Escape or ← goes back to the menu.
-      on:keydown={(e) => {
+      ref={listen('keydown', (e) => {
         e.stopPropagation(); // Basecoat's dropdown would take these keys
         const all = items();
         const at = all.indexOf(document.activeElement as HTMLElement);
@@ -94,7 +98,7 @@ export function TagsPanel(
         if (to === null) return;
         e.preventDefault();
         all[to]?.focus();
-      }}
+      })}
     >
       {field}
       <div class="tags-submenu-list">
@@ -112,7 +116,7 @@ export function TagsPanel(
                 // pressed: a focusout the chip's popover takes for leaving it.
                 // Keep that press from moving focus; its click still ticks the
                 // box (and focuses it).
-                on:mousedown={(e) => e.preventDefault()}
+                ref={listen('mousedown', (e) => e.preventDefault())}
               >
                 <input
                   ref={box}
@@ -120,7 +124,7 @@ export function TagsPanel(
                   class="input"
                   tabindex="-1"
                   checked={has(tag)}
-                  on:change={() => set(toggleTag(get(), tag, box.checked))}
+                  onChange={() => set(toggleTag(get(), tag, box.checked))}
                 />
                 <i style={dot} />
                 <span>{tag}</span>
@@ -206,11 +210,11 @@ export function TagsSubmenu(s: () => Session | null): TagsSubmenu {
       aria-expanded="false"
       class="tags-row"
       // Opens it (pointing at the row already may have): never toggles shut.
-      on:click={(e) => {
+      ref={listen('click', (e) => {
         e.stopPropagation();
         open(false);
-      }}
-      on:mouseenter={() => open(false)}
+      })}
+      onMouseEnter={() => open(false)}
     >
       {icons.tag()}
       <span>Tags</span>

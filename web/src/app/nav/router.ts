@@ -2,6 +2,7 @@
 // palette is a same-document navigation whose query string is the place, so
 // Back, Forward and reload walk through the app. Features register a step
 // for their part of the place; everything else calls `go()`.
+import { flush } from 'solid-js';
 import { changed, fromQuery, HOME, merge, type Place, STEPS, type Step, toQuery } from './place.ts';
 
 // A step applies its part of `to`. `initial` is true only for the place
@@ -188,6 +189,10 @@ function onNavigate(e: NavigateEvent): void {
         } catch (err) {
           console.error(err);
         }
+        // Solid applies a write on the next microtask: the next step, and
+        // the page, see this one's state now.
+        flush();
+
         // A step overtaken while it ran (a file still loading) dropped its result.
         if (!e.signal.aborted) {
           applied = withStep(applied, to, step);

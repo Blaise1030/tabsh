@@ -124,6 +124,38 @@ while True:
                     break
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "cancelled"}})
             continue
+        if text.startswith("markdown "):
+            # A reply in markdown: every block the chat renders, a file path
+            # (the prompt's) and raw HTML that must stay text.
+            path = text[len("markdown "):].strip()
+            reply = "\n".join(
+                [
+                    "## Heading two",
+                    "",
+                    "- first item",
+                    "- second item",
+                    "",
+                    "| Col A | Col B |",
+                    "| ----- | ----- |",
+                    "| a1 | b1 |",
+                    "",
+                    "```",
+                    "let code = 1;",
+                    "```",
+                    "",
+                    "See [the docs](https://example.com/docs) and " + path + " here.",
+                    "",
+                    "Raw <b>bold</b> stays text.",
+                    "",
+                    'An <img src=x onerror="window.__agentHtmlRan=1"> image tag.',
+                ]
+            )
+            update(
+                sid,
+                {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}},
+            )
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if "permission" in text:
             send(
                 {

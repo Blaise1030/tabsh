@@ -18,8 +18,11 @@
 // listen on their own elements and stop what they take, before Solid's
 // delegated handlers on the document would run.
 // biome-ignore-all lint/a11y/noNoninteractiveElementToInteractiveRole: the folder field's listbox, filled by folder-picker.ts
-import { type Accessor, createEffect, createSignal, For, type JSX } from 'solid-js';
+import type { JSX } from '@solidjs/web';
+import { type Accessor, createEffect, For, flush } from 'solid-js';
 import { ApiError, api, daemonFetch, uploadFile } from '../daemon/client.ts';
+import { listen } from '../kit/listen.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { newTabGroup } from '../sessions/groups.tsx';
 import { openTab, type Session, type SessionInfo, store } from '../sessions/store.ts';
 import { setName } from '../sessions/tabs.ts';
@@ -52,22 +55,22 @@ let tagsPanel: TagsPanel;
 
 // The providers offered (by name) and the one picked, and what the last try
 // said (null: nothing).
-const [providers, setProviders] = createSignal<string[]>([]);
-const [provider, setProvider] = createSignal('');
-const [agentMode, setAgentMode] = createSignal<AgentMode>('tui');
-const [error, setError] = createSignal<string | null>(null);
-const [start, setStart] = createSignal<Start>('backlog');
-const [images, setImages] = createSignal<Image[]>([]);
-const [big, setBig] = createSignal(false); // the expanded dialog
-const [dragging, setDragging] = createSignal(false); // files over the dialog
-const [busy, setBusy] = createSignal(false); // creating: uploads and the card
+const [providers, setProviders] = syncSignal<string[]>([]);
+const [provider, setProvider] = syncSignal('');
+const [agentMode, setAgentMode] = syncSignal<AgentMode>('tui');
+const [error, setError] = syncSignal<string | null>(null);
+const [start, setStart] = syncSignal<Start>('backlog');
+const [images, setImages] = syncSignal<Image[]>([]);
+const [big, setBig] = syncSignal(false); // the expanded dialog
+const [dragging, setDragging] = syncSignal(false); // files over the dialog
+const [busy, setBusy] = syncSignal(false); // creating: uploads and the card
 // What the Folder and Tags chips show.
-const [folderText, setFolderText] = createSignal('');
-const [repoAnswer, setRepoAnswer] = createSignal<RepoAnswer>(null);
-const [worktreeOn, setWorktreeOn] = createSignal(false);
-const [pickedTags, setPickedTags] = createSignal<string[]>([]);
+const [folderText, setFolderText] = syncSignal('');
+const [repoAnswer, setRepoAnswer] = syncSignal<RepoAnswer>(null);
+const [worktreeOn, setWorktreeOn] = syncSignal(false);
+const [pickedTags, setPickedTags] = syncSignal<string[]>([]);
 // The card being edited (null: a new one), and the agent it had.
-const [editing, setEditing] = createSignal<Session | null>(null);
+const [editing, setEditing] = syncSignal<Session | null>(null);
 let editedProvider = '';
 
 // The home folder as seen in other cards' paths, until the folder search
@@ -241,19 +244,21 @@ function popChip(
   opened: () => void,
   ...body: HTMLElement[]
 ): { node: HTMLElement; close: () => void } {
-  const [open, setOpen] = createSignal(false);
+  const [open, setOpen] = syncSignal(false);
   const trigger = (
     <button
       type="button"
       class="nc-chip nc-trigger"
       aria-label={name}
       aria-haspopup="listbox"
-      aria-expanded={open()}
-      on:click={() => {
-        setOpen(!open());
-        // The popover shows as the signal is set.
-        if (open()) opened();
-      }}
+      aria-expanded={open() ? 'true' : 'false'}
+      ref={listen('click', () => {
+        const next = !open();
+        setOpen(next);
+        // The popover shows once the signal is applied.
+        flush();
+        if (next) opened();
+      })}
     >
       {shown()}
     </button>
@@ -273,12 +278,12 @@ function popChip(
       // Focus that left for nowhere is checked once it settles: a tag's ×
       // pressed from the keyboard is replaced (focus drops to the page) and
       // hands focus back to the box.
-      on:focusout={(e) => {
+      ref={listen('focusout', (e) => {
         if (node.contains(e.relatedTarget as Node | null)) return;
         setTimeout(() => {
           if (!node.contains(document.activeElement)) close();
         });
-      }}
+      })}
     >
       {trigger}
       {pop}
@@ -308,7 +313,12 @@ function Thumb(props: { image: Image }): JSX.Element {
   return (
     <span class="nc-thumb">
       <img src={x.url} alt={x.file.name} title={x.file.name} />
-      <button type="button" class="nc-thumb-off" aria-label={`Remove ${x.file.name}`} on:click={() => removeImage(x)}>
+      <button
+        type="button"
+        class="nc-thumb-off"
+        aria-label={`Remove ${x.file.name}`}
+        ref={listen('click', () => removeImage(x))}
+      >
         {icons.close()}
       </button>
     </span>
@@ -331,11 +341,11 @@ function ChipMenu<T extends string>(props: {
       class="dropdown-menu nc-menu"
       // Esc closes the menu (Basecoat's key, on this same element), not the
       // dialog behind it.
-      on:keydown={(e) => {
+      ref={listen('keydown', (e) => {
         if (e.key !== 'Escape' || !(e.currentTarget as Element).querySelector('[aria-expanded="true"]')) return;
         e.preventDefault();
         e.stopPropagation();
-      }}
+      })}
     >
       <button type="button" class="nc-chip nc-trigger" aria-label={name} aria-haspopup="menu" aria-expanded="false">
         <span class="nc-trigger-body">
@@ -348,7 +358,11 @@ function ChipMenu<T extends string>(props: {
           <For each={props.items}>
             {(v) => (
               // biome-ignore lint/a11y/useFocusableInteractive: Basecoat's rows: the menu keeps focus and marks the active row
-              <div role="menuitemradio" aria-checked={value() === v} on:click={() => set(v)}>
+              <div
+                role="menuitemradio"
+                aria-checked={value() === v ? 'true' : 'false'}
+                ref={listen('click', () => set(v))}
+              >
                 {face(v)}
                 {value() === v ? icons.check() : <span />}
               </div>
@@ -374,11 +388,11 @@ function AgentMenu(): JSX.Element {
   return (
     <div
       class="dropdown-menu nc-menu nc-agent-menu"
-      on:keydown={(e) => {
+      ref={listen('keydown', (e) => {
         if (e.key !== 'Escape' || !(e.currentTarget as Element).querySelector('[aria-expanded="true"]')) return;
         e.preventDefault();
         e.stopPropagation();
-      }}
+      })}
     >
       <button type="button" class="nc-chip nc-trigger" aria-label="Agent" aria-haspopup="menu" aria-expanded="false">
         <span class="nc-trigger-body">
@@ -393,12 +407,12 @@ function AgentMenu(): JSX.Element {
               // biome-ignore lint/a11y/useFocusableInteractive: Basecoat's rows
               <div
                 role="menuitemradio"
-                aria-checked={provider() === v}
-                on:click={() => {
+                aria-checked={provider() === v ? 'true' : 'false'}
+                ref={listen('click', () => {
                   setProvider(v);
                   const next = current.saved.providers.find((p) => p.name === v);
                   if (agentMode() === 'ui' && !canUseUi(next)) setAgentMode('tui');
-                }}
+                })}
               >
                 {named(providerIcon(current.saved.providers.find((p) => p.name === v)?.command ?? ''), v || 'Agent')}
                 {provider() === v ? icons.check() : <span />}
@@ -406,7 +420,10 @@ function AgentMenu(): JSX.Element {
             )}
           </For>
           <hr class="nc-menu-sep" />
-          <label class="nc-mode-row" on:click={(e) => e.stopPropagation()} on:pointerdown={(e) => e.stopPropagation()}>
+          <label
+            class="nc-mode-row"
+            ref={[listen('click', (e) => e.stopPropagation()), listen('pointerdown', (e) => e.stopPropagation())]}
+          >
             <span class="nc-mode-row-label">Mode</span>
             <span class="nc-mode-row-control">
               <span class={agentMode() === 'tui' ? 'on' : ''}>TUI</span>
@@ -415,11 +432,11 @@ function AgentMenu(): JSX.Element {
                 role="switch"
                 class="input"
                 aria-label="UI mode"
-                aria-checked={agentMode() === 'ui'}
+                aria-checked={agentMode() === 'ui' ? 'true' : 'false'}
                 checked={agentMode() === 'ui'}
                 disabled={!canUseUi(prov())}
-                on:click={(e) => e.stopPropagation()}
-                on:change={(e) => {
+                ref={listen('click', (e) => e.stopPropagation())}
+                onChange={(e) => {
                   if (!canUseUi(prov())) {
                     e.currentTarget.checked = false;
                     setAgentMode('tui');
@@ -448,8 +465,8 @@ export function NewCard(): JSX.Element {
       placeholder="Search folders or type a path…"
       aria-label="Folder"
       autocomplete="off"
-      spellcheck={false}
-      on:input={() => setFolderText(cwd.value)}
+      spellcheck="false"
+      ref={listen('input', () => setFolderText(cwd.value))}
     />
   ) as HTMLInputElement;
   const folderList = (
@@ -495,45 +512,47 @@ export function NewCard(): JSX.Element {
   );
   const dialog = (
     <dialog
-      ref={(el) => {
-        host = el;
-      }}
+      ref={[
+        (el) => {
+          host = el;
+        },
+        listen('pointerdown', (e) => {
+          pressedBackdrop = e.target === e.currentTarget;
+        }),
+        listen('click', (e) => {
+          if (pressedBackdrop && e.target === e.currentTarget) (e.currentTarget as HTMLDialogElement).close();
+          pressedBackdrop = false;
+        }),
+      ]}
       id="new-card"
       class={`dialog new-card${big() ? ' big' : ''}${dragging() ? ' dragging' : ''}`}
       aria-labelledby="new-card-title"
       // The dialog is the overlay; a click on it, not on the form, is the backdrop.
       // The press must start there too: a text selection dragged out of the
       // form and released on the backdrop also clicks the dialog.
-      on:pointerdown={(e) => {
-        pressedBackdrop = e.target === e.currentTarget;
-      }}
-      on:click={(e) => {
-        if (pressedBackdrop && e.target === e.currentTarget) (e.currentTarget as HTMLDialogElement).close();
-        pressedBackdrop = false;
-      }}
-      on:close={() => {
+      onClose={() => {
         setDragging(false);
         clearImages();
       }}
       // Files dropped anywhere on the dialog (or its backdrop) are its own:
       // they never reach the terminal behind it (ui/drop.ts).
-      on:dragenter={(e) => {
+      onDragEnter={(e) => {
         if (!hasFiles(e)) return;
         e.stopPropagation();
         setDragging(true);
       }}
-      on:dragover={(e) => {
+      onDragOver={(e) => {
         if (!hasFiles(e)) return;
         e.stopPropagation();
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
         setDragging(true);
       }}
-      on:dragleave={(e) => {
+      onDragLeave={(e) => {
         e.stopPropagation();
         if (!host.contains(e.relatedTarget as Node | null)) setDragging(false);
       }}
-      on:drop={(e) => {
+      onDrop={(e) => {
         if (!hasFiles(e)) return;
         e.stopPropagation();
         e.preventDefault();
@@ -547,7 +566,7 @@ export function NewCard(): JSX.Element {
         }}
         method="dialog"
         id="new-card-form"
-        on:submit={submit}
+        onSubmit={submit}
       >
         <header class="nc-head">
           <h2 id="new-card-title" class="sr-only">
@@ -575,8 +594,8 @@ export function NewCard(): JSX.Element {
               data-variant="ghost"
               data-size="icon-sm"
               aria-label={big() ? 'Collapse' : 'Expand'}
-              aria-pressed={big()}
-              on:click={() => setBig(!big())}
+              aria-pressed={big() ? 'true' : 'false'}
+              ref={listen('click', () => setBig(!big()))}
             >
               {big() ? icons.shrink() : icons.expand()}
             </button>
@@ -587,7 +606,7 @@ export function NewCard(): JSX.Element {
               data-size="icon-sm"
               value="cancel"
               aria-label="Close"
-              on:click={() => host.close()}
+              ref={listen('click', () => host.close())}
             >
               {icons.close()}
             </button>
@@ -595,26 +614,28 @@ export function NewCard(): JSX.Element {
         </header>
         <section class="nc-body">
           <textarea
-            ref={(el) => {
-              promptEl = el;
-            }}
+            ref={[
+              (el) => {
+                promptEl = el;
+              },
+              listen('keydown', (e) => {
+                if (e.key === 'Enter' && (isMac ? e.metaKey : e.ctrlKey)) {
+                  e.preventDefault();
+                  formEl.requestSubmit();
+                }
+              }),
+            ]}
             class="nc-prompt"
             name="prompt"
             rows={2}
             required
             aria-label="First prompt"
             placeholder="What should the agent do?"
-            on:paste={(e) => {
+            onPaste={(e) => {
               const pasted = [...(e.clipboardData?.files ?? [])].filter(isImage);
               if (!pasted.length) return;
               e.preventDefault(); // the image, not its file name as text
               addImages(pasted);
-            }}
-            on:keydown={(e) => {
-              if (e.key === 'Enter' && (isMac ? e.metaKey : e.ctrlKey)) {
-                e.preventDefault();
-                formEl.requestSubmit();
-              }
             }}
           />
           <div class="nc-thumbs" hidden={images().length === 0}>
@@ -640,10 +661,10 @@ export function NewCard(): JSX.Element {
                 role="switch"
                 class="input"
                 aria-label="Worktree"
-                aria-checked={worktreeOn()}
+                aria-checked={worktreeOn() ? 'true' : 'false'}
                 disabled={!worktreeToggle(repoAnswer()).enabled}
                 checked={worktreeOn()}
-                on:change={(e) => setWorktreeOn(e.currentTarget.checked)}
+                onChange={(e) => setWorktreeOn(e.currentTarget.checked)}
               />
               <span>Worktree</span>
               <span class="nc-value" hidden={!worktreeToggle(repoAnswer()).branchLabel}>
@@ -663,7 +684,7 @@ export function NewCard(): JSX.Element {
             data-size="icon"
             aria-label="Attach images"
             title="Attach images (or drop them here)"
-            on:click={() => files.click()}
+            ref={listen('click', () => files.click())}
           >
             {icons.paperclip()}
           </button>
@@ -673,7 +694,7 @@ export function NewCard(): JSX.Element {
             accept="image/*"
             multiple
             hidden
-            on:change={() => {
+            onChange={() => {
               addImages(files.files ?? []);
               files.value = '';
             }}
@@ -696,8 +717,7 @@ export function NewCard(): JSX.Element {
   );
   // Ask the daemon about the picked folder: a repo enables the Worktree toggle.
   let repoTimer: ReturnType<typeof setTimeout> | undefined;
-  createEffect(() => {
-    const path = folderText();
+  createEffect(folderText, (path) => {
     clearTimeout(repoTimer);
     if (!path) {
       setRepoAnswer(null);

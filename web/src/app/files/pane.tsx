@@ -4,19 +4,10 @@
 // image, a message or CodeMirror. Nothing from a file goes in as markup: paths
 // and messages are child strings or attribute values, previews are srcdoc in
 // sandboxed frames, images and PDFs blob: URLs.
-import {
-  type Accessor,
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  type JSX,
-  on,
-  onMount,
-  type Setter,
-  untrack,
-} from 'solid-js';
-import { render } from 'solid-js/web';
+
+import { type JSX, render } from '@solidjs/web';
+import { type Accessor, createEffect, createMemo, For, onSettled, type Setter, untrack } from 'solid-js';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { go, here } from '../nav/router.ts';
 import { isMac } from '../ui/dom.ts';
 import { icons } from '../ui/icons.tsx';
@@ -121,9 +112,9 @@ let paneEl: HTMLElement;
 let disposeRoot: (() => void) | undefined;
 const states = new Map<string, PaneState>();
 // The views, in the order they were opened.
-const [panes, setPanes] = createSignal<PaneState[]>([]);
+const [panes, setPanes] = syncSignal<PaneState[]>([]);
 // The tab whose view shows.
-const [current, setCurrent] = createSignal<string | null>(null);
+const [current, setCurrent] = syncSignal<string | null>(null);
 // Bumped by every open and forget, so a slow response to a superseded one is dropped.
 const seqs = new Map<string, number>();
 const EDITABLE = new Set(['text', 'html', 'markdown', 'svg']);
@@ -184,10 +175,15 @@ export function init(h: Host): void {
 
 function PaneChrome(): JSX.Element {
   // paneShown stays VanJS until Task 11; drive it from the Solid view list.
-  createEffect(() => {
-    const id = current();
-    setPaneShown(id !== null && panes().some((st) => st.id === id));
-  });
+  createEffect(
+    () => {
+      const id = current();
+      return id !== null && panes().some((st) => st.id === id);
+    },
+    (shown) => {
+      setPaneShown(shown);
+    },
+  );
   return <For each={panes()}>{(st) => <PaneView st={st} />}</For>;
 }
 
@@ -273,24 +269,26 @@ function SendButton(props: { st: PaneState }): JSX.Element {
   // While the preview is showing, sending or clearing comments redraws it.
   // The first run matches the list as it is and does nothing.
   let shown: readonly Comment[] | undefined;
-  createEffect(() => {
-    const list = st.notes.comments();
-    if (n() === 0) st.setCommentsOpen(false);
-    if (list === shown) return;
-    const prev = shown;
-    shown = list;
-    if (prev === undefined) return;
-    if (!st.frame || st.editing() || st.info?.kind !== 'markdown') return;
-    const seq = ++st.previewSeq;
-    const frame = st.frame;
-    const doc = st.doc;
-    void import('marked').then((marked) => {
-      if (seq !== st.previewSeq || st.frame !== frame) return;
-      const html = previewHtml(withSourceSpans(marked as unknown as SpanMarked), doc, list);
-      st.markdown = html;
-      setPreview(frame, html);
-    });
-  });
+  createEffect(
+    () => ({ list: st.notes.comments(), none: n() === 0, editing: st.editing() }),
+    ({ list, none, editing }) => {
+      if (none) st.setCommentsOpen(false);
+      if (list === shown) return;
+      const prev = shown;
+      shown = list;
+      if (prev === undefined) return;
+      if (!st.frame || editing || st.info?.kind !== 'markdown') return;
+      const seq = ++st.previewSeq;
+      const frame = st.frame;
+      const doc = st.doc;
+      void import('marked').then((marked) => {
+        if (seq !== st.previewSeq || st.frame !== frame) return;
+        const html = previewHtml(withSourceSpans(marked as unknown as SpanMarked), doc, list);
+        st.markdown = html;
+        setPreview(frame, html);
+      });
+    },
+  );
 
   return (
     <div
@@ -306,7 +304,7 @@ function SendButton(props: { st: PaneState }): JSX.Element {
         data-size="icon-sm"
         title={label()}
         aria-label={label()}
-        aria-expanded={st.commentsOpen()}
+        aria-expanded={st.commentsOpen() ? 'true' : 'false'}
         hidden={n() === 0}
         onClick={() => st.setCommentsOpen(!st.commentsOpen())}
       >
@@ -383,16 +381,13 @@ function PaneView(props: { st: PaneState }): JSX.Element {
   // Mount CodeMirror / preview after the view is on the page (replaces applied()).
   // `on` keeps this from re-running when mountRich reads editing() or comments().
   createEffect(
-    on(
-      () => st.mount(),
-      (req) => {
-        if (!req) return;
-        void fulfillMount(st, req);
-      },
-    ),
+    () => st.mount(),
+    (req) => {
+      if (req) untrack(() => void fulfillMount(st, req));
+    },
   );
   let view!: HTMLElement;
-  onMount(() => {
+  onSettled(() => {
     // Scroll doesn't bubble, so catch the editor's or body's on the way down.
     view.addEventListener(
       'scroll',
@@ -1007,15 +1002,15 @@ export async function showFile(
 let made = 0;
 function newState(id: string, requested: string): PaneState {
   let st!: PaneState;
-  const [path, setPath] = createSignal({ abs: requested, text: requested });
-  const [dirty, setDirty] = createSignal(false);
-  const [status, setStatusSig] = createSignal('');
-  const [conflict, setConflict] = createSignal<string | null>(null);
-  const [editing, setEditing] = createSignal(false);
-  const [editable, setEditable] = createSignal(false);
-  const [scrolled, setScrolled] = createSignal(false);
-  const [mount, setMount] = createSignal<MountReq | null>(null);
-  const [commentsOpen, setCommentsOpen] = createSignal(false);
+  const [path, setPath] = syncSignal({ abs: requested, text: requested });
+  const [dirty, setDirty] = syncSignal(false);
+  const [status, setStatusSig] = syncSignal('');
+  const [conflict, setConflict] = syncSignal<string | null>(null);
+  const [editing, setEditing] = syncSignal(false);
+  const [editable, setEditable] = syncSignal(false);
+  const [scrolled, setScrolled] = syncSignal(false);
+  const [mount, setMount] = syncSignal<MountReq | null>(null);
+  const [commentsOpen, setCommentsOpen] = syncSignal(false);
   const body = document.createElement('div');
   body.className = 'pane-body';
   const notes = createNotes({

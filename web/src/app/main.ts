@@ -1,8 +1,8 @@
 // The app page's startup: pair with the daemon, wire the features
 // together, then restore the tabs.
 
+import { render } from '@solidjs/web';
 import { createRoot } from 'solid-js';
-import { render } from 'solid-js/web';
 import { initBoardEvents } from './board/events.ts';
 import { initMoveMenu } from './board/move-menu.tsx';
 import { initNotify } from './board/notify.ts';

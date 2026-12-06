@@ -81,14 +81,14 @@ test('About is a palette page: it says so when the daemon does not answer, and l
   await page.route('**/api/about', (route) => route.abort());
   await page.keyboard.press(PALETTE);
   await page.locator('#palette-input').fill('About');
-  await page.locator('#palette [role="menuitem"][data-filter="About tabsh…"]').click();
-  const rows = page.locator('#palette-menu [role="menuitem"]');
+  await page.locator('#palette [data-slot="command-item"][data-filter="About tabsh…"]').click();
+  const rows = page.locator('#palette-menu [data-slot="command-item"]');
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toHaveText(/Could not reach the tabsh daemon\./);
   await page.unroute('**/api/about');
   await page.keyboard.press('Escape');
   await page.locator('#palette-input').fill('About');
-  await page.locator('#palette [role="menuitem"][data-filter="About tabsh…"]').click();
+  await page.locator('#palette [data-slot="command-item"][data-filter="About tabsh…"]').click();
   await expect(rows.first()).toContainText('Version');
   await expect(rows).toHaveCount(6);
 });

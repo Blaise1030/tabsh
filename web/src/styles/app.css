@@ -30,31 +30,17 @@ body { font-family: var(--font-sans); }
 
 /* The group and settings buttons sit together at the bar's right end. */
 #tab-group-btn { margin-left: auto; }
-/* Near the top of the screen at Tailwind's max-w-xl width; tall enough to show
-   long lists. The menu fills what's left instead of Basecoat's fixed 18rem. */
-.command-dialog > .command { top: 10%; max-width: min(36rem, 100% - 2rem); max-height: min(75%, 44rem); }
-/* The list fills the dialog and would otherwise shrink this bar down to the text line.
-   Its bottom margin is 0 so it meets the list; while the list is hidden (a provider's
-   command being edited), the space below matches the space above. */
-.command > header { min-height: 2.5rem; flex-shrink: 0; }
-.command:has(> [role="menu"][hidden]) > header { margin-bottom: var(--spacing, .25rem); }
-.command-dialog [role="menu"] { max-height: none; flex: 1; min-height: 0; }
-/* Gradient edge fades on the palette list and the board's columns, shown only where items are
+/* Gradient edge fades on the board's columns, shown only where items are
    scrolled out of view (same approach as the tab strip). */
 @property --fade-t { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @property --fade-b { syntax: '<length>'; inherits: false; initial-value: 0px; }
-#palette-menu, .board-cards {
+.board-cards {
   --fade-t: 0px; --fade-b: 0px;
   mask-image: linear-gradient(to bottom,
     transparent, rgb(0 0 0 / .35) calc(var(--fade-t) * .45), #000 var(--fade-t),
     #000 calc(100% - var(--fade-b)), rgb(0 0 0 / .35) calc(100% - var(--fade-b) * .45), transparent);
   transition: --fade-t .2s ease, --fade-b .2s ease;
 }
-#palette-menu.fade-top { --fade-t: 3rem; }
-#palette-menu.fade-bottom { --fade-b: 3rem; }
-/* A long label or hint (About's state path, the providers list) is cut short
-   on one line rather than wrapping or pushing the row wide. */
-#palette-menu .palette-label, #palette-menu [data-shortcut] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-cards.fade-top { --fade-t: 4rem; }
 .board-cards.fade-bottom { --fade-b: 4rem; }
 /* A mask clips everything painted inside, fixed popovers too: a card's open
@@ -65,8 +51,6 @@ body { font-family: var(--font-sans); }
   max-height: min(70vh, 28rem);
   overflow-y: auto;
 }
-.command-dialog [role="menuitem"] .swatch { display: flex; gap: 2px; padding: 3px; border-radius: 4px; border: 1px solid var(--border); }
-.command-dialog [role="menuitem"] .swatch i { width: 6px; height: 10px; border-radius: 1px; }
 
 /* One height for the tab strip and the card header, so the split's two
    headers line up and switching views doesn't move the buttons. */
@@ -1466,12 +1450,6 @@ button.fm-row:hover, button.fm-row:focus-visible { background: var(--accent); co
 .board-onboarding-more { display: inline-flex; align-items: center; gap: .25rem; height: 1.75rem; padding-inline: .625rem; color: var(--muted-foreground); font-size: .8rem; font-weight: 500; text-decoration: none; text-underline-offset: 4px; }
 .board-onboarding-more:hover { text-decoration: underline; }
 
-/* A palette page's notes wrap rather than cut off (Open on another device's
-   messages are a sentence). Its QR code is drawn full size and at full
-   contrast: Basecoat greys disabled rows and sizes a row's svg as an icon. */
-#palette-menu [role='menuitem'][aria-disabled='true'] > span { white-space: normal; }
-#palette-menu [role='menuitem'].palette-figure { justify-content: center; padding-block: .5rem; opacity: 1; }
-#palette-menu .palette-figure svg { width: 12rem; height: 12rem; max-width: 100%; border-radius: var(--radius, .5rem); }
 
 /* New card, after Linear's New issue: folder and agent as chips at the top,
    the prompt as a borderless body, the column and tags as chips under it,
@@ -1602,30 +1580,29 @@ button.fm-row:hover, button.fm-row:focus-visible { background: var(--accent); co
 .new-card-error { color: var(--destructive, #ef4444); font-size: .8125rem; margin: 0; }
 .new-card-error[hidden] { display: none; }
 
-/* On a phone the palette and New card rise from the bottom as sheets, in
-   thumb reach, with a grab bar on top. Basecoat's centring translate and
-   zoom are replaced by a slide. */
+/* On a phone New card rises from the bottom as a sheet, in thumb reach,
+   with a grab bar on top. Basecoat's centring translate and zoom are
+   replaced by a slide. */
 @media (max-width: 799px) {
   /* iOS Safari zooms the page into a focused field whose text is under 16px
      (the palette focuses its search on opening). */
   input, textarea, select { font-size: max(16px, 1em); }
-  .command-dialog > .command, #new-card #new-card-form, #new-card.big #new-card-form {
+  #new-card #new-card-form, #new-card.big #new-card-form {
     top: auto; bottom: var(--keyboard, 0px); left: 0; width: 100%; max-width: none;
     translate: 0 100%; scale: none;
     border-bottom-width: 0; border-radius: 1rem 1rem 0 0;
     transition-duration: .4s; transition-timing-function: cubic-bezier(.32, .72, 0, 1);
   }
   /* Clear of the home indicator, unless the keyboard is up and covers it. */
-  .command-dialog > .command, #new-card #new-card-form {
+  #new-card #new-card-form {
     --sheet-inset: max(0px, env(safe-area-inset-bottom) - var(--keyboard, 0px));
   }
-  .command-dialog > .command { max-height: calc(85dvh - var(--keyboard, 0px)); padding-top: .75rem; padding-bottom: var(--sheet-inset); }
   #new-card #new-card-form { max-height: calc(92dvh - var(--keyboard, 0px)); padding-top: 1.375rem; padding-bottom: calc(1rem + var(--sheet-inset)); }
-  .command-dialog[open] > .command, #new-card[open] #new-card-form { translate: 0 0; }
+  #new-card[open] #new-card-form { translate: 0 0; }
   @starting-style {
-    .command-dialog[open] > .command, #new-card[open] #new-card-form { translate: 0 100%; }
+    #new-card[open] #new-card-form { translate: 0 100%; }
   }
-  .command-dialog > .command::before, #new-card #new-card-form::before {
+  #new-card #new-card-form::before {
     content: ''; position: absolute; top: .375rem; left: 50%; translate: -50% 0;
     width: 2.25rem; height: 4px; border-radius: 2px; background: var(--border); pointer-events: none;
   }
@@ -1637,5 +1614,6 @@ button.fm-row:hover, button.fm-row:focus-visible { background: var(--accent); co
   #new-card .nc-menu [data-popover] { top: auto; bottom: 100%; margin: 0 0 var(--spacing, .25rem); }
 }
 @media (max-width: 799px) and (prefers-reduced-motion: reduce) {
-  .command-dialog > .command, #new-card #new-card-form { transition-duration: 0s; }
+  #new-card #new-card-form { transition-duration: 0s; }
+
 }
