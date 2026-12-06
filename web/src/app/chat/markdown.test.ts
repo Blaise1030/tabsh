@@ -16,6 +16,9 @@ test('safeHref rejects a path a browser reads as another host', () => {
   assert.equal(safeHref('/\\evil.example/x'), null);
   assert.equal(safeHref('//evil.example/x'), null);
   assert.equal(safeHref('/ok\\x'), null);
+  // A browser drops tabs and newlines inside a URL: `/\t/host` is `//host`.
+  assert.equal(safeHref('/\t/evil.example/y'), null);
+  assert.equal(safeHref('/\n/evil.example/z'), null);
   assert.equal(safeHref('/Users/me/a.ts'), '/Users/me/a.ts');
 });
 

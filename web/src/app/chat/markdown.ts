@@ -13,7 +13,8 @@ const FILE_SCHEME = 'tabsh-file:';
 
 export function safeHref(href: string | undefined | null): string | null {
   if (!href) return null;
-  const t = href.trim();
+  // As a browser reads it: tabs and newlines inside a URL are dropped.
+  const t = href.replace(/[\t\n\r]/g, '').trim();
   if (!t) return null;
   if (/^https?:\/\//i.test(t)) return t;
   if (t.startsWith(FILE_SCHEME)) return t;

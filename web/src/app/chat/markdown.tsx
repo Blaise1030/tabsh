@@ -115,7 +115,18 @@ function MdNode(props: { node: Nodes; sessionId?: string }): JSX.Element {
           ]
         </sup>
       </Match>
-      {/* Footnote definitions and anything else: their text, in order. */}
+      <Match when={props.node.type === 'footnoteDefinition'}>
+        <div>
+          <sup>
+            [
+            {(props.node as { label?: string; identifier: string }).label ??
+              (props.node as { identifier: string }).identifier}
+            ]
+          </sup>{' '}
+          {inner()}
+        </div>
+      </Match>
+      {/* Anything else: its text, in order. */}
       <Match when={'children' in props.node}>{inner()}</Match>
     </Switch>
   );
