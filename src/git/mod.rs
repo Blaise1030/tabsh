@@ -85,26 +85,36 @@ fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops
     let managed = ops::worktrees_dir(&st.db_path).join(&info.id);
     let gh = ops::gh_path();
 
-    // Directory already gone (partial remove): still view the PR from the
-    // repo, delete the local branch when merged into default, and clear fields.
+    // Directory already gone (partial remove): view the card's own PR by its
+    // branch, and delete the local branch only when merged into default and
+    // the tip is what was merged (the PR head) or already in origin/default.
+    // Otherwise the branch holds commits nothing else has: keep it (#246).
     if !wt_path.is_dir() {
-        let view = ops::pr_view(&gh, std::path::Path::new(repo))?;
-        if view.state == "merged" && view.base_ref == default_branch {
-            let _ = ops::delete_local_branch(std::path::Path::new(repo), branch);
-            let _ = store::clear_merged_worktree(&st.db.lock().unwrap(), &info.id, repo);
-            let _ = store::set_pr(&st.db.lock().unwrap(), &info.id, &view.url, "merged");
-            let _ = st.events.send(BoardEvent::Pr {
-                pr: crate::board::PrEvent {
-                    session: info.id.clone(),
-                    pr_url: view.url,
-                    pr_state: "merged".into(),
-                },
-            });
+        let repo_p = std::path::Path::new(repo);
+        let view = ops::pr_view_branch(&gh, repo_p, branch)?;
+        if view.state != "merged" || view.base_ref != default_branch {
+            return Ok(());
         }
+        let origin_default = format!("origin/{default_branch}");
+        if !ops::branch_tip_merged(repo_p, branch, &view.head_oid, &origin_default)? {
+            let note = format!("kept: branch has commits not in {origin_default}");
+            send_cleanup_note(st, info, note);
+            return Ok(());
+        }
+        ops::delete_local_branch(repo_p, branch)?;
+        let _ = store::clear_merged_worktree(&st.db.lock().unwrap(), &info.id, repo);
+        let _ = store::set_pr(&st.db.lock().unwrap(), &info.id, &view.url, "merged");
+        let _ = st.events.send(BoardEvent::Pr {
+            pr: crate::board::PrEvent {
+                session: info.id.clone(),
+                pr_url: view.url,
+                pr_state: "merged".into(),
+            },
+        });
         return Ok(());
     }
 
-    let view = ops::pr_view(&gh, wt_path)?;
+    let view = ops::pr_view_branch(&gh, wt_path, branch)?;
     if view.url != pr_url || info.pr_state.as_deref() != Some(view.state.as_str()) {
         let _ = store::set_pr(&st.db.lock().unwrap(), &info.id, &view.url, &view.state);
         let _ = st.events.send(BoardEvent::Pr {
@@ -138,22 +148,25 @@ fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops
                 },
             });
         }
-        MergeCleanupOutcome::Kept(note) => {
-            let _ = store::set_cleanup_note(&st.db.lock().unwrap(), &info.id, Some(&note));
-            let _ = st
-                .events
-                .send(BoardEvent::Status(crate::board::StatusEvent {
-                    id: info.id.clone(),
-                    status: info.status.clone(),
-                    status_at: info.status_at,
-                    note: info.note.clone(),
-                    source: "hook",
-                    cleanup_note: Some(note),
-                }));
-        }
+        MergeCleanupOutcome::Kept(note) => send_cleanup_note(st, info, note),
         MergeCleanupOutcome::Untouched => {}
     }
     Ok(())
+}
+
+/// Stores a card's cleanup note and tells the board.
+fn send_cleanup_note(st: &AppState, info: &SessionInfo, note: String) {
+    let _ = store::set_cleanup_note(&st.db.lock().unwrap(), &info.id, Some(&note));
+    let _ = st
+        .events
+        .send(BoardEvent::Status(crate::board::StatusEvent {
+            id: info.id.clone(),
+            status: info.status.clone(),
+            status_at: info.status_at,
+            note: info.note.clone(),
+            source: "hook",
+            cleanup_note: Some(note),
+        }));
 }
 
 /// Runs the cleanup gate for a worktree card after its shell/chat have
@@ -868,6 +881,10 @@ mod tests {
             views, 1,
             "second check inside the window must not re-run gh: {text}"
         );
+        assert!(
+            text.contains(&format!("view\ntabsh/{}\n", card.id)),
+            "the PR is looked up by the card's branch (#246): {text}"
+        );
         // Restart clears the throttle map.
         st.merge_cleanup_at.lock().unwrap().clear();
         check_merged_cleanups(&st);
@@ -966,6 +983,244 @@ mod tests {
         assert!(
             !std::fs::read_to_string(&log).unwrap_or_default().is_empty(),
             "gh must have been called from the sync path"
+        );
+    }
+
+    /// A card whose worktree folder is gone, with a branch `tabsh/<id>` that
+    /// has one commit past `main`. `origin/main` is `main` (or the branch tip
+    /// when `pushed`). The fake `gh` answers a branch-less `pr view` with an
+    /// unrelated merged PR (#77) and `pr view tabsh/<id>` with `own`, a
+    /// `state` and `headRefOid` pair.
+    fn gone_worktree_card(
+        own: (&str, &str),
+        pushed: bool,
+    ) -> (
+        AppState,
+        std::path::PathBuf,
+        String,
+        String,
+        std::path::PathBuf,
+    ) {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(scratch.join("state.db").to_str().unwrap());
+        let repo = make_repo();
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_owned()
+        };
+        let card = {
+            let db = st.db.lock().unwrap();
+            store::insert_card(
+                &db,
+                &store::NewCard {
+                    name: Some("gone"),
+                    status: "in_progress",
+                    cwd: Some(repo.to_str().unwrap()),
+                    repo_root: Some(repo.to_str().unwrap()),
+                    worktree_path: Some("pending"),
+                    branch: Some("tabsh/pending"),
+                    pr_url: Some("https://github.com/o/r/pull/9"),
+                    pr_state: Some("open"),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let branch = format!("tabsh/{}", card.id);
+        git(&["checkout", "-q", "-b", &branch]);
+        std::fs::write(repo.join("f"), "unpushed\n").unwrap();
+        git(&["commit", "-qam", "unpushed"]);
+        let tip = git(&["rev-parse", "HEAD"]);
+        git(&["checkout", "-q", "main"]);
+        let origin = if pushed {
+            tip.clone()
+        } else {
+            git(&["rev-parse", "main"])
+        };
+        git(&["update-ref", "refs/remotes/origin/main", &origin]);
+        let wt = ops::worktrees_dir(&st.db_path).join(&card.id);
+        {
+            let db = st.db.lock().unwrap();
+            db.execute(
+                "UPDATE sessions SET worktree_path = ?1, branch = ?2 WHERE id = ?3",
+                rusqlite::params![wt.to_str().unwrap(), branch, card.id],
+            )
+            .unwrap();
+        }
+        let head = if own.1 == "TIP" {
+            tip.clone()
+        } else {
+            own.1.to_owned()
+        };
+        let log = scratch.join("gh.log");
+        let gh = scratch.join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n{{ echo ---; for a in \"$@\"; do echo \"$a\"; done; }} >> '{log}'\n\
+                 if [ \"$2\" = view ] && [ \"$3\" = '{branch}' ]; then echo '{{\"state\":\"{st}\",\"url\":\"https://github.com/o/r/pull/9\",\"baseRefName\":\"main\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\n\
+                 if [ \"$2\" = view ]; then echo '{{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/77\",\"baseRefName\":\"main\",\"headRefOid\":\"0000000000000000000000000000000000000077\"}}'; exit 0; fi\n\
+                 exit 1\n",
+                log = log.display(),
+                st = own.0,
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (st, repo, card.id, tip, gh)
+    }
+
+    fn branch_exists(repo: &std::path::Path, branch: &str) -> bool {
+        std::process::Command::new("git")
+            .args(["-C", repo.to_str().unwrap(), "rev-parse", "--verify", "-q"])
+            .arg(format!("refs/heads/{branch}"))
+            .output()
+            .unwrap()
+            .status
+            .success()
+    }
+
+    fn run_one(st: &AppState, id: &str, gh: &std::path::Path) -> Result<(), ops::GitError> {
+        let info = store::info(&st.db.lock().unwrap(), id).unwrap().unwrap();
+        unsafe { std::env::set_var("TABSH_GH", gh) };
+        let r = check_merged_cleanup_one(st, &info);
+        unsafe { std::env::remove_var("TABSH_GH") };
+        r
+    }
+
+    /// #246 break: with the worktree gone, another branch's merged PR (what a
+    /// branch-less `gh pr view` from the main checkout returns) must not
+    /// delete the card's branch or replace its PR.
+    #[test]
+    fn gone_worktree_ignores_another_branchs_merged_pr() {
+        let _g = GH_ENV.lock().unwrap();
+        let (st, repo, id, _tip, gh) = gone_worktree_card(("OPEN", "TIP"), false);
+        let branch = format!("tabsh/{id}");
+        run_one(&st, &id, &gh).unwrap();
+        assert!(
+            branch_exists(&repo, &branch),
+            "the card's unpushed branch must survive"
+        );
+        let info = store::info(&st.db.lock().unwrap(), &id).unwrap().unwrap();
+        assert_eq!(
+            info.pr_url.as_deref(),
+            Some("https://github.com/o/r/pull/9")
+        );
+        assert_eq!(info.branch.as_deref(), Some(branch.as_str()));
+    }
+
+    /// #246: the card's own PR merged, and its branch tip is in
+    /// `origin/main`: the branch is deleted and the card marked merged.
+    #[test]
+    fn gone_worktree_deletes_branch_merged_by_its_own_pr() {
+        let _g = GH_ENV.lock().unwrap();
+        let (st, repo, id, _tip, gh) =
+            gone_worktree_card(("MERGED", "1111111111111111111111111111111111111111"), true);
+        run_one(&st, &id, &gh).unwrap();
+        assert!(!branch_exists(&repo, &format!("tabsh/{id}")));
+        let info = store::info(&st.db.lock().unwrap(), &id).unwrap().unwrap();
+        assert_eq!(info.pr_state.as_deref(), Some("merged"));
+        assert_eq!(
+            info.pr_url.as_deref(),
+            Some("https://github.com/o/r/pull/9")
+        );
+        assert_eq!(info.branch, None);
+    }
+
+    /// #246: a squash merge leaves the tip out of `origin/main`, but a tip
+    /// equal to the merged PR's head is still exactly what was merged.
+    #[test]
+    fn gone_worktree_deletes_squash_merged_branch_at_pr_head() {
+        let _g = GH_ENV.lock().unwrap();
+        let (st, repo, id, _tip, gh) = gone_worktree_card(("MERGED", "TIP"), false);
+        run_one(&st, &id, &gh).unwrap();
+        assert!(!branch_exists(&repo, &format!("tabsh/{id}")));
+    }
+
+    /// #246 break: the card's own PR merged, but the branch has a commit
+    /// that is neither the PR head nor in `origin/main`: keep the branch
+    /// and show a cleanup note.
+    #[test]
+    fn gone_worktree_keeps_branch_with_commits_not_in_default() {
+        let _g = GH_ENV.lock().unwrap();
+        let (st, repo, id, _tip, gh) = gone_worktree_card(
+            ("MERGED", "1111111111111111111111111111111111111111"),
+            false,
+        );
+        let branch = format!("tabsh/{id}");
+        run_one(&st, &id, &gh).unwrap();
+        assert!(
+            branch_exists(&repo, &branch),
+            "unmerged commits must survive"
+        );
+        let info = store::info(&st.db.lock().unwrap(), &id).unwrap().unwrap();
+        assert_eq!(info.branch.as_deref(), Some(branch.as_str()));
+        assert!(
+            info.cleanup_note
+                .as_deref()
+                .is_some_and(|n| n.starts_with("kept:")),
+            "{:?}",
+            info.cleanup_note
+        );
+    }
+
+    /// #246 break: the worktree exists but was switched off the card's
+    /// branch onto `origin/main`; the PR merged. The branch still holds an
+    /// unpushed commit, so neither it nor the worktree may be removed.
+    #[test]
+    fn switched_worktree_keeps_branch_with_unpushed_commits() {
+        let _g = GH_ENV.lock().unwrap();
+        let (st, repo, id, _tip, gh) = gone_worktree_card(("MERGED", "PLACEHOLDER"), false);
+        let branch = format!("tabsh/{id}");
+        let main = String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .args(["-C", repo.to_str().unwrap(), "rev-parse", "main"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .trim()
+        .to_owned();
+        // The PR head (main) is in origin/main; rewrite the fake gh to say so.
+        let script = std::fs::read_to_string(&gh)
+            .unwrap()
+            .replace("PLACEHOLDER", &main);
+        std::fs::write(&gh, script).unwrap();
+        let info = store::info(&st.db.lock().unwrap(), &id).unwrap().unwrap();
+        let wt = std::path::PathBuf::from(info.worktree_path.unwrap());
+        let o = std::process::Command::new("git")
+            .args([
+                "-C",
+                repo.to_str().unwrap(),
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+            ])
+            .arg(&wt)
+            .arg("origin/main")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        run_one(&st, &id, &gh).unwrap();
+        assert!(
+            branch_exists(&repo, &branch),
+            "unpushed commits must survive"
+        );
+        assert!(wt.is_dir(), "the worktree stays too");
+        let info = store::info(&st.db.lock().unwrap(), &id).unwrap().unwrap();
+        assert!(
+            info.cleanup_note
+                .as_deref()
+                .is_some_and(|n| n.starts_with("kept: branch")),
+            "{:?}",
+            info.cleanup_note
         );
     }
 }
