@@ -9,12 +9,15 @@ export default defineConfig({
   integrations: [solid()],
   vite: {
     plugins: [tailwindcss()],
+    // `npm run build:dev` (`astro build --devOutput`) keeps names, so Solid's
+    // dev diagnostics name the component they are about.
+    build: process.env.NODE_ENV === 'development' ? { minify: false } : {},
     // /app/ is built from the daemon's own page in ../src.
     server: { fs: { allow: ['..'] } },
     // remark-* packages re-export default via `export {default} from`, which
     // browsers reject as native ESM. Prebundle so Vite flattens the export.
     optimizeDeps: {
-      include: ['solid-markdown', 'remark-gfm', 'remark-parse', 'remark-rehype', 'unified', 'vfile'],
+      include: ['remark-gfm', 'remark-parse', 'unified', 'unist-util-visit'],
     },
   },
 });

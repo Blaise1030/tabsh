@@ -25,5 +25,15 @@
   },
   "files": {
     "includes": ["src/**/*.ts", "src/**/*.tsx", "*.mjs", "*.json"]
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["src/app/kit/**"],
+      "linter": {
+        "rules": {
+          "a11y": "off"
+        }
+      }
+    }
+  ]
 }
