@@ -857,6 +857,22 @@ impl ChatManager {
             .ok_or_else(|| ChatError::Invalid(format!("This agent does not expose a {kind} list.")))
     }
 
+    /// Sets the stop latch on a live chat or a handshake still in
+    /// `Starting`, without awaiting ACP. Used from sync stop paths
+    /// (delete/archive) before [`Self::forget`].
+    pub(crate) fn latch_cancel(&self, session_id: &str) {
+        let surfaces = self
+            .inner
+            .surfaces
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match surfaces.chats.get(session_id) {
+            Some(Entry::Live(live)) => live.cancel.store(true, Ordering::SeqCst),
+            Some(Entry::Starting(starting)) => starting.cancel.store(true, Ordering::SeqCst),
+            None => {}
+        }
+    }
+
     /// Drops the live chat, if any; the agent process dies with its last
     /// client reference (`kill_on_drop`).
     pub(crate) fn forget(&self, session_id: &str) {

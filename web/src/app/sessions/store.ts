@@ -54,6 +54,8 @@ export interface Session {
   // Closed: its tab collapses, then goes.
   leaving: Accessor<boolean>;
   setLeaving: Setter<boolean>;
+  // Delete is in flight: Exit must not remove the card before cleanup_note.
+  closing: boolean;
   // A name the user chose: the shell's title doesn't replace it.
   pinned: boolean;
   // Set on a side terminal: the card it belongs to.
@@ -283,6 +285,8 @@ export function cycleTab(step: 1 | -1): void {
 export async function closeSession(s: Session): Promise<void> {
   // The file pane is the card's. A side terminal has nothing of its own to discard.
   if (!s.parent && !(loadedPane()?.confirmDiscard(s.id) ?? true)) return;
+  // Hold the card through Exit so a keep reason can flash before it leaves.
+  s.closing = true;
   // A running shell is stopped; the response may carry a worktree keep reason
   // to show before the card leaves the board.
   const res = await api<{ cleanup_note?: string | null }>('DELETE', `/${s.id}`).catch(() => null);
@@ -290,7 +294,7 @@ export async function closeSession(s: Session): Promise<void> {
     applyCard(s, { ...s.card(), cleanupNote: res.cleanup_note });
     await new Promise((r) => setTimeout(r, 1200));
   }
-  if (s.ws?.readyState !== WebSocket.OPEN) removeSession(s);
+  removeSession(s);
 }
 
 function dropTerm(s: Session): void {

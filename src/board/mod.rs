@@ -198,8 +198,8 @@ pub(crate) struct StatusEvent {
     /// Who changed it: "user" (the board) or "hook" (the agent, through
     /// `tabsh status`). Pages notify only for a hook's change.
     pub(crate) source: &'static str,
-    /// Worktree cleanup / ensure message, when set on this change.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Worktree cleanup / ensure message for this change. Always sent
+    /// (including `null`) so pages clear a stale keep/missing note.
     pub(crate) cleanup_note: Option<String>,
 }
 

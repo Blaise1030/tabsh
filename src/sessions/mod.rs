@@ -590,26 +590,30 @@ pub(crate) fn close_children(st: &AppState, parent: &str) {
 
 /// The reader thread, once a shell has exited (not a restart): the row goes,
 /// and a card takes its side terminals with it — unless close/archive is
-/// waiting to run worktree cleanup itself (`defer_delete`).
+/// waiting to run worktree cleanup itself (`defer_delete`), or the card is
+/// archived (a timed-out stop must not erase the archived row on late exit).
 pub(crate) fn forget_exited(st: &AppState, id: &str) {
     if st.defer_delete.lock().unwrap().contains(id) {
         return;
     }
-    let parent: Option<Option<String>> = st
+    let row: Option<(Option<String>, String)> = st
         .db
         .lock()
         .unwrap()
         .query_row(
-            "SELECT parent FROM sessions WHERE id = ?1",
+            "SELECT parent, status FROM sessions WHERE id = ?1",
             params![id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .ok()
         .flatten();
-    let Some(parent) = parent else {
+    let Some((parent, status)) = row else {
         return;
     };
+    if status == "archived" {
+        return;
+    }
     if let Err(e) = st
         .db
         .lock()
@@ -643,6 +647,9 @@ fn is_card(st: &AppState, id: &str) -> bool {
 /// Callers that already hold the starting turn use this; otherwise prefer
 /// [`stop_and_cleanup`].
 pub(crate) fn stop_session(st: &AppState, id: &str) {
+    // Latch cancel on Live and Starting so a handshake cannot publish a
+    // prompt after archive/delete decided to stop.
+    st.chats.latch_cancel(id);
     st.chats.forget(id);
     st.defer_delete.lock().unwrap().insert(id.to_owned());
     let live = st.live.lock().unwrap().get(id).cloned();
@@ -675,10 +682,12 @@ fn session_active(st: &AppState, id: &str) -> bool {
     st.live.lock().unwrap().contains_key(id) || st.chats.is_live_or_starting(id)
 }
 
-/// Archive path: take the starting turn, stop the session, run cleanup, and
-/// clear `defer_delete` so the archived row stays.
+/// Archive path: take the starting turn, stop side shells and the card,
+/// run cleanup, and clear `defer_delete` so the archived row stays.
 pub(crate) fn stop_and_cleanup(st: &AppState, id: &str) -> Option<String> {
     let _turn = st.starting.turn(id);
+    // Same surface as delete: side terminals share the worktree cwd.
+    close_children(st, id);
     stop_session(st, id);
     let active = session_active(st, id);
     let note = crate::git::cleanup_worktree(st, id, active);
@@ -1391,14 +1400,17 @@ mod tests {
 
     #[test]
     fn cleanup_keeps_when_session_still_active_under_the_turn() {
-        // Pure decision already covers the race; this asserts the keep
-        // reason string the API/DB store for an active session.
-        let note = crate::git::cleanup_worktree;
+        // Under the starting turn, re-check active after stop: a shell that
+        // is still live must keep the worktree (stop race / failed kill).
         let dir = crate::test_support::scratch();
         let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
         let repo = make_repo();
         let (id, wt) = insert_worktree_card(&st, &repo);
-        let kept = note(&st, &id, true);
+        pty::get_or_spawn(&st, &id).unwrap().unwrap();
+        let _turn = st.starting.turn(&id);
+        // Simulate stop failing to clear live (race): cleanup still sees active.
+        assert!(session_active(&st, &id));
+        let kept = crate::git::cleanup_worktree(&st, &id, session_active(&st, &id));
         assert_eq!(kept.as_deref(), Some("kept: session active"));
         assert!(wt.exists());
         let stored: Option<String> = st
@@ -1412,6 +1424,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(stored.as_deref(), Some("kept: session active"));
+        drop(_turn);
+        let Json(body) = close(&st, &id).unwrap();
+        // After a real stop the shell is gone and a clean tree is removed.
+        assert!(body["cleanup_note"].is_null(), "{body}");
+        assert!(!wt.exists());
     }
 
     #[test]
@@ -1469,6 +1486,20 @@ mod tests {
         let err = crate::git::ensure_session_worktree(&st, &info).unwrap_err();
         assert!(err.0.contains("branch missing"), "{err}");
         assert!(!wt.exists());
+        let note: Option<String> = st
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT cleanup_note FROM sessions WHERE id=?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            note.as_deref().unwrap().contains("branch missing"),
+            "{note:?}"
+        );
         assert!(pty::get_or_spawn(&st, &id).is_err());
         assert!(!st.live.lock().unwrap().contains_key(&id));
     }
