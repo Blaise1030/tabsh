@@ -17,3 +17,9 @@ test('a stream that never goes idle still flushes by the max wait', () => {
   // A chunk past the deadline flushes at once.
   assert.equal(replayFlushDelay(0, 250), 0);
 });
+
+test('a replay waits the quiet gap until the deadline is nearer', () => {
+  assert.equal(replayFlushDelay(0, 100), 48);
+  assert.equal(replayFlushDelay(0, 180), 20);
+  assert.equal(replayFlushDelay(0, 200), 0);
+});
