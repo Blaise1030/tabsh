@@ -1037,8 +1037,8 @@ mod tests {
         });
         assert_eq!(
             serde_json::to_value(&status).unwrap(),
-            serde_json::json!({"id": "a", "status": "completed", "status_at": 7, "note": null, "source": "hook"}),
-            "a status change is sent as before"
+            serde_json::json!({"id": "a", "status": "completed", "status_at": 7, "note": null, "source": "hook", "cleanup_note": null}),
+            "a status change always carries cleanup_note (null clears a stale keep)"
         );
         let bell = BoardEvent::Activity(ActivityEvent {
             session: "b".into(),
