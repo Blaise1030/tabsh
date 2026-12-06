@@ -24,7 +24,7 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use tokio::sync::{broadcast, watch};
 
 use super::{
@@ -857,6 +857,22 @@ impl ChatManager {
             .ok_or_else(|| ChatError::Invalid(format!("This agent does not expose a {kind} list.")))
     }
 
+    /// Sets the stop latch on a live chat or a handshake still in
+    /// `Starting`, without awaiting ACP. Used from sync stop paths
+    /// (delete/archive) before [`Self::forget`].
+    pub(crate) fn latch_cancel(&self, session_id: &str) {
+        let surfaces = self
+            .inner
+            .surfaces
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match surfaces.chats.get(session_id) {
+            Some(Entry::Live(live)) => live.cancel.store(true, Ordering::SeqCst),
+            Some(Entry::Starting(starting)) => starting.cancel.store(true, Ordering::SeqCst),
+            None => {}
+        }
+    }
+
     /// Drops the live chat, if any; the agent process dies with its last
     /// client reference (`kill_on_drop`).
     pub(crate) fn forget(&self, session_id: &str) {
@@ -988,32 +1004,26 @@ pub(crate) fn launch_ui(st: &AppState, id: &str) {
 }
 
 async fn launch_ui_async(st: AppState, id: String) {
-    let row = st
-        .db
-        .lock()
-        .unwrap()
-        .query_row(
-            "SELECT mode, acp_command, pending_prompt, cwd FROM sessions WHERE id = ?1",
-            params![id],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                ))
-            },
-        )
-        .optional()
+    let info = crate::sessions::store::info(&st.db.lock().unwrap(), &id)
         .ok()
         .flatten();
-    let Some((mode, acp_command, pending_prompt, cwd)) = row else {
+    let Some(info) = info else {
         return;
     };
-    if mode != "ui" {
+    if info.mode != "ui" {
         return;
     }
-    let Some(acp) = acp_command.filter(|c| !c.trim().is_empty()) else {
+    // Same starting turn as PTY spawn / cleanup so ensure cannot race remove.
+    let ensure = {
+        let _turn = st.starting.turn(&id);
+        crate::git::ensure_session_worktree(&st, &info)
+    };
+    if let Err(e) = ensure {
+        eprintln!("chat: worktree ensure failed for {id}: {e}");
+        st.chats.note_failure(&id, &e.0);
+        return;
+    }
+    let Some(acp) = info.acp_command.filter(|c| !c.trim().is_empty()) else {
         let message = "no ACP command stored for this card";
         eprintln!("chat: UI card {id} has {message}");
         st.chats.note_failure(&id, message);
@@ -1028,7 +1038,20 @@ async fn launch_ui_async(st: AppState, id: String) {
             .note_failure(&id, "This card already has a terminal running.");
         return;
     }
-    let cwd = cwd.map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let pending_prompt = info.pending_prompt;
+    // Worktree cards start in the managed path after ensure, never a stale cwd.
+    let cwd = info
+        .worktree_path
+        .as_deref()
+        .or(info.cwd.as_deref())
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    if let Some(wt) = info.worktree_path.as_deref() {
+        let _ = st.db.lock().unwrap().execute(
+            "UPDATE sessions SET cwd = ?1 WHERE id = ?2",
+            params![wt, id],
+        );
+    }
     match st
         .chats
         .ensure_started(&id, &acp, &cwd, pending_prompt.as_deref())

@@ -88,7 +88,7 @@ pub(crate) struct Starting {
 }
 
 /// One session's turn at [`Starting`], until dropped.
-pub(super) struct Turn<'a> {
+pub(crate) struct Turn<'a> {
     starting: &'a Starting,
     id: String,
 }
@@ -96,7 +96,7 @@ pub(super) struct Turn<'a> {
 impl Starting {
     /// Waits for `id`'s turn: until no one else starts, restarts or closes
     /// its shell.
-    pub(super) fn turn(&self, id: &str) -> Turn<'_> {
+    pub(crate) fn turn(&self, id: &str) -> Turn<'_> {
         let mut busy = self.busy.lock().unwrap();
         while busy.contains(id) {
             busy = self.done.wait(busy).unwrap();
@@ -148,11 +148,25 @@ pub(crate) fn get_or_spawn(st: &AppState, id: &str) -> Result<Option<Arc<Session
         }
         crate::chat::PtyClaim::Acquired | crate::chat::PtyClaim::AlreadyPty => {}
     }
-    let row = match st
-        .db
-        .lock()
-        .unwrap()
-        .query_row(
+    let info = match super::store::info(&st.db.lock().unwrap(), id) {
+        Ok(info) => info,
+        Err(e) => {
+            st.chats.release_pty(id);
+            return Err(e.into());
+        }
+    };
+    let Some(info) = info else {
+        st.chats.release_pty(id);
+        return Ok(None);
+    };
+    // Recreate a cleaned-up worktree (or report a missing repo/branch)
+    // before any shell starts in a wrong directory.
+    if let Err(e) = crate::git::ensure_session_worktree(st, &info) {
+        st.chats.release_pty(id);
+        return Err(e.into());
+    }
+    let (mut cwd, scrollback, status, prompt, pending, resume) =
+        match st.db.lock().unwrap().query_row(
             "SELECT cwd, scrollback, status, pending_prompt, pending_input, resume_input
              FROM sessions WHERE id = ?1",
             params![id],
@@ -166,19 +180,22 @@ pub(crate) fn get_or_spawn(st: &AppState, id: &str) -> Result<Option<Arc<Session
                     r.get::<_, Option<String>>(5)?,
                 ))
             },
-        )
-        .optional()
-    {
-        Ok(row) => row,
-        Err(e) => {
-            st.chats.release_pty(id);
-            return Err(e.into());
-        }
-    };
-    let Some((cwd, scrollback, status, prompt, pending, resume)) = row else {
-        st.chats.release_pty(id);
-        return Ok(None);
-    };
+        ) {
+            Ok(row) => row,
+            Err(e) => {
+                st.chats.release_pty(id);
+                return Err(e.into());
+            }
+        };
+    // Worktree cards always start in their managed path, never a stale cwd
+    // (e.g. after cleanup removed the dir and ensure recreated it).
+    if let Some(wt) = info.worktree_path.as_deref() {
+        cwd = Some(wt.to_owned());
+        let _ = st.db.lock().unwrap().execute(
+            "UPDATE sessions SET cwd = ?1 WHERE id = ?2",
+            params![wt, id],
+        );
+    }
     let shell = user_shell();
     let session = match spawn_session(
         st.clone(),
@@ -462,6 +479,7 @@ fn spawn_session(
         // may start for this card from here on.
         st.chats.release_pty(&id);
         // A card's exit takes its side terminals. Not on restart: the row stays.
+        // (delete/archive sets defer_delete so forget_exited keeps the row.)
         super::forget_exited(&st, &id);
     });
 
@@ -801,7 +819,7 @@ mod tests {
         };
         holder.join().unwrap();
         let _ = opening.join().unwrap();
-        closing.join().unwrap();
+        let _ = closing.join().unwrap();
         assert!(
             eventually(|| !st.live.lock().unwrap().contains_key(&id)),
             "no shell left running"

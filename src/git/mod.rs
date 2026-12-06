@@ -1,4 +1,4 @@
-//! Worktree cards' git feature: repo lookup for the New card dialog.
+//! Worktree cards' git feature: repo lookup, Create PR, and cleanup.
 
 pub(crate) mod ops;
 
@@ -13,12 +13,89 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
+use ops::CleanupDecision;
 use serde::Deserialize;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/git/repo", get(repo))
         .route("/api/sessions/{id}/pr", post(create_pr))
+}
+
+/// Runs the cleanup gate for a worktree card after its shell/chat have
+/// stopped. Returns the keep reason when the worktree stays; `None` when
+/// it was removed (or the card had no worktree). The branch is always kept.
+pub(crate) fn cleanup_worktree(st: &AppState, id: &str, active: bool) -> Option<String> {
+    let info = {
+        let db = st.db.lock().unwrap();
+        store::info(&db, id).ok().flatten()
+    };
+    let info = info?;
+    let (Some(wt), Some(repo), Some(_branch)) = (
+        info.worktree_path.as_deref(),
+        info.repo_root.as_deref(),
+        info.branch.as_deref(),
+    ) else {
+        return None;
+    };
+    let managed = ops::worktrees_dir(&st.db_path).join(id);
+    let wt_path = std::path::Path::new(wt);
+    let dirty = wt_path.is_dir() && ops::worktree_dirty(wt_path).unwrap_or(true);
+    let decision = ops::cleanup_decision(dirty, active, true, wt_path, &managed);
+    match decision {
+        CleanupDecision::Keep(reason) => {
+            let note = reason.as_str();
+            let _ = store::set_cleanup_note(&st.db.lock().unwrap(), id, Some(note));
+            Some(note.to_owned())
+        }
+        CleanupDecision::Remove => {
+            if wt_path.exists()
+                && let Err(e) = ops::remove_worktree(std::path::Path::new(repo), wt_path)
+            {
+                // A remove that fails mid-flight keeps the tree with a note.
+                let note = format!("kept: local changes ({e})");
+                let _ = store::set_cleanup_note(&st.db.lock().unwrap(), id, Some(&note));
+                return Some(note);
+            }
+            let _ = store::set_cleanup_note(&st.db.lock().unwrap(), id, None);
+            None
+        }
+    }
+}
+
+/// Recreates a missing worktree before PTY/ACP start. Plain cards are a
+/// no-op. Failures are typed and written to `cleanup_note` for the card.
+pub(crate) fn ensure_session_worktree(
+    st: &AppState,
+    info: &SessionInfo,
+) -> Result<(), ops::GitError> {
+    let (Some(wt), Some(repo), Some(branch)) = (
+        info.worktree_path.as_deref(),
+        info.repo_root.as_deref(),
+        info.branch.as_deref(),
+    ) else {
+        return Ok(());
+    };
+    match ops::ensure_worktree(std::path::Path::new(repo), std::path::Path::new(wt), branch) {
+        Ok(()) => {
+            let _ = store::set_cleanup_note(&st.db.lock().unwrap(), &info.id, None);
+            Ok(())
+        }
+        Err(e) => {
+            let _ = store::set_cleanup_note(&st.db.lock().unwrap(), &info.id, Some(&e.0));
+            let _ = st
+                .events
+                .send(BoardEvent::Status(crate::board::StatusEvent {
+                    id: info.id.clone(),
+                    status: info.status.clone(),
+                    status_at: info.status_at,
+                    note: info.note.clone(),
+                    source: "user",
+                    cleanup_note: Some(e.0.clone()),
+                }));
+            Err(e)
+        }
+    }
 }
 
 /// A PR's title and body for a card: the title is the card's name, else its

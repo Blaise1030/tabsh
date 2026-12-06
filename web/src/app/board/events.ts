@@ -42,6 +42,7 @@ interface BoardEvent {
   status: string;
   status_at: number;
   note: string | null;
+  cleanup_note?: string | null;
   source?: 'user' | 'hook';
   resync?: boolean;
 }
@@ -76,7 +77,13 @@ export function initBoardEvents(): void {
       const items = store.sessions.map((x) => ({ id: x.id, card: x.card() }));
       orderTabs(dropOrder(items, s.id, status, null));
     }
-    applyCard(s, { ...s.card(), status, statusAt: ev.status_at, note: ev.note });
+    applyCard(s, {
+      ...s.card(),
+      status,
+      statusAt: ev.status_at,
+      note: ev.note,
+      cleanupNote: ev.cleanup_note !== undefined ? ev.cleanup_note : s.card().cleanupNote,
+    });
     if (ev.source === 'hook' && status !== before) notifyStatus(s, status, ev.note);
   };
   ws.onclose = () => setTimeout(initBoardEvents, 1000);

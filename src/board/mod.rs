@@ -198,6 +198,9 @@ pub(crate) struct StatusEvent {
     /// Who changed it: "user" (the board) or "hook" (the agent, through
     /// `tabsh status`). Pages notify only for a hook's change.
     pub(crate) source: &'static str,
+    /// Worktree cleanup / ensure message for this change. Always sent
+    /// (including `null`) so pages clear a stale keep/missing note.
+    pub(crate) cleanup_note: Option<String>,
 }
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -341,6 +344,9 @@ fn apply_status(
         .map_err(internal_error)?;
     }
     let apply = rules::applies(&current, source, body.unless.as_deref());
+    let archiving = apply && body.status == "archived" && current != "archived";
+    // Apply the status first so pages mark the card archived before the
+    // shell exit arrives (stop would otherwise look like a delete).
     if apply {
         db.execute(
             "UPDATE sessions SET note = ?2,
@@ -360,14 +366,6 @@ fn apply_status(
         .map_err(internal_error)?
         .ok_or(StatusCode::NOT_FOUND)?;
     drop(db);
-    if apply && rules::launches(&body.status, source) {
-        // A UI card starts its ACP chat; it never gets a PTY launch line.
-        if mode == "ui" {
-            crate::chat::manager::launch_ui(st, id);
-        } else {
-            crate::sessions::launch(st, id);
-        }
-    }
     if apply {
         let _ = st.events.send(BoardEvent::Status(StatusEvent {
             id: info.id.clone(),
@@ -378,6 +376,54 @@ fn apply_status(
                 Source::User => "user",
                 Source::Hook => "hook",
             },
+            cleanup_note: info.cleanup_note.clone(),
+        }));
+    }
+    // Archive: stop the shell/chat, then run worktree cleanup under the
+    // starting turn (same gate as delete). Pages already have archived.
+    let info = if archiving {
+        let _ = crate::sessions::stop_and_cleanup(st, id);
+        store::info(&st.db.lock().unwrap(), id)
+            .map_err(internal_error)?
+            .ok_or(StatusCode::NOT_FOUND)?
+    } else {
+        info
+    };
+    if apply && !archiving && rules::launches(&body.status, source) {
+        // A UI card starts its ACP chat; it never gets a PTY launch line.
+        if mode == "ui" {
+            crate::chat::manager::launch_ui(st, id);
+        } else {
+            crate::sessions::launch(st, id);
+        }
+        // Launch may write cleanup_note (missing repo/branch); return that.
+        let info = store::info(&st.db.lock().unwrap(), id)
+            .map_err(internal_error)?
+            .ok_or(StatusCode::NOT_FOUND)?;
+        let _ = st.events.send(BoardEvent::Status(StatusEvent {
+            id: info.id.clone(),
+            status: info.status.clone(),
+            status_at: info.status_at,
+            note: info.note.clone(),
+            source: match source {
+                Source::User => "user",
+                Source::Hook => "hook",
+            },
+            cleanup_note: info.cleanup_note.clone(),
+        }));
+        return Ok(Json(info));
+    }
+    if archiving {
+        let _ = st.events.send(BoardEvent::Status(StatusEvent {
+            id: info.id.clone(),
+            status: info.status.clone(),
+            status_at: info.status_at,
+            note: info.note.clone(),
+            source: match source {
+                Source::User => "user",
+                Source::Hook => "hook",
+            },
+            cleanup_note: info.cleanup_note.clone(),
         }));
     }
     Ok(Json(info))
@@ -436,6 +482,7 @@ pub(crate) fn note_acp_status(
             status_at: info.status_at,
             note: info.note,
             source: "hook",
+            cleanup_note: None,
         }));
     }
 }
@@ -485,6 +532,7 @@ pub(crate) fn note_acp_prompt(
             status_at: info.status_at,
             note: info.note,
             source: "hook",
+            cleanup_note: None,
         }));
     }
 }
@@ -744,7 +792,11 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{sessions::store::insert_session, state::router, test_support::test_state};
+    use crate::{
+        sessions::store::{self, insert_session},
+        state::router,
+        test_support::test_state,
+    };
     use axum::http::{Method, Request, StatusCode};
     use tower::ServiceExt;
 
@@ -981,11 +1033,12 @@ mod tests {
             status_at: 7,
             note: None,
             source: "hook",
+            cleanup_note: None,
         });
         assert_eq!(
             serde_json::to_value(&status).unwrap(),
-            serde_json::json!({"id": "a", "status": "completed", "status_at": 7, "note": null, "source": "hook"}),
-            "a status change is sent as before"
+            serde_json::json!({"id": "a", "status": "completed", "status_at": 7, "note": null, "source": "hook", "cleanup_note": null}),
+            "a status change always carries cleanup_note (null clears a stale keep)"
         );
         let bell = BoardEvent::Activity(ActivityEvent {
             session: "b".into(),
@@ -1118,6 +1171,88 @@ mod tests {
         )
         .await;
         assert_eq!(body["status"], "completed");
+    }
+
+    #[tokio::test]
+    async fn archive_cleans_a_clean_worktree_and_keeps_a_dirty_one() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = {
+            let d = crate::test_support::scratch();
+            let git = |args: &[&str]| {
+                assert!(
+                    std::process::Command::new("git")
+                        .args(args)
+                        .current_dir(&d)
+                        .output()
+                        .unwrap()
+                        .status
+                        .success()
+                );
+            };
+            git(&["init", "-q", "-b", "main"]);
+            git(&["config", "user.email", "t@t.t"]);
+            git(&["config", "user.name", "T"]);
+            std::fs::write(d.join("f.txt"), "hi\n").unwrap();
+            git(&["add", "."]);
+            git(&["commit", "-qm", "i"]);
+            d
+        };
+        let (id, wt) = {
+            let db = st.db.lock().unwrap();
+            let card = store::insert_card(
+                &db,
+                &store::NewCard {
+                    cwd: Some(&repo.to_string_lossy()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let branch = format!("tabsh/{}", card.id);
+            let wt = crate::git::ops::worktrees_dir(&st.db_path).join(&card.id);
+            crate::git::ops::create_worktree(&repo, &wt, &branch, "main").unwrap();
+            db.execute(
+                "UPDATE sessions SET cwd=?1, repo_root=?2, worktree_path=?3, branch=?4 WHERE id=?5",
+                params![
+                    wt.to_string_lossy(),
+                    repo.to_string_lossy(),
+                    wt.to_string_lossy(),
+                    branch,
+                    card.id
+                ],
+            )
+            .unwrap();
+            (card.id, wt)
+        };
+        let (code, body) = patch(
+            &st,
+            &id,
+            serde_json::json!({"status": "archived", "source": "user"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["status"], "archived");
+        assert!(body["cleanup_note"].is_null(), "{body}");
+        assert!(!wt.exists(), "clean archive removes the worktree");
+        // Dirty: recreate, dirty, archive → kept with reason.
+        crate::git::ops::ensure_worktree(&repo, &wt, &format!("tabsh/{id}")).unwrap();
+        std::fs::write(wt.join("x.txt"), "x\n").unwrap();
+        let (code, _) = patch(
+            &st,
+            &id,
+            serde_json::json!({"status": "completed", "source": "user"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        let (code, body) = patch(
+            &st,
+            &id,
+            serde_json::json!({"status": "archived", "source": "user"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["cleanup_note"], "kept: local changes");
+        assert!(wt.exists(), "dirty archive keeps the worktree");
     }
 
     #[tokio::test]

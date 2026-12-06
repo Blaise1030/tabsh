@@ -344,6 +344,7 @@ export function openSession(info: SessionInfo): Session {
     setRepo: writeRepo,
     leaving: readLeaving,
     setLeaving: writeLeaving,
+    closing: false,
     pinned: info.pinned,
     parent,
     mode: info.mode === 'ui' ? 'ui' : 'tui',
@@ -476,6 +477,14 @@ function connect(s: Session): Promise<boolean> {
           // doesn't need a second scan on the main thread for every chunk.
           ring(s);
         } else if (msg.exit) {
+          // Archive/delete stop the shell for cleanup; keep the card so a
+          // keep reason can show (delete) or the archived row can stay.
+          if (s.card().status === 'archived' || s.closing) {
+            s.ws?.close();
+            s.ws = null;
+            finish(false);
+            return;
+          }
           removeSession(s);
           finish(false);
         }

@@ -64,7 +64,16 @@ function MoveMenu(s: () => Session | null, trigger: Record<string, string>, face
   });
   const moveTo = (status: Status) => {
     const session = s();
-    if (session && now() !== status) void setStatus(session, status).catch(console.error);
+    if (!session || now() === status) return;
+    const prev = session.card();
+    // Archive stops the shell; mark archived before Exit so the card stays.
+    if (status === 'archived') {
+      applyCard(session, { ...prev, status: 'archived' });
+    }
+    void setStatus(session, status).catch((err) => {
+      console.error(err);
+      if (status === 'archived') applyCard(session, prev);
+    });
   };
   // Its prompt can change until it starts.
   const editable = () => {

@@ -96,6 +96,7 @@ async fn daemon() {
         db: Arc::new(Mutex::new(db)),
         live: Default::default(),
         starting: Default::default(),
+        defer_delete: Default::default(),
         db_path: db_path.as_str().into(),
         started: std::time::Instant::now(),
         token: token.into(),

@@ -22,7 +22,7 @@ use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -559,13 +559,16 @@ async fn reorder_sessions(State(st): State<AppState>, Json(body): Json<Order>) -
     }
 }
 
-/// Close a tab. A running shell is killed and its reader thread removes the
-/// row (and tells attached clients); a not-yet-restored one is just deleted.
-async fn delete_session(State(st): State<AppState>, Path(id): Path<String>) -> StatusCode {
+/// Close a tab. A running shell is stopped and waited out, then worktree
+/// cleanup runs; the response carries a keep reason when the worktree stays.
+async fn delete_session(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
     // On the blocking pool: the close waits out a start of this tab's shell.
     tokio::task::spawn_blocking(move || close(&st, &id))
         .await
-        .unwrap_or_else(internal_error)
+        .map_err(internal_error)?
 }
 
 /// Closes each side terminal of a card, through [`close`].
@@ -586,23 +589,31 @@ pub(crate) fn close_children(st: &AppState, parent: &str) {
 }
 
 /// The reader thread, once a shell has exited (not a restart): the row goes,
-/// and a card takes its side terminals with it.
+/// and a card takes its side terminals with it — unless close/archive is
+/// waiting to run worktree cleanup itself (`defer_delete`), or the card is
+/// archived (a timed-out stop must not erase the archived row on late exit).
 pub(crate) fn forget_exited(st: &AppState, id: &str) {
-    let parent: Option<Option<String>> = st
+    if st.defer_delete.lock().unwrap().contains(id) {
+        return;
+    }
+    let row: Option<(Option<String>, String)> = st
         .db
         .lock()
         .unwrap()
         .query_row(
-            "SELECT parent FROM sessions WHERE id = ?1",
+            "SELECT parent, status FROM sessions WHERE id = ?1",
             params![id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .ok()
         .flatten();
-    let Some(parent) = parent else {
+    let Some((parent, status)) = row else {
         return;
     };
+    if status == "archived" {
+        return;
+    }
     if let Err(e) = st
         .db
         .lock()
@@ -632,32 +643,113 @@ fn is_card(st: &AppState, id: &str) -> bool {
         .is_some_and(|parent| parent.is_none())
 }
 
-fn close(st: &AppState, id: &str) -> StatusCode {
+/// Stops the card's chat and shell (if any) and waits until nothing is live.
+/// Returns `true` when cleanup must treat the session as still active (live
+/// after stop, or the reader did not clear `live` in time after kill).
+/// Callers that already hold the starting turn use this; otherwise prefer
+/// [`stop_and_cleanup`].
+pub(crate) fn stop_session(st: &AppState, id: &str) -> bool {
+    // Latch cancel on Live and Starting so a handshake cannot publish a
+    // prompt after archive/delete decided to stop.
+    st.chats.latch_cancel(id);
     st.chats.forget(id);
-    if is_card(st, id) {
+    st.defer_delete.lock().unwrap().insert(id.to_owned());
+    let mut hung = false;
+    let live = st.live.lock().unwrap().get(id).cloned();
+    if let Some(session) = live {
+        let _ = session.killer.lock().unwrap().kill();
+        // Wait briefly for the reader to drop it from `live`. If the
+        // reader's child.wait hangs, drop the map entry so delete/archive
+        // cannot stall, but still report active so cleanup keeps the tree.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while st.live.lock().unwrap().contains_key(id) {
+            if std::time::Instant::now() > deadline {
+                let mut live = st.live.lock().unwrap();
+                if live.get(id).is_some_and(|x| Arc::ptr_eq(x, &session)) {
+                    live.remove(id);
+                }
+                hung = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    // Chat forget drops the Live entry immediately; wait until nothing is
+    // still starting so cleanup does not race a dying ACP process.
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while st.chats.is_live_or_starting(id) {
+        if std::time::Instant::now() > deadline {
+            hung = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    st.chats.release_pty(id);
+    hung || session_active(st, id)
+}
+
+/// Whether a shell or chat is live/starting for this card or a side terminal
+/// (cleanup race after stop).
+fn session_active(st: &AppState, id: &str) -> bool {
+    if st.live.lock().unwrap().contains_key(id) || st.chats.is_live_or_starting(id) {
+        return true;
+    }
+    let sides: Vec<String> = st
+        .db
+        .lock()
+        .unwrap()
+        .prepare("SELECT id FROM sessions WHERE parent = ?1")
+        .and_then(|mut stmt| {
+            stmt.query_map(params![id], |r| r.get(0))?
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .unwrap_or_default();
+    sides.iter().any(|side| {
+        st.live.lock().unwrap().contains_key(side) || st.chats.is_live_or_starting(side)
+    })
+}
+
+/// Archive path: take the starting turn, stop side shells and the card,
+/// run cleanup, and clear `defer_delete` so the archived row stays.
+pub(crate) fn stop_and_cleanup(st: &AppState, id: &str) -> Option<String> {
+    let _turn = st.starting.turn(id);
+    // Same surface as delete: side terminals share the worktree cwd.
+    close_children(st, id);
+    let active = stop_session(st, id);
+    let note = crate::git::cleanup_worktree(st, id, active);
+    st.defer_delete.lock().unwrap().remove(id);
+    note
+}
+
+fn close(st: &AppState, id: &str) -> Result<Json<serde_json::Value>, StatusCode> {
+    let card = is_card(st, id);
+    if card {
         close_children(st, id);
     }
-    // Waits out a start of this tab's shell, so that shell is killed too.
+    // Waits out a start of this tab's shell, so that shell is stopped too.
     let _turn = st.starting.turn(id);
-    let live = st.live.lock().unwrap();
-    if let Some(session) = live.get(id) {
-        // Its reader thread releases the PTY surface claim as it exits.
-        let _ = session.killer.lock().unwrap().kill();
-        return StatusCode::NO_CONTENT;
+    // Re-check under the starting turn: a restart race / hung stop keeps
+    // the worktree.
+    let active = stop_session(st, id);
+    let cleanup_note = if card {
+        crate::git::cleanup_worktree(st, id, active)
+    } else {
+        None
+    };
+    st.defer_delete.lock().unwrap().remove(id);
+    if active {
+        // Still live somehow: leave the row (shell owns it) but report keep.
+        return Ok(Json(serde_json::json!({ "cleanup_note": cleanup_note })));
     }
-    drop(live);
-    // No live shell (never started, already exited, or mid-restart):
-    // no reader will release the PTY claim, so close releases it here.
-    st.chats.release_pty(id);
     match st
         .db
         .lock()
         .unwrap()
         .execute("DELETE FROM sessions WHERE id = ?1", params![id])
     {
-        Ok(0) => StatusCode::NOT_FOUND,
-        Ok(_) => StatusCode::NO_CONTENT,
-        Err(e) => internal_error(e),
+        Ok(0) => Err(StatusCode::NOT_FOUND),
+        Ok(_) => Ok(Json(serde_json::json!({ "cleanup_note": cleanup_note }))),
+        Err(e) => Err(internal_error(e)),
     }
 }
 
@@ -672,11 +764,12 @@ mod tests {
     fn closing_a_tab_waits_off_the_async_workers() {
         let st = test_state();
         let id = insert_session(&st.db.lock().unwrap(), None).unwrap().id;
-        let (free, code) = crate::test_support::off_the_worker(
+        let (free, result) = crate::test_support::off_the_worker(
             &st,
             delete_session(State(st.clone()), Path(id.clone())),
         );
-        assert_eq!(code, StatusCode::NO_CONTENT);
+        let Json(body) = result.expect("delete ok");
+        assert!(body["cleanup_note"].is_null(), "{body}");
         assert!(free, "the worker was free while the close waited");
         assert!(!exists(&st, &id));
     }
@@ -1135,10 +1228,10 @@ mod tests {
         assert_eq!(side["cwd"], "/tmp");
         let (_, second) = create(&st, serde_json::json!({"parent": parent})).await;
         assert_eq!(second["name"], "Terminal 2");
-        close(&st, second["id"].as_str().unwrap());
+        let _ = close(&st, second["id"].as_str().unwrap());
         let (_, again) = create(&st, serde_json::json!({"parent": parent})).await;
         assert_eq!(again["name"], "Terminal 2");
-        close(&st, side["id"].as_str().unwrap());
+        let _ = close(&st, side["id"].as_str().unwrap());
         let (_, reused) = create(&st, serde_json::json!({"parent": parent})).await;
         assert_eq!(reused["name"], "Terminal 1");
     }
@@ -1244,8 +1337,299 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(close(&st, &card.id), StatusCode::NO_CONTENT);
+        let Json(body) = close(&st, &card.id).expect("close ok");
+        assert!(body["cleanup_note"].is_null(), "{body}");
         assert!(!exists(&st, &card.id));
         assert!(!exists(&st, &side.id));
+    }
+
+    fn make_repo() -> std::path::PathBuf {
+        let dir = crate::test_support::scratch();
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "t@t.t"]);
+        git(&["config", "user.name", "T"]);
+        std::fs::write(dir.join("f.txt"), "hi\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "init"]);
+        dir
+    }
+
+    fn insert_worktree_card(st: &AppState, repo: &std::path::Path) -> (String, std::path::PathBuf) {
+        let db = st.db.lock().unwrap();
+        let card = store::insert_card(
+            &db,
+            &store::NewCard {
+                cwd: Some(&repo.to_string_lossy()),
+                prompt: Some("wt"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let branch = format!("tabsh/{}", card.id);
+        let wt = crate::git::ops::worktrees_dir(&st.db_path).join(&card.id);
+        crate::git::ops::create_worktree(repo, &wt, &branch, "main").unwrap();
+        db.execute(
+            "UPDATE sessions SET cwd=?1, repo_root=?2, worktree_path=?3, branch=?4 WHERE id=?5",
+            params![
+                wt.to_string_lossy(),
+                repo.to_string_lossy(),
+                wt.to_string_lossy(),
+                branch,
+                card.id
+            ],
+        )
+        .unwrap();
+        (card.id, wt)
+    }
+
+    #[test]
+    fn delete_removes_a_clean_worktree_and_keeps_the_branch() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo();
+        let (id, wt) = insert_worktree_card(&st, &repo);
+        let branch = format!("tabsh/{id}");
+        let Json(body) = close(&st, &id).unwrap();
+        assert!(body["cleanup_note"].is_null(), "{body}");
+        assert!(!wt.exists(), "clean worktree removed");
+        assert!(!exists(&st, &id));
+        let listed = std::process::Command::new("git")
+            .args(["-C", repo.to_str().unwrap(), "branch", "--list", &branch])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&listed.stdout).contains(&branch),
+            "branch kept"
+        );
+    }
+
+    #[test]
+    fn delete_keeps_a_dirty_worktree_and_returns_the_reason() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo();
+        let (id, wt) = insert_worktree_card(&st, &repo);
+        std::fs::write(wt.join("dirty.txt"), "x\n").unwrap();
+        let Json(body) = close(&st, &id).unwrap();
+        assert_eq!(body["cleanup_note"], "kept: local changes");
+        assert!(wt.exists(), "dirty worktree kept");
+        assert!(!exists(&st, &id));
+    }
+
+    #[test]
+    fn cleanup_keeps_when_session_still_active_under_the_turn() {
+        // Delete path under the starting turn: a killer that does not reap
+        // leaves the reader hung; stop times out, reports active, keeps the tree.
+        #[derive(Debug)]
+        struct NoKill;
+        impl ChildKiller for NoKill {
+            fn kill(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+                Box::new(NoKill)
+            }
+        }
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo();
+        let (id, wt) = insert_worktree_card(&st, &repo);
+        let session = pty::get_or_spawn(&st, &id).unwrap().unwrap();
+        let real_killer = std::mem::replace(&mut *session.killer.lock().unwrap(), Box::new(NoKill));
+        let Json(body) = close(&st, &id).unwrap();
+        assert_eq!(body["cleanup_note"], "kept: session active");
+        assert!(wt.exists(), "hung stop must not remove the worktree");
+        assert!(exists(&st, &id), "row kept while session still active");
+        // Teardown: restore the real killer so the reader can exit.
+        *session.killer.lock().unwrap() = real_killer;
+        let _ = session.killer.lock().unwrap().kill();
+        st.defer_delete.lock().unwrap().remove(&id);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while st.live.lock().unwrap().contains_key(&id) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        st.live.lock().unwrap().remove(&id);
+        let _ = st
+            .db
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM sessions WHERE id = ?1", [&id]);
+    }
+
+    #[test]
+    fn not_tabsh_managed_worktree_is_kept_with_reason() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo();
+        let elsewhere = crate::test_support::scratch().join("foreign-wt");
+        crate::git::ops::create_worktree(&repo, &elsewhere, "tabsh/foreign", "main").unwrap();
+        let id = {
+            let db = st.db.lock().unwrap();
+            let card = store::insert_card(
+                &db,
+                &store::NewCard {
+                    cwd: Some(&elsewhere.to_string_lossy()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE sessions SET cwd=?1, repo_root=?2, worktree_path=?3, branch=?4 WHERE id=?5",
+                params![
+                    elsewhere.to_string_lossy(),
+                    repo.to_string_lossy(),
+                    elsewhere.to_string_lossy(),
+                    "tabsh/foreign",
+                    card.id
+                ],
+            )
+            .unwrap();
+            card.id
+        };
+        let Json(body) = close(&st, &id).unwrap();
+        assert_eq!(body["cleanup_note"], "kept: not tabsh-managed");
+        assert!(elsewhere.exists(), "foreign worktree must stay");
+    }
+
+    #[test]
+    fn ensure_reports_a_missing_branch_and_does_not_spawn() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo();
+        let (id, wt) = insert_worktree_card(&st, &repo);
+        crate::git::ops::remove_worktree(&repo, &wt).unwrap();
+        let branch = format!("tabsh/{id}");
+        assert!(
+            std::process::Command::new("git")
+                .args(["-C", repo.to_str().unwrap(), "branch", "-D", &branch])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let info = store::info(&st.db.lock().unwrap(), &id).unwrap().unwrap();
+        let err = crate::git::ensure_session_worktree(&st, &info).unwrap_err();
+        assert!(err.0.contains("branch missing"), "{err}");
+        assert!(!wt.exists());
+        let note: Option<String> = st
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT cleanup_note FROM sessions WHERE id=?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            note.as_deref().unwrap().contains("branch missing"),
+            "{note:?}"
+        );
+        assert!(pty::get_or_spawn(&st, &id).is_err());
+        assert!(!st.live.lock().unwrap().contains_key(&id));
+    }
+
+    #[test]
+    fn delete_stops_a_live_shell_before_removing_a_clean_worktree() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo();
+        let (id, wt) = insert_worktree_card(&st, &repo);
+        pty::get_or_spawn(&st, &id).unwrap().unwrap();
+        assert!(st.live.lock().unwrap().contains_key(&id));
+        let Json(body) = close(&st, &id).unwrap();
+        assert!(body["cleanup_note"].is_null(), "{body}");
+        assert!(!st.live.lock().unwrap().contains_key(&id), "shell stopped");
+        assert!(!wt.exists(), "removed only after stop");
+        assert!(!exists(&st, &id));
+    }
+
+    #[test]
+    fn ensure_worktree_reports_a_moved_repo_and_does_not_spawn() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo();
+        let (id, wt) = insert_worktree_card(&st, &repo);
+        // Clean remove as archive would, then move the repo away.
+        crate::git::ops::remove_worktree(&repo, &wt).unwrap();
+        let gone = dir.join("moved-away");
+        std::fs::rename(&repo, &gone).unwrap();
+        let info = store::info(&st.db.lock().unwrap(), &id).unwrap().unwrap();
+        let err = crate::git::ensure_session_worktree(&st, &info).unwrap_err();
+        assert!(err.0.contains("repo missing"), "{err}");
+        assert!(!wt.exists(), "must not spawn elsewhere");
+        let note: Option<String> = st
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT cleanup_note FROM sessions WHERE id=?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            note.as_deref().unwrap().contains("repo missing"),
+            "{note:?}"
+        );
+        // get_or_spawn must refuse rather than start in a wrong directory.
+        let spawned = pty::get_or_spawn(&st, &id);
+        assert!(spawned.is_err(), "no shell when repo is missing");
+        assert!(!st.live.lock().unwrap().contains_key(&id));
+    }
+
+    #[tokio::test]
+    async fn ui_launch_ensure_refuses_missing_repo_without_starting_chat() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo();
+        let (id, wt) = insert_worktree_card(&st, &repo);
+        let (cmd, args) = crate::chat::acp::fake_agent();
+        let acp = format!("{cmd} {}", args.join(" "));
+        st.db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE sessions SET mode='ui', acp_command=?1 WHERE id=?2",
+                params![acp, id],
+            )
+            .unwrap();
+        crate::git::ops::remove_worktree(&repo, &wt).unwrap();
+        let gone = dir.join("moved-away");
+        std::fs::rename(&repo, &gone).unwrap();
+        crate::chat::manager::launch_ui(&st, &id);
+        // launch_ui is fire-and-forget; wait for ensure to write the note.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut note: Option<String> = None;
+        while std::time::Instant::now() < deadline {
+            note = st
+                .db
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT cleanup_note FROM sessions WHERE id=?1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .ok();
+            if note.as_ref().is_some_and(|n| n.contains("repo missing")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(
+            note.as_deref().unwrap_or("").contains("repo missing"),
+            "{note:?}"
+        );
+        assert!(!st.chats.is_live_or_starting(&id), "chat must not start");
+        assert!(!wt.exists());
     }
 }

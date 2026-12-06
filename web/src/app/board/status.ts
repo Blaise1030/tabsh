@@ -17,6 +17,7 @@ export const cardOf = (info: SessionInfo): Card => ({
   prUrl: info.pr_url ?? null,
   prState: info.pr_state ?? null,
   prError: null,
+  cleanupNote: info.cleanup_note ?? null,
 });
 
 // The tab's glyph, its title and `.archived` follow `s.card` (tab.tsx), as
