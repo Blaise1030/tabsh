@@ -737,7 +737,7 @@ mod tests {
         );
         let listed = run_git(&["-C", &repo.to_string_lossy(), "worktree", "list"]).unwrap();
         assert!(
-            !listed.contains(&wt.to_string_lossy().as_ref()),
+            !listed.contains(wt.to_string_lossy().as_ref()),
             "prune must drop the registration: {listed}"
         );
         // A dirty worktree refuses remove (no --force).
