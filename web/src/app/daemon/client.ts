@@ -34,7 +34,14 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new ApiError(`${method} ${path}: ${res.status}`, res.status);
+  if (!res.ok) {
+    const detail = await res
+      .clone()
+      .json()
+      .then((b: { error?: unknown }) => (typeof b?.error === 'string' ? b.error : null))
+      .catch(() => null);
+    throw new ApiError(detail ?? `${method} ${path}: ${res.status}`, res.status);
+  }
   return res.status === 204 ? null : res.json();
 }
 

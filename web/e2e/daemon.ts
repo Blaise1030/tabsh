@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 export interface Daemon {
   // Where this daemon listens, e.g. http://127.0.0.1:41234.
   baseUrl: string;
+  // Its state dir (the database's folder): worktrees live under it.
+  dir: string;
   // The pairing token, read from the state dir's `token` file.
   token: string;
   // Stops the daemon and deletes its state dir.
@@ -92,5 +94,5 @@ export async function startDaemon(opts: { env?: Record<string, string> } = {}): 
     await rm(dir, { recursive: true, force: true });
   };
 
-  return { baseUrl: `http://127.0.0.1:${port}`, token, cleanup };
+  return { baseUrl: `http://127.0.0.1:${port}`, dir, token, cleanup };
 }

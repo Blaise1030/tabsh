@@ -135,7 +135,8 @@ fn save(state: &AppState, id: &str, session: &Session, scrollback: Vec<u8>) {
 /// The columns `SessionInfo` is read from, in `info_row`'s order.
 pub(crate) const INFO_COLUMNS: &str =
     "id, name, status, status_at, note, cwd, pinned, pending_prompt, pending_command,
-     COALESCE(pending_command, resume_command), parent, mode, acp_command";
+     COALESCE(pending_command, resume_command), parent, mode, acp_command,
+     repo_root, worktree_path, branch, pr_url, pr_state, cleanup_note";
 
 pub(super) fn info_row(r: &rusqlite::Row) -> rusqlite::Result<SessionInfo> {
     Ok(SessionInfo {
@@ -152,6 +153,12 @@ pub(super) fn info_row(r: &rusqlite::Row) -> rusqlite::Result<SessionInfo> {
         parent: r.get(10)?,
         mode: r.get(11)?,
         acp_command: r.get(12)?,
+        repo_root: r.get(13)?,
+        worktree_path: r.get(14)?,
+        branch: r.get(15)?,
+        pr_url: r.get(16)?,
+        pr_state: r.get(17)?,
+        cleanup_note: r.get(18)?,
     })
 }
 
@@ -195,6 +202,12 @@ pub(crate) struct NewCard<'a> {
     /// The provider's ACP command for a `"ui"` card, stored at create so
     /// the daemon can start (and restart) the chat without the page.
     pub(crate) acp_command: Option<&'a str>,
+    pub(crate) repo_root: Option<&'a str>,
+    pub(crate) worktree_path: Option<&'a str>,
+    pub(crate) branch: Option<&'a str>,
+    pub(crate) pr_url: Option<&'a str>,
+    pub(crate) pr_state: Option<&'a str>,
+    pub(crate) cleanup_note: Option<&'a str>,
 }
 
 impl Default for NewCard<'_> {
@@ -213,6 +226,12 @@ impl Default for NewCard<'_> {
             parent: None,
             mode: "tui",
             acp_command: None,
+            repo_root: None,
+            worktree_path: None,
+            branch: None,
+            pr_url: None,
+            pr_state: None,
+            cleanup_note: None,
         }
     }
 }
@@ -269,9 +288,9 @@ pub(crate) fn insert_card(db: &Connection, card: &NewCard) -> rusqlite::Result<S
     db.execute(
         "INSERT INTO sessions (id, name, position, cwd, status, status_at, pending_input, pending_prompt,
                                 pending_command, pinned, resume_command, agent_session, resume_input, parent, mode,
-                                acp_command)
+                                acp_command, repo_root, worktree_path, branch, pr_url, pr_state, cleanup_note)
          VALUES (?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM sessions), ?3, ?4, unixepoch(), ?5, ?6,
-                 ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                 ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         params![
             id,
             name,
@@ -286,7 +305,13 @@ pub(crate) fn insert_card(db: &Connection, card: &NewCard) -> rusqlite::Result<S
             card.resume_input,
             card.parent,
             card.mode,
-            card.acp_command
+            card.acp_command,
+            card.repo_root,
+            card.worktree_path,
+            card.branch,
+            card.pr_url,
+            card.pr_state,
+            card.cleanup_note
         ],
     )?;
     Ok(info(db, &id)?.expect("just inserted"))
@@ -644,6 +669,7 @@ mod tests {
                 parent: None,
                 mode: "tui",
                 acp_command: None,
+                ..Default::default()
             },
         )
         .unwrap();

@@ -4,6 +4,7 @@ mod chat;
 mod cli;
 mod error;
 mod files;
+mod git;
 mod perf;
 mod remote;
 mod sessions;

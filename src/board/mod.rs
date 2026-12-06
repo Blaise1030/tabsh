@@ -152,7 +152,7 @@ pub(crate) enum BoardEvent {
     /// A card was made (from a page, or by `tabsh new`, which no page asked
     /// for): a page without it adds it where it is, and reorders nothing.
     Created {
-        created: crate::sessions::SessionInfo,
+        created: Box<crate::sessions::SessionInfo>,
     },
 }
 
@@ -700,6 +700,21 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             "acp_command",
             "ALTER TABLE sessions ADD COLUMN acp_command TEXT",
         ),
+        (
+            "repo_root",
+            "ALTER TABLE sessions ADD COLUMN repo_root TEXT",
+        ),
+        (
+            "worktree_path",
+            "ALTER TABLE sessions ADD COLUMN worktree_path TEXT",
+        ),
+        ("branch", "ALTER TABLE sessions ADD COLUMN branch TEXT"),
+        ("pr_url", "ALTER TABLE sessions ADD COLUMN pr_url TEXT"),
+        ("pr_state", "ALTER TABLE sessions ADD COLUMN pr_state TEXT"),
+        (
+            "cleanup_note",
+            "ALTER TABLE sessions ADD COLUMN cleanup_note TEXT",
+        ),
     ] {
         if !cols.iter().any(|c| c == name) {
             conn.execute(ddl, [])?;
@@ -909,6 +924,39 @@ mod tests {
         };
         assert_eq!(code, StatusCode::OK);
         assert!(free, "the worker was free while the edit waited");
+    }
+
+    #[test]
+    fn migrate_adds_six_git_columns_and_old_rows_read_back_null() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL, cwd TEXT, scrollback BLOB NOT NULL DEFAULT x'', updated_at INTEGER NOT NULL DEFAULT (unixepoch())); INSERT INTO sessions (id,name,position) VALUES ('old','Old',1);").unwrap();
+        migrate(&conn).unwrap();
+        let cols: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('sessions')")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for c in [
+            "repo_root",
+            "worktree_path",
+            "branch",
+            "pr_url",
+            "pr_state",
+            "cleanup_note",
+        ] {
+            assert!(cols.iter().any(|x| x == c), "missing {c}");
+        }
+        let info = store::info(&conn, "old").unwrap().unwrap();
+        assert!(
+            info.repo_root.is_none()
+                && info.worktree_path.is_none()
+                && info.branch.is_none()
+                && info.pr_url.is_none()
+                && info.pr_state.is_none()
+                && info.cleanup_note.is_none()
+        );
     }
 
     #[test]
