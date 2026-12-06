@@ -4,7 +4,7 @@
 
 import type { JSX } from '@solidjs/web';
 import { createMemo, For, untrack } from 'solid-js';
-import { DrawerMoveButton } from '../board/move-menu.tsx';
+import { CardMenuHost, DrawerMoveButton } from '../board/move-menu.tsx';
 import { NewCard } from '../board/new-card.tsx';
 import {
   Board,
@@ -25,6 +25,7 @@ import { grouping, TabStrip } from '../sessions/groups.tsx';
 import { KeyBar } from '../sessions/keybar.tsx';
 import { SessionBar } from '../sessions/session-bar.tsx';
 import { active, isChatCard, noTab, type Session, screen, sessionList } from '../sessions/store.ts';
+import { TagMenuHost } from '../sessions/tags.tsx';
 import { TermHost, termSessions } from '../sessions/terminal.tsx';
 import { Welcome } from '../welcome/view.tsx';
 import { Gate } from './gate.tsx';
@@ -133,8 +134,8 @@ function DrawerBar(): JSX.Element {
         onClick={() => go({ drawer: false })}
       />
       <span class="drawer-title">{title()}</span>
-      {/* Made once: it follows the active card itself. */}
-      {untrack(() => DrawerMoveButton(tab))}
+      {/* It follows the active card itself. */}
+      <DrawerMoveButton session={tab} />
       <BarButton
         icon={icons.explorer}
         label="Toggle file explorer"
@@ -225,6 +226,9 @@ export function App(): JSX.Element {
       <TabBar />
       <Stage />
       <Welcome />
+      {/* The shared card and tab menus, outside the cards and tabs they serve. */}
+      <CardMenuHost />
+      <TagMenuHost />
       <div id="drop-glow" aria-hidden="true" />
     </>
   );

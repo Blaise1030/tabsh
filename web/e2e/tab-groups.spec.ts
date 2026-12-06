@@ -37,18 +37,20 @@ async function nameTab(page: Page, name: string): Promise<void> {
   }).toPass({ timeout: 10_000 });
 }
 
-// Tag a tab from its right-click menu: type each tag, Enter adds it, Escape
-// closes the menu.
+// Tag a tab from its right-click menu, a popover in the top layer: type each
+// tag, Enter adds it, Escape closes the menu and focuses the tab again.
 async function tagTab(page: Page, name: string, ...tags: string[]): Promise<void> {
   await tab(page, name).click({ button: 'right' });
-  const menu = page.locator('.tab-menu[aria-label="Tab tags"]');
+  const menu = page.getByRole('dialog', { name: 'Tab tags' });
   await expect(menu).toBeVisible();
+  await expect.poll(() => menu.evaluate((el) => el.matches(':popover-open'))).toBe(true);
   for (const tag of tags) {
-    await menu.locator('input[aria-label="Search or create tag"]').fill(tag);
+    await menu.getByRole('textbox', { name: 'Search or create tag' }).fill(tag);
     await page.keyboard.press('Enter');
   }
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
+  await expect(tab(page, name)).toBeFocused();
 }
 
 // Drag `from` with the mouse and let it go over `to`, read again once the

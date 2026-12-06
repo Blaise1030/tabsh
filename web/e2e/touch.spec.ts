@@ -90,7 +90,7 @@ test('a long-press opens a card menu, and its trailing click does not open the c
   daemon,
   project,
 }) => {
-  const visibleMenu = page.locator('.move-menu [data-popover][aria-hidden="false"]');
+  const visibleMenu = page.getByRole('menu', { name: 'Card' });
   await setOnboarded(page, daemon, true);
   const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
     headers: { Authorization: `Bearer ${daemon.token}` },
@@ -107,12 +107,27 @@ test('a long-press opens a card menu, and its trailing click does not open the c
   const point = { clientX: (box?.x ?? 0) + 20, clientY: (box?.y ?? 0) + 20 };
   await menuCard.dispatchEvent('pointerdown', { pointerType: 'touch', button: 0, isPrimary: true, ...point });
   await expect(visibleMenu).toHaveCount(1, { timeout: 2_000 });
+  // The same menu as a right-click's.
+  await expect(visibleMenu.getByRole('menuitemradio')).toHaveText(['Backlog', 'In progress', 'Needs input', 'Completed']);
+  for (const name of ['Tags', 'Archive', 'Delete session'])
+    await expect(visibleMenu.getByRole('menuitem', { name })).toBeVisible();
   await menuCard.dispatchEvent('pointerup', { pointerType: 'touch', button: 0, isPrimary: true, ...point });
 
-  // The click a touch makes after lifting neither opens the card nor closes the menu.
-  await menuCard.dispatchEvent('click');
+  // The click a touch makes after lifting, where the finger was, neither opens
+  // the card nor closes the menu.
+  await menuCard.dispatchEvent('click', point);
   await expect(page.locator('#frame')).toBeHidden();
   await expect(visibleMenu).toHaveCount(1);
+
+  // Long-pressed again with the menu open: the lift's click doesn't close the
+  // menu it just opened either.
+  await menuCard.dispatchEvent('pointerdown', { pointerType: 'touch', button: 0, isPrimary: true, ...point });
+  await page.waitForTimeout(650);
+  await menuCard.dispatchEvent('pointerup', { pointerType: 'touch', button: 0, isPrimary: true, ...point });
+  await menuCard.dispatchEvent('click', point);
+  await page.waitForTimeout(200);
+  await expect(visibleMenu).toHaveCount(1);
+  await expect(page.locator('#frame')).toBeHidden();
   await page.keyboard.press('Escape');
   await expect(visibleMenu).toHaveCount(0);
 

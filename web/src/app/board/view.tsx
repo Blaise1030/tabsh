@@ -46,7 +46,7 @@ import {
   shortPath,
   since,
 } from './model.ts';
-import { CardMenu, type CardMenuHandle } from './move-menu.tsx';
+import { openCardMenu } from './move-menu.tsx';
 import { matches } from './query.ts';
 import { setStatus } from './status.ts';
 import { prBadge } from './worktree.ts';
@@ -209,9 +209,14 @@ const resized = new ResizeObserver(() => {
 // What a card and a row share: a click or Enter opens its terminal in the
 // drawer, it drags to a new status or place, and right-clicking (or
 // long-pressing on a phone) opens its menu at the pointer. Shift+F10 opens it
-// for the keyboard. Its own click is delegated; its menu stops clicks at its
-// root, so they never reach it.
+// for the keyboard. Its own click is delegated; its menu lives outside every
+// card (move-menu.tsx), so its clicks never reach one.
 const LONG_PRESS_MS = 500;
+// Until then, the next click (a long press's lift) reaches nothing: it would
+// open the card, and UI SDK's outside-press check (on the window, capturing)
+// would close the menu the press just opened when another popup was open.
+// initBoard listens first, before any popup does.
+let swallowClickUntil = 0;
 const PRESS_SLOP_PX = 8;
 
 function CardFrame(props: {
@@ -221,19 +226,16 @@ function CardFrame(props: {
   children: JSX.Element;
 }): JSX.Element {
   const s = props.session;
-  const menu: CardMenuHandle = CardMenu(s);
   let el!: HTMLElement;
-  // A long press opens the menu; the click that follows lifting must not open
-  // the card (nor close the menu as an outside click).
+  const openMenu = (x: number, y: number) => openCardMenu(s, el, x, y);
+  // A long press opens the menu; the click that follows lifting is swallowed
+  // (swallowClickUntil).
   let press: { id: number; x: number; y: number; timer: number } | null = null;
-  let ignoreClickUntil = 0;
   const cancelPress = () => {
     if (press) window.clearTimeout(press.timer);
     press = null;
   };
   onCleanup(cancelPress);
-  menu.onCloseFocus(() => el.focus({ preventScroll: true }));
-  menu.anchorAt(() => el);
   return (
     <article
       ref={[
@@ -241,12 +243,6 @@ function CardFrame(props: {
           el = node;
           props.ref(node);
         },
-        listen('click', (e) => {
-          if (performance.now() < ignoreClickUntil) {
-            e.preventDefault();
-            e.stopPropagation();
-          }
-        }),
       ]}
       class={props.class}
       draggable="true"
@@ -256,17 +252,17 @@ function CardFrame(props: {
       data-id={s.id}
       onContextMenu={(e) => {
         e.preventDefault();
-        menu.openAt(e.clientX, e.clientY);
+        openMenu(e.clientX, e.clientY);
       }}
       onPointerDown={(e) => {
         if (e.pointerType !== 'touch' || !e.isPrimary) return;
-        if ((e.target as Element).closest('button, a, input, .move-menu')) return;
+        if ((e.target as Element).closest('button, a, input')) return;
         cancelPress();
         const { pointerId: id, clientX: x, clientY: y } = e;
         const timer = window.setTimeout(() => {
           press = null;
-          ignoreClickUntil = performance.now() + 800;
-          menu.openAt(x, y);
+          swallowClickUntil = performance.now() + 800;
+          openMenu(x, y);
         }, LONG_PRESS_MS);
         press = { id, x, y, timer };
       }}
@@ -278,8 +274,6 @@ function CardFrame(props: {
         if (press && e.pointerId === press.id) cancelPress();
       }}
       onPointerCancel={cancelPress}
-      // Native, so stopping it here keeps it from the page: Basecoat's
-      // outside click on the document would close the menu just opened.
       onClick={() => go({ tab: s.id, drawer: true })}
       onKeyDown={(e) => {
         if (e.target !== el) return;
@@ -290,7 +284,7 @@ function CardFrame(props: {
         if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
         e.preventDefault();
         const r = el.getBoundingClientRect();
-        menu.openAt(r.right - 8, r.top + 8, true);
+        openMenu(r.right - 8, r.top + 8);
       }}
       onDragStart={(e) => {
         e.dataTransfer?.setData(CARD_DRAG, s.id);
@@ -302,7 +296,6 @@ function CardFrame(props: {
       }}
     >
       {props.children}
-      {menu.root}
     </article>
   );
 }
@@ -930,7 +923,7 @@ export function Board(): JSX.Element {
       // A click on the board's empty space closes the drawer; one on a card
       // opens that card in it instead, and controls keep their own clicks.
       onClick={(e) => {
-        if (inDrawer() && !(e.target as Element).closest('.board-card, button, a, input, .move-menu')) {
+        if (inDrawer() && !(e.target as Element).closest('.board-card, button, a, input')) {
           go({ drawer: false });
         }
       }}
@@ -960,6 +953,16 @@ export function openTerminalOnPhone(): void {
 }
 
 export function initBoard(): void {
+  addEventListener(
+    'click',
+    (e) => {
+      if (performance.now() >= swallowClickUntil) return;
+      swallowClickUntil = 0;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    },
+    true,
+  );
   onPlace('view', (to) => {
     const fix = to.view === 'terms' && phone.matches ? PHONE_FIX : undefined;
     const board = to.view === 'board' || !!fix;

@@ -96,11 +96,21 @@ test('closing a tagged tab removes its copies', async ({ page, daemon }) => {
   await expect(tagged).toHaveCount(1);
   // Tagged `a` and `b`: grouped by tag, it shows twice, once as a copy.
   await tagged.click({ button: 'right' });
-  const menu = page.locator('.tab-menu[aria-label="Tab tags"]');
+  const menu = page.getByRole('dialog', { name: 'Tab tags' });
   for (const tag of ['a', 'b']) {
-    await menu.locator('input[aria-label="Search or create tag"]').fill(tag);
+    await menu.getByRole('textbox', { name: 'Search or create tag' }).fill(tag);
     await page.keyboard.press('Enter');
   }
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  // Opened again, the menu lists the tags in use, ticked for this tab; unticking
+  // one drops it.
+  await tagged.click({ button: 'right' });
+  await expect(menu.getByRole('checkbox', { name: 'a' })).toBeChecked();
+  await expect(menu.getByRole('checkbox', { name: 'b' })).toBeChecked();
+  await menu.getByRole('checkbox', { name: 'b' }).uncheck();
+  await expect(menu.getByRole('checkbox', { name: 'b' })).not.toBeChecked();
+  await menu.getByRole('checkbox', { name: 'b' }).check();
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   // The grouping is the daemon's setting, shared by the worker: put it back.
@@ -252,8 +262,8 @@ test("a tag added in another window shows on this window's tab", async ({ page, 
     await openApp(other, daemon);
     await expect(tabs(other)).toHaveCount(1);
     await tabs(other).first().click({ button: 'right' });
-    const menu = other.locator('.tab-menu[aria-label="Tab tags"]');
-    await menu.locator('input[aria-label="Search or create tag"]').fill('elsewhere');
+    const menu = other.getByRole('dialog', { name: 'Tab tags' });
+    await menu.getByRole('textbox', { name: 'Search or create tag' }).fill('elsewhere');
     await other.keyboard.press('Enter');
     await other.keyboard.press('Escape');
     await expect(tabs(other).first()).toHaveClass(/tagged/);

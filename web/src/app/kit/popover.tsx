@@ -64,6 +64,7 @@ type PopoverArrowProps = Omit<ComponentProps<typeof SdkPopoverArrow>, 'class'> &
 };
 const PopoverArrow = (props: PopoverArrowProps) => <SdkPopoverArrow {...props} class={cn(props.class)} />;
 
+export { createPopoverController } from '@ui-sdk/solid/popover';
 export {
   Popover,
   PopoverArrow,
