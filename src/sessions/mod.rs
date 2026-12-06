@@ -22,7 +22,7 @@ use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -655,11 +655,16 @@ pub(crate) fn stop_session(st: &AppState, id: &str) {
     let live = st.live.lock().unwrap().get(id).cloned();
     if let Some(session) = live {
         let _ = session.killer.lock().unwrap().kill();
-        // Wait for the reader to drop it from `live` (defer_delete blocks
-        // its row delete so we can clean up first).
-        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        // Wait briefly for the reader to drop it from `live`. If the
+        // reader's child.wait hangs, drop the map entry so delete/archive
+        // (and e2e dropSessions) cannot stall for tens of seconds.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while st.live.lock().unwrap().contains_key(id) {
             if std::time::Instant::now() > deadline {
+                let mut live = st.live.lock().unwrap();
+                if live.get(id).is_some_and(|x| Arc::ptr_eq(x, &session)) {
+                    live.remove(id);
+                }
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -667,7 +672,7 @@ pub(crate) fn stop_session(st: &AppState, id: &str) {
     }
     // Chat forget drops the Live entry immediately; wait until nothing is
     // still starting so cleanup does not race a dying ACP process.
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while st.chats.is_live_or_starting(id) {
         if std::time::Instant::now() > deadline {
             break;
