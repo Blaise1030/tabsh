@@ -1,6 +1,9 @@
-// The two dialogs, end to end: New card's error is gone when it opens again,
-// and the palette's About page says so when the daemon doesn't answer.
-import { expect, openApp, setOnboarded, test } from './fixture.ts';
+// The dialogs, end to end: New card's error is gone when it opens again, the
+// palette's About page says so when the daemon doesn't answer, and slice 3's
+// dialogs (New card, Welcome, the key bar's Paste, a chat image's lightbox)
+// are the kit's, with New card's chips the kit's menu, select and popovers.
+import type { Locator, Page } from '@playwright/test';
+import { dropSessions, expect, openApp, setOnboarded, test } from './fixture.ts';
 
 const PALETTE = process.platform === 'darwin' ? 'Meta+KeyK' : 'Control+Shift+KeyK';
 
@@ -91,4 +94,179 @@ test('About is a palette page: it says so when the daemon does not answer, and l
   await page.locator('#palette [data-slot="command-item"][data-filter="About tabsh…"]').click();
   await expect(rows.first()).toContainText('Version');
   await expect(rows).toHaveCount(6);
+});
+
+// F4.1: each of slice 3's dialogs is the kit's (Solid UI) Dialog: a
+// `role="dialog"` that keeps Tab inside, and closes on Esc and on a press
+// on its backdrop. `open` opens it afresh and returns it.
+async function expectKitDialog(page: Page, open: () => Promise<Locator>, closes = true): Promise<void> {
+  let dialog = await open();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute('role', 'dialog');
+  await expect(dialog).toHaveAttribute('data-slot', 'dialog-content');
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab');
+    expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  }
+  await page.keyboard.press('Escape');
+  if (!closes) {
+    await expect(dialog).toBeVisible();
+    return;
+  }
+  await expect(dialog).toBeHidden();
+  dialog = await open();
+  await expect(dialog).toBeVisible();
+  // The corner of the page is the backdrop, outside the dialog's panel.
+  await page.mouse.click(4, 4);
+  await expect(dialog).toBeHidden();
+}
+
+test('New card is a kit dialog: focus stays inside, Esc and the backdrop close it', async ({ page, daemon }) => {
+  await setOnboarded(page, daemon, true);
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  await expectKitDialog(page, async () => {
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    return page.getByRole('dialog', { name: 'New card' });
+  });
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("the key bar's Paste sheet is a kit dialog: focus stays inside, Esc and the backdrop close it", async ({
+    page,
+    daemon,
+  }) => {
+    await dropSessions(page, daemon);
+    // Without the clipboard API (plain HTTP), Paste opens its sheet.
+    await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'clipboard', { get: () => undefined }));
+    await openApp(page, daemon, { phone: true });
+    const paste = page.getByRole('toolbar', { name: 'Terminal keys' }).getByRole('button', { name: 'Paste' });
+    await expectKitDialog(page, async () => {
+      await paste.tap();
+      return page.getByRole('dialog', { name: 'Paste' });
+    });
+  });
+});
+
+test("a chat image's lightbox is a kit dialog: focus stays inside, Esc and the backdrop close it", async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await setOnboarded(page, daemon, true);
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+  const providers = [...now.providers, { name: 'Fake ACP', command: 'true', resume: '', acp: 'npx --yes @agentclientprotocol/claude-agent-acp' }];
+  await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...now, providers } });
+  try {
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('#drawer-close').click();
+    await page.locator('[aria-label="New card in In progress"]').click();
+    const dialog = page.getByRole('dialog', { name: 'New card' });
+    await dialog.getByRole('button', { name: 'Folder' }).click();
+    await dialog.locator('input[name="cwd"]').fill(project);
+    await dialog.locator('textarea[name="prompt"]').fill('Show a picture');
+    await dialog.getByRole('button', { name: 'Agent' }).click();
+    await page.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Agent' }).click();
+    await page.getByRole('switch', { name: 'UI mode' }).check();
+    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: 'Create card' }).click();
+    await page.locator('#board .board-card').filter({ hasText: 'Show a picture' }).click();
+    const field = page.locator('.chat-composer textarea');
+    await field.fill('image please');
+    await field.press('Enter');
+    const zoom = page.getByRole('button', { name: 'View image larger' });
+    await expectKitDialog(page, async () => {
+      await zoom.click();
+      return page.getByRole('dialog', { name: 'A tabsh icon' });
+    });
+  } finally {
+    await dropSessions(page, daemon);
+  }
+});
+
+test('Welcome is a kit dialog that keeps focus inside and, as today, stays up on Esc', async ({ page, daemon }) => {
+  await openApp(page, daemon);
+  await expectKitDialog(
+    page,
+    async () => {
+      await page.keyboard.press(PALETTE);
+      await page.locator('#palette-input').fill('Show welcome');
+      await page.locator('#palette [data-slot="command-item"][data-filter="Show welcome"]').click();
+      return page.getByRole('dialog', { name: 'Welcome' });
+    },
+    false,
+  );
+  await page.getByRole('dialog', { name: 'Welcome' }).getByRole('button', { name: 'Skip' }).click();
+});
+
+// F4.2: with Create more on, Create makes the card and leaves the dialog open
+// and empty for the next one.
+test('New card with Create more stays open and empty after Create', async ({ page, daemon, project }) => {
+  await setOnboarded(page, daemon, true);
+  try {
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('#drawer-close').click();
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    const dialog = page.getByRole('dialog', { name: 'New card' });
+    await dialog.getByRole('button', { name: 'Folder' }).click();
+    await dialog.locator('input[name="cwd"]').fill(project);
+    await dialog.locator('textarea[name="prompt"]').fill('First of many');
+    await dialog.getByRole('switch', { name: 'Create more' }).check();
+    await dialog.getByRole('button', { name: 'Create card' }).click();
+    await expect(page.locator('#board .board-card').filter({ hasText: 'First of many' })).toBeVisible();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('textarea[name="prompt"]')).toHaveValue('');
+    await expect(dialog.locator('textarea[name="prompt"]')).toBeFocused();
+  } finally {
+    await dropSessions(page, daemon);
+  }
+});
+
+// F3.4: New card's chips are the kit's: the agent chip a Dropdown Menu, the
+// column chip a Select, the tags and folder chips Popovers, each with today's
+// choices.
+test("New card's chips open the kit's menu, select and popovers with today's choices", async ({ page, daemon }) => {
+  await setOnboarded(page, daemon, true);
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  await page.locator('[aria-label="New card in Backlog"]').click();
+  const dialog = page.getByRole('dialog', { name: 'New card' });
+
+  await dialog.getByRole('button', { name: 'Agent' }).click();
+  const agents = page.getByRole('menu', { name: 'Agent' });
+  await expect(agents).toHaveAttribute('data-slot', 'dropdown-menu-content');
+  await expect(agents.getByRole('menuitemradio')).toHaveText(['true', 'touch launched', 'touch dragged']);
+  await expect(agents.getByRole('switch', { name: 'UI mode' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(agents).toBeHidden();
+  await expect(dialog).toBeVisible();
+
+  await dialog.getByRole('combobox', { name: 'Column' }).click();
+  const columns = page.getByRole('listbox', { name: 'Column' });
+  await expect(columns).toHaveAttribute('data-slot', 'select-content');
+  await expect(columns.getByRole('option')).toHaveText(['Backlog', 'In progress']);
+  await columns.getByRole('option', { name: 'In progress' }).click();
+  await expect(dialog.getByRole('combobox', { name: 'Column' })).toHaveText('In progress');
+
+  await dialog.getByRole('button', { name: 'Tags' }).click();
+  const tags = page.getByRole('dialog', { name: 'Tags' });
+  await expect(tags).toHaveAttribute('data-slot', 'popover-content');
+  await expect(tags.getByRole('textbox', { name: 'Search or create tag' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(tags).toBeHidden();
+  await expect(dialog).toBeVisible();
+
+  await dialog.getByRole('button', { name: 'Folder' }).click();
+  const folders = page.getByRole('dialog', { name: 'Folder' });
+  await expect(folders).toHaveAttribute('data-slot', 'popover-content');
+  await expect(folders.getByRole('combobox', { name: 'Folder' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(folders).toBeHidden();
+  await expect(dialog).toBeVisible();
 });
