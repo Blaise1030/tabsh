@@ -257,12 +257,25 @@ async function openCardMenu(page: Page, target: ReturnType<typeof card>): Promis
   await target.scrollIntoViewIfNeeded();
   const box = await target.boundingBox();
   expect(box).toBeTruthy();
+  // Near the top of the card so the tall menu keeps Archive/Delete on screen.
   await target.dispatchEvent('contextmenu', {
     clientX: box!.x + box!.width / 2,
     clientY: box!.y + 8,
     button: 2,
   });
   await expect(visibleMenu(page)).toBeVisible();
+}
+
+async function clickMenuItem(
+  page: Page,
+  name: string,
+  role: 'menuitem' | 'menuitemradio' = 'menuitem',
+): Promise<void> {
+  const item = visibleMenu(page).getByRole(role, { name, exact: true });
+  await item.evaluate((el: HTMLElement) => {
+    el.scrollIntoView({ block: 'nearest' });
+    el.click();
+  });
 }
 
 test('clean worktree delete removes the directory and keeps the branch', async ({ page, daemon }) => {
@@ -282,7 +295,7 @@ test('clean worktree delete removes the directory and keeps the branch', async (
 
     await boardAlone(page);
     await openCardMenu(page, card(page, 'Clean delete'));
-    await visibleMenu(page).getByRole('menuitem', { name: 'Delete session', exact: true }).click();
+    await clickMenuItem(page, 'Delete session');
     await expect(card(page, 'Clean delete')).toHaveCount(0, { timeout: 15_000 });
     await expect.poll(() => existsSync(wt), { timeout: 15_000 }).toBe(false);
     const branch = execFileSync('git', ['-C', repo, 'branch', '--list', `tabsh/${id}`], {
@@ -317,7 +330,7 @@ test('dirty archive keeps the worktree with a reason; restore starts in it', asy
 
     await boardAlone(page);
     await openCardMenu(page, card(page, 'Dirty archive'));
-    await visibleMenu(page).getByRole('menuitem', { name: 'Archive', exact: true }).click();
+    await clickMenuItem(page, 'Archive');
     await openArchived(page);
     const archived = col(page, 'archived').locator('.board-card').filter({ hasText: 'Dirty archive' });
     await expect(archived.locator('.card-cleanup-note')).toContainText('kept: local changes', {
@@ -326,7 +339,7 @@ test('dirty archive keeps the worktree with a reason; restore starts in it', asy
     expect(existsSync(wt)).toBe(true);
 
     await openCardMenu(page, archived);
-    await visibleMenu(page).getByRole('menuitem', { name: 'Restore', exact: true }).click();
+    await clickMenuItem(page, 'Restore');
     await expect(card(page, 'Dirty archive')).toBeVisible();
     await card(page, 'Dirty archive').click();
     await typeInTerminal(page, `pwd; echo restored-in-wt`);
@@ -359,7 +372,7 @@ test('clean archive removes the worktree; restore recreates it before the shell 
 
     await boardAlone(page);
     await openCardMenu(page, card(page, 'Clean archive'));
-    await visibleMenu(page).getByRole('menuitem', { name: 'Archive', exact: true }).click();
+    await clickMenuItem(page, 'Archive');
     await expect.poll(() => existsSync(wt), { timeout: 15_000 }).toBe(false);
     const branch = execFileSync('git', ['-C', repo, 'branch', '--list', `tabsh/${id}`], {
       encoding: 'utf8',
@@ -371,9 +384,9 @@ test('clean archive removes the worktree; restore recreates it before the shell 
       page,
       col(page, 'archived').locator('.board-card').filter({ hasText: 'Clean archive' }),
     );
-    await visibleMenu(page).getByRole('menuitem', { name: 'Restore', exact: true }).click();
+    await clickMenuItem(page, 'Restore');
     await openCardMenu(page, card(page, 'Clean archive'));
-    await visibleMenu(page).getByRole('menuitemradio', { name: 'In progress', exact: true }).click();
+    await clickMenuItem(page, 'In progress', 'menuitemradio');
     await card(page, 'Clean archive').click();
     await expect.poll(() => existsSync(wt), { timeout: 15_000 }).toBe(true);
     await typeInTerminal(page, `pwd; git branch --show-current; echo recreated-ok`);
@@ -403,16 +416,16 @@ test('restoring after a moved repo reports missing repo and starts no shell', as
 
     await boardAlone(page);
     await openCardMenu(page, card(page, 'Missing repo'));
-    await visibleMenu(page).getByRole('menuitem', { name: 'Archive', exact: true }).click();
+    await clickMenuItem(page, 'Archive');
     await expect.poll(() => existsSync(wt), { timeout: 15_000 }).toBe(false);
 
     renameSync(repo, moved);
     await openArchived(page);
     await openCardMenu(page, col(page, 'archived').locator('.board-card').filter({ hasText: 'Missing repo' }));
-    await visibleMenu(page).getByRole('menuitem', { name: 'Restore', exact: true }).click();
+    await clickMenuItem(page, 'Restore');
     // Move to In progress so ensure runs before spawn.
     await openCardMenu(page, card(page, 'Missing repo'));
-    await visibleMenu(page).getByRole('menuitemradio', { name: 'In progress', exact: true }).click();
+    await clickMenuItem(page, 'In progress', 'menuitemradio');
     await expect(card(page, 'Missing repo').locator('.card-cleanup-note')).toContainText(
       'repo missing',
       { timeout: 15_000 },
