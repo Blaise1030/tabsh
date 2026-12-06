@@ -274,6 +274,22 @@ test('× and exit close terminal tabs, and the last one hides the panel', async 
   expect(filled).toBeGreaterThan(0.95);
 });
 
+// The arrows walk the tab strip without taking the keyboard into a terminal;
+// Enter picks the tab, and then the terminal has it.
+test('arrow keys move along the panel tabs and Enter picks one', async ({ page, daemon, project }) => {
+  await cardIn(page, daemon, project);
+  await openApp(page, daemon);
+  await addTerminal(page);
+  await addTerminal(page);
+  await panelTab(page, 'Terminal 2').focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(panelTab(page, 'Terminal 1')).toBeFocused();
+  await expect(panelTab(page, 'Terminal 2')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+  await expect(panelTab(page, 'Terminal 1')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#panel .term.active .xterm-helper-textarea')).toBeFocused();
+});
+
 // F3.1: the name is the lowest unused N.
 test('a new terminal takes the lowest unused number', async ({ page, daemon, project }) => {
   await cardIn(page, daemon, project);

@@ -133,10 +133,13 @@ export function onScreen(): Session[] {
 export function isOnScreen(s: Session): boolean {
   return onScreen().includes(s);
 }
-// The terminal with the keyboard: the panel's when it has the focus, else the agent.
+// The terminal with the keyboard: the panel's when it has the focus, else the
+// agent. Focus that left the panel without a focusin (a closed tab's button
+// leaving the page) no longer counts.
 export function focusedTerm(): Session | null {
   const side = panelTerm();
-  return panelFocused() && side && !narrow.matches ? side : active();
+  const inPanel = !!document.activeElement?.closest('#panel');
+  return panelFocused() && inPanel && side && !narrow.matches ? side : active();
 }
 // Whether the user is looking at `s`: no unread mark, bell mark or notification for it.
 export function looked(s: Session): boolean {

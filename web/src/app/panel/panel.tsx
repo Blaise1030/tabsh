@@ -170,6 +170,9 @@ export function Panel(): JSX.Element {
       <div class="panel-bar flex h-9 flex-none items-center gap-1 px-1.5">
         <Tabs
           value={selected()}
+          // An arrow moves focus along the strip; Enter or Space picks. Picking a
+          // terminal takes the keyboard into it, so picking on arrival would end the walk.
+          activation="manual"
           onValueChange={(value) => {
             const id = sides().find((s) => itemKey({ kind: 'term', id: s.id }) === value)?.id;
             if (id) go({ panel: 'term', term: id });

@@ -227,7 +227,7 @@ export function openSession(info: SessionInfo): Session {
   if (known) return known;
   const { id, name } = info;
   const parent = info.parent ?? null;
-  // Placed in #terms by TermHost, once the session is in the list.
+  // Placed in #terms (an agent) or the panel's body (a side terminal) by TermHost, once the session is in the list.
   const el = document.createElement('div');
   // Shown while it is the active one (`active`). On touch screens a long
   // press selects (sessions/touch.ts), not the system's text callout.
