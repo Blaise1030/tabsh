@@ -44,6 +44,16 @@ test('explorer changes include file-opening flows', () => {
   assert.ok(result.specs.includes('e2e/pane.spec.ts'));
 });
 
+test('panel changes run the panel and the terminals it holds', () => {
+  assert.deepEqual(selectE2e(['web/src/app/panel/model.ts']), {
+    mode: 'selected',
+    specs: [
+      'e2e/kit.spec.ts', 'e2e/navigation.spec.ts', 'e2e/panel.spec.ts', 'e2e/side-terminals.spec.ts',
+      'e2e/smoke.spec.ts', 'e2e/tabs.spec.ts',
+    ],
+  });
+});
+
 test('a changed spec runs itself', () => {
   assert.deepEqual(selectE2e(['web/e2e/editor-comments.spec.ts']), {
     mode: 'selected',
@@ -85,7 +95,7 @@ test('every mapped spec exists', () => {
     'web/src/app/files/pane.ts', 'src/upload.rs',
     'web/src/app/palette/palette.ts', 'web/src/app/sound/typing.ts',
     'src/remote/listen.rs', 'web/src/app/remote/view.ts',
-    'web/src/app/chat/client.ts', 'src/chat/routes.rs',
+    'web/src/app/chat/client.ts', 'src/chat/routes.rs', 'web/src/app/panel/panel.tsx',
   ];
   const root = fileURLToPath(new URL('../../', import.meta.url));
   for (const source of sources) {

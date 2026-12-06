@@ -34,8 +34,7 @@ export function initDivider(): void {
     if (!frame) {
       frame = requestAnimationFrame(() => {
         frame = 0;
-        const shown = onScreen();
-        if (shown) sendSize(shown);
+        for (const shown of onScreen()) sendSize(shown);
       });
     }
   });

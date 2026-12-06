@@ -2,8 +2,9 @@
 // session, and the socket to its shell. The strip draws its tab from the
 // session (tab.tsx).
 //
-// Only the on-screen terminal holds a socket: the active tab while the
-// workspace shows (terms view, or the board's drawer). Others park, so a
+// Only the on-screen terminals hold a socket: the active card's agent while the
+// workspace shows (terms view, or the board's drawer), and the panel's selected
+// terminal beside it, so at most two are live. Others park, so a
 // drag that starts an agent (or a wake after sleep) does not replay every
 // tab's scrollback on the main thread. Reconnects still drain one at a time
 // with backoff if the visible socket drops.
@@ -17,7 +18,7 @@ import { syncSignal } from '../kit/sync-signal.ts';
 import { linkProvider } from '../links/provider.ts';
 import { here } from '../nav/router.ts';
 import { current, terminalOptions } from '../settings/settings.ts';
-import { isMac } from '../ui/dom.ts';
+import { isMac, narrow } from '../ui/dom.ts';
 import { icons } from '../ui/icons.tsx';
 import { ring } from './bell.ts';
 import { coalescer } from './coalesce.ts';
@@ -30,13 +31,16 @@ import {
   active,
   allTerms,
   findTerm,
+  focusedTerm,
   isChatCard,
+  looked,
   onActivate,
   onScreen,
+  panelTerm,
+  panelTurn,
   removeSession,
   type Session,
   type SessionInfo,
-  screen,
   sendSize,
   sessionList,
   setSessions,
@@ -81,7 +85,7 @@ function inView(s: Session): boolean {
   const place = here();
   return terminalInView({
     sessionId: s.id,
-    screenId: onScreen()?.id ?? null,
+    screenIds: onScreen().map((t) => t.id),
     view: place.view,
     drawer: place.drawer,
     documentHidden: document.hidden,
@@ -91,9 +95,9 @@ function inView(s: Session): boolean {
 // The touch key bar's Ctrl: held for the next key typed.
 export const [ctrlHeld, setCtrlHeld] = syncSignal(false);
 
-// Types an extra key into the on-screen terminal, as if from its keyboard.
+// Types an extra key into the terminal with the keyboard, as if from it.
 export function typeKey(key: ExtraKey): void {
-  const s = onScreen();
+  const s = focusedTerm();
   if (!s) return;
   s.term.input(keyInput(key, s.term.modes.applicationCursorKeysMode), true);
   s.term.scrollToBottom();
@@ -103,11 +107,10 @@ export function typeKey(key: ExtraKey): void {
 const beats = new WeakMap<WebSocket, Heartbeat>();
 const timers: Timers = { set: (fn, ms) => window.setTimeout(fn, ms), clear: (id) => window.clearTimeout(id) };
 
-// Back from sleep or a dropped network, the on-screen socket may be dead
-// though it still says open: ask it now rather than at the next ping.
+// Back from sleep or a dropped network, the on-screen sockets may be dead
+// though they still say open: ask them now rather than at the next ping.
 function probeActive(): void {
-  const ws = onScreen()?.ws;
-  if (ws) beats.get(ws)?.probe();
+  for (const s of onScreen()) if (s.ws) beats.get(s.ws)?.probe();
 }
 
 function watchWake(): void {
@@ -120,6 +123,8 @@ function watchWake(): void {
   window.addEventListener('online', probeActive);
   window.addEventListener('pageshow', probeActive);
   onActivate(() => syncTerminalVisibility());
+  // The panel is hidden under 800px, and so is its terminal.
+  narrow.addEventListener('change', syncTerminalVisibility);
 }
 
 // When each parked tab last let go of its socket (performance.now()).
@@ -167,7 +172,7 @@ async function drainReconnects(): Promise<void> {
   draining = true;
   try {
     while (reconnectQueue.length && shouldDrainReconnects(document.hidden)) {
-      const { next, rest } = nextReconnect(reconnectQueue, onScreen()?.id ?? null);
+      const { next, rest } = nextReconnect(reconnectQueue, store.active?.id ?? null);
       reconnectQueue = rest;
       if (!next) break;
       const s = findTerm(next);
@@ -196,8 +201,8 @@ async function drainReconnects(): Promise<void> {
   }
 }
 
-// Connect the on-screen terminal; park every other. Called when the active
-// tab, board/drawer place, or page visibility changes. The visible tab
+// Connect the on-screen terminals; park every other. Called when the active
+// tab, the panel's selected terminal, board/drawer place, or page visibility changes. The visible tab
 // attaches at once (no drain delay), so typing and the explorer's cd mark
 // are not racing a queued reconnect after startup or a tab switch.
 export function syncTerminalVisibility(): void {
@@ -409,30 +414,34 @@ export function termSessions(prev: Session[]): Session[] {
   return [...prev.filter((s) => kept.has(s)), ...live.filter((s) => !known.has(s))];
 }
 
-// A terminal's place in #terms: the element openSession made, never a new
-// one, so its xterm and scrollback live on.
+// The side terminals in the order they opened (see termSessions).
+export function sideSessions(prev: Session[]): Session[] {
+  return termSessions(prev).filter((s) => s.parent !== null);
+}
+
+// A terminal's place on the page: the element openSession made, never a new
+// one, so its xterm and scrollback live on. A card's agent sits in #terms, a
+// side terminal in the panel's body. A terminal shows (`active`) while it is
+// the active card's agent or the panel's selected terminal.
 export function TermHost(props: { session: Session }): JSX.Element {
   const s = props.session;
-  const shown = screen;
-  const tab = active;
+  const side = s.parent !== null;
+  const shown = () => (side ? panelTerm() : active()) === s;
   // A render effect: Solid runs these before any effect, so the terminal
   // shows before the one below fits or focuses it.
-  createRenderEffect(
-    () => shown()?.id === s.id,
-    (on) => {
-      s.el.classList.toggle('active', on);
-    },
-  );
-  // Each time the tab or term step puts a terminal on screen (a new
-  // `shownTurn`): if it's this one, fit it to the view it now has and give it
-  // the keyboard. A memo, so a mirror that fires again without a new turn
-  // doesn't take the keyboard back.
-  const turn = createMemo(shownTurn);
-  createEffect(turn, (t) =>
+  createRenderEffect(shown, (on) => {
+    s.el.classList.toggle('active', on);
+  });
+  // Each time the tab step puts the agent on screen (a new shownTurn), or the
+  // user picks a panel terminal (a new panelTurn): if it's this one, fit it to
+  // the view it now has and give it the keyboard. A memo, so a mirror that
+  // fires again without a new turn doesn't take the keyboard back.
+  const turn = createMemo(side ? panelTurn : shownTurn);
+  createEffect(turn, () =>
     untrack(() => {
-      const card = tab();
-      if (shown() !== s || !card) return;
-      if (t.tab) scrollToTab(card);
+      const card = active();
+      if (!shown() || !card) return;
+      if (!side) scrollToTab(card);
       sendSize(s);
       s.term.focus();
     }),
@@ -527,7 +536,7 @@ function connect(s: Session): Promise<boolean> {
       // each chunk.
       if (s.stream) s.stream.at += bytes.length;
       s.out.push(bytes);
-      if (s !== onScreen()) s.setUnread(true);
+      if (!looked(s)) s.setUnread(true);
     };
     // Dropped without an exit message (network blip, client lagged, daemon
     // restarting, or found dead by its heartbeat): reattach only while this

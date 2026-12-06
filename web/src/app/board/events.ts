@@ -10,7 +10,7 @@
 import { boardEventsUrl } from '../daemon/client.ts';
 import { type ActivityKind, activityEffect } from '../sessions/activity.ts';
 import { ring } from '../sessions/bell.ts';
-import { findTerm, onScreen, type SessionInfo, store, sync } from '../sessions/store.ts';
+import { findTerm, isOnScreen, type SessionInfo, store, sync } from '../sessions/store.ts';
 import { orderTabs, setName } from '../sessions/tabs.ts';
 import { openSession, parkedMs } from '../sessions/terminal.tsx';
 import { asStatus, dropOrder } from './model.ts';
@@ -92,7 +92,7 @@ export function initBoardEvents(): void {
 function onActivity(ev: ActivityEvent): void {
   const s = findTerm(ev.session);
   if (!s) return;
-  const target = { closed: s.closed, parkedMs: parkedMs(s), active: s === onScreen() };
+  const target = { closed: s.closed, parkedMs: parkedMs(s), active: isOnScreen(s) };
   const effect = activityEffect(target, ev.activity, ev.age_ms ?? 0);
   if (effect.unread) s.setUnread(true);
   if (effect.ring) ring(s);

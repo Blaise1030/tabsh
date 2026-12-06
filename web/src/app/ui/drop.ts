@@ -6,8 +6,7 @@
 import { CARD_DRAG, drawer, shown } from '../board/view.tsx';
 import { deliverAgentImages, deliverAgentText, isImageFile } from '../chat/deliver.ts';
 import { uploadFile } from '../daemon/client.ts';
-import { go } from '../nav/router.ts';
-import { isChatCard, onScreen } from '../sessions/store.ts';
+import { focusedTerm, isChatCard } from '../sessions/store.ts';
 import { localPaths, shellQuote } from './drop-paths.ts';
 
 // Not a card dragged on the board, nor anything while the board hides the
@@ -47,7 +46,8 @@ export function initDrop(): void {
     // carries its id as text) isn't for the terminal.
     if (e.defaultPrevented || !isDroppable(e.dataTransfer)) return;
     e.preventDefault();
-    const target = onScreen();
+    // The terminal with the keyboard, else the agent.
+    const target = focusedTerm();
     if (!target || target.closed) return;
     const chat = isChatCard(target);
     try {
@@ -72,7 +72,6 @@ export function initDrop(): void {
           if (plain) deliverAgentText(chat, target.id, plain, target.term);
         }
       }
-      if (chat && onScreen() !== target) go({ term: null });
     } catch (err) {
       console.error(err);
     }
