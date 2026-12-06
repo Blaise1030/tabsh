@@ -621,18 +621,20 @@ exit 1
     daemon = await startDaemon({ env: { TABSH_GH: gh }, dir: stateDir });
     expect(daemon.token).toBe(token);
 
-    await openApp(page, daemon);
-    await boardAlone(page);
-    const target = card(page, 'Merge cleanup card');
-    await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'merged', {
-      timeout: 20_000,
-    });
+    // Startup check (before any session sync from the page) removes the tree.
     await expect.poll(() => existsSync(wt), { timeout: 20_000 }).toBe(false);
     const branches = execFileSync('git', ['branch', '--list', `tabsh/${id}`], {
       cwd: repo,
       encoding: 'utf8',
     }).trim();
     expect(branches).toBe('');
+
+    await openApp(page, daemon);
+    await boardAlone(page);
+    const target = card(page, 'Merge cleanup card');
+    await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'merged', {
+      timeout: 20_000,
+    });
   } finally {
     await daemon.cleanup();
     rmSync(repo, { recursive: true, force: true });

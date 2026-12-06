@@ -307,6 +307,8 @@ pub(crate) fn try_merge_cleanup_from_view(
 }
 
 /// Merge-triggered cleanup: view the PR, then [`try_merge_cleanup_from_view`].
+/// Tests use this end-to-end; production already holds a `PrView`.
+#[cfg(test)]
 pub(crate) fn try_merge_cleanup(
     gh: &Path,
     repo: &Path,
@@ -1003,7 +1005,8 @@ mod tests {
     }
 
     /// Break: a merged PR whose head is in origin/<default> must remove the
-    /// worktree and delete the local branch (F4.1).
+    /// worktree and delete the local branch (F4.1). The worktree HEAD is
+    /// moved past headRefOid so only the ancestry path can qualify.
     #[test]
     fn merged_and_included_removes_worktree_and_deletes_branch() {
         let _g = GH_LOCK.lock().unwrap();
@@ -1018,6 +1021,12 @@ mod tests {
         // Merge the tip into origin/main (as a merged PR's commits land).
         git(&repo, &["merge", "-q", "--ff-only", "tabsh/m1"]);
         git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        // Advance past the PR head so at-head cannot save a missing ancestry check.
+        std::fs::write(wt.join("f.txt"), "local-only\n").unwrap();
+        git(&wt, &["add", "."]);
+        git(&wt, &["commit", "-qm", "past pr head"]);
+        let wt_head = run_git(&["-C", &wt.to_string_lossy(), "rev-parse", "HEAD"]).unwrap();
+        assert_ne!(wt_head, head, "worktree must not still sit at headRefOid");
         let (gh, log) = fake_gh(
             &crate::test_support::scratch(),
             &format!(
@@ -1048,6 +1057,79 @@ mod tests {
                 "state,url,baseRefName,headRefOid"
             ]]
         );
+    }
+
+    /// Break: MERGED into a non-default base must not remove (F4.1).
+    #[test]
+    fn merged_into_non_default_base_is_untouched() {
+        let _g = GH_LOCK.lock().unwrap();
+        let repo = make_repo();
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/base", "main").unwrap();
+        let head = run_git(&["-C", &wt.to_string_lossy(), "rev-parse", "HEAD"]).unwrap();
+        let (gh, _log) = fake_gh(
+            &crate::test_support::scratch(),
+            &format!(
+                "if [ \"$2\" = view ]; then echo '{{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/6\",\"baseRefName\":\"develop\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\nexit 1"
+            ),
+        );
+        let outcome = try_merge_cleanup(&gh, &repo, &wt, "tabsh/base", "main", false, &wt).unwrap();
+        assert_eq!(outcome, MergeCleanupOutcome::Untouched);
+        assert!(wt.is_dir());
+    }
+
+    /// Break: an active session under a merged PR must keep with the gate reason.
+    #[test]
+    fn active_session_under_merged_pr_is_kept_with_reason() {
+        let _g = GH_LOCK.lock().unwrap();
+        let repo = make_repo();
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/act", "main").unwrap();
+        let head = run_git(&["-C", &wt.to_string_lossy(), "rev-parse", "HEAD"]).unwrap();
+        git(&repo, &["merge", "-q", "--ff-only", "tabsh/act"]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let (gh, _log) = fake_gh(
+            &crate::test_support::scratch(),
+            &format!(
+                "if [ \"$2\" = view ]; then echo '{{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/7\",\"baseRefName\":\"main\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\nexit 1"
+            ),
+        );
+        let outcome = try_merge_cleanup(&gh, &repo, &wt, "tabsh/act", "main", true, &wt).unwrap();
+        assert_eq!(
+            outcome,
+            MergeCleanupOutcome::Kept(KeepReason::SessionActive.as_str().to_owned())
+        );
+        assert!(wt.is_dir());
+    }
+
+    /// Break: a non-tabsh-managed path under a merged PR must keep.
+    #[test]
+    fn not_managed_worktree_under_merged_pr_is_kept() {
+        let _g = GH_LOCK.lock().unwrap();
+        let repo = make_repo();
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/nm", "main").unwrap();
+        let head = run_git(&["-C", &wt.to_string_lossy(), "rev-parse", "HEAD"]).unwrap();
+        git(&repo, &["merge", "-q", "--ff-only", "tabsh/nm"]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let managed = crate::test_support::scratch().join("other-managed");
+        std::fs::create_dir_all(&managed).unwrap();
+        let (gh, _log) = fake_gh(
+            &crate::test_support::scratch(),
+            &format!(
+                "if [ \"$2\" = view ]; then echo '{{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/8\",\"baseRefName\":\"main\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\nexit 1"
+            ),
+        );
+        let outcome =
+            try_merge_cleanup(&gh, &repo, &wt, "tabsh/nm", "main", false, &managed).unwrap();
+        assert_eq!(
+            outcome,
+            MergeCleanupOutcome::Kept(KeepReason::NotTabshManaged.as_str().to_owned())
+        );
+        assert!(wt.is_dir());
     }
 
     /// Break: squash/rebase merge leaves the PR head out of the default
@@ -1139,6 +1221,18 @@ mod tests {
         let outcome = try_merge_cleanup(&gh, &repo, &wt, "tabsh/ni", "main", false, &wt).unwrap();
         assert_eq!(outcome, MergeCleanupOutcome::Untouched);
         assert!(wt.is_dir());
+        assert!(
+            !run_git(&[
+                "-C",
+                &repo.to_string_lossy(),
+                "branch",
+                "--list",
+                "tabsh/ni"
+            ])
+            .unwrap()
+            .is_empty(),
+            "branch must remain when not included"
+        );
     }
 
     /// Break: a dirty worktree under a merged PR must keep with the same
