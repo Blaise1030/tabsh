@@ -18,3 +18,11 @@ test('a tab appears and is renamed by a command typed into it', async ({ page, d
     await expect(page.locator('#tabs .tab[aria-selected="true"] span')).toHaveText('smoke-test');
   }).toPass({ timeout: 10_000 });
 });
+
+// The fixture's guard (F1.3): a page that logs a Solid dev diagnostic fails
+// its spec. `test.fail()` passes only if the fixture fails this one.
+test('a Solid dev warning on the page fails the spec', async ({ page, daemon }) => {
+  test.fail();
+  await openApp(page, daemon);
+  await page.evaluate(() => console.warn('[STRICT_READ_UNTRACKED] Reactive value read at the top of a component'));
+});
