@@ -4,6 +4,7 @@
 import type { JSX } from '@solidjs/web';
 import { createEffect } from 'solid-js';
 import { ApiError } from '../daemon/client.ts';
+import { InputGroupButton } from '../kit/input-group.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { icons } from '../ui/icons.tsx';
 import { fetchApprovals, postApprovals } from './client.ts';
@@ -46,11 +47,9 @@ export function ApprovalsToggle(props: { sessionId: string; onError: (message: s
     auto() ? 'Permission requests are approved automatically' : 'Permission requests wait for you in the chat';
 
   return (
-    <button
-      type="button"
-      class="btn chat-approvals-chip"
-      data-variant="ghost"
-      data-on={auto() ? 'true' : undefined}
+    <InputGroupButton
+      size="sm"
+      variant={auto() ? 'secondary' : 'ghost'}
       aria-label="Approvals"
       aria-pressed={auto() ? 'true' : 'false'}
       disabled={pending()}
@@ -59,6 +58,6 @@ export function ApprovalsToggle(props: { sessionId: string; onError: (message: s
     >
       {auto() ? icons.shieldOff() : icons.shield()}
       <span>{auto() ? 'Allow all' : 'Approve'}</span>
-    </button>
+    </InputGroupButton>
   );
 }

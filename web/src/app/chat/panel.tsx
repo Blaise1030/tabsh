@@ -1,25 +1,44 @@
-// A UI card's agent surface: the stream's replay, then whatever the agent
-// says next, with the composer along the bottom. A dropped stream connects
-// again; the first chunk of that connection replaces the transcript, because
-// the daemon replays finished turns before the new ones. A send paints the
-// user line at once; while a turn is open, further sends join a queue that
-// drains after turn_end (Steer stops first, then sends that text next).
+// A UI card's agent surface: the Chat element (a Message Scroller that
+// follows the end while the user is there) holding the stream's replay, then
+// whatever the agent says next, with the Prompt Input along the bottom. A
+// dropped stream connects again; the first chunk of that connection replaces
+// the transcript, because the daemon replays finished turns before the new
+// ones. A send paints the user line at once; while a turn is open, further
+// sends wait in the Queue above the Prompt Input and drain after turn_end
+// (Steer stops first, then sends that text next).
 
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, For, Show, untrack } from 'solid-js';
 import { withImages } from '../board/model.ts';
 import { ApiError, uploadFile } from '../daemon/client.ts';
+import {
+  createMessageScrollerController,
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerViewport,
+} from '../kit/message-scroller.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from '../kit/trace.tsx';
 import { icons } from '../ui/icons.tsx';
 import { ApprovalsToggle } from './approvals-toggle.tsx';
-import { AttachBar, isImageFile, type PendingImage, revokeImages } from './attach.tsx';
+import { isImageFile, type PendingImage, revokeImages } from './attach.tsx';
 import { type ChatChunk, postMessage, postStop, readChatStream } from './client.ts';
 import { Composer } from './composer.tsx';
 import { takePending, withOptimisticUser } from './optimistic.ts';
 import { Block, chatBlocks, chatLines, ThinkingRow } from './parts.tsx';
 import { loadQueue, saveQueue } from './queue.ts';
-import { isNearBottom } from './scroll.ts';
-import { SelectPicker } from './select-picker.tsx';
+import { turnThoughts } from './reasoning.ts';
+import { ModelSelector, ModeSelect } from './select-picker.tsx';
 import { applyChunks, emptyTranscript, replaceTranscript, type Transcript } from './thread.ts';
 import { turnOpen, turnWaiting } from './turn.ts';
 
@@ -37,10 +56,9 @@ export function ChatPanel(props: {
   const [queue, setQueue] = syncSignal<string[]>(untrack(() => loadQueue(props.sessionId)));
   const [notice, setNotice] = syncSignal<string | null>(null);
   const [images, setImages] = syncSignal<PendingImage[]>([]);
-  // Follow new output only while the user is near the bottom.
-  const [pinned, setPinned] = syncSignal(true);
-  const [showJump, setShowJump] = syncSignal(false);
-  let scroller: HTMLDivElement | undefined;
+  // The scroller follows new output while the user is at the end; a send
+  // brings it back there.
+  const scroller = createMessageScrollerController();
   let posting = false;
   const isActive = () => props.active !== false;
   const chunks = () => transcript().chunks;
@@ -49,39 +67,30 @@ export function ChatPanel(props: {
   const viewChunks = createMemo(() => withOptimisticUser(chunks(), pendingUser(), queue()));
   // Loading only until the agent has produced a visible chunk this turn.
   const waiting = createMemo(() => turnWaiting(viewChunks()));
-  // Server blocks grow via applyChunk; pending/queue rows are a cheap tip overlay.
+  // Server blocks grow via applyChunk; pending rows are a cheap tip overlay.
+  // Queued lines are not in the transcript: they wait in the Queue.
   const blockList = createMemo(() => {
     const base = transcript().blocks;
     const pending = pendingUser();
-    const queued = queue();
-    if (!pending.length && !queued.length) return base;
-    return base.concat(chatBlocks(chatLines(withOptimisticUser([], pending, queued))));
+    if (!pending.length) return base;
+    return base.concat(chatBlocks(chatLines(withOptimisticUser([], pending, []))));
   });
-  const lastIsAgent = createMemo(() => {
-    const list = blockList();
-    const last = list.at(-1);
-    return last?.role === 'agent' && !last.queued;
-  });
-  const hasQueued = createMemo(() => blockList().some((b) => b.queued));
-
-  const syncScrollState = () => {
-    const el = scroller;
-    if (!el) return;
-    const near = isNearBottom(el);
-    setPinned(near);
-    setShowJump(!near);
-  };
-
-  const scrollToBottom = (force = false) => {
-    const el = scroller;
-    if (!el) return;
-    if (!force && !untrack(pinned)) return;
-    requestAnimationFrame(() => {
-      el.scrollTop = el.scrollHeight;
-      setPinned(true);
-      setShowJump(false);
+  const lastIsAgent = createMemo(() => blockList().at(-1)?.role === 'agent');
+  // What the agent thought in each turn; an agent block belongs to the turn
+  // of the user lines before it.
+  const thoughts = createMemo(() => turnThoughts(chunks()));
+  // The turn each block belongs to, in one pass over the blocks.
+  const turnStarts = createMemo(() => {
+    let n = 0;
+    return blockList().map((b) => {
+      const at = n;
+      n += b.lines.filter((l) => l.chunk.type === 'user_text').length;
+      return at;
     });
-  };
+  });
+  const turnOf = (index: number) => turnStarts()[index] ?? 0;
+
+  const scrollToBottom = () => requestAnimationFrame(() => scroller.scrollToEnd({ behavior: 'instant' }));
 
   const clearImages = () => {
     setImages((list) => {
@@ -135,8 +144,7 @@ export function ChatPanel(props: {
       }
       setPendingUser([]);
       setNotice(null);
-      setPinned(true);
-      setShowJump(false);
+      scrollToBottom();
       // setImages updater does not subscribe this effect to `images`.
       clearImages();
       posting = false;
@@ -224,7 +232,7 @@ export function ChatPanel(props: {
 
   const postOne = async (text: string, id: string) => {
     setPendingUser((list) => [...list, text]);
-    scrollToBottom(true);
+    scrollToBottom();
     posting = true;
     try {
       await postMessage(id, text);
@@ -248,144 +256,130 @@ export function ChatPanel(props: {
     },
   );
 
-  createEffect(
-    () => {
-      viewChunks();
-      notice();
-    },
-    () => scrollToBottom(),
-  );
-
   return (
-    <section class="chat" aria-label="Chat">
-      <div class="chat-transcript" ref={scroller} onScroll={syncScrollState}>
-        <div class="chat-scroll">
-          <div class="chat-list">
+    <section
+      // `chat` is the page's hook for the keyboard inset (styles/app.css).
+      class="chat absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-x-hidden bg-background text-[length:var(--chat-font-size,13px)] text-foreground"
+      aria-label="Chat"
+    >
+      <MessageScroller controller={scroller} class="min-h-0 flex-1">
+        <MessageScrollerViewport class="scroll-fade-y">
+          <MessageScrollerContent class="mx-auto w-full max-w-5xl gap-4 px-4 pt-6 pb-4">
             <For each={blockList()}>
               {(block, i) => {
-                const prev = () => blockList()[i() - 1];
-                const showQueueMark = () => block.queued && !prev()?.queued;
-                const thinking = () =>
-                  waiting() && block.role === 'agent' && !block.queued && i() === blockList().length - 1;
+                const last = () => i() === blockList().length - 1;
                 return (
-                  <>
-                    <Show when={showQueueMark()}>
-                      <Show when={waiting()}>
-                        <ThinkingRow agentCommand={props.agentCommand} />
-                      </Show>
-                      <QueueMark />
-                    </Show>
+                  <MessageScrollerItem>
                     <Block
                       block={block}
                       sessionId={props.sessionId}
                       agentCommand={props.agentCommand}
-                      thinking={thinking()}
+                      thinking={waiting() && block.role === 'agent' && last()}
+                      reasoning={block.role === 'agent' ? thoughts()[turnOf(i())] : undefined}
+                      running={busy() && last()}
                       onError={setNotice}
                     />
-                  </>
+                  </MessageScrollerItem>
                 );
               }}
             </For>
             <Show when={notice()}>
               {(message) => (
-                <Block
-                  block={{
-                    role: 'error',
-                    lines: [{ chunk: { type: 'error', message: message() }, text: message() }],
-                  }}
-                  sessionId={props.sessionId}
-                  agentCommand={props.agentCommand}
-                  onError={setNotice}
-                />
+                <MessageScrollerItem>
+                  <Block
+                    block={{
+                      role: 'error',
+                      lines: [{ chunk: { type: 'error', message: message() }, text: message() }],
+                    }}
+                    sessionId={props.sessionId}
+                    agentCommand={props.agentCommand}
+                    onError={setNotice}
+                  />
+                </MessageScrollerItem>
               )}
             </Show>
-            <Show when={waiting() && !lastIsAgent() && !hasQueued()}>
-              <ThinkingRow agentCommand={props.agentCommand} />
+            <Show when={waiting() && !lastIsAgent()}>
+              <MessageScrollerItem>
+                <ThinkingRow agentCommand={props.agentCommand} thought={thoughts().at(-1)} />
+              </MessageScrollerItem>
             </Show>
-          </div>
-          <div class="chat-composer-dock">
-            <Show when={showJump()}>
-              <button
-                type="button"
-                class="btn chat-jump"
-                data-variant="secondary"
-                data-size="icon-sm"
-                aria-label="Scroll to bottom"
-                title="Scroll to bottom"
-                onClick={() => scrollToBottom(true)}
-              >
-                {icons.chevronDown()}
-              </button>
-            </Show>
-            <Composer
-              sessionId={props.sessionId}
-              busy={busy()}
-              hasAttachments={images().length > 0}
-              onError={setNotice}
-              onPasteImages={addImages}
-              onSend={(text) => {
-                void withUploads(text).then((body) => {
-                  if (body === null) return;
-                  if (busy()) {
-                    setQueue((list) => [...list, body]);
-                    scrollToBottom(true);
-                    return;
-                  }
-                  void postOne(body, props.sessionId);
-                });
-              }}
-              onSteer={(text) => {
-                void withUploads(text).then((body) => {
-                  if (body === null) return;
-                  // This text goes next; anything already queued stays after it.
-                  setQueue((list) => [body, ...list]);
-                  scrollToBottom(true);
-                  void postStop(props.sessionId).then(
-                    () => setNotice(null),
-                    (e) => setNotice(e instanceof ApiError ? e.message : 'Could not stop the agent.'),
-                  );
-                });
-              }}
-            />
-            <div class="chat-composer-toolbar">
-              <AttachBar images={images()} onAdd={addImages} onRemove={removeImage} />
-              <SelectPicker kind="mode" sessionId={props.sessionId} busy={busy()} onError={setNotice} />
-              <SelectPicker
-                kind="model"
-                sessionId={props.sessionId}
-                agentCommand={props.agentCommand}
-                busy={busy()}
-                onError={setNotice}
-              />
-              <ApprovalsToggle sessionId={props.sessionId} onError={setNotice} />
-            </div>
-          </div>
-        </div>
+          </MessageScrollerContent>
+        </MessageScrollerViewport>
+        <MessageScrollerButton />
+      </MessageScroller>
+      <div class="mx-auto flex w-full max-w-5xl flex-col gap-2 px-4 pb-[max(.75rem,env(safe-area-inset-bottom))]">
+        <Show when={queue().length}>
+          <Queue items={queue()} />
+        </Show>
+        <Composer
+          sessionId={props.sessionId}
+          busy={busy()}
+          images={images()}
+          onAddImages={addImages}
+          onRemoveImage={removeImage}
+          onError={setNotice}
+          onSend={(text) => {
+            void withUploads(text).then((body) => {
+              if (body === null) return;
+              if (busy()) {
+                setQueue((list) => [...list, body]);
+                return;
+              }
+              void postOne(body, props.sessionId);
+            });
+          }}
+          onSteer={(text) => {
+            void withUploads(text).then((body) => {
+              if (body === null) return;
+              // This text goes next; anything already queued stays after it.
+              setQueue((list) => [body, ...list]);
+              void postStop(props.sessionId).then(
+                () => setNotice(null),
+                (e) => setNotice(e instanceof ApiError ? e.message : 'Could not stop the agent.'),
+              );
+            });
+          }}
+        >
+          <ModeSelect sessionId={props.sessionId} busy={busy()} onError={setNotice} />
+          <ModelSelector
+            sessionId={props.sessionId}
+            agentCommand={props.agentCommand}
+            busy={busy()}
+            onError={setNotice}
+          />
+          <ApprovalsToggle sessionId={props.sessionId} onError={setNotice} />
+        </Composer>
       </div>
     </section>
   );
 }
 
-function QueueMark(): JSX.Element {
-  const wave = () => (
-    <span class="chat-queue-wave" aria-hidden="true">
-      <svg viewBox="0 0 80 8" preserveAspectRatio="none" aria-hidden="true">
-        <path
-          d="M0 4 Q 5 0.5 10 4 T 20 4 T 30 4 T 40 4 T 50 4 T 60 4 T 70 4 T 80 4"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.25"
-          stroke-linecap="round"
-        />
-      </svg>
-    </span>
-  );
+/** Queue: the messages sent while a turn runs, in the order they will go. */
+function Queue(props: { items: string[] }): JSX.Element {
   return (
-    <div class="chat-queue-mark">
-      {wave()}
-      <span class="chat-queue-label">Queued</span>
-      {wave()}
-    </div>
+    <section aria-label="Queue" class="rounded-xl border px-3 py-2">
+      <Trace>
+        <TraceCollapsible defaultOpen>
+          <TraceCollapsibleTrigger>
+            <TraceLine>
+              <TraceIcon>{icons.messageSquarePlus()}</TraceIcon>
+              <TraceTitle>{props.items.length} queued</TraceTitle>
+            </TraceLine>
+          </TraceCollapsibleTrigger>
+          <TraceCollapsibleContent>
+            <Trace>
+              <For each={props.items}>
+                {(text) => (
+                  <TraceLine status="pending">
+                    <TraceTitle>{text}</TraceTitle>
+                  </TraceLine>
+                )}
+              </For>
+            </Trace>
+          </TraceCollapsibleContent>
+        </TraceCollapsible>
+      </Trace>
+    </section>
   );
 }
 

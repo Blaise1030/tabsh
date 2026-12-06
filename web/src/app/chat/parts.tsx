@@ -1,15 +1,30 @@
-// One transcript row. Consecutive text (or thought) deltas are one line,
-// so a stream of tokens reads as a sentence. Agent lines share one icon
-// on the left; the body is full width. A permission row answers the
-// agent: Allow or Deny posts to the daemon, and a 204 for an id the agent
-// already left is not an error. Consecutive tool calls fold into one
-// "N operations" collapsible.
+// One transcript turn as a Message: the user's in a Bubble on the right, the
+// agent's on the left under its mark. Consecutive text (or thought) deltas
+// are one line, so a stream of tokens reads as a sentence. The agent's turn
+// holds a Reasoning element (what it thought), Tool elements (each call,
+// collapsed, its output inside), Plan elements and Confirmations: Allow or
+// Deny posts to the daemon, and a 204 for an id the agent already left is not
+// an error.
 
 import type { JSX } from '@solidjs/web';
 import { createEffect, For, Match, Show, Switch } from 'solid-js';
 import { daemonFetch } from '../daemon/client.ts';
 import { rawBlobUrl } from '../files/api.ts';
+import { Bubble, BubbleContent } from '../kit/bubble.tsx';
+import { Button } from '../kit/button.tsx';
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '../kit/item.tsx';
+import { Message, MessageAvatar, MessageContent } from '../kit/message.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from '../kit/trace.tsx';
 import { type Icon, icons, providerIcon } from '../ui/icons.tsx';
 import { errorNotice, postApprove } from './client.ts';
 import { ZoomableImage } from './image-lightbox.tsx';
@@ -83,17 +98,19 @@ export function Part(props: {
         <UserMessage text={text()} sessionId={props.sessionId} />
       </Match>
       <Match when={chunk().type === 'text_delta'}>
-        <Markdown class="chat-md chat-text" text={text()} sessionId={props.sessionId} />
+        <Markdown class="chat-md" text={text()} sessionId={props.sessionId} />
       </Match>
       <Match when={chunk().type === 'thought_delta'}>{null}</Match>
       <Match when={chunk().type === 'tool_call' || chunk().type === 'tool_call_update'}>
-        <ToolRow tool={chunk().tool_call} />
+        <Trace>
+          <ToolRow tool={chunk().tool_call} />
+        </Trace>
       </Match>
       <Match when={chunk().type === 'plan'}>
-        <p class="chat-plan">Plan updated</p>
+        <PlanRow entries={chunk().entries} />
       </Match>
       <Match when={chunk().type === 'permission'}>
-        <PermissionRow
+        <Confirmation
           sessionId={props.sessionId ?? ''}
           requestId={chunk().request_id ?? ''}
           tool={chunk().tool_call}
@@ -110,62 +127,83 @@ export function Block(props: {
   agentCommand?: string | null;
   /** "Loading…" under this agent block while waiting for the first reply. */
   thinking?: boolean;
+  /** What the agent thought in this turn, shown as Reasoning above its reply. */
+  reasoning?: string;
+  /** The turn is still running, so its Reasoning is open and live. */
+  running?: boolean;
   onError?: (message: string | null) => void;
 }): JSX.Element {
-  const role = () => props.block.role;
-  const queued = () => !!props.block.queued;
   const segments = () => lineSegments(props.block.lines);
   return (
-    <div class={`chat-row chat-row-${role()}${queued() ? ' chat-row-queued' : ''}`}>
-      <Show when={role() === 'agent' || role() === 'error'}>
-        <span class="chat-avatar" aria-hidden="true">
-          {agentMark(props.agentCommand)()}
-        </span>
-      </Show>
-      <Show when={role() === 'user'}>
-        <span class="chat-avatar chat-avatar-user" aria-hidden="true">
-          {icons.messageSquarePlus()}
-        </span>
-      </Show>
-      <div class="chat-body">
-        <For each={segments()}>
-          {(seg) =>
-            seg.kind === 'tools' ? (
-              <ToolGroup lines={seg.lines} />
-            ) : (
-              <For each={seg.lines}>
-                {(line) => <Part line={line} sessionId={props.sessionId} onError={props.onError} />}
-              </For>
-            )
-          }
-        </For>
-        <Show when={props.thinking}>
-          <LoadingLabel />
+    <Show
+      when={props.block.role !== 'user'}
+      fallback={
+        <Message align="end">
+          <MessageContent>
+            <Bubble align="end" variant="muted">
+              <BubbleContent>
+                <For each={props.block.lines}>
+                  {(line) => <Part line={line} sessionId={props.sessionId} onError={props.onError} />}
+                </For>
+              </BubbleContent>
+            </Bubble>
+          </MessageContent>
+        </Message>
+      }
+    >
+      <Message>
+        <AgentAvatar agentCommand={props.agentCommand} />
+        <MessageContent class="gap-3">
+          <Show when={props.reasoning}>{(text) => <Reasoning text={text()} running={!!props.running} />}</Show>
+          <For each={segments()}>
+            {(seg) =>
+              seg.kind === 'tools' ? (
+                <Trace>
+                  <For each={seg.lines}>{(line) => <ToolRow tool={line.chunk.tool_call} />}</For>
+                </Trace>
+              ) : (
+                <For each={seg.lines}>
+                  {(line) => <Part line={line} sessionId={props.sessionId} onError={props.onError} />}
+                </For>
+              )
+            }
+          </For>
+          <Show when={props.thinking}>
+            <LoadingLine />
+          </Show>
+        </MessageContent>
+      </Message>
+    </Show>
+  );
+}
+
+/** The agent's mark + Loading when the turn is waiting and no agent block yet. */
+export function ThinkingRow(props: { agentCommand?: string | null; thought?: string }): JSX.Element {
+  return (
+    <Message role="status" aria-busy="true" aria-label="Loading">
+      <AgentAvatar agentCommand={props.agentCommand} />
+      <MessageContent>
+        <Show when={props.thought} fallback={<LoadingLine />}>
+          {(text) => <Reasoning text={text()} running />}
         </Show>
-      </div>
-    </div>
+      </MessageContent>
+    </Message>
   );
 }
 
-/** Agent avatar + Loading when the turn is waiting and no agent block yet. */
-export function ThinkingRow(props: { agentCommand?: string | null }): JSX.Element {
+function AgentAvatar(props: { agentCommand?: string | null }): JSX.Element {
   return (
-    <div class="chat-row chat-row-agent" role="status" aria-busy="true" aria-label="Loading">
-      <span class="chat-avatar" aria-hidden="true">
-        {agentMark(props.agentCommand)()}
-      </span>
-      <div class="chat-body">
-        <LoadingLabel />
-      </div>
-    </div>
+    <MessageAvatar class="size-7 min-w-7 self-start [&_svg]:size-4" aria-hidden="true">
+      {agentMark(props.agentCommand)()}
+    </MessageAvatar>
   );
 }
 
-function LoadingLabel(): JSX.Element {
+function LoadingLine(): JSX.Element {
   return (
-    <p class="chat-loading">
-      <span class="chat-loading-text">Loading…</span>
-    </p>
+    <TraceLine status="running">
+      <TraceTitle>Loading…</TraceTitle>
+    </TraceLine>
   );
 }
 
@@ -173,15 +211,79 @@ function agentMark(command: string | null | undefined): Icon {
   return providerIcon(command?.trim() || 'agent');
 }
 
+/** Reasoning: open while the turn thinks, folded to "Thought" once it's done. */
+function Reasoning(props: { text: string; running: boolean }): JSX.Element {
+  const [open, setOpen] = syncSignal<boolean | null>(null);
+  return (
+    <Trace>
+      <TraceCollapsible open={open() ?? props.running} onOpenChange={(next: boolean) => setOpen(next)}>
+        <TraceCollapsibleTrigger>
+          <TraceLine status={props.running ? 'running' : undefined}>
+            <TraceIcon>{icons.activity()}</TraceIcon>
+            <TraceTitle>{props.running ? 'Thinking' : 'Thought'}</TraceTitle>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent class="whitespace-pre-wrap">{props.text}</TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
+  );
+}
+
+type PlanEntry = { content: string; status: string };
+
+function planEntries(entries: unknown): PlanEntry[] {
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap((e) => {
+    if (!e || typeof e !== 'object') return [];
+    const { content, status } = e as { content?: unknown; status?: unknown };
+    return typeof content === 'string' ? [{ content, status: typeof status === 'string' ? status : 'pending' }] : [];
+  });
+}
+
+/** The agent's plan: its steps, how many are done, each with its state. */
+function PlanRow(props: { entries: unknown }): JSX.Element {
+  const steps = () => planEntries(props.entries);
+  const done = () => steps().filter((s) => s.status === 'completed').length;
+  return (
+    <Trace>
+      <TraceCollapsible defaultOpen>
+        <TraceCollapsibleTrigger>
+          <TraceLine>
+            <TraceIcon>{icons.map()}</TraceIcon>
+            <TraceTitle>Plan</TraceTitle>
+            <TraceDescription>
+              {done()} of {steps().length} done
+            </TraceDescription>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>
+          <Trace>
+            <For each={steps()}>
+              {(step) => (
+                <TraceLine
+                  status={step.status === 'in_progress' ? 'running' : step.status === 'pending' ? 'pending' : undefined}
+                >
+                  <TraceIcon>{step.status === 'completed' ? icons.circleCheck() : icons.chevronRight()}</TraceIcon>
+                  <TraceTitle>{step.content}</TraceTitle>
+                </TraceLine>
+              )}
+            </For>
+          </Trace>
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
+  );
+}
+
 function UserMessage(props: { text: string; sessionId?: string }): JSX.Element {
   const split = () => splitAttachedImages(props.text);
   return (
-    <div class="chat-user-msg">
+    <div class="flex w-full min-w-0 flex-col gap-2">
       <Show when={split().body}>
-        {(body) => <Markdown class="chat-md chat-user" text={body()} sessionId={props.sessionId} />}
+        {(body) => <Markdown class="chat-md" text={body()} sessionId={props.sessionId} />}
       </Show>
       <Show when={split().images.length}>
-        <div class="chat-user-images">
+        <div class="flex flex-wrap gap-2">
           <For each={split().images}>{(path) => <ChatImage path={path} />}</For>
         </div>
       </Show>
@@ -228,7 +330,8 @@ function ChatImage(props: { path: string }): JSX.Element {
   );
 }
 
-function PermissionRow(props: {
+/** Confirmation: the agent asks to run a tool; Allow or Deny answers it. */
+function Confirmation(props: {
   sessionId: string;
   requestId: string;
   tool: unknown;
@@ -249,34 +352,23 @@ function PermissionRow(props: {
   };
   return (
     <Show when={!done()}>
-      <div class="chat-permission">
-        <span class="chat-permission-label">{permissionLabel(props.tool)}</span>
+      <Item variant="outline" size="sm" role="group" aria-label="Permission request" class="flex-wrap">
+        <ItemMedia variant="icon">{icons.shield()}</ItemMedia>
+        <ItemContent class="min-w-0">
+          <ItemTitle class="break-all whitespace-normal">{permissionLabel(props.tool)}</ItemTitle>
+          <ItemDescription>Needs your approval.</ItemDescription>
+        </ItemContent>
         <Show when={props.requestId}>
-          <span class="chat-permission-actions">
-            <button
-              type="button"
-              class="btn"
-              data-size="icon-sm"
-              aria-label="Allow"
-              title="Allow"
-              onClick={() => void answer(true)}
-            >
-              {icons.circleCheck()}
-            </button>
-            <button
-              type="button"
-              class="btn"
-              data-variant="outline"
-              data-size="icon-sm"
-              aria-label="Deny"
-              title="Deny"
-              onClick={() => void answer(false)}
-            >
-              {icons.circleX()}
-            </button>
-          </span>
+          <ItemActions>
+            <Button size="sm" onClick={() => void answer(true)}>
+              Allow
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void answer(false)}>
+              Deny
+            </Button>
+          </ItemActions>
         </Show>
-      </div>
+      </Item>
     </Show>
   );
 }
@@ -284,46 +376,42 @@ function PermissionRow(props: {
 function ErrorLine(props: { message: string }): JSX.Element {
   const note = () => errorNotice(props.message);
   return (
-    <p class="chat-error" role="alert">
+    <p class="m-0 flex flex-col gap-1 whitespace-pre-wrap text-destructive" role="alert">
       <span>{note().text}</span>
-      <Show when={note().hint}>{(hint) => <span class="chat-hint">{hint()}</span>}</Show>
+      <Show when={note().hint}>{(hint) => <span class="text-muted-foreground">{hint()}</span>}</Show>
     </p>
   );
 }
 
-function ToolGroup(props: { lines: ChatLine[] }): JSX.Element {
-  const count = () => props.lines.length;
-  const label = () => (count() === 1 ? '1 operation' : `${count()} operations`);
-  return (
-    <details class="chat-ops">
-      <summary class="chat-ops-summary">
-        <span class="chat-tool-chevron" aria-hidden="true">
-          {icons.chevronRight()}
-        </span>
-        <span class="chat-ops-label">{label()}</span>
-      </summary>
-      <div class="chat-ops-list">
-        <For each={props.lines}>{(line) => <ToolRow tool={line.chunk.tool_call} />}</For>
-      </div>
-    </details>
-  );
+function toolStatus(tool: unknown): string | null {
+  const status = tool && typeof tool === 'object' ? (tool as { status?: unknown }).status : null;
+  return typeof status === 'string' && status.trim() ? status.replace('_', ' ') : null;
 }
 
+/** Tool: the call's name and status, collapsed; its command and output inside. */
 function ToolRow(props: { tool: unknown }): JSX.Element {
   const summary = () => toolSummary(props.tool);
   const detail = () => toolDetail(props.tool);
-  const hasBody = () => !!detail();
+  const status = () => toolStatus(props.tool);
+  const line = () => (
+    <TraceLine
+      status={
+        status() === 'failed' ? 'error' : status() === 'pending' || status() === 'in progress' ? 'running' : undefined
+      }
+    >
+      <TraceIcon>{icons.bot()}</TraceIcon>
+      <TraceTitle>{summary()}</TraceTitle>
+      <Show when={status()}>{(s) => <TraceDescription>{s()}</TraceDescription>}</Show>
+    </TraceLine>
+  );
   return (
-    <Show when={hasBody()} fallback={<p class="chat-tool chat-tool-plain">{summary()}</p>}>
-      <details class="chat-tool">
-        <summary class="chat-tool-summary">
-          <span class="chat-tool-chevron" aria-hidden="true">
-            {icons.chevronRight()}
-          </span>
-          <span class="chat-tool-title">{summary()}</span>
-        </summary>
-        <pre class="chat-tool-body">{detail()}</pre>
-      </details>
+    <Show when={detail()} fallback={line()}>
+      <TraceCollapsible>
+        <TraceCollapsibleTrigger>{line()}</TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>
+          <pre class="m-0 max-h-64 overflow-auto font-mono text-xs whitespace-pre-wrap">{detail()}</pre>
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
     </Show>
   );
 }

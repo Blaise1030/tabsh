@@ -7,3 +7,4 @@ One line per thing that needed a human, failed or was slow: date, phase, item, w
 - 2026-12-06 · plan · #213 worktree cards · F3.3 only restored the git worktree; dogfood expected agent resume (`resume_input` / hooks) and treated empty resume as a shipkit failure
 - 2026-12-06 · dogfood · #213 / release #228 · Worktree toggle dead on `~/…` paths; PTY inherited NO_COLOR; menu/palette scrollbars stole width; TABSH_DB not passed to shells; hooks pointed at tabsh-browser
 - 2026-12-06 · process · #218 · worktree spec/plan docs PR left draft while slices merged and the parent closed
+- 2026-12-06 · build/review · #223 chat in AI Elements · slow: the registry has no chat items (composed from message/trace/input-group primitives), and e2e navigation.spec.ts:170 is flaky on main too (URL gains &line=2); the demo took four recordings (open menus stay open after a radio pick)

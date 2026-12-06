@@ -9,8 +9,8 @@ body {
   box-sizing: border-box;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
-/* UI chat: home-indicator inset lives on the composer dock so the toolbar
-   sits closer to the screen edge without stacking body padding under it. */
+/* UI chat: home-indicator inset lives under the Prompt Input (chat/panel.tsx)
+   so it sits closer to the screen edge without stacking body padding under it. */
 body:has(.chat) { padding-bottom: 0; }
 /* The mount point (#app) adds no box: its children lay out as the body's. */
 #app { display: contents; }
@@ -483,138 +483,10 @@ file-tree-container {
    black frame. Leave the viewport clear and let the theme show through. */
 .term .xterm .xterm-viewport { background-color: transparent; }
 .term.active { display: block; }
-/* A UI card's chat: the scrollport is full width; message text and the
-   composer fields stay in a max-w-5xl column. The composer dock is sticky
-   across the whole page. */
 /* Stacks with .chat / .term hosts; inactive cards stay mounted but hidden. */
 .chat-host { position: absolute; inset: 0; min-width: 0; min-height: 0; }
 .chat-host[hidden] { display: none; }
-.chat {
-  position: absolute; inset: 0; display: flex; flex-direction: column;
-  min-width: 0; min-height: 0; overflow-x: hidden;
-  background: var(--background); color: var(--foreground);
-  /* Matches settings font size (default 13px); was inheriting ~16px from the page. */
-  font-size: var(--chat-font-size, 13px);
-}
-.chat-transcript {
-  flex: 1; min-width: 0; min-height: 0; width: 100%;
-  overflow-x: hidden; overflow-y: auto; overscroll-behavior-x: none;
-  /* Fade only the top into the session bar; the sticky dock has its own edge. */
-  mask-image: linear-gradient(to bottom, transparent, #000 1.5rem, #000);
-}
-/* A mask clips everything painted inside, fixed popovers too: an open
-   model/mode menu drops the fade rather than lose its search field. */
-.chat-transcript:has(.chat-select-menu [aria-expanded="true"]) { mask-image: none; }
-.chat-scroll {
-  box-sizing: border-box; width: 100%; max-width: 100%; min-width: 0;
-  display: flex; flex-direction: column;
-}
-.chat-list {
-  box-sizing: border-box; width: 100%; max-width: min(64rem, 100%);
-  min-width: 0; margin-inline: auto; padding: 1.5rem 1rem .5rem;
-  display: flex; flex-direction: column; gap: .625rem;
-}
-.chat-composer-dock {
-  position: sticky; bottom: 0; z-index: 1;
-  width: 100%; max-width: 100%; min-width: 0; border: 0; box-shadow: none;
-  /* Short fade so the dock does not haze over the last messages. */
-  background: linear-gradient(to top, var(--background) 88%, transparent);
-}
-.chat-jump {
-  position: absolute; right: 1rem; top: 0; z-index: 5;
-  transform: translateY(calc(-100% - .5rem));
-  border-radius: 9999px;
-}
-.chat-row {
-  display: grid;
-  grid-template-columns: 1.75rem minmax(0, 1fr);
-  column-gap: .75rem;
-  align-items: start;
-  width: 100%; max-width: 100%; min-width: 0;
-}
-.chat-row-queued { opacity: .72; }
-.chat-queue-mark {
-  display: flex; align-items: center; gap: .5rem;
-  box-sizing: border-box; width: 100%; max-width: 48rem; margin-inline: auto;
-  padding: .35rem 0 .15rem;
-  color: var(--muted-foreground); font-size: .85em; font-weight: 500;
-}
-.chat-queue-label { flex: none; letter-spacing: .02em; }
-.chat-queue-wave { flex: 1; min-width: 2rem; height: .5rem; display: block; color: var(--muted-foreground); opacity: .7; }
-.chat-queue-wave svg { display: block; width: 100%; height: 100%; }
-.chat-avatar {
-  display: flex; align-items: center; justify-content: center;
-  width: 1.75rem; height: 1.75rem;
-  border-radius: 9999px; color: var(--foreground);
-  background: var(--muted); flex: none;
-}
-.chat-avatar svg { width: 1rem; height: 1rem; }
-.chat-avatar-user { color: var(--muted-foreground); background: transparent; border: 1px solid var(--border); }
-/* First line sits on the avatar's vertical mid, not its top edge. */
-.chat-body {
-  min-width: 0; display: flex; flex-direction: column; gap: .5rem; width: 100%;
-  padding-top: calc((1.75rem - 1lh) / 2);
-}
-.chat-loading {
-  margin: 0; padding-top: .1rem;
-  font-size: 1em; line-height: 1.35;
-}
-.chat-loading-text {
-  display: inline-block;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--foreground) 35%, transparent) 0%,
-    var(--foreground) 45%,
-    color-mix(in srgb, var(--foreground) 35%, transparent) 90%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: chat-loading-shimmer 1.4s ease-in-out infinite;
-}
-@keyframes chat-loading-shimmer {
-  0% { background-position: 100% 0; }
-  100% { background-position: -100% 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .chat-loading-text {
-    animation: none; color: var(--muted-foreground);
-    background: none; -webkit-background-clip: unset; background-clip: unset;
-  }
-}
-.chat-user, .chat-text, .chat-thought, .chat-tool, .chat-plan, .chat-permission, .chat-error {
-  margin: 0; max-width: none; width: 100%; overflow-wrap: anywhere;
-}
-.chat-plan, .chat-error { white-space: pre-wrap; }
-.chat-thought, .chat-tool, .chat-plan { color: var(--muted-foreground); font-size: .925em; }
-.chat-tool { border-radius: .375rem; }
-.chat-tool-summary {
-  display: flex; align-items: flex-start; gap: .35rem;
-  cursor: pointer; list-style: none; user-select: none;
-  min-width: 0;
-}
-.chat-tool-summary::-webkit-details-marker { display: none; }
-.chat-tool-chevron {
-  display: flex; flex: none; align-items: center; justify-content: center;
-  width: 1rem; height: 1.15rem; color: var(--muted-foreground);
-  transition: transform .12s ease;
-}
-.chat-tool-chevron svg { width: .875rem; height: .875rem; }
-.chat-tool[open] .chat-tool-chevron,
-.chat-thought[open] .chat-tool-chevron { transform: rotate(90deg); }
-.chat-thought-body {
-  margin: .35rem 0 0; color: var(--muted-foreground); font-size: .925em;
-}
-.chat-tool-title {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.chat-tool-body {
-  margin: .35rem 0 0; padding: .5rem .625rem; overflow-x: auto;
-  border-radius: .375rem; background: var(--muted); border: 1px solid var(--border);
-  color: var(--foreground); font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: .85em; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere;
-}
+
 .chat-md { display: flex; flex-direction: column; gap: .5rem; min-width: 0; }
 .chat-md > :first-child { margin-top: 0; }
 .chat-md > :last-child { margin-bottom: 0; }
@@ -644,26 +516,12 @@ file-tree-container {
 .chat-md a.chat-md-path.badge:hover {
   background: color-mix(in srgb, var(--muted) 100%, transparent);
 }
-.chat-user-msg { display: flex; flex-direction: column; gap: .5rem; min-width: 0; width: 100%; }
-.chat-user-images { display: flex; flex-wrap: wrap; gap: .5rem; }
 .chat-user-image, .chat-md-image {
   display: block; max-width: min(100%, 20rem); max-height: 14rem;
   border-radius: .375rem; border: 1px solid var(--border); object-fit: contain;
   background: var(--muted); pointer-events: none;
 }
 .chat-md-image { max-width: min(100%, 24rem); }
-.chat-ops { margin: 0; font-size: .925em; color: var(--muted-foreground); }
-.chat-ops-summary {
-  display: flex; align-items: center; gap: .35rem;
-  cursor: pointer; list-style: none; user-select: none;
-}
-.chat-ops-summary::-webkit-details-marker { display: none; }
-.chat-ops[open] .chat-tool-chevron { transform: rotate(90deg); }
-.chat-ops-label { font-weight: 500; }
-.chat-ops-list {
-  display: flex; flex-direction: column; gap: .35rem;
-  margin-top: .4rem; padding-left: .15rem;
-}
 .chat-md-table { width: 100%; max-width: 100%; overflow-x: auto; }
 .chat-md-table table {
   width: max-content; min-width: 100%; max-width: none;
@@ -697,174 +555,6 @@ file-tree-container {
   position: absolute; top: .35rem; right: .5rem;
   font-size: .6875rem; color: var(--muted-foreground); text-transform: lowercase;
 }
-/* Permission: long card — label + actions on one row when wide; actions
-   wrap under the label when the card is too narrow to fit both. */
-.chat-permission {
-  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem;
-  box-sizing: border-box; padding: .5rem .625rem .5rem .75rem;
-  border: 1px solid var(--border); border-radius: .5rem;
-  background: color-mix(in srgb, var(--muted) 60%, transparent);
-  font-size: .925em; line-height: 1.35;
-  container-type: inline-size; container-name: chat-perm;
-}
-.chat-permission-label {
-  flex: 1 1 16rem; min-width: min(100%, 16rem);
-  color: var(--muted-foreground); overflow-wrap: anywhere;
-}
-.chat-permission-actions {
-  display: flex; flex: none; align-items: center; gap: .375rem;
-  margin-inline-start: auto;
-}
-.chat-permission-actions .btn {
-  width: 1.875rem; height: 1.875rem; min-width: 1.875rem; padding: 0;
-}
-.chat-permission-actions .btn svg { width: 14px; height: 14px; }
-@container chat-perm (max-width: 28rem) {
-  .chat-permission-label { flex: 1 1 100%; min-width: 100%; }
-  .chat-permission-actions {
-    flex: 1 1 auto; width: 100%;
-    margin-inline-start: 0; justify-content: flex-end;
-  }
-}
-.chat-error { color: var(--destructive, #ef4444); display: flex; flex-direction: column; gap: .25rem; }
-.chat-hint { color: var(--muted-foreground); font-size: .925em; }
-.chat-composer-toolbar {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: .5rem;
-  box-sizing: border-box; width: 100%; max-width: 64rem;
-  margin-inline: auto;
-  /* Tight to the screen; grow only for the home indicator when present. */
-  padding: 0 1rem max(0.45rem, env(safe-area-inset-bottom, 0px));
-  min-height: 0;
-}
-/* contents: paperclip + model chip share the toolbar row at the start; badges still span full width. */
-.chat-attach { display: contents; }
-.chat-attach-badges {
-  display: flex; flex-wrap: wrap; align-items: center; gap: .35rem;
-  min-width: 0; order: -1; flex: 1 1 100%;
-}
-.chat-attach-badge {
-  display: inline-flex; align-items: center; gap: .35rem; max-width: 16rem;
-  height: 1.625rem; padding: 0 .35rem 0 .5rem;
-  border-radius: .375rem; font-size: .75rem; font-weight: 500;
-  color: var(--foreground);
-  background: color-mix(in srgb, var(--muted) 80%, transparent);
-  border: 1px solid var(--border);
-}
-.chat-attach-badge > svg { flex: none; width: 12px; height: 12px; color: var(--muted-foreground); }
-.chat-attach-name {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.chat-attach-off {
-  flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 1.125rem; height: 1.125rem; padding: 0; border: 0; border-radius: .25rem;
-  background: transparent; color: var(--muted-foreground); cursor: pointer;
-}
-.chat-attach-off:hover { background: var(--accent); color: var(--foreground); }
-.chat-attach-off svg { width: 12px; height: 12px; }
-.chat-attach-btn {
-  flex: none; width: 1.875rem; height: 1.875rem; min-width: 1.875rem; padding: 0;
-  border-radius: var(--radius, .5rem);
-}
-.chat-attach-btn svg { width: 14px; height: 14px; }
-/* Model/mode chip shares the chip chrome below (nc-trigger / nc-pop). */
-.chat-select-menu { display: inline-flex; position: relative; flex: none; }
-.chat-select-chip {
-  max-width: 16rem; height: 1.875rem; box-sizing: border-box;
-  padding-inline: .5rem; gap: .375rem; font-size: .8125rem;
-  color: var(--foreground);
-}
-.chat-select-chip:disabled { opacity: .55; cursor: default; }
-.chat-select-menu > .chat-select-popover[data-popover] {
-  /* Fixed so the sticky composer does not clip it; same look as .nc-pop. */
-  position: fixed; top: auto; left: auto; margin: 0; z-index: 40;
-  box-sizing: border-box; overflow: hidden;
-  width: 20rem; max-width: calc(100vw - 2rem);
-  min-width: 14rem;
-}
-.chat-select-search {
-  flex: 0 0 auto; display: flex; align-items: center;
-  height: 2rem; box-sizing: border-box;
-}
-.chat-select-search > svg {
-  flex: none; width: 13px; height: 13px; margin-left: .5rem;
-  color: var(--muted-foreground); pointer-events: none;
-}
-.chat-select-search > .nc-search {
-  flex: 1; min-width: 0; height: 100%; box-sizing: border-box;
-  padding-left: .375rem;
-}
-.chat-select-options {
-  --fade-t: 0px; --fade-b: 0px;
-  display: flex; flex-direction: column;
-  flex: 0 1 auto; min-height: 0; max-height: 14rem; overflow-y: auto;
-}
-.chat-select-options[data-fade-top],
-.chat-select-options[data-fade-bottom] {
-  mask-image: linear-gradient(to bottom,
-    transparent, rgb(0 0 0 / .35) calc(var(--fade-t) * .45), #000 var(--fade-t),
-    #000 calc(100% - var(--fade-b)), rgb(0 0 0 / .35) calc(100% - var(--fade-b) * .45), transparent);
-  transition: --fade-t .2s ease, --fade-b .2s ease;
-}
-.chat-select-options[data-fade-top] { --fade-t: 1.25rem; }
-.chat-select-options[data-fade-bottom] { --fade-b: 1.25rem; }
-.chat-select-options .menu-check {
-  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
-  min-height: 2.25rem; padding: .5rem .625rem; box-sizing: border-box;
-  cursor: default; border-radius: calc(var(--radius, .5rem) - 2px);
-}
-.chat-select-options .menu-check:hover { background: var(--accent); }
-.chat-select-option {
-  flex: 1; min-width: 0; display: flex; align-items: center; gap: .5rem;
-}
-.chat-select-option-icon {
-  flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 1rem; color: var(--muted-foreground);
-}
-.chat-select-option-icon svg { width: 14px; height: 14px; }
-.chat-select-option-text { min-width: 0; display: flex; flex-direction: column; gap: .1rem; }
-.chat-select-option-name {
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.chat-select-option-desc {
-  font-size: .7rem; line-height: 1.25; color: var(--muted-foreground);
-}
-.chat-select-options .menu-check > svg { flex: none; width: 14px; height: 14px; }
-/* Approval posture: Ask waits in the chat, Allow all answers automatically. */
-.chat-approvals-chip {
-  gap: .375rem; height: 1.875rem; box-sizing: border-box;
-  padding-inline: .5rem; font-size: .8125rem; cursor: pointer;
-  color: var(--foreground);
-}
-.chat-approvals-chip > svg { flex: none; width: 14px; height: 14px; color: var(--muted-foreground); }
-.chat-approvals-chip[data-on] { background: var(--muted); }
-.chat-approvals-chip[data-on] > svg { color: var(--foreground); }
-.chat-approvals-chip:disabled { opacity: .55; cursor: default; }
-.chat-composer {
-  display: grid;
-  grid-template-columns: 1.75rem minmax(0, 1fr) auto;
-  column-gap: .75rem;
-  align-items: start;
-  box-sizing: border-box; width: 100%; max-width: 64rem;
-  margin-inline: auto; padding: .5rem 1rem .45rem;
-}
-.chat-composer:not(:has(.chat-composer-actions)) {
-  grid-template-columns: 1.75rem minmax(0, 1fr);
-}
-/* First line sits on the avatar's vertical mid (same idea as .chat-body). */
-.chat-composer textarea {
-  min-width: 0; width: 100%; resize: none; overflow-y: auto;
-  min-height: 1.75rem; max-height: 8rem; field-sizing: content;
-  border: 0; margin: 0; background: transparent; color: inherit; font: inherit;
-  padding: calc((1.75rem - 1lh) / 2) 0; box-sizing: border-box;
-}
-.chat-composer textarea:focus { outline: none; }
-.chat-composer-actions {
-  display: flex; align-items: end; gap: .375rem; flex: none; margin-bottom: .25rem;
-}
-.chat-composer-actions .btn {
-  flex: none; width: 1.875rem; height: 1.875rem; min-width: 1.875rem; padding: 0;
-}
-.chat-composer-actions .btn svg { width: 14px; height: 14px; }
 .term-bottom { position: absolute; right: 1rem; bottom: .75rem; z-index: 5; border-radius: 9999px; box-shadow: 0 2px 8px rgb(0 0 0 / .25); }
 .term-bottom[hidden] { display: none; }
 /* The touch key bar (sessions/keybar.ts): touch screens only. */
@@ -891,7 +581,7 @@ file-tree-container {
   /* While you type in a terminal, it ends above the keyboard, so the prompt
      stays in sight (iOS lays the keyboard over the page). The body's
      safe-area padding already keeps it off the bottom of the screen. */
-  body:has(.term .xterm-helper-textarea:focus, .chat-composer textarea:focus) #main {
+  body:has(.term .xterm-helper-textarea:focus, .chat textarea:focus) #main {
     padding-bottom: max(0px, var(--keyboard, 0px) - env(safe-area-inset-bottom));
   }
   /* Long press selects (sessions/touch.ts), not the system's text callout. */

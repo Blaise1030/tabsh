@@ -1,26 +1,32 @@
-// The footer of a UI card: Enter sends (or queues while busy); ⌘Enter steers.
-// Stop cancels an open turn so a hung agent does not queue forever.
+// The Prompt Input of a UI card: pending images as Attachments above the
+// field, the field itself, and a toolbar along the bottom (the paperclip,
+// whatever pickers the panel passes, then Stop while a turn runs, else Send).
+// Enter sends (or queues while busy); ⌘Enter steers. Stop cancels an open
+// turn so a hung agent does not queue forever.
 
 import type { JSX } from '@solidjs/web';
 import { createEffect, Show } from 'solid-js';
 import { ApiError } from '../daemon/client.ts';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '../kit/input-group.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { icons } from '../ui/icons.tsx';
-import { isImageFile } from './attach.tsx';
+import { AttachButton, Attachments, isImageFile, type PendingImage } from './attach.tsx';
 import { postStop } from './client.ts';
 import { insertIntoComposer, registerComposer } from './deliver.ts';
 
 export function Composer(props: {
   sessionId: string;
   busy: boolean;
-  /** True when pending image thumbs mean Enter may send with empty text. */
-  hasAttachments?: boolean;
+  images: PendingImage[];
+  onAddImages: (files: FileList | File[]) => void;
+  onRemoveImage: (image: PendingImage) => void;
   onError: (message: string | null) => void;
-  onPasteImages?: (files: File[]) => void;
   /** Idle send, or queue while a turn is open. */
   onSend: (text: string) => void;
   /** Stop the turn, then send this text next (skip the queue front). */
   onSteer: (text: string) => void;
+  /** The pickers in the toolbar, between the paperclip and Send. */
+  children?: JSX.Element;
 }): JSX.Element {
   const [text, setText] = syncSignal('');
   let field: HTMLTextAreaElement | undefined;
@@ -31,7 +37,7 @@ export function Composer(props: {
     el.style.height = `${el.scrollHeight}px`;
   };
   createEffect(
-    () => ({ id: props.sessionId, attachImages: props.onPasteImages }),
+    () => ({ id: props.sessionId, attachImages: props.onAddImages }),
     ({ id, attachImages }) =>
       registerComposer(id, {
         insert: (incoming) => setText((cur) => insertIntoComposer(cur, incoming)),
@@ -43,21 +49,19 @@ export function Composer(props: {
 
   const take = (): string | null => {
     const value = text().trim();
-    if (!value && !props.hasAttachments) return null;
+    if (!value && !props.images.length) return null;
     setText('');
     return value;
   };
 
   const send = () => {
     const value = take();
-    if (value === null) return;
-    props.onSend(value);
+    if (value !== null) props.onSend(value);
   };
 
   const steer = () => {
     const value = take();
-    if (value === null) return;
-    props.onSteer(value);
+    if (value !== null) props.onSteer(value);
   };
 
   const stop = async () => {
@@ -70,13 +74,16 @@ export function Composer(props: {
   };
 
   return (
-    <div class="chat-composer">
-      <span class="chat-avatar chat-avatar-user" aria-hidden="true">
-        {icons.messageSquarePlus()}
-      </span>
-      <textarea
+    <InputGroup class="h-auto rounded-xl bg-background dark:bg-background">
+      <Show when={props.images.length}>
+        <InputGroupAddon align="block-start" class="flex-wrap gap-1.5">
+          <Attachments images={props.images} onRemove={props.onRemoveImage} />
+        </InputGroupAddon>
+      </Show>
+      <InputGroupTextarea
         ref={field}
         rows={1}
+        class="max-h-48 min-h-10 px-3 text-[length:inherit]"
         placeholder={props.busy ? 'Queue a follow-up, or ⌘Enter to steer' : 'Message'}
         aria-label="Message"
         value={text()}
@@ -86,9 +93,9 @@ export function Composer(props: {
         }}
         onPaste={(e) => {
           const pasted = [...(e.clipboardData?.files ?? [])].filter(isImageFile);
-          if (!pasted.length || !props.onPasteImages) return;
+          if (!pasted.length) return;
           e.preventDefault();
-          props.onPasteImages(pasted);
+          props.onAddImages(pasted);
         }}
         onKeyDown={(e) => {
           if (e.key !== 'Enter' || e.shiftKey) return;
@@ -100,20 +107,37 @@ export function Composer(props: {
           send();
         }}
       />
-      <Show when={props.busy}>
-        <span class="chat-composer-actions">
-          <button
-            type="button"
-            class="btn"
-            data-size="icon-sm"
+      <InputGroupAddon align="block-end" class="gap-1">
+        <AttachButton onAdd={props.onAddImages} />
+        {props.children}
+        <span class="ml-auto" />
+        <Show
+          when={props.busy}
+          fallback={
+            <InputGroupButton
+              size="icon-sm"
+              variant="default"
+              class="rounded-full"
+              aria-label="Send"
+              title="Send"
+              onClick={send}
+            >
+              {icons.send()}
+            </InputGroupButton>
+          }
+        >
+          <InputGroupButton
+            size="icon-sm"
+            variant="default"
+            class="rounded-full"
             aria-label="Stop"
             title="Stop"
             onClick={() => void stop()}
           >
             {icons.stop()}
-          </button>
-        </span>
-      </Show>
-    </div>
+          </InputGroupButton>
+        </Show>
+      </InputGroupAddon>
+    </InputGroup>
   );
 }

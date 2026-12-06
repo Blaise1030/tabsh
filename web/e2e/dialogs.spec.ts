@@ -194,7 +194,7 @@ test("a chat image's lightbox is a kit dialog: focus stays inside, Esc and the b
     await page.keyboard.press('Escape');
     await dialog.getByRole('button', { name: 'Create card' }).click();
     await page.locator('#board .board-card').filter({ hasText: 'Show a picture' }).click();
-    const field = page.locator('.chat-composer textarea');
+    const field = page.getByRole('region', { name: 'Chat' }).getByRole('textbox', { name: 'Message' });
     await field.fill('image please');
     await field.press('Enter');
     const zoom = page.getByRole('button', { name: 'View image larger' });

@@ -2,6 +2,7 @@
 """Minimal ACP agent for e2e. Same stdio shape as src/chat/acp.rs's fake agent."""
 import json
 import sys
+import time
 
 
 def send(obj):
@@ -133,6 +134,45 @@ while True:
                     "content": {"type": "text", "text": "![A tabsh icon](/app/icon-192.png)"},
                 },
             )
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
+        if "tools please" in text:
+            # One tool call that runs, then finishes with output.
+            call = {"toolCallId": "tool-1", "title": "Read", "kind": "read", "status": "in_progress",
+                    "rawInput": {"command": "cat notes.txt"}}
+            update(sid, dict(call, sessionUpdate="tool_call"))
+            time.sleep(1.5)
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "tool-1",
+                         "status": "completed", "rawOutput": "tool output text"})
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "tools done"}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
+        if "which config" in text:
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text",
+                         "text": "config: mode=%s model=%s" % (MODE["current"], MODEL["current"])}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
+        if "think please" in text:
+            # Reasoning, then a plan update, then the answer.
+            update(sid, {"sessionUpdate": "agent_thought_chunk",
+                         "content": {"type": "text", "text": "pondering the problem"}})
+            update(sid, {"sessionUpdate": "plan", "entries": [
+                {"content": "Step one", "priority": "high", "status": "completed"},
+                {"content": "Step two", "priority": "medium", "status": "pending"},
+            ]})
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "thinking done"}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
+        if "long please" in text:
+            # A long reply, streamed line by line over a few seconds.
+            for n in range(1, 151):
+                update(sid, {"sessionUpdate": "agent_message_chunk",
+                             "content": {"type": "text", "text": "long line %d\n\n" % n}})
+                time.sleep(0.03)
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "long reply end"}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
         if text.startswith("markdown "):
