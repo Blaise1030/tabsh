@@ -38,6 +38,7 @@ import { takePending, withOptimisticUser } from './optimistic.ts';
 import { Block, chatBlocks, chatLines, ThinkingRow } from './parts.tsx';
 import { loadQueue, saveQueue } from './queue.ts';
 import { turnThoughts } from './reasoning.ts';
+import { replayFlushDelay } from './replay.ts';
 import { ModelSelector, ModeSelect } from './select-picker.tsx';
 import { applyChunks, emptyTranscript, replaceTranscript, type Transcript } from './thread.ts';
 import { turnOpen, turnWaiting } from './turn.ts';
@@ -169,6 +170,8 @@ export function ChatPanel(props: {
           // A single queueMicrotask flush after the first read painted a partial replay
           // (outdated transcript) before the rest of the history arrived.
           let replacing = true;
+          // When this connection's first chunk came, for the replay's deadline.
+          let firstAt: number | null = null;
           let batch: ChatChunk[] = [];
           let applyScheduled = false;
           const flush = () => {
@@ -193,11 +196,18 @@ export function ChatPanel(props: {
           };
           const scheduleFlush = () => {
             if (replacing) {
+              // Paint once the replay goes quiet, or by its deadline: a live
+              // reply streaming faster than the quiet gap never goes quiet.
+              const now = performance.now();
+              firstAt ??= now;
               if (replayTimer) clearTimeout(replayTimer);
-              replayTimer = setTimeout(() => {
-                replayTimer = null;
-                flush();
-              }, 48);
+              replayTimer = setTimeout(
+                () => {
+                  replayTimer = null;
+                  flush();
+                },
+                replayFlushDelay(firstAt, now),
+              );
               return;
             }
             if (!applyScheduled) {
