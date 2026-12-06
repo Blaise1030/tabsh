@@ -37,7 +37,7 @@ export async function loadAbout(): Promise<void> {
         ['State', info.state_path],
         ['Uptime', uptime(info.uptime_secs)],
         ['Sessions', `${info.sessions_running} running, ${info.sessions_total} total`],
-        ['Built with', 'Rust · axum · xterm.js · Basecoat'],
+        ['Built with', 'Rust · axum · xterm.js · Solid UI'],
       ]
     : [];
 }

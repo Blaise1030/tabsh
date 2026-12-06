@@ -35,7 +35,7 @@ test.afterEach(async ({ page, daemon }) => dropSessions(page, daemon));
 test('a UI card in progress shows the chat composer', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await boardAlone(page);
-  await col(page, 'in_progress').locator('header .btn').click();
+  await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
 
   const dialog = page.locator('#new-card');
   await dialog.locator('button[aria-label="Folder"]').click();
@@ -69,7 +69,7 @@ test('a UI card in progress shows the chat composer', async ({ page, daemon, pro
 
 async function openUiCard(page: Page, project: string, name: string): Promise<void> {
   await boardAlone(page);
-  await col(page, 'in_progress').locator('header .btn').click();
+  await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
   const dialog = page.locator('#new-card');
   await dialog.locator('button[aria-label="Folder"]').click();
   await dialog.locator('input[name="cwd"]').fill(project);

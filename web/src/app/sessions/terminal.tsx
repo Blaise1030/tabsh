@@ -8,10 +8,11 @@
 // tab's scrollback on the main thread. Reconnects still drain one at a time
 // with backoff if the visible socket drops.
 
-import type { JSX } from '@solidjs/web';
+import { type JSX, render } from '@solidjs/web';
 import { createEffect, createMemo, createRenderEffect, untrack } from 'solid-js';
 import { cardOf } from '../board/status.ts';
 import { socketUrl } from '../daemon/client.ts';
+import { Button } from '../kit/button.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { linkProvider } from '../links/provider.ts';
 import { here } from '../nav/router.ts';
@@ -265,21 +266,33 @@ export function openSession(info: SessionInfo): Session {
   });
 
   // A program that redraws without taking the alternate screen can leave the
-  // view stuck above its output; this brings it back.
-  const bottomBtn = document.createElement('button');
-  bottomBtn.type = 'button';
-  bottomBtn.className = 'btn term-bottom';
-  bottomBtn.dataset.variant = 'secondary';
-  bottomBtn.dataset.size = 'icon-sm';
-  bottomBtn.setAttribute('aria-label', 'Scroll to bottom');
-  bottomBtn.title = 'Scroll to bottom';
-  bottomBtn.hidden = true;
-  bottomBtn.append(icons.chevronDown());
-  bottomBtn.addEventListener('click', () => {
-    term.scrollToBottom();
-    syncScrolled();
-    term.focus();
-  });
+  // view stuck above its output; this brings it back. The kit's button, in a
+  // render of its own that ends with the terminal (an addon is disposed with it).
+  let bottomBtn!: HTMLButtonElement;
+  const bottomHost = document.createElement('div');
+  bottomHost.className = 'contents';
+  const disposeBottom = render(
+    () => (
+      <Button
+        ref={bottomBtn}
+        variant="secondary"
+        size="icon-sm"
+        class="term-bottom absolute right-4 bottom-3 z-5 rounded-full shadow-[0_2px_8px_rgb(0_0_0/.25)]"
+        aria-label="Scroll to bottom"
+        title="Scroll to bottom"
+        hidden
+        onClick={() => {
+          term.scrollToBottom();
+          syncScrolled();
+          term.focus();
+        }}
+      >
+        {icons.chevronDown()}
+      </Button>
+    ),
+    bottomHost,
+  );
+  term.loadAddon({ activate() {}, dispose: disposeBottom });
   const syncScrolled = () => {
     const buf = term.buffer.active;
     bottomBtn.hidden = !(buf.viewportY < buf.baseY);
@@ -288,7 +301,7 @@ export function openSession(info: SessionInfo): Session {
   term.onWriteParsed(syncScrolled);
   term.buffer.onBufferChange(syncScrolled);
   el.addEventListener('wheel', () => requestAnimationFrame(syncScrolled), { passive: true });
-  el.append(bottomBtn);
+  el.append(bottomHost);
   // Right-click belongs to the terminal, not the browser's menu. Programs
   // that track the mouse (vim, tmux, htop) receive it from xterm.js; at a
   // plain prompt it copies the selection, or pastes when there is none.

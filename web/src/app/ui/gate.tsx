@@ -4,6 +4,8 @@
 import type { JSX } from '@solidjs/web';
 import { gateMode, pairWith } from '../daemon/client.ts';
 import { LOCAL_APP } from '../daemon/config.ts';
+import { Button, buttonVariants } from '../kit/button.tsx';
+import { Input } from '../kit/input.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 
 function Heading(props: { text: string }): JSX.Element {
@@ -44,7 +46,7 @@ export function Gate(): JSX.Element {
         </p>
         <Command />
         <p>
-          <a class="btn" id="open-local" href={LOCAL_APP}>
+          <a class={buttonVariants()} id="open-local" href={LOCAL_APP}>
             Open tabsh
           </a>
         </p>
@@ -64,9 +66,9 @@ export function Gate(): JSX.Element {
           else setInvalid(true);
         }}
       >
-        <input
+        <Input
           ref={input}
-          class="input"
+          class="flex-1"
           id="pair-input"
           placeholder="https://…/app/#token=…"
           autocomplete="off"
@@ -74,9 +76,7 @@ export function Gate(): JSX.Element {
           aria-label="Pairing link or token"
           aria-invalid={invalid() ? 'true' : undefined}
         />
-        <button type="submit" class="btn">
-          Pair
-        </button>
+        <Button type="submit">Pair</Button>
       </form>
     </div>
   );

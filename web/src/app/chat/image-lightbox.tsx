@@ -3,6 +3,7 @@
 
 import type { JSX } from '@solidjs/web';
 import { Show } from 'solid-js';
+import { Button } from '../kit/button.tsx';
 import { Dialog, DialogContent, DialogTitle } from '../kit/dialog.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 
@@ -10,15 +11,15 @@ export function ZoomableImage(props: { src: string; alt?: string; title?: string
   const [open, setOpen] = syncSignal(false);
   return (
     <>
-      <button
-        type="button"
-        class="inline-block max-w-full cursor-zoom-in appearance-none rounded-md border-0 bg-transparent p-0 leading-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      <Button
+        variant="ghost"
+        class="h-auto max-w-full cursor-zoom-in rounded-md p-0 leading-none hover:bg-transparent"
         aria-label="View image larger"
         title={props.title ?? 'View image'}
         onClick={() => setOpen(true)}
       >
         <img class={props.class ?? 'chat-user-image'} src={props.src} alt={props.alt ?? ''} title={props.title} />
-      </button>
+      </Button>
       <Dialog open={open()} onOpenChange={(next) => setOpen(next)}>
         <DialogContent class="grid size-fit max-w-[96vw] place-items-center bg-transparent p-0 ring-0 sm:max-w-[96vw]">
           <DialogTitle class="sr-only">{props.alt || props.title || 'Image'}</DialogTitle>

@@ -51,7 +51,7 @@ test('the key bar types Ctrl chords and arrows into the shell', async ({ page, d
 test("the bars' icon buttons are thumb-sized", async ({ page, daemon }) => {
   const sizes = () =>
     page.evaluate(() =>
-      [...document.querySelectorAll<HTMLElement>('#app > .tabbar .btn[data-size^="icon"], .drawer-bar .btn[data-size^="icon"]')]
+      [...document.querySelectorAll<HTMLElement>('#app > .tabbar [data-slot][data-size^="icon"], .drawer-bar [data-slot][data-size^="icon"]')]
         .filter((b) => b.offsetParent)
         .map((b) => [b.getAttribute('aria-label'), b.getBoundingClientRect().width, b.getBoundingClientRect().height] as const),
     );

@@ -8,6 +8,7 @@ import { createEffect, createMemo, For, flush, onCleanup, Show, untrack } from '
 import { DOCS_URL } from '../../site.ts';
 import { focusAgentSurface } from '../chat/deliver.ts';
 import { api } from '../daemon/client.ts';
+import { Button } from '../kit/button.tsx';
 import { listen } from '../kit/listen.ts';
 import { modalOpen } from '../kit/modal.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
@@ -323,7 +324,7 @@ function tagBox(tags: string[], pill: boolean): JSX.Element {
   return pill ? (
     <span class="card-tags">
       {badges}
-      <span class="badge tag-more" hidden />
+      <span class="tag-more" hidden />
     </span>
   ) : (
     <div class="card-tags">{badges}</div>
@@ -603,9 +604,10 @@ function Card(props: { session: Session }): JSX.Element {
       <Show when={card().cleanupNote}>{(text) => <div class="card-note card-cleanup-note">{text()}</div>}</Show>
       <Show when={card().prError}>{(err) => <div class="card-note card-pr-error">{err()}</div>}</Show>
       <Show when={cut() || open()}>
-        <button
-          type="button"
-          class="card-more"
+        <Button
+          variant="link"
+          size="xs"
+          class="card-more h-auto self-start p-0 text-xs font-normal text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:text-foreground focus-visible:ring-0"
           // Native and stopped: the card's own click must not open it.
           ref={[
             listen('click', (e) => {
@@ -617,7 +619,7 @@ function Card(props: { session: Session }): JSX.Element {
           // Enter/Space on the button must not open the card
         >
           {open() ? 'Show less' : 'Show more'}
-        </button>
+        </Button>
       </Show>
       <div class="card-meta">
         <AgentIcon session={s} />
@@ -677,21 +679,20 @@ const ADDABLE: Status[] = ['backlog', 'in_progress'];
 function NewCardButton(props: { status: Status; name: string }): JSX.Element {
   const { status, name } = props;
   return (
-    <button
-      ref={(btn) => {
+    <Button
+      ref={(btn: HTMLButtonElement) => {
         // The shortcut opens Backlog's dialog; In progress is only its own button.
         if (status === 'backlog') keyHint(btn, `New card in ${name}`, 'keyNewCard');
       }}
-      type="button"
-      class="btn"
-      data-variant="ghost"
-      data-size="icon-xs"
+      variant="ghost"
+      size="icon-xs"
+      class="ml-auto text-muted-foreground"
       title={`New card in ${name}`}
       aria-label={`New card in ${name}`}
       onClick={() => newCard(status)}
     >
       {icons.plus()}
-    </button>
+    </Button>
   );
 }
 
@@ -731,8 +732,8 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
     resized.unobserve(col);
   });
   const header = foldable ? (
-    <button
-      type="button"
+    <Button
+      variant="ghost"
       class="col-toggle"
       aria-expanded={!folded() ? 'true' : 'false'}
       onClick={() => toggleCollapsed(status)}
@@ -741,7 +742,7 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
       <StatusGlyph status={status} />
       <span class="col-name">{name}</span>
       <span class="col-count">{count()}</span>
-    </button>
+    </Button>
   ) : (
     <>
       <StatusGlyph status={status} />
@@ -841,18 +842,12 @@ function Onboarding(): JSX.Element {
         </p>
       </div>
       <div class="board-onboarding-actions">
-        <button type="button" class="btn" data-size="sm" disabled={busy()} onClick={() => void setUp()}>
+        <Button size="sm" disabled={busy()} onClick={() => void setUp()}>
           Set up with Claude Code
-        </button>
-        <button
-          type="button"
-          class="btn"
-          data-variant="outline"
-          data-size="sm"
-          onClick={() => saveSetting('boardOnboarded', true)}
-        >
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => saveSetting('boardOnboarded', true)}>
           Skip
-        </button>
+        </Button>
       </div>
       {/* biome-ignore lint/a11y/noAmbiguousAnchorText: the setup screen's link to the board's docs, under its description */}
       <a class="board-onboarding-more" href={BOARD_DOCS} target="_blank" rel="noopener noreferrer">

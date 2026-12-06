@@ -3,7 +3,9 @@
 import type { JSX } from '@solidjs/web';
 import { For, Show } from 'solid-js';
 import { api } from '../daemon/client.ts';
+import { Button } from '../kit/button.tsx';
 import { listen } from '../kit/listen.ts';
+import { cn } from '../kit/utils.ts';
 import { go } from '../nav/router.ts';
 import { icons } from '../ui/icons.tsx';
 import { active, closeSession, isChatCard, onScreen, type Session, type SessionInfo, screen } from './store.ts';
@@ -18,17 +20,16 @@ export function SessionBar(): JSX.Element {
           <div class="session-bar-row">
             <AgentTab card={c} />
             <For each={c.sides()}>{(side) => <SideTab side={side} />}</For>
-            <button
-              type="button"
-              class="btn session-add"
-              data-variant="ghost"
-              data-size="icon-xs"
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              class="flex-none"
               aria-label="New terminal"
               title="New terminal"
               onClick={() => void addSide(c)}
             >
               {icons.plus()}
-            </button>
+            </Button>
           </div>
         )}
       </Show>
@@ -40,9 +41,9 @@ function AgentTab(props: { card: Session }): JSX.Element {
   const card = props.card;
   const shown = () => screen() === card;
   return (
-    <button
-      type="button"
-      class={['side-tab', { active: shown(), bell: card.bell(), unread: card.unread() }]}
+    <Button
+      variant="ghost"
+      class={cn('side-tab', { active: shown(), bell: card.bell(), unread: card.unread() })}
       role="tab"
       aria-selected={shown() ? 'true' : 'false'}
       onClick={() => {
@@ -52,7 +53,7 @@ function AgentTab(props: { card: Session }): JSX.Element {
       }}
     >
       <span class="tab-name">Agent</span>
-    </button>
+    </Button>
   );
 }
 
@@ -73,11 +74,10 @@ function SideTab(props: { side: Session }): JSX.Element {
       onAuxClick={(e) => e.button === 1 && closeSession(side)}
     >
       <span class="tab-name">{side.name()}</span>
-      <button
-        type="button"
-        class="btn"
-        data-variant="ghost"
-        data-size="icon-xs"
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        class="size-5 shrink-0 p-0 opacity-0 focus-visible:opacity-100 [.side-tab:hover_&]:opacity-100 [.side-tab[aria-selected=true]_&]:opacity-100"
         aria-label="Close terminal"
         // Native: stopped here, the click reaches neither the tab nor the page.
         ref={listen('click', (e) => {
@@ -86,7 +86,7 @@ function SideTab(props: { side: Session }): JSX.Element {
         })}
       >
         {icons.close()}
-      </button>
+      </Button>
     </div>
   );
 }

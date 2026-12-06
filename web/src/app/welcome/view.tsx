@@ -14,6 +14,7 @@ import { Dialog, DialogContent } from '../kit/dialog.tsx';
 import { listen } from '../kit/listen.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { go } from '../nav/router.ts';
+import { TAB_CLOSE } from '../sessions/tab.tsx';
 import { FONTS, fontStack, THEMES, TYPING_SOUNDS } from '../settings/catalog.ts';
 import { current, saveSetting, saveSettings } from '../settings/settings.ts';
 import { keySound, loadPack, playSample, SOUND_PACKS } from '../sound/packs.ts';
@@ -132,9 +133,9 @@ const themePreviewColors = (id: string): string[] => {
 
 function Ghost(props: { icon: Icon; extra?: string }): JSX.Element {
   return (
-    <button type="button" class={`btn ${props.extra ?? ''}`} data-variant="ghost" data-size="icon-sm" tabindex="-1">
+    <Button variant="ghost" size="icon-sm" class={props.extra} tabindex="-1">
       {props.icon()}
-    </button>
+    </Button>
   );
 }
 
@@ -147,9 +148,9 @@ function PreviewTab(props: { status: Status; name: string; selected?: boolean })
       </i>
       <span class="tab-name">{props.name}</span>
       <Show when={props.selected}>
-        <button type="button" class="btn" data-variant="ghost" data-size="icon-xs" tabindex="-1">
+        <Button variant="ghost" size="icon-xs" class={TAB_CLOSE} tabindex="-1">
           {icons.close()}
-        </button>
+        </Button>
       </Show>
     </div>
   );
@@ -173,18 +174,18 @@ function PreviewColumn(props: {
           <span class="col-name">{props.name}</span>
           <span class="col-count">{props.count}</span>
         </span>
-        <button type="button" class="col-toggle" tabindex="-1">
+        <Button variant="ghost" class="col-toggle" tabindex="-1">
           {icons.chevronDown()}
           <i class="status-glyph" data-status={props.status}>
             {glyph(props.status)}
           </i>
           <span class="col-name">{props.name}</span>
           <span class="col-count">{props.count}</span>
-        </button>
+        </Button>
         <Show when={props.plus}>
-          <button type="button" class="btn" data-variant="ghost" data-size="icon-xs" tabindex="-1">
+          <Button variant="ghost" size="icon-xs" class="ml-auto text-muted-foreground" tabindex="-1">
             {icons.plus()}
-          </button>
+          </Button>
         </Show>
       </header>
       <div class="board-cards">
@@ -305,9 +306,9 @@ function ChoiceCard(props: {
   onclick: () => void;
 }): JSX.Element {
   return (
-    <button
-      type="button"
-      class="welcome-choice-card"
+    <Button
+      variant="outline"
+      class="welcome-choice-card grid h-auto min-h-13.5 w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start justify-normal gap-2.5 rounded-lg border-border bg-transparent px-2.5 py-2 text-left font-normal whitespace-normal text-foreground shadow-[0_1px_2px_rgb(0_0_0/.06)] hover:bg-accent focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-pressed:border-[color-mix(in_srgb,var(--foreground)_34%,var(--border))] aria-pressed:bg-muted dark:bg-transparent dark:hover:bg-accent dark:aria-pressed:bg-muted"
       aria-pressed={props.selected() ? 'true' : 'false'}
       ref={listen('click', props.onclick)}
     >
@@ -317,7 +318,7 @@ function ChoiceCard(props: {
         <span class="welcome-choice-detail">{props.detail}</span>
       </span>
       {props.preview}
-    </button>
+    </Button>
   );
 }
 
@@ -519,14 +520,14 @@ function AgentChoices(props: { names: () => string[]; chosen: () => string }): J
       <pre class="welcome-prompt">
         <span class="welcome-prompt-mark">{'>'}</span>
         {` ${SETUP_PROMPT}  `}
-        <button
-          type="button"
-          class="welcome-prompt-copy"
+        <Button
+          variant="link"
+          class="welcome-prompt-copy h-auto rounded-none p-0 align-baseline font-[inherit] text-[length:inherit] tracking-[inherit] text-[#7aa7ee] hover:text-foreground hover:no-underline focus-visible:ring-0 [@media(prefers-color-scheme:light)]:text-[#3b78d8]"
           aria-label="Copy setup prompt"
           ref={listen('click', copyPrompt)}
         >
           {copied() ? '[copied]' : '[copy]'}
-        </button>
+        </Button>
       </pre>
     </div>
   );
@@ -726,7 +727,7 @@ function AppPreview(props: {
                   <Ghost icon={icons.arrowRightToLine} />
                   <Ghost icon={icons.explorer} />
                   <span class="drawer-title">api: cargo test</span>
-                  <span class="drawer-move-label">
+                  <span class="inline-flex items-center gap-1.5 [&>svg]:size-3.5 [&>svg]:text-muted-foreground">
                     <i class="status-glyph" data-status="completed">
                       {glyph('completed')}
                     </i>

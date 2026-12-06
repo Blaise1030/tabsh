@@ -16,6 +16,7 @@
 import type { JSX } from '@solidjs/web';
 import { createMemo, flush, Show } from 'solid-js';
 import { ApiError, api } from '../daemon/client.ts';
+import { Button } from '../kit/button.tsx';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -245,13 +246,17 @@ export function DrawerMoveButton(props: { session: () => Session | null }): JSX.
   const status = (): Status => props.session()?.card().status ?? 'backlog';
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger class="btn drawer-move" data-variant="ghost" data-size="sm" title="Move to…">
-        <span class="inline-flex items-center gap-1.5 [&>svg]:size-3.5 [&>svg]:text-muted-foreground">
-          <StatusGlyph status={status()} />
-          {STATUS_NAMES[status()]}
-          {icons.chevronDown()}
-        </span>
-      </DropdownMenuTrigger>
+      <DropdownMenuTrigger
+        render={(trigger) => (
+          <Button {...trigger} variant="ghost" size="sm" class="drawer-move" title="Move to…">
+            <span class="inline-flex items-center gap-1.5 [&>svg]:size-3.5 [&>svg]:text-muted-foreground">
+              <StatusGlyph status={status()} />
+              {STATUS_NAMES[status()]}
+              {icons.chevronDown()}
+            </span>
+          </Button>
+        )}
+      />
       <DropdownMenuContent aria-label="Card" side="bottom" align="end" class={MENU_CLASS}>
         <Show when={props.session()} keyed>
           {(s) => <CardMenuRows session={s} />}

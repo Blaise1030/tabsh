@@ -5,9 +5,11 @@
 
 import { type JSX, Portal } from '@solidjs/web';
 import { For, flush, Show } from 'solid-js';
+import { Button, buttonVariants } from '../kit/button.tsx';
 import { listen } from '../kit/listen.ts';
 import { Popover, PopoverContent, PopoverTrigger } from '../kit/popover.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
+import { cn } from '../kit/utils.ts';
 import { tagColor } from '../sessions/labels.ts';
 import { sessionList } from '../sessions/store.ts';
 import { icons } from '../ui/icons.tsx';
@@ -43,7 +45,7 @@ import {
 const HEADING = 'fm-heading px-2 pt-2 pb-[.1875rem] text-[.6875rem] text-muted-foreground first:pt-1';
 const EMPTY = 'px-2 pt-1 pb-1.5 text-xs text-muted-foreground';
 const ROW =
-  'fm-row flex w-full cursor-default items-center gap-2 rounded-md px-2 py-[.3125rem] text-left outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground aria-selected:bg-accent aria-selected:text-accent-foreground';
+  'fm-row flex h-auto w-full cursor-default justify-start font-normal focus-visible:ring-0 items-center gap-2 rounded-md px-2 py-[.3125rem] text-left outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground aria-selected:bg-accent aria-selected:text-accent-foreground';
 const ROW_NAME = 'fm-name min-w-0 flex-1 truncate';
 const VIEW_NAME = 'fm-name min-w-0 max-w-[70%] shrink truncate';
 const BOX =
@@ -51,23 +53,23 @@ const BOX =
 const DOT = 'size-2 shrink-0 rounded-full';
 const LIST = 'flex max-h-56 flex-col overflow-y-auto';
 const LINK =
-  'inline-flex cursor-default items-center gap-1.5 rounded-md p-1 text-xs outline-none hover:bg-accent focus-visible:bg-accent [&_svg]:size-3.5';
+  'inline-flex h-auto cursor-default font-normal focus-visible:ring-0 items-center gap-1.5 rounded-md p-1 text-xs outline-none hover:bg-accent focus-visible:bg-accent [&_svg]:size-3.5';
 const FOOT = '-mx-1 -mb-1 mt-1 flex items-center gap-1 border-t border-border px-2 py-1';
 const VIEW_ROW = 'group/row flex items-center rounded-md hover:bg-accent';
 const VIEW =
-  'group/view box-border flex min-w-0 flex-1 cursor-default items-center gap-2 rounded-[inherit] px-2 py-1.5 text-left outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
+  'group/view box-border flex h-auto min-w-0 flex-1 shrink justify-start border-0 font-normal focus-visible:ring-0 cursor-default items-center gap-2 rounded-[inherit] px-2 py-1.5 text-left outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
 const CHECK = 'inline-flex flex-[0_0_.875rem] text-foreground [&_svg]:size-3.5';
 // A view's query shows only while its row is hovered or focused.
 const VIEW_QUERY =
   'min-w-0 flex-1 truncate text-right font-mono text-[.6875rem] text-muted-foreground opacity-0 transition-opacity duration-[120ms] group-hover/row:opacity-100 group-focus-visible/view:opacity-100';
 const ROW_ICON =
-  'btn text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [&_svg]:size-3.5';
+  'text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [&_svg]:size-3.5';
 const FIELD =
   'box-border w-full min-w-0 rounded-md px-2 py-1.5 text-foreground outline-none placeholder:text-muted-foreground aria-invalid:shadow-[inset_0_0_0_1px_var(--destructive)]';
 // The operators and fields as small outlined buttons; a field's stays filled
 // while the list shows only its values.
 const OP =
-  'box-border h-6 min-w-6 cursor-pointer rounded-md border border-border bg-background px-1.5 text-center font-mono text-xs leading-[calc(1.5rem-2px)] text-foreground shadow-[0_1px_1px_rgb(0_0_0/.04)] outline-none transition-[background-color,border-color] duration-100 hover:border-ring hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring active:translate-y-[.5px] aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background';
+  'box-border h-6 min-w-6 font-normal focus-visible:ring-0 cursor-pointer rounded-md border border-border bg-background px-1.5 text-center font-mono text-xs leading-[calc(1.5rem-2px)] text-foreground shadow-[0_1px_1px_rgb(0_0_0/.04)] outline-none transition-[background-color,border-color] duration-100 hover:border-ring hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring active:translate-y-[.5px] aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background';
 
 const STATUS_LIST = STATUSES.map((st) => STATUS_NAMES[st]);
 // The list's section names, one over each kind of row.
@@ -337,14 +339,14 @@ function QuickTicks(): JSX.Element {
         </Show>
       </div>
       <Show when={ticked()}>
-        <button
-          type="button"
+        <Button
+          variant="ghost"
           class={`${LINK} mx-1 mt-0.5 mb-1 text-muted-foreground hover:text-foreground`}
           onClick={() => startEdit(null, true)}
         >
           {icons.plus()}
           <span>Save these as a view</span>
-        </button>
+        </Button>
       </Show>
     </>
   );
@@ -352,8 +354,8 @@ function QuickTicks(): JSX.Element {
 
 function TickRow(props: { label: string; title?: string; color?: string; checked: boolean; pick: () => void }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant="ghost"
       class={ROW}
       aria-pressed={props.checked ? 'true' : 'false'}
       title={props.title}
@@ -366,7 +368,7 @@ function TickRow(props: { label: string; title?: string; color?: string; checked
         <i class={DOT} style={`background:${props.color}`} />
       </Show>
       <span class={ROW_NAME}>{props.label}</span>
-    </button>
+    </Button>
   );
 }
 
@@ -379,8 +381,8 @@ function ViewsPane(): JSX.Element {
           <For each={views()}>
             {(v) => (
               <div class={VIEW_ROW}>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
                   role="menuitemradio"
                   class={VIEW}
                   aria-checked={viewId() === v.id ? 'true' : 'false'}
@@ -389,18 +391,17 @@ function ViewsPane(): JSX.Element {
                   <span class={CHECK}>{viewId() === v.id ? icons.check() : null}</span>
                   <span class={VIEW_NAME}>{v.name}</span>
                   <span class={VIEW_QUERY}>{v.query}</span>
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="ghost"
                   class={ROW_ICON}
-                  data-variant="ghost"
-                  data-size="icon-sm"
+                  size="icon-sm"
                   aria-label={`Edit ${v.name}`}
                   title="Edit"
                   onClick={() => startEdit(v.id)}
                 >
                   {icons.edit()}
-                </button>
+                </Button>
               </div>
             )}
           </For>
@@ -413,29 +414,28 @@ function ViewsPane(): JSX.Element {
             <span class={`${VIEW_NAME} text-muted-foreground`}>Custom filter</span>
             <span class={VIEW_QUERY}>{query()}</span>
           </div>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
             class={ROW_ICON}
-            data-variant="ghost"
-            data-size="icon-sm"
+            size="icon-sm"
             aria-label="Save as a view"
             title="Save as a view"
             onClick={() => startEdit(null)}
           >
             {icons.edit()}
-          </button>
+          </Button>
         </div>
       </Show>
       <QuickTicks />
       <div class={FOOT}>
-        <button type="button" class={`${LINK} text-foreground`} onClick={() => startEdit(null)}>
+        <Button variant="ghost" class={`${LINK} text-foreground`} onClick={() => startEdit(null)}>
           {icons.plus()}
           <span>New view</span>
-        </button>
+        </Button>
         <Show when={filterOn()}>
-          <button type="button" class={`${LINK} ml-auto text-muted-foreground`} onClick={clearAll}>
+          <Button variant="ghost" class={`${LINK} ml-auto text-muted-foreground`} onClick={clearAll}>
             Clear filter
-          </button>
+          </Button>
         </Show>
       </div>
     </>
@@ -596,17 +596,16 @@ function EditPane(): JSX.Element {
   return (
     <>
       <div class="flex items-center gap-1 pb-0.5">
-        <button
-          type="button"
-          class="btn text-muted-foreground [&_svg]:size-3.5"
-          data-variant="ghost"
-          data-size="icon-sm"
+        <Button
+          variant="ghost"
+          class="text-muted-foreground [&_svg]:size-3.5"
+          size="icon-sm"
           aria-label="Back to views"
           title="Back"
           onClick={cancelEdit}
         >
           {icons.back()}
-        </button>
+        </Button>
         <input
           ref={[
             (el) => {
@@ -674,18 +673,18 @@ function EditPane(): JSX.Element {
         role="toolbar"
         aria-label="Insert into the query"
       >
-        <button type="button" class={OP} title="Both must match" onClick={() => insert('and', { space: true })}>
+        <Button variant="ghost" class={OP} title="Both must match" onClick={() => insert('and', { space: true })}>
           and
-        </button>
-        <button type="button" class={OP} title="Either can match" onClick={() => insert('or', { space: true })}>
+        </Button>
+        <Button variant="ghost" class={OP} title="Either can match" onClick={() => insert('or', { space: true })}>
           or
-        </button>
-        <button type="button" class={OP} title="Not" onClick={() => insert('-')}>
+        </Button>
+        <Button variant="ghost" class={OP} title="Not" onClick={() => insert('-')}>
           not
-        </button>
+        </Button>
         <span class="mx-0.5 h-3.5 w-px bg-border" />
-        <button
-          type="button"
+        <Button
+          variant="ghost"
           class={OP}
           aria-pressed={scope() === 'tag' ? 'true' : 'false'}
           title="Show only tags to tick"
@@ -695,9 +694,9 @@ function EditPane(): JSX.Element {
           }}
         >
           tag
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="ghost"
           class={OP}
           aria-pressed={scope() === 'folder' ? 'true' : 'false'}
           title="Show only folders to tick"
@@ -707,9 +706,9 @@ function EditPane(): JSX.Element {
           }}
         >
           folder
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="ghost"
           class={OP}
           aria-pressed={scope() === 'status' ? 'true' : 'false'}
           title="Show only statuss to tick"
@@ -719,7 +718,7 @@ function EditPane(): JSX.Element {
           }}
         >
           status
-        </button>
+        </Button>
       </div>
       <div class={LIST} id="fm-list" role="listbox" aria-label="Suggestions">
         <For each={items()} fallback={<div class={EMPTY}>Nothing matches</div>}>
@@ -756,25 +755,24 @@ function EditPane(): JSX.Element {
       </div>
       <div class={FOOT}>
         <Show when={view}>
-          <button
-            type="button"
-            class="btn gap-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive [&_svg]:size-3.5"
-            data-variant="ghost"
-            data-size="sm"
+          <Button
+            variant="ghost"
+            class="gap-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive [&_svg]:size-3.5"
+            size="sm"
             title="Delete this view"
             onClick={remove}
           >
             {icons.trash()}
             <span>Delete</span>
-          </button>
+          </Button>
         </Show>
         <span class="flex-1" />
-        <button type="button" class="btn" data-variant="ghost" data-size="sm" onClick={cancelEdit}>
+        <Button variant="ghost" size="sm" onClick={cancelEdit}>
           Cancel
-        </button>
-        <button type="button" class="btn" data-size="sm" onClick={save}>
+        </Button>
+        <Button size="sm" onClick={save}>
           {view ? 'Save' : 'Save view'}
-        </button>
+        </Button>
       </div>
     </>
   );
@@ -789,9 +787,7 @@ export function FilterControls(props: { visible: boolean }): JSX.Element {
     <>
       <Popover open={open() && props.visible} onOpenChange={(next) => (next ? openFilterMenu() : closeFilterMenu())}>
         <PopoverTrigger
-          class="btn view-chip"
-          data-variant="ghost"
-          data-size="sm"
+          class={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'view-chip')}
           id="board-view-chip"
           title={query()}
           hidden={!(props.visible && filterOn())}
@@ -802,9 +798,10 @@ export function FilterControls(props: { visible: boolean }): JSX.Element {
           </Show>
         </PopoverTrigger>
         <PopoverTrigger
-          class="btn aria-pressed:bg-muted aria-pressed:text-foreground [&[hidden]]:hidden"
-          data-variant="ghost"
-          data-size="icon-sm"
+          class={cn(
+            buttonVariants({ variant: 'ghost', size: 'icon-sm' }),
+            'aria-pressed:bg-muted aria-pressed:text-foreground [&[hidden]]:hidden',
+          )}
           aria-label="Filter"
           title="Filter"
           id="board-filter-btn"

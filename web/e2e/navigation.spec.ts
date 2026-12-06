@@ -395,7 +395,7 @@ test('the Back key does nothing behind a dialog', async ({ page, daemon }) => {
   await newTab(page);
   const b = await onTab(page, 1);
   await page.locator('#board-btn').click();
-  await page.locator('#board .board-col[data-status="backlog"] header .btn').click();
+  await page.locator('#board .board-col[data-status="backlog"] header [aria-label^="New card"]').click();
   const dialog = page.locator('#new-card');
   await expect(dialog).toBeVisible();
   await page.keyboard.press(backKey);

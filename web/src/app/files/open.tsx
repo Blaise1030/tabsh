@@ -3,6 +3,7 @@
 
 import { render } from '@solidjs/web';
 import { createEffect, createRoot, untrack } from 'solid-js';
+import { Button } from '../kit/button.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { fileAction, type Place } from '../nav/place.ts';
 import { go, here, onLeave, onPlace } from '../nav/router.ts';
@@ -141,9 +142,7 @@ function paneLoadFailed(retry: () => void, retried: boolean): void {
     () => (
       <div class="pane-msg">
         <p>Couldn't load the editor</p>
-        <button
-          type="button"
-          class="btn"
+        <Button
           onClick={() => {
             if (retried) return location.reload();
             pane = paneLoad = null;
@@ -155,7 +154,7 @@ function paneLoadFailed(retry: () => void, retried: boolean): void {
           }}
         >
           Retry
-        </button>
+        </Button>
       </div>
     ),
     box,

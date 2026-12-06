@@ -5,9 +5,13 @@
 import type { JSX } from '@solidjs/web';
 import { For, flush, Show } from 'solid-js';
 import { daemonFetch } from '../daemon/client.ts';
+import { badgeVariants } from '../kit/badge.tsx';
+import { Button } from '../kit/button.tsx';
+import { Input } from '../kit/input.tsx';
 import { listen } from '../kit/listen.ts';
 import { createPopoverController, Popover, PopoverContent } from '../kit/popover.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
+import { cn } from '../kit/utils.ts';
 import { icons } from '../ui/icons.tsx';
 import {
   exactTag,
@@ -57,7 +61,14 @@ export const usedTags = (): string[] => [...new Set(Object.values(storedTags()).
 export function tagBadge(tag: string, ...kids: (Node | string)[]): HTMLElement {
   const style = `--tag: ${tagColor(tag)}`;
   return (
-    <span class="badge tag-badge" style={style}>
+    <span
+      data-slot="badge"
+      class={cn(
+        badgeVariants({ variant: 'secondary' }),
+        'tag-badge gap-1.5 bg-[color-mix(in_srgb,var(--tag)_22%,transparent)] text-foreground [&>i]:size-2 [&>i]:rounded-full [&>i]:bg-(--tag)',
+      )}
+      style={style}
+    >
       <i />
       <span>{tag}</span>
       {kids}
@@ -88,7 +99,7 @@ async function refreshRepo(s: Session): Promise<void> {
   } catch {}
 }
 
-// A checkbox row, as Basecoat's checkbox: a tag gets its color's dot.
+// A checkbox row: a tag gets its color's dot.
 function CheckRow(props: { value: string; on: boolean; change: (on: boolean) => void }): JSX.Element {
   const dot = `background:${tagColor(props.value)}`;
   let box!: HTMLInputElement;
@@ -97,7 +108,7 @@ function CheckRow(props: { value: string; on: boolean; change: (on: boolean) => 
       <input
         ref={box}
         type="checkbox"
-        class="input m-0"
+        class="m-0 size-4 shrink-0 accent-primary"
         checked={props.on}
         onChange={() => props.change(box.checked)}
       />
@@ -112,9 +123,9 @@ function CheckRow(props: { value: string; on: boolean; change: (on: boolean) => 
 export const SEARCH_TAGS = 'Search or create tag…';
 export function CreateTagRow(props: { typed: string; make: () => void }): JSX.Element {
   return (
-    <button
-      type="button"
-      class="tags-create"
+    <Button
+      variant="ghost"
+      class="tags-create h-auto justify-start gap-2 overflow-hidden rounded-md px-2 py-1.5 font-normal focus-visible:bg-accent focus-visible:ring-0 [&>span]:min-w-0 [&>span]:truncate [&>svg]:size-3.5 [&>svg]:text-muted-foreground"
       tabindex="-1"
       // As a tag row: a press mustn't move focus, which a chip's popover
       // would take for leaving it.
@@ -122,7 +133,7 @@ export function CreateTagRow(props: { typed: string; make: () => void }): JSX.El
     >
       {icons.plus()}
       <span>Create “{props.typed.trim()}”</span>
-    </button>
+    </Button>
   );
 }
 
@@ -153,7 +164,7 @@ function TagMenu(props: { session: Session }): JSX.Element {
   };
   return (
     <>
-      <input
+      <Input
         ref={[
           (el) => (field = el as HTMLInputElement),
           listen('input', () => setTyped(field.value)),
@@ -164,7 +175,7 @@ function TagMenu(props: { session: Session }): JSX.Element {
           }),
         ]}
         type="text"
-        class="input mb-1"
+        class="mb-1"
         placeholder={SEARCH_TAGS}
         maxlength={24}
         autocomplete="off"

@@ -7,6 +7,7 @@ import type { JSX } from '@solidjs/web';
 import { createMemo, createRenderEffect } from 'solid-js';
 import { STATUS_NAMES } from '../board/glyph.ts';
 import type { Card } from '../board/model.ts';
+import { Button } from '../kit/button.tsx';
 import { listen } from '../kit/listen.ts';
 import { glyph, icons } from '../ui/icons.tsx';
 import { tagBar } from './labels.ts';
@@ -21,6 +22,10 @@ const tabSessions = new WeakMap<Element, Session>(); // a tab or copy → its se
 // `grow: false` draws it at full width at once: a tab moving to a new place
 // (another group, a regroup) rather than first appearing. Its node is made
 // once: a rename only changes its text, so a drag holding it goes on.
+// A tab's close button shows while the tab is hovered or selected, or it has focus.
+export const TAB_CLOSE =
+  'shrink-0 opacity-0 focus-visible:opacity-100 [.tab:hover_&]:opacity-100 [.tab[aria-selected=true]_&]:opacity-100';
+
 export function Tab(props: { session: Session; group?: string; copy?: boolean; grow?: boolean }): JSX.Element {
   const s = props.session;
   const group = props.group;
@@ -66,11 +71,10 @@ export function Tab(props: { session: Session; group?: string; copy?: boolean; g
         {glyph(status())}
       </i>
       <span class="tab-name">{name()}</span>
-      <button
-        type="button"
-        class="btn"
-        data-variant="ghost"
-        data-size="icon-xs"
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        class={TAB_CLOSE}
         aria-label="Close terminal"
         // Native: stopped here, the click never reaches the tab's own handler.
         ref={listen('click', (e) => {
@@ -79,7 +83,7 @@ export function Tab(props: { session: Session; group?: string; copy?: boolean; g
         })}
       >
         {icons.close()}
-      </button>
+      </Button>
     </div>
   );
   const t = node as HTMLDivElement;

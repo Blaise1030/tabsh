@@ -168,15 +168,35 @@ test('the welcome tour is all kit controls', async ({ page, daemon }) => {
   expect(requests).toEqual([]);
 });
 
-test('the phone key bar is all kit controls', async ({ page, daemon }) => {
-  const requests = basecoatRequests(page);
-  await openApp(page, daemon, { phone: true });
-  await expect(page.getByRole('toolbar', { name: 'Terminal keys' })).toBeVisible();
+test('an input shows focus and acts on Enter', async ({ browser, daemon }) => {
+  // A browser that was never paired: the gate asks for the link.
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(`${daemon.baseUrl}/app/`);
+  const field = page.getByRole('textbox', { name: 'Pairing link or token' });
+  await expect(field).toBeVisible();
   await expectOnKit(page);
-  expect(requests).toEqual([]);
+  await tabTo(page, field);
+  await expectFocusRing(field);
+  await page.keyboard.type(`${daemon.baseUrl}/app/#token=${daemon.token}`);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#gate')).toBeHidden();
+  await context.close();
 });
 
-test('a button, an input and a menu row show focus and act from the keyboard', async ({ page, daemon, project }) => {
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('the key bar is all kit controls', async ({ page, daemon }) => {
+    const requests = basecoatRequests(page);
+    await openApp(page, daemon, { phone: true });
+    await expect(page.getByRole('toolbar', { name: 'Terminal keys' })).toBeVisible();
+    await expectOnKit(page);
+    expect(requests).toEqual([]);
+  });
+});
+
+test('a button and a menu row show focus and act from the keyboard', async ({ page, daemon, project }) => {
   await setOnboarded(page, daemon, true);
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
@@ -196,28 +216,27 @@ test('a button, an input and a menu row show focus and act from the keyboard', a
     await expect(dialog).toBeVisible();
   });
 
-  await test.step('an input: Enter submits its form', async () => {
+  await test.step('a card to move', async () => {
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'New card in Backlog' }).click();
     await dialog.locator('textarea[name="prompt"]').fill('Keyboard card');
     await dialog.getByRole('button', { name: 'Folder' }).click();
-    const cwd = dialog.locator('input[name="cwd"]');
-    await cwd.fill(project);
-    await page.keyboard.press('Shift+Tab');
-    await tabTo(page, cwd);
-    await expectFocusRing(cwd);
-    await page.keyboard.press('Enter');
+    await dialog.locator('input[name="cwd"]').fill(project);
+    await dialog.getByRole('button', { name: 'Create card' }).click();
     await expect(dialog).toBeHidden();
-    await expect(page.locator('#board .board-card').filter({ hasText: 'Keyboard card' })).toBeVisible();
   });
 
   await test.step('a menu row: Enter and Space pick it', async () => {
     await page.locator('#board .board-card').filter({ hasText: 'Keyboard card' }).click();
-    const move = page.locator('#frame').getByRole('button', { name: 'Move to…' });
+    const move = page.locator('.drawer-move');
     const column = (status: string) =>
       page.locator(`#board .board-col[data-status="${status}"] .board-card`).filter({ hasText: 'Keyboard card' });
     for (const [key, to] of [
       ['Enter', 'Needs input'],
       ['Space', 'Backlog'],
     ] as const) {
+      // From the drawer's close button: the terminal keeps Tab for the shell.
+      await page.locator('#drawer-close').focus();
       await tabTo(page, move);
       await expectFocusRing(move);
       await page.keyboard.press('Enter');

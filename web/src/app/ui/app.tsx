@@ -19,6 +19,7 @@ import { ChatPanel } from '../chat/panel.tsx';
 import { open as explorerOpen, toggleExplorer } from '../explorer/explorer.ts';
 import { Sidebar } from '../explorer/sidebar.tsx';
 import { paneShown } from '../files/open.tsx';
+import { Button } from '../kit/button.tsx';
 import { go } from '../nav/router.ts';
 import { Palette } from '../palette/palette.tsx';
 import { grouping, TabStrip } from '../sessions/groups.tsx';
@@ -43,11 +44,10 @@ function BarButton(props: {
   onClick?: () => void;
 }): JSX.Element {
   return (
-    <button
-      type="button"
-      class={props.class ?? 'btn'}
-      data-variant="ghost"
-      data-size="icon-sm"
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      class={props.class}
       aria-label={props.label}
       title={props.title}
       id={props.id}
@@ -56,7 +56,7 @@ function BarButton(props: {
       onClick={props.onClick}
     >
       {untrack(props.icon)}
-    </button>
+    </Button>
   );
 }
 
@@ -77,18 +77,16 @@ function TabBar(): JSX.Element {
   const explorer = explorerOpen;
   return (
     <div class={shown() ? 'tabbar on-board' : 'tabbar'}>
-      <button
-        type="button"
-        class="btn"
-        data-variant="ghost"
-        data-size="icon-sm"
+      <Button
+        variant="ghost"
+        size="icon-sm"
         aria-label="Board"
         title="Board"
         id="board-btn"
         aria-pressed={shown() ? 'true' : 'false'}
       >
         <BoardIcon />
-      </button>
+      </Button>
       <TabStrip />
       <BarButton icon={icons.plus} label="New terminal" title="New terminal" newSession />
       <BarButton
@@ -107,7 +105,7 @@ function TabBar(): JSX.Element {
         id="explorer-btn"
         pressed={explorer()}
       />
-      <BarButton icon={icons.settings} class="btn settings-btn" label="Settings" id="settings-btn" />
+      <BarButton icon={icons.settings} class="settings-btn" label="Settings" id="settings-btn" />
     </div>
   );
 }
@@ -171,9 +169,7 @@ function Workspace(): JSX.Element {
         <div id="terms">
           <div class="empty" id="empty" hidden={!empty()}>
             <p>No terminals open.</p>
-            <button type="button" class="btn" data-new-session="">
-              New terminal
-            </button>
+            <Button data-new-session="">New terminal</Button>
           </div>
           <Gate />
           <For each={terms()}>{(s) => (isChatCard(s) ? null : <TermHost session={s} />)}</For>

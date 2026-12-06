@@ -32,6 +32,7 @@ import {
 import { listen } from '../kit/listen.ts';
 import { Popover, PopoverContent, PopoverTrigger } from '../kit/popover.tsx';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '../kit/select.tsx';
+import { Switch } from '../kit/switch.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { cn } from '../kit/utils.ts';
 import { newTabGroup } from '../sessions/groups.tsx';
@@ -414,22 +415,12 @@ function AgentMenu(): JSX.Element {
           <span>Mode</span>
           <span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <span class={agentMode() === 'tui' ? 'font-medium text-foreground' : ''}>TUI</span>
-            <input
-              type="checkbox"
-              role="switch"
-              class="input m-0"
+            <Switch
+              size="sm"
               aria-label="UI mode"
-              aria-checked={agentMode() === 'ui' ? 'true' : 'false'}
               checked={agentMode() === 'ui'}
               disabled={!canUseUi(prov())}
-              onChange={(e) => {
-                if (!canUseUi(prov())) {
-                  e.currentTarget.checked = false;
-                  setAgentMode('tui');
-                  return;
-                }
-                setAgentMode(e.currentTarget.checked ? 'ui' : 'tui');
-              }}
+              onCheckedChange={(on) => setAgentMode(on && canUseUi(prov()) ? 'ui' : 'tui')}
             />
             <span class={agentMode() === 'ui' ? 'font-medium text-foreground' : ''}>UI</span>
           </span>
@@ -605,15 +596,12 @@ export function NewCard(): JSX.Element {
             <TagsChip />
             <Show when={!editing()}>
               <label class={cn(CHIP, 'cursor-text')}>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  class="input"
+                <Switch
+                  size="sm"
                   aria-label="Worktree"
-                  aria-checked={worktreeOn() ? 'true' : 'false'}
                   disabled={!worktreeToggle(repoAnswer()).enabled}
                   checked={worktreeOn()}
-                  onChange={(e) => setWorktreeOn(e.currentTarget.checked)}
+                  onCheckedChange={(on) => setWorktreeOn(on)}
                 />
                 <span>Worktree</span>
                 <Show when={worktreeToggle(repoAnswer()).branchLabel}>
@@ -648,8 +636,7 @@ export function NewCard(): JSX.Element {
             />
             <Show when={!editing()}>
               <label class="ml-auto inline-flex cursor-pointer items-center gap-2 text-[.8125rem] text-muted-foreground">
-                {/* biome-ignore lint/a11y/useAriaPropsForRole: a checkbox drawn as Basecoat's switch; its own checked state is the switch's */}
-                <input type="checkbox" role="switch" class="input" name="more" />
+                <Switch size="sm" name="more" />
                 Create more
               </label>
             </Show>

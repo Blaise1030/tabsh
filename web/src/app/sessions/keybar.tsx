@@ -32,6 +32,10 @@ const KEYS: [ExtraKey, string, string][] = [
   ['-', '-', 'Dash'],
 ];
 
+// A key: a thumb-sized target; a held modifier is filled.
+const KEY =
+  'h-11 min-w-11 flex-none touch-manipulation rounded-md bg-muted px-2.5 text-sm font-medium text-foreground select-none hover:bg-muted aria-pressed:bg-foreground aria-pressed:text-background [&_svg]:mx-auto [&_svg]:size-4';
+
 // On each button's own pointerdown, natively, so focus never moves.
 const keep = (e: Event) => e.preventDefault();
 
@@ -54,8 +58,9 @@ export function KeyBar(): JSX.Element {
         <Attach />
         {pasteButton}
         {key(...esc)}
-        <button
-          type="button"
+        <Button
+          variant="secondary"
+          class={KEY}
           aria-label="Control"
           aria-pressed={ctrl() ? 'true' : 'false'}
           ref={listen('pointerdown', keep)}
@@ -64,7 +69,7 @@ export function KeyBar(): JSX.Element {
           }}
         >
           Ctrl
-        </button>
+        </Button>
         {rest.map((k) => key(...k))}
       </div>
       {sheet}
@@ -83,9 +88,17 @@ export function KeyBar(): JSX.Element {
 
 function key(id: ExtraKey, label: string, name: string): JSX.Element {
   return (
-    <button type="button" aria-label={name} ref={listen('pointerdown', keep)} onClick={() => typeKey(id)}>
+    <Button
+      variant="secondary"
+      class={KEY}
+      aria-label={name}
+      ref={listen('pointerdown', keep)}
+      onClick={() => {
+        typeKey(id);
+      }}
+    >
       {label}
-    </button>
+    </Button>
   );
 }
 
@@ -95,9 +108,15 @@ function Attach(): JSX.Element {
   let picker!: HTMLInputElement;
   return (
     <>
-      <button type="button" aria-label="Attach files" ref={listen('pointerdown', keep)} onClick={() => picker.click()}>
+      <Button
+        variant="secondary"
+        class={KEY}
+        aria-label="Attach files"
+        ref={listen('pointerdown', keep)}
+        onClick={() => picker.click()}
+      >
         {icons.paperclip()}
-      </button>
+      </Button>
       <input
         ref={picker}
         type="file"
@@ -202,9 +221,15 @@ function Paste(): [JSX.Element, JSX.Element] {
     setOpen(true);
   };
   const pasteButton = (
-    <button type="button" aria-label="Paste" ref={listen('pointerdown', keep)} onClick={() => void ask()}>
+    <Button
+      variant="secondary"
+      class={KEY}
+      aria-label="Paste"
+      ref={listen('pointerdown', keep)}
+      onClick={() => void ask()}
+    >
       {icons.clipboardPaste()}
-    </button>
+    </Button>
   );
   return [pasteButton, dialog];
 }

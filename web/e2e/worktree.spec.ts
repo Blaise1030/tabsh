@@ -61,7 +61,7 @@ async function fillDialog(page: Page, prompt: string, repo: string, worktree: bo
   await page.locator('#new-card button[aria-label="Folder"]').click();
   await page.locator('#new-card input[name="cwd"]').fill(repo);
   await page.locator('#new-card textarea[name="prompt"]').fill(prompt);
-  const toggle = page.locator('#new-card input[aria-label="Worktree"]');
+  const toggle = page.locator('#new-card').getByRole('switch', { name: 'Worktree' });
   if (worktree) {
     await expect(toggle).toBeEnabled({ timeout: 10_000 });
     await expect(page.locator('#new-card')).toContainText('tabsh/');
@@ -88,7 +88,7 @@ test('a worktree card starts in its worktree on its own branch', async ({ page, 
   try {
     await openApp(page, daemon);
     await boardAlone(page);
-    await col(page, 'in_progress').locator('header .btn').click();
+    await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
     await fillDialog(page, 'Worktree one', repo, true);
     await page.locator('#new-card button[type="submit"]').click();
     await expect(card(page, 'Worktree one')).toBeVisible();
@@ -109,7 +109,7 @@ test('a plain card in the same repo lands in the repo root', async ({ page, daem
   try {
     await openApp(page, daemon);
     await boardAlone(page);
-    await col(page, 'in_progress').locator('header .btn').click();
+    await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
     await fillDialog(page, 'Plain one', repo, false);
     await page.locator('#new-card button[type="submit"]').click();
     await expect(card(page, 'Plain one')).toBeVisible();
@@ -131,7 +131,7 @@ test('a failed worktree creation shows the error and leaves no card', async ({ p
     await setProviders(page, bad);
     await openApp(page, bad);
     await boardAlone(page);
-    await col(page, 'in_progress').locator('header .btn').click();
+    await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
     await fillDialog(page, 'Doomed one', repo, true);
     await page.locator('#new-card button[type="submit"]').click();
     const err = page.locator('#new-card .new-card-error');
@@ -234,7 +234,7 @@ test('Create PR shows a gh auth error on the card', async ({ page }) => {
     await setProviders(page, daemon);
     await openApp(page, daemon);
     await boardAlone(page);
-    await col(page, 'in_progress').locator('header .btn').click();
+    await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
     await fillDialog(page, 'Broken gh card', repo, true);
     await page.locator('#new-card button[type="submit"]').click();
     await expect(card(page, 'Broken gh card')).toBeVisible();
@@ -284,7 +284,7 @@ test('clean worktree delete removes the directory and keeps the branch', async (
   try {
     await openApp(page, daemon);
     await boardAlone(page);
-    await col(page, 'in_progress').locator('header .btn').click();
+    await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
     await fillDialog(page, 'Clean delete', repo, true);
     await page.locator('#new-card button[type="submit"]').click();
     await expect(card(page, 'Clean delete')).toBeVisible();
@@ -313,7 +313,7 @@ test('dirty delete shows the kept reason before the card leaves', async ({ page,
   try {
     await openApp(page, daemon);
     await boardAlone(page);
-    await col(page, 'in_progress').locator('header .btn').click();
+    await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
     await fillDialog(page, 'Dirty delete', repo, true);
     await page.locator('#new-card button[type="submit"]').click();
     await expect(card(page, 'Dirty delete')).toBeVisible();
@@ -348,7 +348,7 @@ test('dirty archive keeps the worktree with a reason; restore starts in it', asy
   try {
     await openApp(page, daemon);
     await boardAlone(page);
-    await col(page, 'in_progress').locator('header .btn').click();
+    await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
     await fillDialog(page, 'Dirty archive', repo, true);
     await page.locator('#new-card button[type="submit"]').click();
     await expect(card(page, 'Dirty archive')).toBeVisible();
@@ -393,7 +393,7 @@ test('clean archive removes the worktree; restore recreates it before the shell 
   try {
     await openApp(page, daemon);
     await boardAlone(page);
-    await col(page, 'in_progress').locator('header .btn').click();
+    await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
     await fillDialog(page, 'Clean archive', repo, true);
     await page.locator('#new-card button[type="submit"]').click();
     await expect(card(page, 'Clean archive')).toBeVisible();
@@ -438,7 +438,7 @@ test('restoring after a moved repo reports missing repo and starts no shell', as
   try {
     await openApp(page, daemon);
     await boardAlone(page);
-    await col(page, 'in_progress').locator('header .btn').click();
+    await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
     await fillDialog(page, 'Missing repo', repo, true);
     await page.locator('#new-card button[type="submit"]').click();
     await expect(card(page, 'Missing repo')).toBeVisible();
@@ -492,7 +492,7 @@ test('Create PR pushes, opens the PR URL, and links an existing PR on press-agai
     await setProviders(page, daemon);
     await openApp(page, daemon);
     await boardAlone(page);
-    await col(page, 'in_progress').locator('header .btn').click();
+    await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
     await fillDialog(page, 'Ship the create-pr slice', repo, true);
     await page.locator('#new-card button[type="submit"]').click();
     await expect(card(page, 'Ship the create-pr slice')).toBeVisible();
@@ -586,7 +586,7 @@ exit 1
     await setProviders(page, daemon);
     await openApp(page, daemon);
     await boardAlone(page);
-    await col(page, 'in_progress').locator('header .btn').click();
+    await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
     await fillDialog(page, 'Merge cleanup card', repo, true);
     await page.locator('#new-card button[type="submit"]').click();
     await expect(card(page, 'Merge cleanup card')).toBeVisible();
