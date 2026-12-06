@@ -440,7 +440,7 @@ test('Focus lists Needs input then Completed on top, newest first', async ({ pag
   await expect(topList(page).locator('.board-row')).toHaveCount(0);
 });
 
-test('Focus parks Backlog, Working and Settled in folding groups', async ({ page, daemon, project }) => {
+test('Focus parks Working, Backlog and Settled in folding groups', async ({ page, daemon, project }) => {
   await page.setViewportSize({ width: 1100, height: 640 });
   const ids = await seed(page, daemon, project, [
     ['Idle one', 'backlog'],
@@ -454,9 +454,9 @@ test('Focus parks Backlog, Working and Settled in folding groups', async ({ page
   await expect(bottomStack(page).locator('.board-col')).toHaveCount(3);
   expect(
     await bottomStack(page).locator('.board-col').evaluateAll((cs) => cs.map((c) => (c as HTMLElement).dataset.status)),
-  ).toEqual(['backlog', 'in_progress', 'archived']);
-  await expect(bottomStack(page).locator('.col-name')).toHaveText(['Backlog', 'Working', 'Settled']);
-  await expect(bottomStack(page).locator('.col-count')).toHaveText(['2', '0', '1']);
+  ).toEqual(['in_progress', 'backlog', 'archived']);
+  await expect(bottomStack(page).locator('.col-name')).toHaveText(['Working', 'Backlog', 'Settled']);
+  await expect(bottomStack(page).locator('.col-count')).toHaveText(['0', '2', '1']);
   await expect(group(page, 'backlog').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'true');
   await expect(group(page, 'in_progress').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'true');
   await expect(group(page, 'archived').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'false');
@@ -693,7 +693,7 @@ test("Focus applies a view's filter to the top and the groups", async ({ page, d
   await expect(topList(page).getByText('Nothing needs you')).toBeVisible();
   await expect(topList(page).locator('.board-row')).toHaveCount(0);
   await expect(bottomStack(page).locator('.col-count')).toHaveText(['0', '0', '0']);
-  await expect(bottomStack(page).locator('.col-name')).toHaveText(['Backlog', 'Working', 'Settled']);
+  await expect(bottomStack(page).locator('.col-name')).toHaveText(['Working', 'Backlog', 'Settled']);
   await expect(page.locator('#board-view-chip')).toHaveText('Ghosts');
 });
 

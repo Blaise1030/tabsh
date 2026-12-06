@@ -937,8 +937,8 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
 // Focus's bottom groups, in order, and the places `focusRegions` gives them.
 // Working and Settled are Focus's own names for In progress and Archived.
 const FOCUS_GROUPS = [
-  { status: 'backlog', name: 'Backlog', place: 'backlog' },
   { status: 'in_progress', name: 'Working', place: 'working' },
+  { status: 'backlog', name: 'Backlog', place: 'backlog' },
   { status: 'archived', name: 'Settled', place: 'settled' },
 ] as const;
 type FocusPlaces = ReturnType<typeof focusRegions<{ card: BoardCard; s: Session }>>;
