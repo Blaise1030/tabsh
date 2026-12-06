@@ -20,3 +20,11 @@ tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "sync", "
 [dev-dependencies]
 tokio-tungstenite = "0.29"
 tower = { version = "0.5", features = ["util"] }
+
+# Faster debug builds: keep file:line in panics and backtraces, drop variable-level
+# debug info (lldb can't inspect locals), and none for dependencies.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
