@@ -454,17 +454,21 @@ fn default_branch(root: &str) -> Result<String, GitError> {
     Ok(branch)
 }
 
+/// Where worktree cards' checkouts live: beside the database, as an
+/// absolute path even when `TABSH_DB` is relative, so a card's worktree
+/// never lands under some session's cwd (#269).
 pub(crate) fn worktrees_dir(db_path: &str) -> PathBuf {
     if db_path == ":memory:" {
         return std::env::temp_dir().join("tabsh-memory-worktrees");
     }
-    match Path::new(db_path)
+    let dir = match Path::new(db_path)
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
     {
         Some(p) => p.join("worktrees"),
         None => PathBuf::from("worktrees"),
-    }
+    };
+    std::path::absolute(&dir).unwrap_or(dir)
 }
 
 /// Removes a worktree this daemon just created (rollback): the worktree,
@@ -1401,6 +1405,19 @@ mod tests {
                 MERGE_CLEANUP_THROTTLE
             ),
             "a different card is not blocked"
+        );
+    }
+
+    /// #269 break: a relative `TABSH_DB` must not put worktrees under the cwd
+    /// of whoever asks; the path is absolute, beside the database.
+    #[test]
+    fn worktrees_dir_is_absolute_for_a_relative_db() {
+        let dir = worktrees_dir("target/dev/state.db");
+        assert!(dir.is_absolute(), "{dir:?}");
+        assert!(dir.ends_with("target/dev/worktrees"), "{dir:?}");
+        assert_eq!(
+            worktrees_dir("/home/me/.tabsh/state.db"),
+            std::path::Path::new("/home/me/.tabsh/worktrees")
         );
     }
 }
