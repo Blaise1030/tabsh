@@ -2,12 +2,12 @@
 // worktree on tabsh/<id>; a plain card lands in the repo root; a failed
 // creation shows the git error in the dialog and leaves no card.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { startDaemon, type Daemon } from './daemon.ts';
-import { expect, openApp, setOnboarded, termText, TEST_PROVIDERS, test } from './fixture.ts';
+import { expect, openApp, setOnboarded, termText, TEST_PROVIDERS, test, typeInTerminal } from './fixture.ts';
 
 const PRINT = 'pwd; git branch --show-current; echo';
 const col = (page: Page, status: string) => page.locator(`#board .board-col[data-status="${status}"]`);
@@ -127,5 +127,173 @@ test('a failed worktree creation shows the error and leaves no card', async ({ p
   } finally {
     await bad.cleanup();
     rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+const PR_URL = 'https://github.com/example/repo/pull/42';
+const visibleMenu = (page: Page) => page.locator('.move-menu [data-popover][aria-hidden="false"]');
+
+function makeRepoWithOrigin(): { repo: string; bare: string } {
+  const repo = makeRepo();
+  const bare = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-wt-bare-')));
+  execFileSync('git', ['init', '-q', '--bare'], { cwd: bare });
+  execFileSync('git', ['remote', 'add', 'origin', bare], { cwd: repo });
+  execFileSync('git', ['push', '-u', 'origin', 'main'], { cwd: repo });
+  return { repo, bare };
+}
+
+function fakeGh(dir: string): { gh: string; log: string } {
+  const log = path.join(dir, 'gh.log');
+  const state = path.join(dir, 'gh-created');
+  const gh = path.join(dir, 'fake-gh');
+  writeFileSync(
+    gh,
+    `#!/bin/sh
+{ echo ---; for a in "$@"; do echo "$a"; done; } >> '${log}'
+if [ "$1" = pr ] && [ "$2" = create ]; then
+  if [ -f '${state}' ]; then
+    echo 'a pull request for branch "tabsh/x" already exists' >&2
+    exit 1
+  fi
+  echo ${PR_URL}
+  touch '${state}'
+  exit 0
+fi
+if [ "$1" = pr ] && [ "$2" = view ]; then
+  echo '{"state":"OPEN","url":"${PR_URL}","baseRefName":"main","headRefOid":"abc"}'
+  exit 0
+fi
+exit 1
+`,
+  );
+  execFileSync('chmod', ['+x', gh]);
+  return { gh, log };
+}
+
+function ghCalls(logPath: string): string[][] {
+  const text = readFileSync(logPath, 'utf8');
+  // Keep empty argv entries (e.g. `--body` with an empty string): only drop
+  // the trailing newline each call's echo leaves.
+  return text
+    .split('---\n')
+    .filter((c) => c.length > 0)
+    .map((c) => (c.endsWith('\n') ? c.slice(0, -1) : c).split('\n'));
+}
+
+async function openCreatePr(page: Page, target: ReturnType<typeof card>): Promise<void> {
+  const box = (await target.boundingBox())!;
+  // Near the top of the card so the tall menu still keeps Create PR on screen.
+  await target.dispatchEvent('contextmenu', {
+    clientX: box.x + box.width / 2,
+    clientY: box.y + 8,
+    button: 2,
+  });
+  await expect(visibleMenu(page)).toBeVisible();
+  const item = visibleMenu(page).getByRole('menuitem', { name: 'Create PR', exact: true });
+  await item.evaluate((el: HTMLElement) => {
+    el.scrollIntoView({ block: 'nearest' });
+    el.click();
+  });
+}
+
+test('Create PR shows a gh auth error on the card', async ({ page }) => {
+  test.setTimeout(60_000);
+  const { repo, bare } = makeRepoWithOrigin();
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-bad-')));
+  const gh = path.join(ghDir, 'fake-gh');
+  writeFileSync(
+    gh,
+    `#!/bin/sh\necho 'You are not logged into any GitHub hosts. Run gh auth login' >&2\nexit 1\n`,
+  );
+  execFileSync('chmod', ['+x', gh]);
+  const daemon = await startDaemon({ env: { TABSH_GH: gh } });
+  try {
+    await setOnboarded(page, daemon, true);
+    await setProviders(page, daemon);
+    await openApp(page, daemon);
+    await boardAlone(page);
+    await col(page, 'in_progress').locator('header .btn').click();
+    await fillDialog(page, 'Broken gh card', repo, true);
+    await page.locator('#new-card button[type="submit"]').click();
+    await expect(card(page, 'Broken gh card')).toBeVisible();
+    await openCreatePr(page, card(page, 'Broken gh card'));
+    await expect(card(page, 'Broken gh card').locator('.card-pr-error')).toContainText(
+      'gh auth login',
+      { timeout: 15_000 },
+    );
+  } finally {
+    await daemon.cleanup();
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(bare, { recursive: true, force: true });
+    rmSync(ghDir, { recursive: true, force: true });
+  }
+});
+
+test('Create PR pushes, opens the PR URL, and links an existing PR on press-again', async ({ page }) => {
+  test.setTimeout(60_000);
+  const { repo, bare } = makeRepoWithOrigin();
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-')));
+  const { gh, log } = fakeGh(ghDir);
+  const daemon = await startDaemon({ env: { TABSH_GH: gh } });
+  try {
+    await setOnboarded(page, daemon, true);
+    await setProviders(page, daemon);
+    await openApp(page, daemon);
+    await boardAlone(page);
+    await col(page, 'in_progress').locator('header .btn').click();
+    await fillDialog(page, 'Ship the create-pr slice', repo, true);
+    await page.locator('#new-card button[type="submit"]').click();
+    await expect(card(page, 'Ship the create-pr slice')).toBeVisible();
+    const id = await card(page, 'Ship the create-pr slice').getAttribute('data-id');
+    expect(id).toBeTruthy();
+    await card(page, 'Ship the create-pr slice').click();
+    // A commit so push has something beyond the base branch tip.
+    await typeInTerminal(page, `echo more >> f.txt && git add f.txt && git commit -qm 'work' && echo done`);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => termText(page), { timeout: 15_000 }).toContain('done');
+
+    await boardAlone(page);
+    const target = card(page, 'Ship the create-pr slice');
+    const popupPromise = page.waitForEvent('popup');
+    await openCreatePr(page, target);
+    const popup = await popupPromise;
+    expect(popup.url()).toBe(PR_URL);
+    await popup.close();
+
+    const badge = target.locator('a.pr-badge');
+    await expect(badge).toHaveAttribute('href', PR_URL);
+    await expect(badge).toHaveAttribute('data-state', 'open');
+    await expect(badge).toContainText('Open');
+    // After launch the pending prompt is cleared, so the title is the card's
+    // name and the body is empty (F2.4).
+    expect(ghCalls(log)).toEqual([
+      ['pr', 'create', '--title', 'Ship the create-pr slice', '--body', ''],
+    ]);
+
+    // Press again: existing PR is linked; no duplicate create argv beyond the
+    // create→view dance the daemon uses to discover it.
+    const popup2Promise = page.waitForEvent('popup');
+    await openCreatePr(page, target);
+    const popup2 = await popup2Promise;
+    expect(popup2.url()).toBe(PR_URL);
+    await popup2.close();
+    await expect(badge).toHaveAttribute('href', PR_URL);
+    await expect(badge).toHaveAttribute('data-state', 'open');
+    const calls = ghCalls(log);
+    expect(calls[0]).toEqual([
+      'pr',
+      'create',
+      '--title',
+      'Ship the create-pr slice',
+      '--body',
+      '',
+    ]);
+    expect(calls.slice(1).some((c) => c[0] === 'pr' && c[1] === 'view')).toBe(true);
+    expect(calls.filter((c) => c[0] === 'pr' && c[1] === 'create')).toHaveLength(2);
+  } finally {
+    await daemon.cleanup();
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(bare, { recursive: true, force: true });
+    rmSync(ghDir, { recursive: true, force: true });
   }
 });

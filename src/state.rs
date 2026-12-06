@@ -119,6 +119,7 @@ mod tests {
             (Method::GET, "/api/files/watch?session=x"),
             (Method::GET, "/ws?id=x"),
             (Method::GET, "/api/git/repo?path=/a"),
+            (Method::POST, "/api/sessions/x/pr"),
             (Method::GET, "/api/remote"),
             (Method::PUT, "/api/remote"),
             (Method::POST, "/api/remote/devices"),

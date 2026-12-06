@@ -44,6 +44,7 @@ import {
 import { CardMenu, type CardMenuHandle } from './move-menu.tsx';
 import { matches } from './query.ts';
 import { setStatus } from './status.ts';
+import { prBadge } from './worktree.ts';
 
 // Whether the board is shown (else the terminals are): set only by the
 // router's view step.
@@ -370,6 +371,20 @@ function Row(props: { session: Session }): JSX.Element {
           {icons.folder()}
           <span>{folderName(cwd()) || '~'}</span>
         </span>
+        <Show when={prBadge(card().prState)}>
+          {(badge) => (
+            <a
+              class="pr-badge"
+              href={card().prUrl ?? undefined}
+              data-state={badge().state}
+              target="_blank"
+              rel="noopener noreferrer"
+              on:click={(e) => e.stopPropagation()}
+            >
+              {badge().label}
+            </a>
+          )}
+        </Show>
         <span class="card-meta">
           <AgentIcon session={s} />
         </span>
@@ -563,8 +578,24 @@ function Card(props: { session: Session }): JSX.Element {
         {icons.folder()}
         <span>{shortPath(card().cwd) || '~'}</span>
       </div>
+      <Show when={card().branch}>{(branch) => <div class="card-meta card-branch">{branch()}</div>}</Show>
+      <Show when={prBadge(card().prState)}>
+        {(badge) => (
+          <a
+            class="pr-badge"
+            href={card().prUrl ?? undefined}
+            data-state={badge().state}
+            target="_blank"
+            rel="noopener noreferrer"
+            on:click={(e) => e.stopPropagation()}
+          >
+            {badge().label}
+          </a>
+        )}
+      </Show>
       {tagBox(tags(), false)}
       <Show when={note()}>{(text) => <div class="card-note">{text()}</div>}</Show>
+      <Show when={card().prError}>{(err) => <div class="card-note card-pr-error">{err()}</div>}</Show>
       <Show when={cut() || open()}>
         <button
           type="button"

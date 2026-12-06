@@ -13,6 +13,10 @@ export const cardOf = (info: SessionInfo): Card => ({
   prompt: info.pending_prompt ?? null,
   command: info.pending_command ?? null,
   agent: info.agent_command ?? null,
+  branch: info.branch ?? null,
+  prUrl: info.pr_url ?? null,
+  prState: info.pr_state ?? null,
+  prError: null,
 });
 
 // The tab's glyph, its title and `.archived` follow `s.card` (tab.tsx), as

@@ -32,6 +32,11 @@ interface CreatedEvent {
   created: SessionInfo;
 }
 
+// Keyed by `pr`, not `id`, so pages from before it ignore it.
+interface PrEvent {
+  pr: { session: string; pr_url: string; pr_state: string };
+}
+
 interface BoardEvent {
   id: string;
   status: string;
@@ -45,12 +50,23 @@ export function initBoardEvents(): void {
   const ws = new WebSocket(boardEventsUrl());
   ws.onopen = () => void sync().catch(() => {});
   ws.onmessage = (e) => {
-    const ev = JSON.parse(e.data) as BoardEvent | ActivityEvent | CreatedEvent;
+    const ev = JSON.parse(e.data) as BoardEvent | ActivityEvent | CreatedEvent | PrEvent;
     if ('activity' in ev) return onActivity(ev);
     // Added, not re-read: a sync would undo the order a page just gave a
     // card it made itself. openSession keeps one per id, so the page that
     // made it, whichever arrives first, still has one.
     if ('created' in ev) return void openSession(ev.created);
+    if ('pr' in ev) {
+      const s = store.sessions.find((x) => x.id === ev.pr.session);
+      if (!s) return;
+      applyCard(s, {
+        ...s.card(),
+        prUrl: ev.pr.pr_url,
+        prState: ev.pr.pr_state,
+        prError: null,
+      });
+      return;
+    }
     if (ev.resync) return void sync().catch(() => {});
     const s = store.sessions.find((x) => x.id === ev.id);
     if (!s) return;

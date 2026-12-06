@@ -154,6 +154,18 @@ pub(crate) enum BoardEvent {
     Created {
         created: Box<crate::sessions::SessionInfo>,
     },
+    /// A card's PR was created or linked: pages show its link and state.
+    Pr { pr: PrEvent },
+}
+
+/// A card's pull request link and state, after Create PR.
+#[derive(Serialize, Clone, Debug)]
+pub(crate) struct PrEvent {
+    /// Not `id`, as on `ActivityEvent`, so older pages ignore it.
+    pub(crate) session: String,
+    pub(crate) pr_url: String,
+    /// Lowercase: `open | merged | closed`.
+    pub(crate) pr_state: String,
 }
 
 /// A session printed (throttled) or rang its bell: pages mark a parked tab,
