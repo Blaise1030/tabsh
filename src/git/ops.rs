@@ -1,13 +1,13 @@
 //! Git operations for worktree cards: fixed argv, never a shell string.
 
+#[cfg(test)]
+use std::{collections::HashMap, time::Instant};
 use std::{
     fmt,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
 };
-#[cfg(test)]
-use std::{collections::HashMap, time::Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GitError(pub(crate) String);
