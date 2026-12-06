@@ -178,12 +178,14 @@ export function Block(props: {
 }
 
 /** The agent's mark + Loading when the turn is waiting and no agent block yet. */
-export function ThinkingRow(props: { agentCommand?: string | null }): JSX.Element {
+export function ThinkingRow(props: { agentCommand?: string | null; thought?: string }): JSX.Element {
   return (
     <Message role="status" aria-busy="true" aria-label="Loading">
       <AgentAvatar agentCommand={props.agentCommand} />
       <MessageContent>
-        <LoadingLine />
+        <Show when={props.thought} fallback={<LoadingLine />}>
+          {(text) => <Reasoning text={text()} running />}
+        </Show>
       </MessageContent>
     </Message>
   );
@@ -350,11 +352,11 @@ function Confirmation(props: {
   };
   return (
     <Show when={!done()}>
-      <Item variant="outline" size="sm" role="group" aria-label="Permission request" class="flex-nowrap">
+      <Item variant="outline" size="sm" role="group" aria-label="Permission request" class="flex-wrap">
         <ItemMedia variant="icon">{icons.shield()}</ItemMedia>
         <ItemContent class="min-w-0">
-          <ItemTitle class="truncate">{permissionLabel(props.tool)}</ItemTitle>
-          <ItemDescription>The agent asks to run this.</ItemDescription>
+          <ItemTitle class="break-all whitespace-normal">{permissionLabel(props.tool)}</ItemTitle>
+          <ItemDescription>Needs your approval.</ItemDescription>
         </ItemContent>
         <Show when={props.requestId}>
           <ItemActions>

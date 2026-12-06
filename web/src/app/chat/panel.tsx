@@ -79,10 +79,16 @@ export function ChatPanel(props: {
   // What the agent thought in each turn; an agent block belongs to the turn
   // of the user lines before it.
   const thoughts = createMemo(() => turnThoughts(chunks()));
-  const turnOf = (index: number) =>
-    blockList()
-      .slice(0, index)
-      .reduce((n, b) => n + b.lines.filter((l) => l.chunk.type === 'user_text').length, 0);
+  // The turn each block belongs to, in one pass over the blocks.
+  const turnStarts = createMemo(() => {
+    let n = 0;
+    return blockList().map((b) => {
+      const at = n;
+      n += b.lines.filter((l) => l.chunk.type === 'user_text').length;
+      return at;
+    });
+  });
+  const turnOf = (index: number) => turnStarts()[index] ?? 0;
 
   const scrollToBottom = () => requestAnimationFrame(() => scroller.scrollToEnd({ behavior: 'instant' }));
 
@@ -294,7 +300,7 @@ export function ChatPanel(props: {
             </Show>
             <Show when={waiting() && !lastIsAgent()}>
               <MessageScrollerItem>
-                <ThinkingRow agentCommand={props.agentCommand} />
+                <ThinkingRow agentCommand={props.agentCommand} thought={thoughts().at(-1)} />
               </MessageScrollerItem>
             </Show>
           </MessageScrollerContent>
