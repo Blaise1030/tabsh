@@ -30,9 +30,6 @@ function installFakeAgent(): string {
   return dir;
 }
 
-// One daemon — its own port and its own empty state dir — per worker, so
-// specs never see each other's tabs. Tests within a worker run one at a time.
-// (The second generic types worker-scoped fixtures; tests still get `daemon`.)
 // A Solid dev diagnostic: `[STRICT_READ_UNTRACKED] …`, `[REACTIVE_WRITE_IN_OWNED_SCOPE] …`,
 // each code's guide under docs.solidjs.com. Only a development build prints
 // them (`npm run build:dev`); the committed production build is silent.
@@ -40,6 +37,21 @@ export function isSolidDiagnostic(text: string): boolean {
   return /^\[[A-Z][A-Z0-9_]{3,}\]/.test(text.trimStart()) || text.includes('docs.solidjs.com/reference/solid-js/diagnostics');
 }
 
+// The Solid diagnostics a page logs or throws, as they come.
+export function watchSolidDiagnostics(page: Page): string[] {
+  const found: string[] = [];
+  page.on('console', (m) => {
+    if ((m.type() === 'warning' || m.type() === 'error') && isSolidDiagnostic(m.text())) found.push(m.text());
+  });
+  page.on('pageerror', (e) => {
+    if (isSolidDiagnostic(`${e.message}\n${e.stack ?? ''}`)) found.push(e.message);
+  });
+  return found;
+}
+
+// One daemon — its own port and its own empty state dir — per worker, so
+// specs never see each other's tabs. Tests within a worker run one at a time.
+// (The second generic types worker-scoped fixtures; tests still get `daemon`.)
 const test = base.extend<
   { project: string; crowd: string; twins: { alpha: string; beta: string }; terminalSpy: void; solidClean: void },
   { daemon: Daemon }
@@ -48,13 +60,7 @@ const test = base.extend<
   // Auto: every spec gets it.
   solidClean: [
     async ({ page }, use) => {
-      const found: string[] = [];
-      page.on('console', (m) => {
-        if ((m.type() === 'warning' || m.type() === 'error') && isSolidDiagnostic(m.text())) found.push(m.text());
-      });
-      page.on('pageerror', (e) => {
-        if (isSolidDiagnostic(`${e.message}\n${e.stack ?? ''}`)) found.push(e.message);
-      });
+      const found = watchSolidDiagnostics(page);
       await use();
       expect(found, 'Solid dev diagnostics logged by the page').toEqual([]);
     },

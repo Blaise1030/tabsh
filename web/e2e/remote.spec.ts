@@ -30,7 +30,7 @@ const port = (daemon: Daemon) => new URL(daemon.baseUrl).port;
 async function openDevices(page: Page) {
   await page.locator('#settings-btn').click();
   await page.locator('#palette-input').fill('another device');
-  await page.getByRole('menuitem', { name: 'Open on another device…' }).click();
+  await page.locator('#palette').getByRole('option', { name: 'Open on another device…' }).click();
   await expect(page.locator('#palette-input')).toHaveAttribute('placeholder', /^Search devices/);
   return page.locator('#palette-menu');
 }
@@ -96,6 +96,7 @@ test('share, pair a device and revoke it', async ({ page, browser, playwright, r
   // Reopened, the page reads the device's use, and the link is gone.
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
+  await expect(page.locator('#palette')).toBeAttached();
   await expect(page.locator('#palette')).toBeHidden();
   await openDevices(page);
   await expect(item(page, /^iPhone/)).toContainText('Just now');
@@ -135,6 +136,7 @@ test('a device added after the page was left is not shown when it reopens', asyn
   await page.locator('#palette-input').press('Enter');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
+  await expect(page.locator('#palette')).toBeAttached();
   await expect(page.locator('#palette')).toBeHidden();
 
   release();

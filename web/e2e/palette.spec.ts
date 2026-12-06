@@ -37,7 +37,8 @@ test('arrow keys work after changing page', async ({ page, daemon }) => {
 });
 
 const sessionRows = (page: Page) => items(page).and(page.locator('[data-session]'));
-const paletteOpen = (page: Page) => palette(page).isVisible();
+// The dialog stays on the page while closed: a missing one fails, not passes.
+const paletteOpen = (page: Page) => page.locator('#palette').evaluate((d) => d.checkVisibility());
 const urlTab = (page: Page) => new URL(page.url()).searchParams.get('tab');
 
 // A named card, made on the daemon; the app picks it up from the board events.
@@ -148,7 +149,7 @@ test.describe('sessions in the palette', () => {
       await page.keyboard.press('ArrowDown');
       await expect(active(page)).toHaveAttribute('data-filter', 'By tag');
       await page.keyboard.press('Enter');
-      await expect(palette(page)).toBeHidden();
+      await expect.poll(() => paletteOpen(page)).toBe(false);
       await expect.poll(async () => (await settings()).tabGrouping).toBe('tag');
     } finally {
       await page.request.put(`${daemon.baseUrl}/api/settings`, {

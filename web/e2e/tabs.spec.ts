@@ -32,7 +32,7 @@ async function rename(page: Page, daemon: Daemon, id: string, name: string): Pro
 async function groupBy(page: Page, label: string): Promise<void> {
   await page.locator('#tab-group-btn').click();
   await page.locator(`#palette [data-slot="command-item"][data-filter="${label}"]`).click();
-  await expect.poll(() => page.locator('#palette').isVisible()).toBe(false);
+  await expect.poll(() => page.locator('#palette').evaluate((d) => d.checkVisibility())).toBe(false);
 }
 
 test.beforeEach(async ({ page, daemon }) => dropSessions(page, daemon));
@@ -52,6 +52,25 @@ test('a renamed tab updates its label and title', async ({ page, daemon }) => {
   const tab = tabs(page).first();
   await expect(tab.locator('.tab-name')).toHaveText('renamed');
   await expect(tab).toHaveAttribute('title', 'renamed');
+});
+
+// F1.4: the close button sits inside the clickable tab; its click closes that
+// tab and never reaches the tab, which would select it first.
+test('closing an inactive tab leaves the selected tab selected', async ({ page, daemon }) => {
+  await openApp(page, daemon);
+  await newTab(page);
+  await newTab(page);
+  await expect(tabs(page)).toHaveCount(3);
+  // The last tab is selected; were the first selected by the click, closing
+  // it would select the one after it, not the last.
+  await expect(tabs(page).nth(2)).toHaveAttribute('aria-selected', 'true');
+  const before = new URL(page.url()).searchParams.get('tab');
+  const first = tabs(page).first();
+  await first.hover();
+  await first.getByRole('button', { name: 'Close terminal' }).click();
+  await expect(tabs(page)).toHaveCount(2);
+  await expect(tabs(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => new URL(page.url()).searchParams.get('tab')).toBe(before);
 });
 
 test('a closing tab collapses then goes', async ({ page, daemon }) => {

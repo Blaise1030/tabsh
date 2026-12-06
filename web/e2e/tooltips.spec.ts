@@ -29,8 +29,8 @@ test("the tooltip follows a re-recorded keybinding", async ({ page, daemon }) =>
 
   // Re-record the board shortcut through the palette, as a user would.
   await page.locator('#settings-btn').click();
-  await page.getByRole('menuitem', { name: /Toggle board…/ }).click();
-  await page.getByRole('menuitem', { name: /Record shortcut…/ }).click();
+  await page.locator('#palette').getByRole('option', { name: /Toggle board…/ }).click();
+  await page.locator('#palette').getByRole('option', { name: /Record shortcut…/ }).click();
   await page.keyboard.press(mac ? 'Meta+Shift+G' : 'Control+Shift+G');
   await page.keyboard.press('Escape'); // back to the palette's root page
   await page.keyboard.press('Escape'); // closes the palette

@@ -314,7 +314,7 @@ test("settings from the daemon don't move you", async ({ page, daemon }) => {
 
 // The palette: opening it is a push, its pages replace, and closing it never
 // leaves a step that reopens it.
-const paletteOpen = (page: Page) => page.locator('#palette').isVisible();
+const paletteOpen = (page: Page) => page.locator('#palette').evaluate((d) => d.checkVisibility());
 const urlPalette = (page: Page) => new URL(page.url()).searchParams.get('palette');
 
 test('Back closes the palette', async ({ page, daemon }) => {

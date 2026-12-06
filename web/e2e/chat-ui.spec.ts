@@ -180,6 +180,9 @@ test('agent markdown renders its blocks, keeps raw HTML out, and opens file path
   // The agent's raw <b> never becomes an element.
   await expect(reply.locator('b')).toHaveCount(0);
   await expect(reply).toContainText('bold stays text');
+  await expect(reply).toContainText('image tag.');
+  await expect(reply.locator('img')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as { __agentHtmlRan?: number }).__agentHtmlRan)).toBeUndefined();
   // The file path is a link that opens the file in the pane.
   await reply.getByRole('link', { name: readme }).click();
   await expect(page.locator('#pane .pane-view:not([hidden]) .pane-head')).toContainText('README.md');

@@ -146,6 +146,8 @@ while True:
                     "See [the docs](https://example.com/docs) and " + path + " here.",
                     "",
                     "Raw <b>bold</b> stays text.",
+                    "",
+                    'An <img src=x onerror="window.__agentHtmlRan=1"> image tag.',
                 ]
             )
             update(

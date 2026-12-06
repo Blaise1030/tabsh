@@ -47,6 +47,12 @@ test('chatTree turns a file path into a file link, with its line', () => {
   assert.equal(links.length, 1);
   assert.equal(links[0].url, encodeFileHref('/Users/me/web/src/a.ts', 12));
   assert.equal(links[0].children?.[0].value, '/Users/me/web/src/a.ts:12');
+  assert.equal(links[0].url, 'tabsh-file:%2FUsers%2Fme%2Fweb%2Fsrc%2Fa.ts#12');
+  const relative = nodes(chatTree('in web/src/a.ts:3 too') as Node).filter((n) => n.type === 'link');
+  assert.deepEqual(
+    relative.map((n) => n.url),
+    ['tabsh-file:web%2Fsrc%2Fa.ts#3'],
+  );
 });
 
 test('chatTree keeps GFM tables and autolinks, and empties unsafe link targets', () => {

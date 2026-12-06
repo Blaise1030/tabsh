@@ -96,7 +96,7 @@ test('the palette plays the pack it is previewing', async ({ page, daemon }) => 
   await expect(page.locator('#palette [data-slot="command-item"]', { hasText: 'Holy Panda' })).toBeVisible();
   // Highlight Holy Panda (its highlight previews it, which also loads it).
   await page.locator('#palette [data-slot="command-item"]', { hasText: 'Holy Panda' }).hover();
-  await expect(page.locator('#palette [data-slot="command-item"].active', { hasText: 'Holy Panda' })).toBeVisible();
+  await expect(page.locator('#palette [data-slot="command-item"][data-highlighted]', { hasText: 'Holy Panda' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.__plays.some((u) => u.includes('/holy-panda/')))).toBe(true);
   await page.waitForTimeout(500);
 
