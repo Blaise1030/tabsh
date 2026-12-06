@@ -12,7 +12,7 @@
 // card still waiting on its prompt (in the New card dialog), Create PR for a
 // worktree card, then Archive (Restore, for an archived card) and Delete
 // session. Picking a stage in the card's own menu hands focus back to the
-// card, in its new column.
+// card, in its new column. `card-menu.ts` loads this on first use.
 import type { JSX } from '@solidjs/web';
 import { createMemo, flush, Show } from 'solid-js';
 import { ApiError, api } from '../daemon/client.ts';
@@ -32,20 +32,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../kit/d
 import { syncSignal } from '../kit/sync-signal.ts';
 import { closeSession, type Session, type SessionInfo } from '../sessions/store.ts';
 import { glyph, icons } from '../ui/icons.tsx';
+import { editCard, STATUS_GLYPH } from './card-menu.ts';
 import { STATUS_NAMES } from './glyph.ts';
 import { COLUMNS, type Status } from './model.ts';
 import { applyCard, cardOf, setStatus } from './status.ts';
 import { TagsSubmenu } from './tags-submenu.tsx';
-
-// Opens the New card dialog on a card, to edit it (set by new-card.tsx).
-let editCard: (s: Session) => void = () => {};
-export function setEditCard(fn: (s: Session) => void): void {
-  editCard = fn;
-}
-
-// The status's glyph, amber for Needs input (the board's view.tsx draws the same).
-export const STATUS_GLYPH =
-  'status-glyph inline-flex shrink-0 text-muted-foreground data-[status^=needs]:text-needs-input';
 
 const StatusGlyph = (props: { status: Status }): JSX.Element => (
   <i class={STATUS_GLYPH} data-status={props.status}>

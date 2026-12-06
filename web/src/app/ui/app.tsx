@@ -3,9 +3,9 @@
 // Features find their parts by id once this is mounted.
 
 import type { JSX } from '@solidjs/web';
-import { createMemo, For, untrack } from 'solid-js';
-import { CardMenuHost, DrawerMoveButton } from '../board/move-menu.tsx';
-import { NewCard } from '../board/new-card.tsx';
+import { createMemo, For, Show, untrack } from 'solid-js';
+import { CardMenuHost, DrawerMoveButton } from '../board/card-menu.ts';
+import { NewCard } from '../board/new-card-host.tsx';
 import {
   Board,
   drawer as boardDrawer,
@@ -15,21 +15,21 @@ import {
   layout,
   toggleDrawerExpanded,
 } from '../board/view.tsx';
-import { ChatPanel } from '../chat/panel.tsx';
 import { open as explorerOpen, toggleExplorer } from '../explorer/explorer.ts';
 import { DIVIDER, Sidebar } from '../explorer/sidebar.tsx';
 import { paneShown } from '../files/open.tsx';
 import { Button } from '../kit/button.tsx';
+import { later } from '../kit/later.tsx';
 import { cn } from '../kit/utils.ts';
 import { go } from '../nav/router.ts';
-import { Palette } from '../palette/palette.tsx';
+import { Palette } from '../palette/init.ts';
 import { grouping, TabStrip } from '../sessions/groups.tsx';
 import { KeyBar } from '../sessions/keybar.tsx';
 import { SessionBar } from '../sessions/session-bar.tsx';
 import { active, isChatCard, noTab, type Session, screen, sessionList } from '../sessions/store.ts';
 import { TagMenuHost } from '../sessions/tags.tsx';
 import { TermHost, termSessions } from '../sessions/terminal.tsx';
-import { Welcome } from '../welcome/view.tsx';
+import { Welcome } from '../welcome/welcome.ts';
 import { EMPTY, Gate } from './gate.tsx';
 import { type Icon, icons } from './icons.tsx';
 
@@ -68,6 +68,10 @@ function BoardIcon(): JSX.Element {
   const board = layout;
   return <>{shown() && board() === 'list' ? icons.rows() : icons.board()}</>;
 }
+
+// A UI card's chat, its code (with Markdown and the AI Elements) loaded
+// once a chat card is on the page.
+const ChatPanel = later(() => import('../chat/panel.tsx').then((m) => m.ChatPanel), { onMount: true });
 
 // The tab bar's and the drawer bar's shared look: one height, so the split's
 // two headers line up and switching views doesn't move the buttons. On touch
@@ -152,8 +156,10 @@ function DrawerBar(): JSX.Element {
         onClick={() => go({ drawer: false })}
       />
       <span class="drawer-title min-w-0 flex-1 truncate text-base font-medium">{title()}</span>
-      {/* It follows the active card itself. */}
-      <DrawerMoveButton session={tab} />
+      {/* It follows the active card itself; its code loads as the drawer first shows. */}
+      <Show when={drawer()}>
+        <DrawerMoveButton session={tab} />
+      </Show>
       <BarButton
         icon={icons.explorer}
         label="Toggle file explorer"

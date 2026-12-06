@@ -29,7 +29,6 @@ import {
   viewChoice,
   viewSettings,
   WELCOME_SCREENS,
-  welcomeFromQuery,
 } from './steps.ts';
 
 // Which screen is on show; showWelcome resets it.
@@ -953,8 +952,8 @@ export function Welcome(): JSX.Element {
   );
 }
 
-// Opens the tour on its first screen; held off while the gate is up — the
-// connection comes first.
+// Opens the tour on its first screen (through `welcome.ts`, which loads
+// this); held off while the gate is up — the connection comes first.
 export function showWelcome(): void {
   if (gateMode() !== null) return;
   // The palette, a modal too, closes itself before calling this.
@@ -969,22 +968,4 @@ export function showWelcome(): void {
   setChosenFont(current.saved.font);
   setChosenSound(null);
   setOpen(true);
-}
-
-// Drops `welcome` from the address so the trigger fires once per link, and
-// the router's later rewrite does not keep it.
-function takeWelcomeQuery(): boolean {
-  const params = new URLSearchParams(location.search);
-  if (!welcomeFromQuery(params)) return false;
-  params.delete('welcome');
-  const search = params.toString();
-  history.replaceState(null, '', location.pathname + (search ? `?${search}` : '') + location.hash);
-  return true;
-}
-
-// Called once the daemon has answered and the settings are in: the tour is
-// for someone tabsh hasn't met yet, and for a `?welcome=1` link.
-export function initWelcome(): void {
-  const asked = takeWelcomeQuery();
-  if (asked || !current.saved.welcomeSeen) showWelcome();
 }

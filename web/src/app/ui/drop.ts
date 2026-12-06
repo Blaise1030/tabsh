@@ -4,8 +4,7 @@
 // first and the saved copy's path is used. On a chat card, image files
 // attach as composer badges instead (uploaded when the message is sent).
 import { CARD_DRAG, drawer, shown } from '../board/view.tsx';
-import { isImageFile } from '../chat/attach.tsx';
-import { deliverAgentImages, deliverAgentText } from '../chat/deliver.ts';
+import { deliverAgentImages, deliverAgentText, isImageFile } from '../chat/deliver.ts';
 import { uploadFile } from '../daemon/client.ts';
 import { go } from '../nav/router.ts';
 import { isChatCard, onScreen } from '../sessions/store.ts';
