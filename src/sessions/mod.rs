@@ -256,17 +256,21 @@ struct NewSession {
 }
 
 async fn list_sessions(State(st): State<AppState>) -> Result<Json<Vec<SessionInfo>>, StatusCode> {
-    let db = st.db.lock().unwrap();
-    let mut stmt = db
-        .prepare(&format!(
-            "SELECT {} FROM sessions ORDER BY position",
-            store::INFO_COLUMNS
-        ))
-        .map_err(internal_error)?;
-    let rows = stmt
-        .query_map([], store::info_row)
-        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
-        .map_err(internal_error)?;
+    let rows = {
+        let db = st.db.lock().unwrap();
+        let mut stmt = db
+            .prepare(&format!(
+                "SELECT {} FROM sessions ORDER BY position",
+                store::INFO_COLUMNS
+            ))
+            .map_err(internal_error)?;
+        stmt.query_map([], store::info_row)
+            .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+            .map_err(internal_error)?
+    };
+    // Session sync: throttled merge-cleanup check (F4.3). Off the request path.
+    let check = st.clone();
+    tokio::task::spawn_blocking(move || crate::git::check_merged_cleanups(&check));
     Ok(Json(rows))
 }
 
@@ -689,8 +693,8 @@ pub(crate) fn stop_session(st: &AppState, id: &str) -> bool {
 }
 
 /// Whether a shell or chat is live/starting for this card or a side terminal
-/// (cleanup race after stop).
-fn session_active(st: &AppState, id: &str) -> bool {
+/// (cleanup race after stop). Also used by merge-cleanup checks.
+pub(crate) fn session_active(st: &AppState, id: &str) -> bool {
     if st.live.lock().unwrap().contains_key(id) || st.chats.is_live_or_starting(id) {
         return true;
     }

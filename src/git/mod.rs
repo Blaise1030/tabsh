@@ -13,13 +13,113 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use ops::CleanupDecision;
+use ops::{CleanupDecision, MergeCleanupOutcome};
 use serde::Deserialize;
+use std::time::Instant;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/git/repo", get(repo))
         .route("/api/sessions/{id}/pr", post(create_pr))
+}
+
+/// Throttled merge-cleanup pass over every worktree card that has a PR.
+/// Called at daemon startup and on session sync (F4.3).
+pub(crate) fn check_merged_cleanups(st: &AppState) {
+    let cards: Vec<SessionInfo> = {
+        let db = st.db.lock().unwrap();
+        let mut stmt = match db.prepare(&format!(
+            "SELECT {} FROM sessions WHERE worktree_path IS NOT NULL AND pr_url IS NOT NULL AND parent IS NULL",
+            store::INFO_COLUMNS
+        )) {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        stmt.query_map([], store::info_row)
+            .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+            .unwrap_or_default()
+    };
+    let now = Instant::now();
+    for info in cards {
+        {
+            let mut map = st.merge_cleanup_at.lock().unwrap();
+            if !ops::throttle_allows(&mut map, &info.id, now, ops::MERGE_CLEANUP_THROTTLE) {
+                continue;
+            }
+        }
+        let _ = check_merged_cleanup_one(st, &info);
+    }
+}
+
+/// One card: view the PR, update its state, and remove when eligible.
+fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops::GitError> {
+    let (Some(wt), Some(repo), Some(branch), Some(pr_url)) = (
+        info.worktree_path.as_deref(),
+        info.repo_root.as_deref(),
+        info.branch.as_deref(),
+        info.pr_url.as_deref(),
+    ) else {
+        return Ok(());
+    };
+    let wt_path = std::path::Path::new(wt);
+    if !wt_path.is_dir() {
+        return Ok(());
+    }
+    let default_branch = match ops::repo_info(std::path::Path::new(repo))? {
+        Some(r) => r.default_branch,
+        None => return Ok(()),
+    };
+    let managed = ops::worktrees_dir(&st.db_path).join(&info.id);
+    let active = crate::sessions::session_active(st, &info.id);
+    let gh = ops::gh_path();
+    let view = ops::pr_view(&gh, wt_path)?;
+    if view.url != pr_url || info.pr_state.as_deref() != Some(view.state.as_str()) {
+        let _ = store::set_pr(&st.db.lock().unwrap(), &info.id, &view.url, &view.state);
+        let _ = st.events.send(BoardEvent::Pr {
+            pr: crate::board::PrEvent {
+                session: info.id.clone(),
+                pr_url: view.url.clone(),
+                pr_state: view.state.clone(),
+            },
+        });
+    }
+    let outcome = ops::try_merge_cleanup_from_view(
+        &view,
+        std::path::Path::new(repo),
+        wt_path,
+        branch,
+        &default_branch,
+        active,
+        &managed,
+    )?;
+    match outcome {
+        MergeCleanupOutcome::Removed => {
+            let _ = store::clear_merged_worktree(&st.db.lock().unwrap(), &info.id, repo);
+            let _ = store::set_pr(&st.db.lock().unwrap(), &info.id, &view.url, "merged");
+            let _ = st.events.send(BoardEvent::Pr {
+                pr: crate::board::PrEvent {
+                    session: info.id.clone(),
+                    pr_url: view.url.clone(),
+                    pr_state: "merged".into(),
+                },
+            });
+        }
+        MergeCleanupOutcome::Kept(note) => {
+            let _ = store::set_cleanup_note(&st.db.lock().unwrap(), &info.id, Some(&note));
+            let _ = st
+                .events
+                .send(BoardEvent::Status(crate::board::StatusEvent {
+                    id: info.id.clone(),
+                    status: info.status.clone(),
+                    status_at: info.status_at,
+                    note: info.note.clone(),
+                    source: "user",
+                    cleanup_note: Some(note),
+                }));
+        }
+        MergeCleanupOutcome::Untouched => {}
+    }
+    Ok(())
 }
 
 /// Runs the cleanup gate for a worktree card after its shell/chat have

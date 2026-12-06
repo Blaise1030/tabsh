@@ -108,6 +108,7 @@ async fn daemon() {
         remote: Arc::new(remote),
         port: port_number,
         host: fixed_host(&host),
+        merge_cleanup_at: Default::default(),
     };
     state
         .chats
@@ -121,6 +122,11 @@ async fn daemon() {
             flush(&flusher);
         }
     });
+
+    // Merge cleanup at startup: throttle map is empty after restart, so kept
+    // worktrees are retried (F4.3).
+    let merge_check = state.clone();
+    std::thread::spawn(move || git::check_merged_cleanups(&merge_check));
 
     let app = router(state.clone());
 

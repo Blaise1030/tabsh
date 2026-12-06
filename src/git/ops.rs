@@ -1,9 +1,11 @@
 //! Git operations for worktree cards: fixed argv, never a shell string.
 
 use std::{
+    collections::HashMap,
     fmt,
     path::{Path, PathBuf},
     process::Command,
+    time::{Duration, Instant},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +54,55 @@ pub(crate) fn gh_path() -> PathBuf {
 pub(crate) struct PrInfo {
     pub(crate) url: String,
     pub(crate) state: String,
+}
+
+/// Full `gh pr view` payload used for merge cleanup (state, base, head OID).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PrView {
+    pub(crate) url: String,
+    pub(crate) state: String,
+    pub(crate) base_ref: String,
+    pub(crate) head_oid: String,
+}
+
+impl From<PrView> for PrInfo {
+    fn from(v: PrView) -> Self {
+        Self {
+            url: v.url,
+            state: v.state,
+        }
+    }
+}
+
+/// Result of a merge-triggered cleanup attempt on one worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MergeCleanupOutcome {
+    /// Worktree removed and local branch deleted.
+    Removed,
+    /// Eligible for remove, but the Slice 3 gate kept it (with reason).
+    Kept(String),
+    /// PR not merged into default / commits not included — leave alone.
+    Untouched,
+}
+
+/// Per-card throttle window for merge-cleanup `gh` checks (F4.3).
+pub(crate) const MERGE_CLEANUP_THROTTLE: Duration = Duration::from_secs(5 * 60);
+
+/// Records `now` for `id` and returns whether a check should run. A second
+/// call inside `window` returns false; a process restart clears the map.
+pub(crate) fn throttle_allows(
+    map: &mut HashMap<String, Instant>,
+    id: &str,
+    now: Instant,
+    window: Duration,
+) -> bool {
+    if let Some(last) = map.get(id)
+        && now.duration_since(*last) < window
+    {
+        return false;
+    }
+    map.insert(id.to_owned(), now);
+    true
 }
 
 fn run_gh(gh: &Path, dir: &Path, args: &[String]) -> Result<String, GitError> {
@@ -116,13 +167,13 @@ pub(crate) fn create_pr(
                 state: "open".into(),
             })
         }
-        Err(e) if e.0.contains("already exists") => pr_view(gh, worktree),
+        Err(e) if e.0.contains("already exists") => Ok(pr_view(gh, worktree)?.into()),
         Err(e) => Err(e),
     }
 }
 
-/// The branch's existing PR, from `gh pr view`.
-pub(crate) fn pr_view(gh: &Path, worktree: &Path) -> Result<PrInfo, GitError> {
+/// The branch's existing PR, from `gh pr view` (includes base and head OID).
+pub(crate) fn pr_view(gh: &Path, worktree: &Path) -> Result<PrView, GitError> {
     let args: Vec<String> = vec![
         "pr".into(),
         "view".into(),
@@ -143,10 +194,138 @@ pub(crate) fn pr_view(gh: &Path, worktree: &Path) -> Result<PrInfo, GitError> {
         Some(s) => return Err(GitError(format!("unknown PR state from gh: {s}"))),
         None => return Err(GitError("gh pr view printed no PR state".into())),
     };
-    Ok(PrInfo {
+    let base_ref = v["baseRefName"]
+        .as_str()
+        .filter(|b| !b.is_empty())
+        .ok_or_else(|| GitError("gh pr view printed no baseRefName".into()))?;
+    let head_oid = v["headRefOid"]
+        .as_str()
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| GitError("gh pr view printed no headRefOid".into()))?;
+    Ok(PrView {
         url: url.to_owned(),
         state: state.to_owned(),
+        base_ref: base_ref.to_owned(),
+        head_oid: head_oid.to_owned(),
     })
+}
+
+/// True when `commit` is an ancestor of `refname` (`git merge-base --is-ancestor`).
+pub(crate) fn is_ancestor(repo: &Path, commit: &str, refname: &str) -> Result<bool, GitError> {
+    let root_s = repo.to_string_lossy().into_owned();
+    let out = Command::new("git")
+        .args([
+            "-C",
+            &root_s,
+            "merge-base",
+            "--is-ancestor",
+            commit,
+            refname,
+        ])
+        .output()
+        .map_err(|e| GitError(format!("could not run git: {e}")))?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => {
+            let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            Err(GitError(if msg.is_empty() {
+                "git merge-base --is-ancestor failed".into()
+            } else {
+                msg
+            }))
+        }
+    }
+}
+
+/// HEAD OID of a worktree (or any git directory).
+pub(crate) fn head_oid(dir: &Path) -> Result<String, GitError> {
+    let dir_s = dir.to_string_lossy().into_owned();
+    run_git(&["-C", &dir_s, "rev-parse", "HEAD"])
+}
+
+/// Deletes a local branch (`git branch -D`). Fixed argv; never `--force` on
+/// the worktree remove path — that stays in `remove_worktree`.
+pub(crate) fn delete_local_branch(repo: &Path, branch: &str) -> Result<(), GitError> {
+    if !valid_branch(branch) {
+        return Err(GitError(format!("invalid branch name: {branch}")));
+    }
+    let root_s = repo.to_string_lossy().into_owned();
+    if run_git(&["-C", &root_s, "branch", "--list", branch])?.is_empty() {
+        return Ok(());
+    }
+    run_git(&["-C", &root_s, "branch", "-D", branch])?;
+    Ok(())
+}
+
+/// Whether a PR view qualifies for merge cleanup (F4.1 / F4.2).
+pub(crate) fn merge_qualifies(
+    view: &PrView,
+    default_branch: &str,
+    included_in_default: bool,
+    worktree_at_pr_head: bool,
+) -> bool {
+    if view.state != "merged" {
+        return false;
+    }
+    if view.base_ref != default_branch {
+        return false;
+    }
+    included_in_default || worktree_at_pr_head
+}
+
+/// Merge-triggered cleanup from an already-fetched `pr view`. Decides
+/// eligibility, then passes through the Slice 3 gate. A passing `Remove`
+/// also deletes the local branch.
+pub(crate) fn try_merge_cleanup_from_view(
+    view: &PrView,
+    repo: &Path,
+    worktree: &Path,
+    branch: &str,
+    default_branch: &str,
+    active: bool,
+    managed_root: &Path,
+) -> Result<MergeCleanupOutcome, GitError> {
+    let origin_default = format!("origin/{default_branch}");
+    let included = is_ancestor(repo, &view.head_oid, &origin_default).unwrap_or(false);
+    let wt_head = head_oid(worktree).unwrap_or_default();
+    let at_head = !wt_head.is_empty() && wt_head == view.head_oid;
+    if !merge_qualifies(view, default_branch, included, at_head) {
+        return Ok(MergeCleanupOutcome::Untouched);
+    }
+    let dirty = worktree_dirty(worktree).unwrap_or(true);
+    match cleanup_decision(dirty, active, true, worktree, managed_root) {
+        CleanupDecision::Keep(reason) => Ok(MergeCleanupOutcome::Kept(reason.as_str().to_owned())),
+        CleanupDecision::Remove => {
+            if worktree.exists() {
+                remove_worktree(repo, worktree)?;
+            }
+            delete_local_branch(repo, branch)?;
+            Ok(MergeCleanupOutcome::Removed)
+        }
+    }
+}
+
+/// Merge-triggered cleanup: view the PR, then [`try_merge_cleanup_from_view`].
+pub(crate) fn try_merge_cleanup(
+    gh: &Path,
+    repo: &Path,
+    worktree: &Path,
+    branch: &str,
+    default_branch: &str,
+    active: bool,
+    managed_root: &Path,
+) -> Result<MergeCleanupOutcome, GitError> {
+    let view = pr_view(gh, worktree)?;
+    try_merge_cleanup_from_view(
+        &view,
+        repo,
+        worktree,
+        branch,
+        default_branch,
+        active,
+        managed_root,
+    )
 }
 
 pub(crate) fn repo_info(path: &Path) -> Result<Option<RepoInfo>, GitError> {
@@ -820,6 +999,223 @@ mod tests {
         assert!(
             err.0.contains("repo") || err.0.contains("repository"),
             "{err}"
+        );
+    }
+
+    /// Break: a merged PR whose head is in origin/<default> must remove the
+    /// worktree and delete the local branch (F4.1).
+    #[test]
+    fn merged_and_included_removes_worktree_and_deletes_branch() {
+        let _g = GH_LOCK.lock().unwrap();
+        let repo = make_repo();
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/m1", "main").unwrap();
+        std::fs::write(wt.join("f.txt"), "work\n").unwrap();
+        git(&wt, &["add", "."]);
+        git(&wt, &["commit", "-qm", "work"]);
+        let head = run_git(&["-C", &wt.to_string_lossy(), "rev-parse", "HEAD"]).unwrap();
+        // Merge the tip into origin/main (as a merged PR's commits land).
+        git(&repo, &["merge", "-q", "--ff-only", "tabsh/m1"]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let (gh, log) = fake_gh(
+            &crate::test_support::scratch(),
+            &format!(
+                "if [ \"$2\" = view ]; then echo '{{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/1\",\"baseRefName\":\"main\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\nexit 1"
+            ),
+        );
+        let outcome = try_merge_cleanup(&gh, &repo, &wt, "tabsh/m1", "main", false, &wt).unwrap();
+        assert_eq!(outcome, MergeCleanupOutcome::Removed);
+        assert!(!wt.exists(), "worktree directory must be gone");
+        assert!(
+            run_git(&[
+                "-C",
+                &repo.to_string_lossy(),
+                "branch",
+                "--list",
+                "tabsh/m1"
+            ])
+            .unwrap()
+            .is_empty(),
+            "local branch must be deleted"
+        );
+        assert_eq!(
+            gh_calls(&log),
+            vec![vec![
+                "pr",
+                "view",
+                "--json",
+                "state,url,baseRefName,headRefOid"
+            ]]
+        );
+    }
+
+    /// Break: squash/rebase merge leaves the PR head out of the default
+    /// branch tip ancestry, but the worktree still sitting at headRefOid
+    /// still qualifies (F4.1 squash path).
+    #[test]
+    fn merged_squash_at_head_removes_worktree() {
+        let _g = GH_LOCK.lock().unwrap();
+        let repo = make_repo();
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/sq", "main").unwrap();
+        std::fs::write(wt.join("f.txt"), "squash\n").unwrap();
+        git(&wt, &["add", "."]);
+        git(&wt, &["commit", "-qm", "squash work"]);
+        let head = run_git(&["-C", &wt.to_string_lossy(), "rev-parse", "HEAD"]).unwrap();
+        // origin/main deliberately does NOT include head (squash case).
+        let (gh, _log) = fake_gh(
+            &crate::test_support::scratch(),
+            &format!(
+                "if [ \"$2\" = view ]; then echo '{{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/2\",\"baseRefName\":\"main\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\nexit 1"
+            ),
+        );
+        let outcome = try_merge_cleanup(&gh, &repo, &wt, "tabsh/sq", "main", false, &wt).unwrap();
+        assert_eq!(outcome, MergeCleanupOutcome::Removed);
+        assert!(!wt.exists());
+        assert!(
+            run_git(&[
+                "-C",
+                &repo.to_string_lossy(),
+                "branch",
+                "--list",
+                "tabsh/sq"
+            ])
+            .unwrap()
+            .is_empty()
+        );
+    }
+
+    /// Break: a merely closed PR must not remove anything (F4.2).
+    #[test]
+    fn closed_pr_keeps_worktree_and_branch() {
+        let _g = GH_LOCK.lock().unwrap();
+        let repo = make_repo();
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/cl", "main").unwrap();
+        let head = run_git(&["-C", &wt.to_string_lossy(), "rev-parse", "HEAD"]).unwrap();
+        let (gh, _log) = fake_gh(
+            &crate::test_support::scratch(),
+            &format!(
+                "if [ \"$2\" = view ]; then echo '{{\"state\":\"CLOSED\",\"url\":\"https://github.com/o/r/pull/3\",\"baseRefName\":\"main\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\nexit 1"
+            ),
+        );
+        let outcome = try_merge_cleanup(&gh, &repo, &wt, "tabsh/cl", "main", false, &wt).unwrap();
+        assert_eq!(outcome, MergeCleanupOutcome::Untouched);
+        assert!(wt.is_dir());
+        assert!(
+            !run_git(&[
+                "-C",
+                &repo.to_string_lossy(),
+                "branch",
+                "--list",
+                "tabsh/cl"
+            ])
+            .unwrap()
+            .is_empty()
+        );
+    }
+
+    /// Break: MERGED but commits not in default and worktree moved off the
+    /// PR head must keep the worktree (F4.2).
+    #[test]
+    fn merged_but_not_included_keeps_worktree() {
+        let _g = GH_LOCK.lock().unwrap();
+        let repo = make_repo();
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/ni", "main").unwrap();
+        std::fs::write(wt.join("f.txt"), "ahead\n").unwrap();
+        git(&wt, &["add", "."]);
+        git(&wt, &["commit", "-qm", "ahead"]);
+        let old_head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let (gh, _log) = fake_gh(
+            &crate::test_support::scratch(),
+            &format!(
+                "if [ \"$2\" = view ]; then echo '{{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/4\",\"baseRefName\":\"main\",\"headRefOid\":\"{old_head}\"}}'; exit 0; fi\nexit 1"
+            ),
+        );
+        let outcome = try_merge_cleanup(&gh, &repo, &wt, "tabsh/ni", "main", false, &wt).unwrap();
+        assert_eq!(outcome, MergeCleanupOutcome::Untouched);
+        assert!(wt.is_dir());
+    }
+
+    /// Break: a dirty worktree under a merged PR must keep with the same
+    /// cleanup reason as delete (F4.1 gate unchanged).
+    #[test]
+    fn dirty_worktree_under_merged_pr_is_kept_with_reason() {
+        let _g = GH_LOCK.lock().unwrap();
+        let repo = make_repo();
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/di", "main").unwrap();
+        let head = run_git(&["-C", &wt.to_string_lossy(), "rev-parse", "HEAD"]).unwrap();
+        git(&repo, &["merge", "-q", "--ff-only", "tabsh/di"]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        std::fs::write(wt.join("dirt.txt"), "x\n").unwrap();
+        let (gh, _log) = fake_gh(
+            &crate::test_support::scratch(),
+            &format!(
+                "if [ \"$2\" = view ]; then echo '{{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/5\",\"baseRefName\":\"main\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\nexit 1"
+            ),
+        );
+        let outcome = try_merge_cleanup(&gh, &repo, &wt, "tabsh/di", "main", false, &wt).unwrap();
+        assert_eq!(
+            outcome,
+            MergeCleanupOutcome::Kept(KeepReason::LocalChanges.as_str().to_owned())
+        );
+        assert!(wt.is_dir());
+        assert!(
+            !run_git(&[
+                "-C",
+                &repo.to_string_lossy(),
+                "branch",
+                "--list",
+                "tabsh/di"
+            ])
+            .unwrap()
+            .is_empty()
+        );
+    }
+
+    /// Break: a second check inside the five-minute window must not re-run
+    /// `gh`; after the window it must (F4.3).
+    #[test]
+    fn merge_cleanup_throttle_skips_inside_window_then_allows() {
+        use std::time::{Duration, Instant};
+        let mut map = std::collections::HashMap::new();
+        let t0 = Instant::now();
+        assert!(
+            throttle_allows(&mut map, "card-a", t0, MERGE_CLEANUP_THROTTLE),
+            "first check runs"
+        );
+        assert!(
+            !throttle_allows(
+                &mut map,
+                "card-a",
+                t0 + Duration::from_secs(60),
+                MERGE_CLEANUP_THROTTLE
+            ),
+            "inside five minutes must skip"
+        );
+        assert!(
+            throttle_allows(
+                &mut map,
+                "card-a",
+                t0 + Duration::from_secs(301),
+                MERGE_CLEANUP_THROTTLE
+            ),
+            "after the window it runs again"
+        );
+        assert!(
+            throttle_allows(
+                &mut map,
+                "card-b",
+                t0 + Duration::from_secs(60),
+                MERGE_CLEANUP_THROTTLE
+            ),
+            "a different card is not blocked"
         );
     }
 }

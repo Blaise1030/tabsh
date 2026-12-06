@@ -42,6 +42,9 @@ pub(crate) struct AppState {
     /// The `HOST` this daemon listens on, when it isn't a loopback address:
     /// it already listens beyond this machine, so sharing is not switched here.
     pub(crate) host: Option<Arc<str>>,
+    /// Per-card last merge-cleanup check time. Process restart clears it so
+    /// the startup check retries worktrees kept earlier (F4.3).
+    pub(crate) merge_cleanup_at: Arc<Mutex<HashMap<String, std::time::Instant>>>,
 }
 
 /// Builds the app router with all routes and the guard middleware applied.

@@ -138,7 +138,7 @@ pub(crate) const INFO_COLUMNS: &str =
      COALESCE(pending_command, resume_command), parent, mode, acp_command,
      repo_root, worktree_path, branch, pr_url, pr_state, cleanup_note";
 
-pub(super) fn info_row(r: &rusqlite::Row) -> rusqlite::Result<SessionInfo> {
+pub(crate) fn info_row(r: &rusqlite::Row) -> rusqlite::Result<SessionInfo> {
     Ok(SessionInfo {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -340,6 +340,21 @@ pub(crate) fn set_cleanup_note(
     db.execute(
         "UPDATE sessions SET cleanup_note = ?1 WHERE id = ?2",
         params![note, id],
+    )?;
+    Ok(())
+}
+
+/// After a merge removed the worktree: drop worktree fields, point `cwd` at
+/// the repo root, and clear any keep note so the card is a plain shell with
+/// its PR badge.
+pub(crate) fn clear_merged_worktree(
+    db: &Connection,
+    id: &str,
+    repo_root: &str,
+) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE sessions SET worktree_path = NULL, branch = NULL, cwd = ?1, cleanup_note = NULL WHERE id = ?2",
+        params![repo_root, id],
     )?;
     Ok(())
 }
