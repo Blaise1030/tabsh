@@ -324,7 +324,7 @@ function SendButton(props: { st: PaneState }): JSX.Element {
                 <Button
                   variant="ghost"
                   class={cn(
-                    'comment-row h-auto w-full min-w-0 cursor-default flex-col items-start justify-start gap-0.5 rounded-md px-2 py-1.5 text-left font-normal whitespace-normal hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:ring-0',
+                    'comment-row h-auto w-full min-w-0 cursor-default flex-col items-start justify-start gap-0.5 rounded-md px-2 py-1.5 text-left font-normal whitespace-normal hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:ring-0 dark:hover:bg-accent',
                     row().lost && 'lost opacity-55',
                   )}
                   onClick={() => revealComment(st, c.path, row())}

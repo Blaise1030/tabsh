@@ -14,8 +14,8 @@ const BOARD_KEY = process.platform === 'darwin' ? 'Meta+KeyB' : 'Control+Shift+K
 const PALETTE_KEY = process.platform === 'darwin' ? 'Meta+K' : 'Control+Shift+K';
 
 // What the page shows that isn't the kit: buttons without a slot, elements
-// with a Basecoat class, Basecoat stylesheets or scripts, and a `.btn` rule in
-// any stylesheet the page can read (Basecoat bundled in, not linked). `scanned`
+// with a Basecoat class, Basecoat stylesheets or scripts, and a rule for a
+// Basecoat class in any stylesheet the page can read (Basecoat bundled in, not linked). `scanned`
 // counts the buttons looked at, so an empty screen can't pass.
 async function offKit(
   page: Page,
@@ -32,9 +32,10 @@ async function offKit(
       .map((el) => el.getAttribute('href') ?? el.getAttribute('src') ?? '')
       .filter((url) => url.includes('basecoat'));
     const rules: string[] = [];
+    const basecoatRule = new RegExp(`(^|[\\s,>+~(])\\.(${names.join('|')}|btn-[\\w-]+)(?![\\w-])`);
     const walk = (list: CSSRuleList) => {
       for (const r of list) {
-        if (r instanceof CSSStyleRule && /(^|[\s,>+~(])\.btn\b/.test(r.selectorText)) rules.push(r.selectorText);
+        if (r instanceof CSSStyleRule && basecoatRule.test(r.selectorText)) rules.push(r.selectorText);
         if ('cssRules' in r) walk((r as CSSGroupingRule).cssRules);
       }
     };
@@ -147,6 +148,13 @@ test('the board, its list and its drawer are all kit controls', async ({ page, d
   await expect(page.locator('#board')).toBeVisible();
   await expect(page.locator('#frame')).toBeVisible();
   await test.step('the columns and the drawer', () => expectOnKit(page));
+
+  await test.step('the Filter menu, open', async () => {
+    await page.locator('#board-filter-btn').click();
+    await expect(page.getByRole('dialog', { name: 'Filter cards' })).toBeVisible();
+    await expectOnKit(page);
+    await page.keyboard.press('Escape');
+  });
 
   await test.step('the list', async () => {
     await page.locator('#board').click({ position: { x: 5, y: 5 } });
@@ -273,6 +281,7 @@ test('a button and a menu row show focus and act from the keyboard', async ({ pa
       await page.keyboard.press('Enter');
       const menu = page.getByRole('menu', { name: 'Card' });
       await expect(menu).toBeVisible();
+      if (key === 'Enter') await expectOnKit(page); // the menu's rows, open
       const row = menu.getByRole('menuitemradio', { name: to });
       for (let i = 0; i < 10 && !(await row.evaluate((el) => el === document.activeElement)); i++) {
         await page.keyboard.press('ArrowDown');

@@ -45,7 +45,7 @@ import {
 const HEADING = 'fm-heading px-2 pt-2 pb-[.1875rem] text-[.6875rem] text-muted-foreground first:pt-1';
 const EMPTY = 'px-2 pt-1 pb-1.5 text-xs text-muted-foreground';
 const ROW =
-  'fm-row flex h-auto w-full cursor-default justify-start font-normal focus-visible:ring-0 items-center gap-2 rounded-md px-2 py-[.3125rem] text-left outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground aria-selected:bg-accent aria-selected:text-accent-foreground';
+  'fm-row flex h-auto w-full cursor-default justify-start font-normal focus-visible:ring-0 items-center gap-2 rounded-md px-2 py-[.3125rem] text-left outline-none hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent focus-visible:bg-accent focus-visible:text-accent-foreground aria-selected:bg-accent aria-selected:text-accent-foreground';
 const ROW_NAME = 'fm-name min-w-0 flex-1 truncate';
 const VIEW_NAME = 'fm-name min-w-0 max-w-[70%] shrink truncate';
 const BOX =
@@ -53,11 +53,11 @@ const BOX =
 const DOT = 'size-2 shrink-0 rounded-full';
 const LIST = 'flex max-h-56 flex-col overflow-y-auto';
 const LINK =
-  'inline-flex h-auto cursor-default font-normal focus-visible:ring-0 items-center gap-1.5 rounded-md p-1 text-xs outline-none hover:bg-accent focus-visible:bg-accent [&_svg]:size-3.5';
+  'inline-flex h-auto cursor-default font-normal focus-visible:ring-0 items-center gap-1.5 rounded-md p-1 text-xs outline-none hover:bg-accent dark:hover:bg-accent focus-visible:bg-accent [&_svg]:size-3.5';
 const FOOT = '-mx-1 -mb-1 mt-1 flex items-center gap-1 border-t border-border px-2 py-1';
 const VIEW_ROW = 'group/row flex items-center rounded-md hover:bg-accent';
 const VIEW =
-  'group/view box-border flex h-auto min-w-0 flex-1 shrink justify-start border-0 font-normal focus-visible:ring-0 cursor-default items-center gap-2 rounded-[inherit] px-2 py-1.5 text-left outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
+  'group/view box-border flex h-auto min-w-0 flex-1 shrink justify-start border-0 font-normal hover:bg-transparent focus-visible:ring-0 dark:hover:bg-transparent cursor-default items-center gap-2 rounded-[inherit] px-2 py-1.5 text-left outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
 const CHECK = 'inline-flex flex-[0_0_.875rem] text-foreground [&_svg]:size-3.5';
 // A view's query shows only while its row is hovered or focused.
 const VIEW_QUERY =
@@ -69,7 +69,7 @@ const FIELD =
 // The operators and fields as small outlined buttons; a field's stays filled
 // while the list shows only its values.
 const OP =
-  'box-border h-6 min-w-6 font-normal focus-visible:ring-0 cursor-pointer rounded-md border border-border bg-background px-1.5 text-center font-mono text-xs leading-[calc(1.5rem-2px)] text-foreground shadow-[0_1px_1px_rgb(0_0_0/.04)] outline-none transition-[background-color,border-color] duration-100 hover:border-ring hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring active:translate-y-[.5px] aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background';
+  'box-border h-6 min-w-6 font-normal focus-visible:ring-0 cursor-pointer rounded-md border border-border bg-background px-1.5 text-center font-mono text-xs leading-[calc(1.5rem-2px)] text-foreground shadow-[0_1px_1px_rgb(0_0_0/.04)] outline-none transition-[background-color,border-color] duration-100 hover:border-ring hover:bg-accent dark:hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring active:translate-y-[.5px] aria-pressed:border-foreground! aria-pressed:bg-foreground! aria-pressed:text-background!';
 
 const STATUS_LIST = STATUSES.map((st) => STATUS_NAMES[st]);
 // The list's section names, one over each kind of row.
@@ -757,7 +757,7 @@ function EditPane(): JSX.Element {
         <Show when={view}>
           <Button
             variant="ghost"
-            class="gap-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive [&_svg]:size-3.5"
+            class="gap-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/10 [&_svg]:size-3.5"
             size="sm"
             title="Delete this view"
             onClick={remove}

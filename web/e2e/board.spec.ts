@@ -996,6 +996,17 @@ test('a filter query saves as a view and comes back after a reload', async ({ pa
   await filters.getByRole('button', { name: 'or', exact: true }).click();
   await filters.getByRole('button', { name: 'tag', exact: true }).click();
   await expect(filters.locator('.fm-heading')).toHaveText(['Tags']);
+  // Pressed and hovered, the field's button stays filled in the text color,
+  // in a dark theme too (the default theme follows the system's).
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+  const pressed = filters.getByRole('button', { name: 'tag', exact: true });
+  await pressed.hover();
+  const [fill, text] = await pressed.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((a) => a.finished)); // as it ends up
+    return [getComputedStyle(el).backgroundColor, getComputedStyle(document.body).color];
+  });
+  expect(fill).toBe(text);
   await filters.getByRole('option', { name: 'ship' }).click(); // already in: unticks it
   await expect(field).toHaveValue('');
 

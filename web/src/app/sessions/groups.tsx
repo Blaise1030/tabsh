@@ -252,7 +252,7 @@ function GroupBox(props: { group: Group; layout: Accessor<Layout> }): HTMLElemen
       <Button
         ref={label}
         variant="secondary"
-        class="tab-group h-6 rounded-md bg-[color-mix(in_srgb,var(--group)_22%,transparent)] px-2.5 text-sm text-foreground hover:bg-[color-mix(in_srgb,var(--group)_34%,transparent)] [&.drop-target]:shadow-[0_0_0_2px_var(--group)] [&>i]:size-2 [&>i]:rounded-full [&>i]:bg-(--group) [&>small]:text-[length:inherit] [&>small]:font-normal [&>small]:text-muted-foreground [&>small:empty]:hidden"
+        class="tab-group h-6 rounded-md bg-[color-mix(in_srgb,var(--group)_22%,transparent)] px-2.5 text-sm text-foreground hover:bg-[color-mix(in_srgb,var(--group)_34%,transparent)] aria-expanded:bg-[color-mix(in_srgb,var(--group)_22%,transparent)] aria-expanded:text-foreground aria-expanded:hover:bg-[color-mix(in_srgb,var(--group)_34%,transparent)] dark:hover:bg-[color-mix(in_srgb,var(--group)_34%,transparent)] [&.drop-target]:shadow-[0_0_0_2px_var(--group)] [&>i]:size-2 [&>i]:rounded-full [&>i]:bg-(--group) [&>small]:text-[length:inherit] [&>small]:font-normal [&>small]:text-muted-foreground [&>small:empty]:hidden"
         title={`${shut() ? 'Expand' : 'Collapse'} ${name}`}
         aria-expanded={!shut() ? 'true' : 'false'}
         onClick={() => toggleCollapsed(key)}

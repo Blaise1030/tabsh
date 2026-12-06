@@ -14,7 +14,6 @@ import { Dialog, DialogContent } from '../kit/dialog.tsx';
 import { listen } from '../kit/listen.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { go } from '../nav/router.ts';
-import { TAB_CLOSE } from '../sessions/tab.tsx';
 import { FONTS, fontStack, THEMES, TYPING_SOUNDS } from '../settings/catalog.ts';
 import { current, saveSetting, saveSettings } from '../settings/settings.ts';
 import { keySound, loadPack, playSample, SOUND_PACKS } from '../sound/packs.ts';
@@ -148,7 +147,7 @@ function PreviewTab(props: { status: Status; name: string; selected?: boolean })
       </i>
       <span class="tab-name">{props.name}</span>
       <Show when={props.selected}>
-        <Button variant="ghost" size="icon-xs" class={TAB_CLOSE} tabindex="-1">
+        <Button variant="ghost" size="icon-xs" class="shrink-0 opacity-0 [.tab:hover_&]:opacity-100 [.tab[aria-selected=true]_&]:opacity-100" tabindex="-1">
           {icons.close()}
         </Button>
       </Show>

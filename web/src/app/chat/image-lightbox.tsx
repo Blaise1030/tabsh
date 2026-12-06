@@ -13,7 +13,7 @@ export function ZoomableImage(props: { src: string; alt?: string; title?: string
     <>
       <Button
         variant="ghost"
-        class="h-auto max-w-full cursor-zoom-in rounded-md p-0 leading-none hover:bg-transparent"
+        class="h-auto max-w-full cursor-zoom-in rounded-md p-0 leading-none hover:bg-transparent dark:hover:bg-transparent"
         aria-label="View image larger"
         title={props.title ?? 'View image'}
         onClick={() => setOpen(true)}

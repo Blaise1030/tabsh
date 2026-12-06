@@ -23,7 +23,7 @@ const tabSessions = new WeakMap<Element, Session>(); // a tab or copy → its se
 // (another group, a regroup) rather than first appearing. Its node is made
 // once: a rename only changes its text, so a drag holding it goes on.
 // A tab's close button shows while the tab is hovered or selected, or it has focus.
-export const TAB_CLOSE =
+const TAB_CLOSE =
   'shrink-0 opacity-0 focus-visible:opacity-100 [.tab:hover_&]:opacity-100 [.tab[aria-selected=true]_&]:opacity-100';
 
 export function Tab(props: { session: Session; group?: string; copy?: boolean; grow?: boolean }): JSX.Element {
