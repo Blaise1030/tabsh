@@ -350,11 +350,12 @@ export function ChatPanel(props: {
             });
           }}
         >
-          <ModeSelect sessionId={props.sessionId} busy={busy()} onError={setNotice} />
+          <ModeSelect sessionId={props.sessionId} busy={busy()} active={isActive()} onError={setNotice} />
           <ModelSelector
             sessionId={props.sessionId}
             agentCommand={props.agentCommand}
             busy={busy()}
+            active={isActive()}
             onError={setNotice}
           />
           <ApprovalsToggle sessionId={props.sessionId} onError={setNotice} />
