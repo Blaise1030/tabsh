@@ -20,8 +20,8 @@ Both are "yours to act on"; every other status is not. T3 Code's sidebar shows t
 │ ✓ Fix flaky test            1m   │   rows only, no heading, scrolls
 │          …                       │
 │ ─────────────────────────────────│
-│ ◌ Backlog                 6   ⌄ +│ ← bottom: pinned, collapsible,
-│ ◐ Working                 1   ⌄ +│   scrolls on its own if tall
+│ ◐ Working                 1   ⌄ +│ ← bottom: pinned, collapsible,
+│ ◌ Backlog                 6   ⌄ +│   scrolls on its own if tall
 │ ⊖ Settled                58   ›  │   (Settled starts folded)
 └──────────────────────────────────┘
 ```
@@ -59,9 +59,9 @@ Working and Settled are Focus-only display names, the words from the request. Fi
 **Ordering is a deliberate difference from the list.** The list shows the tab order, where a hook-moved card goes to the end of its column. Focus puts the newest arrival first on top, so a card that just needs you is at the top. The bottom groups keep the tab order, as in the list (F3.1).
 
 ### F3: Park the rest
-`you look at the bottom of Focus → sees Backlog, Working and Settled as collapsible groups with counts`
+`you look at the bottom of Focus → sees Working, Backlog and Settled as collapsible groups with counts`
 
-- F3.1: Given Focus is shown, then, pinned to the bottom of the board in this order, three groups: **Backlog** (Backlog cards), **Working** (In progress cards), **Settled** (Archived cards). Each is a heading (status glyph, name, count) over its rows, rows in the tab order.
+- F3.1: Given Focus is shown, then, pinned to the bottom of the board in this order, three groups: **Working** (In progress cards), **Backlog** (Backlog cards), **Settled** (Archived cards). Each is a heading (status glyph, name, count) over its rows, rows in the tab order.
 - F3.2: Given a heading, when you click it (or press Enter or Space on it), then its rows fold or unfold. Backlog and Working start open and Settled starts folded (the existing default).
 - F3.3: The fold state is the list layout's, one per status, kept in this browser in `tabsh.boardCollapsed` (not on the daemon): folding In progress in the list folds Working in Focus, and the other way round. It survives a reload.
 - F3.4: Given the groups are tall, then the bottom stack is at most half the board's height and scrolls on its own; the top list takes the rest. Headings are not sticky.
@@ -130,11 +130,11 @@ None. Builder's calls: the wording of "Nothing needs you", a distinct Board butt
 
 ## Clarifications
 
-- Q: Where do Backlog cards go? → A: Their own Backlog group, above Working.
+- Q: Where do Backlog cards go? → A: Their own Backlog group, below Working (the order was changed to Working, Backlog, Settled after the first approval).
 - Q: How do the Board button and ⌘B move between layouts? → A: Cycle columns → list → focus.
 - Q: Where do the bottom groups sit? → A: Pinned to the bottom, the top list scrolling above them.
 - Assumed, not asked: Backlog and Working start open (the list's default, shared, F3.3), so a long Working group can use up to half the board; the shared default was kept so the two layouts never disagree on a fold. No drag and drop in Focus: the top isn't a status, so a partly working drag would mislead, and the menu moves cards. The top is newest-first (F2). Say if any of these is wrong.
 
 ## Release notes
 
-New **Focus** layout for the board: the cards that need you (Needs input and Completed) fill the top, and Backlog, Working and Settled are groups at the bottom. Switch layouts with the Board button, ⌘B or the palette.
+New **Focus** layout for the board: the cards that need you (Needs input and Completed) fill the top, and Working, Backlog and Settled are groups at the bottom. Switch layouts with the Board button, ⌘B or the palette.
