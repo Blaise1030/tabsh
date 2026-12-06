@@ -82,7 +82,7 @@ test('a fresh settings blob opens the board as a list', async ({ page, daemon })
 
   const board = page.locator('#board');
   await expect(board).toBeVisible();
-  await expect(board).toHaveClass(/\blist\b/);
+  await expect(board).toContainClass('list');
   expect(new URL(page.url()).searchParams.get('view')).toBeNull();
 });
 
@@ -120,7 +120,7 @@ test('cards move through the board', async ({ page, daemon, project }) => {
 
   // Archived starts folded to a strip: dropping a card on it archives it.
   await col(page, 'archived').scrollIntoViewIfNeeded();
-  await expect(col(page, 'archived')).toHaveClass(/folded/);
+  await expect(col(page, 'archived')).toContainClass('folded');
   await card(page, 'Fix login').dragTo(col(page, 'archived'));
   await expect(col(page, 'completed').locator('.board-card')).toHaveCount(0);
   await expect(col(page, 'archived').locator('.col-count')).toHaveText('1');
@@ -131,7 +131,7 @@ test('cards move through the board', async ({ page, daemon, project }) => {
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(col(page, 'archived').locator('.board-card').filter({ hasText: 'Fix login' })).toBeVisible();
   await toggle.click();
-  await expect(col(page, 'archived')).toHaveClass(/folded/);
+  await expect(col(page, 'archived')).toContainClass('folded');
   // It stays as it was left, across a reload.
   await openArchived(page);
   await page.reload();
@@ -150,10 +150,10 @@ test('the board shortcut steps through columns and a list', async ({ page, daemo
   await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'List me', project);
 
-  await expect(page.locator('#board')).not.toHaveClass(/\blist\b/);
+  await expect(page.locator('#board')).not.toContainClass('list');
   await expect(page.locator('#new-card')).toBeHidden(); // the shortcut does nothing while a dialog is open
   await page.keyboard.press(BOARD_KEY);
-  await expect(page.locator('#board')).toHaveClass(/\blist\b/);
+  await expect(page.locator('#board')).toContainClass('list');
   await expect(col(page, 'backlog').locator('.board-row').filter({ hasText: 'List me' })).toBeVisible();
   // The status heading keeps its band; a hovered row is lighter than it.
   const header = col(page, 'backlog').locator('header');
@@ -206,10 +206,70 @@ test('the board shortcut steps through columns and a list', async ({ page, daemo
   // Then the columns again, still on the board.
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toBeVisible();
-  await expect(page.locator('#board')).not.toHaveClass(/\blist\b/);
+  await expect(page.locator('#board')).not.toContainClass('list');
   await expect(col(page, 'needs_input').locator('.board-card:not(.board-row)')).toHaveCount(1);
   await page.keyboard.press(BOARD_KEY);
-  await expect(page.locator('#board')).toHaveClass(/\blist\b/);
+  await expect(page.locator('#board')).toContainClass('list');
+});
+
+// The list layout's stage groups are the kit's Collapsible: a heading is its
+// trigger (Enter or Space from the keyboard, with aria-expanded), its rows the
+// panel, and a fold survives a reload. Each row is built on the kit's Item and
+// still drags and opens the card menu.
+test('a list heading folds its rows as a Collapsible and each row is an Item', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await boardAlone(page);
+  await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
+  await newCard(page, 'Fold me', project);
+  await expect(card(page, 'Fold me')).toBeVisible();
+  // A second card waits in Backlog with its agent still to start, so its row
+  // shows that agent.
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
+  await newCard(page, 'Row me', project);
+  await expect(card(page, 'Row me')).toBeVisible();
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toContainClass('list');
+
+  for (const status of ['backlog', 'in_progress', 'needs_input', 'completed']) {
+    const head = col(page, status).locator('header .col-toggle');
+    await expect(head).toHaveAttribute('data-slot', 'collapsible-trigger');
+    await expect(head).toHaveAttribute('aria-expanded', 'true');
+  }
+  const toggle = col(page, 'in_progress').locator('.col-toggle');
+  // From the keyboard: Tab from Backlog's heading reaches In progress's.
+  await col(page, 'backlog').locator('.col-toggle').focus();
+  for (let i = 0; i < 10 && !(await toggle.evaluate((el) => el === document.activeElement)); i++) {
+    await page.keyboard.press('Tab');
+  }
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(card(page, 'Fold me')).toBeHidden();
+
+  await page.reload();
+  await expect(page.locator('#board')).toContainClass('list');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(card(page, 'Fold me')).toBeHidden();
+  await toggle.focus();
+  await page.keyboard.press('Space');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(card(page, 'Fold me')).toBeVisible();
+
+  // Every row is an Item.
+  const rows = page.locator('#board .board-row');
+  await expect(rows).toHaveCount(3); // Fold me, Row me and the first terminal's card
+  for (const slot of await rows.evaluateAll((rs) => rs.map((r) => r.getAttribute('data-slot')))) {
+    expect(slot).toBe('item');
+  }
+  // A row keeps its folder, agent and age.
+  const row = card(page, 'Row me');
+  await expect(row.locator('.row-folder')).toHaveText(project.split('/').pop() as string);
+  await expect(row.locator('.card-agent')).toHaveAttribute('title', 'true');
+  await expect(row.locator('.row-since')).toHaveText(/^(now|\d+[smhd])$/);
+  await card(page, 'Fold me').dragTo(col(page, 'completed').locator('header'));
+  await expect(col(page, 'completed').locator('.board-row').filter({ hasText: 'Fold me' })).toBeVisible();
+  await card(page, 'Fold me').click({ button: 'right' });
+  await expect(visibleMenu(page)).toHaveCount(1);
 });
 
 test("a card made from In progress's + starts its agent at once", async ({ page, daemon, project }) => {
@@ -349,7 +409,7 @@ test('the board hides the tabs, and the drawer expands over it', async ({ page, 
   for (const id of ['#tabs', '#explorer-btn', '#tab-group-btn']) await expect(page.locator(id)).toBeHidden();
   await expect(page.locator('#settings-btn')).toBeVisible();
   // The tab that was open stays in view, in the drawer.
-  await expect(page.locator('#frame')).toHaveClass(/in-drawer/);
+  await expect(page.locator('#frame')).toContainClass('in-drawer');
   await expect(page.locator('#frame .drawer-title')).toHaveText(tab ?? '');
 
   // Expanded, the board and its list step aside and the terminal has the page;
@@ -366,7 +426,7 @@ test('the board hides the tabs, and the drawer expands over it', async ({ page, 
   await page.locator('#drawer-expand').click();
   await expect(page.locator('.tabbar.on-board')).toBeVisible();
   await expect(page.locator('#board')).toBeVisible();
-  await expect(page.locator('#frame')).toHaveClass(/in-drawer/);
+  await expect(page.locator('#frame')).toContainClass('in-drawer');
 
   // Closed, the board has the whole page: no workspace.
   await page.locator('#drawer-close').click();
@@ -383,7 +443,7 @@ test('a card opens its terminal in a drawer beside the board', async ({ page, da
   await newCard(page, 'In a drawer', project);
   await card(page, 'In a drawer').click();
   await expect(page.locator('#board')).toBeVisible();
-  await expect(page.locator('#frame')).toHaveClass(/in-drawer/);
+  await expect(page.locator('#frame')).toContainClass('in-drawer');
   await expect(page.locator('#frame .drawer-title')).toHaveText('In a drawer');
   await expect(page.locator('#terms')).toBeVisible();
   expect(new URL(page.url()).searchParams.get('drawer')).toBe('1');
@@ -737,7 +797,7 @@ test('dragging a card does not light the file drop', async ({ page, daemon, proj
   await page.mouse.down();
   const to = await col(page, 'in_progress').locator('.board-cards').boundingBox();
   await page.mouse.move((to?.x ?? 0) + 20, (to?.y ?? 0) + 20, { steps: 5 });
-  await expect(page.locator('#drop-glow')).not.toHaveClass(/active/);
+  await expect(page.locator('#drop-glow')).not.toContainClass('active');
   await page.mouse.up();
   await expect(col(page, 'in_progress').locator('.board-card').filter({ hasText: 'Drag me' })).toBeVisible();
 });
@@ -999,7 +1059,7 @@ test('a filter query saves as a view and comes back after a reload', async ({ pa
   // Pressed and hovered, the field's button stays filled in the text color,
   // in a dark theme too (the default theme follows the system's).
   await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+  await expect(page.locator('html')).toContainClass('dark');
   const pressed = filters.getByRole('button', { name: 'tag', exact: true });
   await pressed.hover();
   const [fill, text] = await pressed.evaluate(async (el) => {

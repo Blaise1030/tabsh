@@ -787,14 +787,17 @@ export function FilterControls(props: { visible: boolean }): JSX.Element {
     <>
       <Popover open={open() && props.visible} onOpenChange={(next) => (next ? openFilterMenu() : closeFilterMenu())}>
         <PopoverTrigger
-          class={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'view-chip')}
+          class={cn(
+            buttonVariants({ variant: 'ghost', size: 'sm' }),
+            'view-chip max-w-48 gap-1.5 bg-muted text-foreground',
+          )}
           id="board-view-chip"
           title={query()}
           hidden={!(props.visible && filterOn())}
         >
           {chipLabel()}
           <Show when={modified()}>
-            <i class="modified" title="Edited since it was saved" />
+            <i class="modified size-1.5 shrink-0 rounded-full bg-primary" title="Edited since it was saved" />
           </Show>
         </PopoverTrigger>
         <PopoverTrigger

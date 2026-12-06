@@ -3,15 +3,18 @@
 // order. Its columns, cards and setup screen follow the sessions' states.
 // Names and notes are user text: child strings only.
 
-import type { JSX } from '@solidjs/web';
+import { Dynamic, type JSX } from '@solidjs/web';
 import { createEffect, createMemo, For, flush, onCleanup, Show, untrack } from 'solid-js';
 import { DOCS_URL } from '../../site.ts';
 import { focusAgentSurface } from '../chat/deliver.ts';
 import { api } from '../daemon/client.ts';
 import { Button } from '../kit/button.tsx';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../kit/collapsible.tsx';
+import { Item } from '../kit/item.tsx';
 import { listen } from '../kit/listen.ts';
 import { modalOpen } from '../kit/modal.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
+import { cn } from '../kit/utils.ts';
 import { go, here, onPlace } from '../nav/router.ts';
 import { tagColor } from '../sessions/labels.ts';
 import {
@@ -47,7 +50,7 @@ import {
   shortPath,
   since,
 } from './model.ts';
-import { openCardMenu } from './move-menu.tsx';
+import { openCardMenu, STATUS_GLYPH } from './move-menu.tsx';
 import { matches } from './query.ts';
 import { setStatus } from './status.ts';
 import { prBadge } from './worktree.ts';
@@ -163,8 +166,8 @@ function showBoard(open: boolean): void {
   if (!drawer()) setViewTurn({});
 }
 
-const StatusGlyph = (props: { status: Status }): JSX.Element => (
-  <i class="status-glyph" data-status={props.status}>
+const StatusGlyph = (props: { status: Status; class?: string }): JSX.Element => (
+  <i class={cn(STATUS_GLYPH, props.class)} data-status={props.status}>
     {glyph(props.status)}
   </i>
 );
@@ -220,9 +223,17 @@ const LONG_PRESS_MS = 500;
 let swallowClickUntil = 0;
 const PRESS_SLOP_PX = 8;
 
+// What a card and a row look like where they're the same: a drop line in
+// the gap above while a drag hovers it, faded while dragged, and on a phone
+// a long press opens the menu, not the system's callout.
+const FRAME =
+  "cursor-pointer text-[.8125rem] outline-none [&.dragging]:opacity-40 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] [&.drop-before]:relative [&.drop-before]:before:pointer-events-none [&.drop-before]:before:absolute [&.drop-before]:before:h-0.5 [&.drop-before]:before:rounded-[1px] [&.drop-before]:before:bg-muted-foreground [&.drop-before]:before:content-['']";
+
 function CardFrame(props: {
   session: Session;
   class: string;
+  // A list row: the kit's Item, as an article.
+  item?: boolean;
   ref: (el: HTMLElement) => void;
   children: JSX.Element;
 }): JSX.Element {
@@ -238,14 +249,15 @@ function CardFrame(props: {
   };
   onCleanup(cancelPress);
   return (
-    <article
+    <Dynamic
+      component={props.item ? ItemArticle : 'article'}
       ref={[
         (node) => {
           el = node;
           props.ref(node);
         },
       ]}
-      class={props.class}
+      class={cn(FRAME, props.class)}
       draggable="true"
       tabindex="0"
       aria-haspopup="menu"
@@ -297,9 +309,14 @@ function CardFrame(props: {
       }}
     >
       {props.children}
-    </article>
+    </Dynamic>
   );
 }
+
+// CardFrame's class is always a string (cn), as the Item takes it.
+const ItemArticle = (p: JSX.HTMLAttributes<HTMLElement> & { class?: string }) => (
+  <Item as="article" size="sm" {...(p as Omit<typeof p, 'class'>)} class={p.class} />
+);
 
 function AgentIcon(props: { session: Session }): JSX.Element {
   const card = props.session.card;
@@ -307,7 +324,7 @@ function AgentIcon(props: { session: Session }): JSX.Element {
   return (
     <Show when={agent()} keyed>
       {(name) => (
-        <span class="card-agent" title={name}>
+        <span class="card-agent inline-flex flex-none [&_svg]:size-3" title={name}>
           {providerIcon(name)()}
         </span>
       )}
@@ -322,12 +339,15 @@ function tagBox(tags: string[], pill: boolean): JSX.Element {
   if (!tags.length) return null;
   const badges = tags.map((t) => tagBadge(t));
   return pill ? (
-    <span class="card-tags">
+    <span class="card-tags flex min-w-7 flex-[0_100_auto] flex-nowrap items-center gap-1 overflow-hidden *:flex-none">
       {badges}
-      <span class="tag-more" hidden />
+      <span
+        class="tag-more inline-flex h-5 min-h-0 cursor-default items-center gap-[.1875rem] self-center border-0 bg-transparent px-0.5 leading-[0] [&_i]:size-2 [&_i]:rounded-full [&_i]:bg-(--tag) hover:[&_i]:brightness-120"
+        hidden
+      />
     </span>
   ) : (
-    <div class="card-tags">{badges}</div>
+    <div class="card-tags flex flex-wrap gap-1">{badges}</div>
   );
 }
 
@@ -355,27 +375,39 @@ function Row(props: { session: Session }): JSX.Element {
   return (
     <CardFrame
       session={s}
-      class="board-card board-row"
+      item
+      class="board-card board-row min-h-10 flex-row flex-wrap content-center items-center gap-x-2.5 gap-y-0.5 rounded-md border-0 bg-transparent py-1 pr-2 pl-[calc(.75rem+14px+.375rem)] text-[.8125rem] hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] [&.drop-before]:before:inset-x-0 [&.drop-before]:before:-top-px"
       ref={(el) => {
         row = el;
         measures.set(el, fit);
       }}
     >
-      <StatusGlyph status={status()} />
-      <span class="card-title" title={name()}>
+      {/* The glyph hangs in the row's left padding, so a wrapped second line
+          starts under the title and the glyph never leaves its line. */}
+      <StatusGlyph status={status()} class="-mr-1 ml-[calc(-14px-.375rem)]" />
+      <span class="card-title block max-w-full min-w-0 flex-[0_1_auto] truncate font-medium" title={name()}>
         {name()}
       </span>
-      <div class="row-end">
-        <Show when={card().note}>{(note) => <span class="row-note">{note()}</span>}</Show>
+      {/* The note and this cluster follow the title while they fit, and wrap
+          under it once they don't: the note under the title, the rest at the
+          bottom right. */}
+      <div class="row-end ml-auto flex max-w-full flex-[1_0_auto] flex-wrap items-center justify-end gap-x-2.5 gap-y-1.5">
+        <Show when={card().note}>{(note) => <span class={ROW_NOTE}>{note()}</span>}</Show>
         {tagBox(tags(), true)}
-        <span class="card-meta row-folder" data-path={shortPath(cwd()) || '~'}>
+        <span
+          class={cn(
+            META,
+            'row-folder max-w-32 min-w-5 flex-[0_100_auto] overflow-hidden [&.icon-only]:min-w-0 [&.icon-only]:flex-none [&.icon-only>span]:hidden [&>svg]:flex-none',
+          )}
+          data-path={shortPath(cwd()) || '~'}
+        >
           {icons.folder()}
           <span>{folderName(cwd()) || '~'}</span>
         </span>
         <Show when={prBadge(card().prState)}>
           {(badge) => (
             <a
-              class="pr-badge"
+              class={PR_BADGE}
               href={card().prUrl ?? undefined}
               data-state={badge().state}
               target="_blank"
@@ -386,12 +418,16 @@ function Row(props: { session: Session }): JSX.Element {
             </a>
           )}
         </Show>
-        <Show when={card().cleanupNote}>{(text) => <span class="row-note card-cleanup-note">{text()}</span>}</Show>
-        <Show when={card().prError}>{(err) => <span class="row-note card-pr-error">{err()}</span>}</Show>
-        <span class="card-meta">
+        <Show when={card().cleanupNote}>
+          {(text) => <span class={cn(ROW_NOTE, 'card-cleanup-note')}>{text()}</span>}
+        </Show>
+        <Show when={card().prError}>
+          {(err) => <span class={cn(ROW_NOTE, 'card-pr-error text-destructive')}>{err()}</span>}
+        </Show>
+        <span class={cn(META, 'flex-none')}>
           <AgentIcon session={s} />
         </span>
-        <span class="card-meta row-since">{since(card().statusAt, time())}</span>
+        <span class={cn(META, 'row-since flex-none')}>{since(card().statusAt, time())}</span>
       </div>
     </CardFrame>
   );
@@ -400,6 +436,13 @@ function Row(props: { session: Session }): JSX.Element {
 // Tags that don't fit collapse into colored dots; hovering them lists those
 // tags. The folder shows its name, or only its icon once squeezed to a
 // sliver; hovering it shows the name, then the whole path.
+const META = 'card-meta flex min-w-0 items-center gap-1.5 text-[.75rem] text-muted-foreground [&_span]:truncate';
+const ROW_NOTE = 'row-note w-24 min-w-0 flex-[1_1_6rem] truncate text-[.75rem] text-muted-foreground';
+const NOTE = 'card-note line-clamp-2 text-[.75rem] wrap-anywhere text-muted-foreground in-[.expanded]:line-clamp-none';
+// A worktree card's pull request, in its state's colour.
+const PR_BADGE =
+  'pr-badge inline-flex w-fit items-center rounded-sm px-[.45rem] py-[.2rem] text-[.6875rem] leading-none font-medium no-underline data-[state=closed]:bg-[color-mix(in_srgb,#f43f5e_18%,transparent)] data-[state=closed]:text-[#9f1239] data-[state=merged]:bg-[color-mix(in_srgb,#8b5cf6_18%,transparent)] data-[state=merged]:text-[#5b21b6] data-[state=open]:bg-[color-mix(in_srgb,#22c55e_18%,transparent)] data-[state=open]:text-[#166534]';
+
 function fitRowEnd(row: HTMLElement, tags: string[]): void {
   const folder = row.querySelector<HTMLElement>('.row-folder');
   folder?.classList.remove('icon-only');
@@ -458,7 +501,8 @@ function openTagPop(more: HTMLElement): void {
   if (names.length === 0 || more.hidden) return;
   closeTagPop();
   const pop = document.createElement('div');
-  pop.className = 'tag-more-pop';
+  pop.className =
+    'tag-more-pop fixed z-60 flex max-w-64 flex-col items-start gap-1 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-[0_4px_12px_rgb(0_0_0/.18)]';
   pop.setAttribute('role', 'tooltip');
   pop.addEventListener('mouseenter', () => window.clearTimeout(hideTagPop));
   pop.addEventListener('mouseleave', () => scheduleHideTagPop());
@@ -570,25 +614,27 @@ function Card(props: { session: Session }): JSX.Element {
   return (
     <CardFrame
       session={s}
-      class="board-card"
+      class="board-card flex flex-col gap-1.5 rounded-md border border-border bg-card px-3 py-2.5 text-card-foreground hover:bg-accent focus-visible:bg-accent [&.drop-before]:before:-inset-x-px [&.drop-before]:before:top-[calc(-.25rem-2px)] [&.drop-before]:first:before:top-[calc(-.125rem-1px)]"
       ref={(node) => {
         el = node;
         measures.set(node, measure);
       }}
     >
-      <div class="card-top">
-        <span class="card-title">{name()}</span>
+      <div class="flex items-start gap-2">
+        <span class="card-title line-clamp-2 min-w-0 flex-1 font-medium wrap-anywhere in-[.expanded]:line-clamp-none">
+          {name()}
+        </span>
         <StatusGlyph status={status()} />
       </div>
-      <div class="card-meta">
+      <div class={META}>
         {icons.folder()}
         <span>{shortPath(card().cwd) || '~'}</span>
       </div>
-      <Show when={card().branch}>{(branch) => <div class="card-meta card-branch">{branch()}</div>}</Show>
+      <Show when={card().branch}>{(branch) => <div class={cn(META, 'card-branch')}>{branch()}</div>}</Show>
       <Show when={prBadge(card().prState)}>
         {(badge) => (
           <a
-            class="pr-badge"
+            class={PR_BADGE}
             href={card().prUrl ?? undefined}
             data-state={badge().state}
             target="_blank"
@@ -600,9 +646,11 @@ function Card(props: { session: Session }): JSX.Element {
         )}
       </Show>
       {tagBox(tags(), false)}
-      <Show when={note()}>{(text) => <div class="card-note">{text()}</div>}</Show>
-      <Show when={card().cleanupNote}>{(text) => <div class="card-note card-cleanup-note">{text()}</div>}</Show>
-      <Show when={card().prError}>{(err) => <div class="card-note card-pr-error">{err()}</div>}</Show>
+      <Show when={note()}>{(text) => <div class={NOTE}>{text()}</div>}</Show>
+      <Show when={card().cleanupNote}>{(text) => <div class={cn(NOTE, 'card-cleanup-note')}>{text()}</div>}</Show>
+      <Show when={card().prError}>
+        {(err) => <div class={cn(NOTE, 'card-pr-error text-destructive')}>{err()}</div>}
+      </Show>
       <Show when={cut() || open()}>
         <Button
           variant="link"
@@ -621,7 +669,7 @@ function Card(props: { session: Session }): JSX.Element {
           {open() ? 'Show less' : 'Show more'}
         </Button>
       </Show>
-      <div class="card-meta">
+      <div class={META}>
         <AgentIcon session={s} />
         {since(card().statusAt, time())}
       </div>
@@ -708,53 +756,99 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
   const count = () => String(columns()[status].length);
   let list!: HTMLDivElement;
   let col!: HTMLElement;
-  const lists = (
-    <div ref={list} class="board-cards" hidden={folded()}>
-      <For each={columns()[status]}>{(s) => (asList ? <Row session={s} /> : <Card session={s} />)}</For>
-    </div>
-  ) as HTMLElement;
-  list.addEventListener('scroll', () => updateListFades(list), { passive: true });
-  listSized.observe(list);
-  // Cards coming and going change the list's height without resizing it.
-  const cardsMoved = new MutationObserver((changes) => {
-    for (const c of changes) {
-      for (const n of c.addedNodes) if (n instanceof Element) listSized.observe(n);
-      for (const n of c.removedNodes) if (n instanceof Element) listSized.unobserve(n);
-    }
-    updateListFades(list);
-  });
-  cardsMoved.observe(list, { childList: true });
-  for (const c of list.children) listSized.observe(c);
+  // Its cards' box: the column's scroller, or the list's rows (a collapsible
+  // panel, kept mounted while folded so a drop still finds it).
+  const bindList = (el: HTMLDivElement) => {
+    list = el;
+    list.addEventListener('scroll', () => updateListFades(list), { passive: true });
+    listSized.observe(list);
+    // Cards coming and going change the list's height without resizing it.
+    const cardsMoved = new MutationObserver((changes) => {
+      for (const c of changes) {
+        for (const n of c.addedNodes) if (n instanceof Element) listSized.observe(n);
+        for (const n of c.removedNodes) if (n instanceof Element) listSized.unobserve(n);
+      }
+      updateListFades(list);
+    });
+    cardsMoved.observe(list, { childList: true });
+    for (const c of list.children) listSized.observe(c);
+    unbindList = () => {
+      cardsMoved.disconnect();
+      listSized.unobserve(list);
+      for (const c of list.children) listSized.unobserve(c);
+    };
+  };
+  // A ref can't register a cleanup; the column's body does, for both.
+  let unbindList = () => {};
   onCleanup(() => {
-    cardsMoved.disconnect();
-    listSized.unobserve(list);
-    for (const c of list.children) listSized.unobserve(c);
+    unbindList();
     resized.unobserve(col);
   });
-  const header = foldable ? (
-    <Button
-      variant="ghost"
-      class="col-toggle"
-      aria-expanded={!folded() ? 'true' : 'false'}
-      onClick={() => toggleCollapsed(status)}
-    >
-      {icons.chevronDown()}
-      <StatusGlyph status={status} />
-      <span class="col-name">{name}</span>
-      <span class="col-count">{count()}</span>
-    </Button>
-  ) : (
+  const cardsClass = cn(
+    "board-cards flex flex-col [&.drop-end]:after:block [&.drop-end]:after:h-0.5 [&.drop-end]:after:rounded-[1px] [&.drop-end]:after:bg-muted-foreground [&.drop-end]:after:content-['']",
+    asList
+      ? 'min-h-0 flex-none gap-0 p-0'
+      : 'fade-y min-h-12 flex-1 gap-2 overflow-y-auto rounded-lg p-0.5 [&.fade-bottom]:[--fade-b:4rem] [&.fade-top]:[--fade-t:4rem]',
+  );
+  const items = () => (
+    <For each={columns()[status]}>{(s) => (asList ? <Row session={s} /> : <Card session={s} />)}</For>
+  );
+  // Folded in the columns layout, Archived is a narrow strip, its name
+  // running down it, docked at the board's right edge.
+  const strip = () => !asList && folded();
+  const name_ = () => (
     <>
       <StatusGlyph status={status} />
-      <span class="col-name">{name}</span>
-      <span class="col-count">{count()}</span>
+      <span class={cn('col-name', strip() && '[writing-mode:vertical-rl]')}>{name}</span>
+      <span class="col-count font-normal text-muted-foreground">{count()}</span>
     </>
+  );
+  const headerClass = () =>
+    cn(
+      'flex min-h-9 items-center gap-2 text-[.8125rem] font-medium',
+      asList
+        ? 'sticky top-0 z-1 mb-0.5 rounded-md bg-muted pr-1 in-[.drop-into]:shadow-[inset_0_0_0_1px_var(--muted-foreground)]'
+        : strip()
+          ? 'flex-1 p-0 in-[.drop-into]:rounded-lg in-[.drop-into]:shadow-[inset_0_0_0_2px_var(--muted-foreground)]'
+          : 'px-1 pt-1 pb-2',
+    );
+  // A foldable status is the kit's Collapsible: its heading is the trigger
+  // (click, Enter or Space; `aria-expanded`), its cards the panel.
+  const Foldable = () => (
+    <Collapsible class="contents" open={!folded()} onOpenChange={() => toggleCollapsed(status)}>
+      <header class={headerClass()}>
+        <CollapsibleTrigger
+          render={(trigger) => (
+            <Button
+              {...trigger}
+              variant="ghost"
+              class={cn(
+                'col-toggle h-auto min-w-0 flex-1 cursor-pointer justify-start gap-2 self-stretch rounded-[inherit] py-0 pr-0 pl-2 text-[.8125rem] font-medium hover:bg-transparent focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-expanded:bg-transparent dark:hover:bg-transparent [&>svg:first-child]:size-3.5! [&>svg:first-child]:text-muted-foreground [&>svg:first-child]:transition-transform aria-[expanded=false]:[&>svg:first-child]:-rotate-90',
+                !asList && !strip() && 'pl-1',
+                strip() && 'flex-col justify-start gap-2.5 px-0 py-2 hover:bg-muted dark:hover:bg-muted',
+              )}
+            >
+              {icons.chevronDown()}
+              {name_()}
+            </Button>
+          )}
+        />
+        {ADDABLE.includes(status) && <NewCardButton status={status} name={name} />}
+      </header>
+      <CollapsibleContent keepMounted ref={bindList} class={cardsClass}>
+        {items()}
+      </CollapsibleContent>
+    </Collapsible>
   );
   const node = (
     // biome-ignore lint/a11y/noStaticElementInteractions: a drop target for dragged cards; the keyboard moves cards through their menu
     <section
       ref={col}
-      class={['board-col', { folded: folded() }]}
+      class={cn(
+        'board-col flex min-h-0 flex-col',
+        asList ? 'flex-none' : strip() ? 'ml-auto flex-[0_0_3rem] border-l border-border pl-2' : 'flex-[0_0_18rem]',
+        folded() && 'folded',
+      )}
       data-status={status}
       onDragOver={(e) => {
         e.preventDefault();
@@ -773,12 +867,20 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
         if (id) void move(id, status, before);
       }}
     >
-      <header>
-        {header}
-        {/* New cards start in Backlog or In progress; the others are reached by moving a card. */}
-        {ADDABLE.includes(status) && <NewCardButton status={status} name={name} />}
-      </header>
-      {lists}
+      {foldable ? (
+        <Foldable />
+      ) : (
+        <>
+          <header class={headerClass()}>
+            {name_()}
+            {/* New cards start in Backlog or In progress; the others are reached by moving a card. */}
+            {ADDABLE.includes(status) && <NewCardButton status={status} name={name} />}
+          </header>
+          <div ref={bindList} class={cardsClass}>
+            {items()}
+          </div>
+        </>
+      )}
     </section>
   );
   // In the list layout, rows coming, going or folding move the board's own
@@ -832,16 +934,18 @@ function Onboarding(): JSX.Element {
   }
   // The shape of shadcn's Empty: header (icon, title, description), content, link.
   return (
-    <div class="board-onboarding">
-      <div class="board-onboarding-header">
-        <div class="board-onboarding-icon">{icons.boardOnboarding()}</div>
-        <h2>Connect your agents</h2>
-        <p>
+    <div class="board-onboarding flex min-w-0 flex-1 flex-col items-center justify-center gap-4 p-6 text-center text-balance">
+      <div class="flex max-w-96 flex-col items-center gap-2">
+        <div class="mb-2 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+          {icons.boardOnboarding()}
+        </div>
+        <h2 class="m-0 text-sm font-medium tracking-tight">Connect your agents</h2>
+        <p class="m-0 text-sm/relaxed text-muted-foreground">
           Cards move on their own when your coding agent reports what it is doing. Let Claude Code wire up its own hooks
           to get started.
         </p>
       </div>
-      <div class="board-onboarding-actions">
+      <div class="flex w-full max-w-96 justify-center gap-2">
         <Button size="sm" disabled={busy()} onClick={() => void setUp()}>
           Set up with Claude Code
         </Button>
@@ -850,7 +954,12 @@ function Onboarding(): JSX.Element {
         </Button>
       </div>
       {/* biome-ignore lint/a11y/noAmbiguousAnchorText: the setup screen's link to the board's docs, under its description */}
-      <a class="board-onboarding-more" href={BOARD_DOCS} target="_blank" rel="noopener noreferrer">
+      <a
+        class="inline-flex h-7 items-center gap-1 px-2.5 text-[.8rem] font-medium text-muted-foreground no-underline underline-offset-4 hover:underline"
+        href={BOARD_DOCS}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
         Learn more
         {icons.arrowUpRight()}
       </a>
@@ -914,7 +1023,13 @@ export function Board(): JSX.Element {
       id="board"
       aria-label="Board"
       hidden={!isShown()}
-      class={{ list: shape() === 'list' }}
+      class={cn(
+        'flex min-h-0 min-w-0 flex-1 gap-3 bg-background p-3',
+        shape() === 'list'
+          ? // Only the board scrolls, vertically; rows fade into the pinned heading.
+            'list fade-y flex-col gap-1 overflow-x-hidden overflow-y-auto [--fade-head:3rem] [&.fade-bottom]:[--fade-b:4rem] [&.fade-top]:[--fade-t:2.5rem]'
+          : 'fade-x overflow-x-auto [&.fade-left]:[--fade-l:3rem] [&.fade-right]:[--fade-r:3rem]',
+      )}
       // A click on the board's empty space closes the drawer; one on a card
       // opens that card in it instead, and controls keep their own clicks.
       onClick={(e) => {
