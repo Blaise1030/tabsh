@@ -137,6 +137,17 @@ mod tests {
     /// The editor (CodeMirror, marked) loads on the first Cmd-click, and the
     /// explorer's tree library when the sidebar first opens, not with the
     /// page: nothing the entry script imports statically may contain them.
+    /// Nor the chat, the palette, New card, the tour or the card menu, each
+    /// loaded on first use (#271).
+    /// A string only each lazy surface's own code holds, and the surface.
+    const LAZY: [(&str, &str); 5] = [
+        ("message-scroller", "the chat"),
+        ("palette-input", "the palette"),
+        ("new-card-folders", "New card"),
+        ("data-welcome-next", "the tour"),
+        ("drawer-move", "the card menu"),
+    ];
+
     #[test]
     fn entry_script_does_not_bundle_the_editor() {
         let assets = crate::web::assets::app_assets();
@@ -178,6 +189,16 @@ mod tests {
             assert!(
                 !asset(name).contains("file-tree-container"),
                 "{name} bundles the file tree"
+            );
+            for (marker, what) in LAZY {
+                assert!(!asset(name).contains(marker), "{name} bundles {what}");
+            }
+        }
+        for (marker, what) in LAZY {
+            assert!(
+                assets.iter().any(|(n, b)| n.ends_with(".js")
+                    && String::from_utf8_lossy(b).contains(marker)),
+                "no chunk holds {what}"
             );
         }
         // The marker is real: the editor's own chunks do contain it.

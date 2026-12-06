@@ -38,7 +38,9 @@ test('arrow keys work after changing page', async ({ page, daemon }) => {
 
 const sessionRows = (page: Page) => items(page).and(page.locator('[data-session]'));
 // The dialog stays on the page while closed: a missing one fails, not passes.
-const paletteOpen = (page: Page) => page.locator('#palette').evaluate((d) => d.checkVisibility());
+// Not on the page before it first opens: closed.
+const paletteOpen = (page: Page) =>
+  page.locator('#palette').evaluateAll((ds) => ds.some((d) => (d as HTMLElement).checkVisibility()));
 const urlTab = (page: Page) => new URL(page.url()).searchParams.get('tab');
 
 // A named card, made on the daemon; the app picks it up from the board events.

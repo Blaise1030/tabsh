@@ -35,6 +35,7 @@ import type { BoardLayout } from '../settings/schema.ts';
 import { current, keyHint, onSaved, saveSetting } from '../settings/settings.ts';
 import { phone } from '../ui/dom.ts';
 import { glyph, icons, providerIcon } from '../ui/icons.tsx';
+import { openCardMenu, STATUS_GLYPH } from './card-menu.ts';
 import { closeFilterMenu, FilterControls, filterNode, initFilter } from './filter-menu.tsx';
 import {
   asStatus,
@@ -50,7 +51,6 @@ import {
   shortPath,
   since,
 } from './model.ts';
-import { openCardMenu, STATUS_GLYPH } from './move-menu.tsx';
 import { matches } from './query.ts';
 import { setStatus } from './status.ts';
 import { prBadge } from './worktree.ts';

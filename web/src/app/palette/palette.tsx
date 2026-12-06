@@ -1,7 +1,8 @@
 // The command palette, Solid UI's Command in a Solid UI Dialog: settings with
-// live preview, recording a keybinding, editing a text (agent providers), the
-// keybindings that open it and switch tabs, and the settings button. The
+// live preview, recording a keybinding, editing a text (agent providers). The
 // palette filters its own rows (palette/search.ts), for the `>` prefix.
+// `init.ts` loads this the first time the palette opens, and holds the
+// keybindings that open it and switch tabs, and the settings button.
 import type { JSX } from '@solidjs/web';
 import { createMemo, For, flush, Show } from 'solid-js';
 import { activeViewId, applyView, boardViews } from '../board/filter-menu.tsx';
@@ -20,9 +21,8 @@ import {
   CommandList,
 } from '../kit/command.tsx';
 import { Dialog, DialogContent, DialogTitle } from '../kit/dialog.tsx';
-import { modalOpen } from '../kit/modal.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
-import { back, backPastPalette, forward, go, here, isLeavingPalette, isPaletteEntry, onPlace } from '../nav/router.ts';
+import { back, backPastPalette, go, here, isLeavingPalette, isPaletteEntry } from '../nav/router.ts';
 import {
   addRemoteDevice,
   forgetRemote,
@@ -32,19 +32,20 @@ import {
   revokeRemoteDevice,
   toggleSharing,
 } from '../remote/share.ts';
-import { cycleTab, isChatCard, onActivate, onScreen, store } from '../sessions/store.ts';
-import { comboFromEvent, comboProblem, type KeyId, matchesKey } from '../settings/keys.ts';
+import { isChatCard, onScreen, store } from '../sessions/store.ts';
+import { comboFromEvent, comboProblem, type KeyId } from '../settings/keys.ts';
 import type { Settings } from '../settings/schema.ts';
-import { applySettings, current, keyHint, saveSetting, setPreviewing } from '../settings/settings.ts';
+import { applySettings, current, saveSetting, setPreviewing } from '../settings/settings.ts';
 import { previewChime } from '../sound/chime.ts';
 import { previewSound } from '../sound/packs.ts';
 import { aboutRows, loadAbout } from '../ui/about.ts';
 import { isMac } from '../ui/dom.ts';
 import { icons } from '../ui/icons.tsx';
 import { type Performance, performanceRows } from '../ui/performance.ts';
-import { showWelcome } from '../welcome/view.tsx';
+import { showWelcome } from '../welcome/welcome.ts';
+import { visits } from './init.ts';
 import { type PaletteItem, type PaletteSession, pages, type TextEdit } from './pages.ts';
-import { itemMatches, parseQuery, recentFirst, sessionMatches, visit } from './search.ts';
+import { itemMatches, parseQuery, recentFirst, sessionMatches } from './search.ts';
 
 const paletteInput = () => document.getElementById('palette-input') as HTMLInputElement;
 // The page shown, or null while closed. Only the palette step assigns it.
@@ -61,8 +62,6 @@ const [placeholder, setPlaceholder] = syncSignal('');
 // The highlighted row's id: Enter runs it, and a setting there is previewed.
 const [highlight, setHighlight] = syncSignal<string | null>(null);
 let performanceView: [string, string][] | null = null;
-// The cards gone to in this page, latest first, for the Sessions group's order.
-let visits: string[] = [];
 
 async function loadPerformance(): Promise<void> {
   const info: Performance | null = await daemonFetch('/api/performance')
@@ -76,7 +75,7 @@ function paletteSessions(): PaletteSession[] {
   const cards = store.sessions
     .filter((s) => !s.leaving())
     .map((s) => ({ s, id: s.id, statusAt: s.card().statusAt, archived: s.card().status === 'archived' }));
-  return recentFirst(cards, visits, store.active?.id ?? null).map(({ s }, rank) => ({
+  return recentFirst(cards, visits(), store.active?.id ?? null).map(({ s }, rank) => ({
     id: s.id,
     title: s.name(),
     status: s.card().status,
@@ -346,7 +345,7 @@ function startEditing(edit: TextEdit): void {
 }
 
 // While editing, Enter saves and Esc goes back to the page.
-function editKey(e: KeyboardEvent): void {
+export function editKey(e: KeyboardEvent): void {
   if (!editing || !opened || e.target !== paletteInput()) return;
   if (e.key !== 'Enter' && e.key !== 'Escape') return;
   e.preventDefault();
@@ -369,7 +368,7 @@ function editKey(e: KeyboardEvent): void {
 
 // While recording, every key press is the palette's: Esc cancels, a lone
 // modifier waits for the rest, and anything else is saved or explained.
-function recordKey(e: KeyboardEvent): void {
+export function recordKey(e: KeyboardEvent): void {
   if (!recording || !opened) return;
   e.preventDefault();
   e.stopImmediatePropagation(); // capture phase: keep it from the palette's own keys and the terminal
@@ -392,7 +391,7 @@ function recordKey(e: KeyboardEvent): void {
 // Esc, or Backspace in an empty field, returns to the page that opened this
 // one (a provider's page to the providers list). On the root page Esc closes
 // the palette, whatever is typed.
-function backKey(e: KeyboardEvent): void {
+export function backKey(e: KeyboardEvent): void {
   if (!opened || editing || recording || e.target !== paletteInput()) return;
   const isBack = e.key === 'Escape' || (e.key === 'Backspace' && !paletteInput().value);
   if (!isBack) return;
@@ -460,109 +459,22 @@ export function closePalette(): void {
   else go({ palette: null }, 'replace');
 }
 
-// Opening the palette is a push; when it is already open, it closes.
-export function openPalette(at: string = 'root'): void {
-  if (opened) closePalette();
-  else go({ palette: at });
+// Whether the palette is open, at once.
+export const isOpened = (): boolean => opened;
+
+// The palette step, once this has loaded: open on the place's page (an
+// unknown one opens the root page, and the URL is set to say so), or closed.
+export function step(to: { palette: string | null }): { palette: string } | undefined {
+  const known = !to.palette || Object.hasOwn(palettePages(), to.palette);
+  showPalette(known ? to.palette : 'root');
+  return known ? undefined : { palette: 'root' };
 }
 
-// The group button and its keybinding: the palette straight on its grouping
-// page, closed again when it is already there.
-export function openGroupPalette(): void {
-  if (opened) {
-    if (page() === 'tabGrouping') closePalette();
-    else go({ palette: 'tabGrouping' }, 'replace');
-    return;
-  }
-  openPalette('tabGrouping');
-}
-
-export function initPalette(): void {
-  onActivate(() => {
-    if (store.active) visits = visit(visits, store.active.id);
-  });
-
+// Run once, as `init.ts` loads this.
+export function init(): void {
   // A sharing change that lands redraws the page showing it, unless a name is
   // being typed there.
   onRemoteChange(() => {
     if (opened && isRemotePage(page()) && !editing) showPage(page() as string);
   });
-
-  // An unknown page opens the root page, and the URL says so.
-  onPlace('palette', (to) => {
-    const known = !to.palette || Object.hasOwn(palettePages(), to.palette);
-    showPalette(known ? to.palette : 'root');
-    return known ? undefined : { palette: 'root' };
-  });
-
-  // Added first, so a key being recorded never reaches the listeners below.
-  window.addEventListener('keydown', recordKey, true);
-  window.addEventListener('keydown', editKey, true);
-  window.addEventListener('keydown', backKey, true);
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      if (!matchesKey(e, current.saved.keyPalette)) return;
-      e.preventDefault();
-      e.stopPropagation(); // capture phase: keep it away from the terminal
-      openPalette();
-    },
-    true,
-  );
-
-  // The next/previous tab keybindings cycle through tabs, wrapping at the ends.
-  // (Ctrl+Tab and ⌘⇧[ ] belong to the browser and never reach the page.)
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      if (opened) return;
-      const step = matchesKey(e, current.saved.keyNextTab) ? 1 : matchesKey(e, current.saved.keyPrevTab) ? -1 : 0;
-      if (!step) return;
-      e.preventDefault();
-      e.stopPropagation(); // capture phase: keep it away from the terminal
-      cycleTab(step);
-    },
-    true,
-  );
-
-  // The group keybinding opens the palette straight on its grouping page.
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      if (opened) return;
-      if (!matchesKey(e, current.saved.keyGroupTabs)) return;
-      e.preventDefault();
-      e.stopPropagation(); // capture phase: keep it away from the terminal
-      openGroupPalette();
-    },
-    true,
-  );
-
-  // The back and forward keybindings walk the history, unless a dialog
-  // other than the palette has the page.
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      const step = matchesKey(e, current.saved.keyBack)
-        ? 'back'
-        : matchesKey(e, current.saved.keyForward)
-          ? 'forward'
-          : '';
-      if (!step || modalOpen('#palette')) return;
-      e.preventDefault();
-      e.stopPropagation(); // capture phase: keep it away from the terminal
-      if (step === 'back') back();
-      else forward();
-    },
-    true,
-  );
-
-  const settingsBtn = document.getElementById('settings-btn') as HTMLButtonElement;
-  keyHint(settingsBtn, 'Settings', 'keyPalette');
-  settingsBtn.onclick = () => openPalette();
-
-  // The group button beside it opens the palette on the grouping page.
-  const groupBtn = document.getElementById('tab-group-btn') as HTMLButtonElement;
-  keyHint(groupBtn, 'Group tabs', 'keyGroupTabs');
-  groupBtn.onclick = openGroupPalette;
 }
