@@ -373,7 +373,7 @@ test('clean archive removes the worktree; restore recreates it before the shell 
     );
     await visibleMenu(page).getByRole('menuitem', { name: 'Restore', exact: true }).click();
     await openCardMenu(page, card(page, 'Clean archive'));
-    await visibleMenu(page).getByRole('menuitem', { name: 'In progress', exact: true }).click();
+    await visibleMenu(page).getByRole('menuitemradio', { name: 'In progress', exact: true }).click();
     await card(page, 'Clean archive').click();
     await expect.poll(() => existsSync(wt), { timeout: 15_000 }).toBe(true);
     await typeInTerminal(page, `pwd; git branch --show-current; echo recreated-ok`);
@@ -412,7 +412,7 @@ test('restoring after a moved repo reports missing repo and starts no shell', as
     await visibleMenu(page).getByRole('menuitem', { name: 'Restore', exact: true }).click();
     // Move to In progress so ensure runs before spawn.
     await openCardMenu(page, card(page, 'Missing repo'));
-    await visibleMenu(page).getByRole('menuitem', { name: 'In progress', exact: true }).click();
+    await visibleMenu(page).getByRole('menuitemradio', { name: 'In progress', exact: true }).click();
     await expect(card(page, 'Missing repo').locator('.card-cleanup-note')).toContainText(
       'repo missing',
       { timeout: 15_000 },
