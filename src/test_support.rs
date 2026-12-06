@@ -23,6 +23,7 @@ pub(crate) fn test_state_at(db_path: &str) -> AppState {
         remote: Arc::new(remote),
         port: 7681,
         host: None,
+        merge_cleanup_at: Default::default(),
     };
     state
         .chats
@@ -50,6 +51,7 @@ pub(crate) fn test_state() -> AppState {
         remote: Arc::new(remote),
         port: 7681,
         host: None,
+        merge_cleanup_at: Default::default(),
     };
     state
         .chats

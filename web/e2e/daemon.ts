@@ -15,6 +15,8 @@ export interface Daemon {
   dir: string;
   // The pairing token, read from the state dir's `token` file.
   token: string;
+  // Stops the daemon without deleting its state dir (for restart tests).
+  stop: () => Promise<void>;
   // Stops the daemon and deletes its state dir.
   cleanup: () => Promise<void>;
 }
@@ -36,10 +38,13 @@ function freePort(): Promise<number> {
 }
 
 // `env` is merged over the daemon's environment, e.g. TABSH_REMOTE_ADDRESS for
-// the specs that need the second listener.
-export async function startDaemon(opts: { env?: Record<string, string> } = {}): Promise<Daemon> {
+// the specs that need the second listener. Pass `dir` to reuse a state dir
+// after `stop()` (merge-cleanup restart).
+export async function startDaemon(
+  opts: { env?: Record<string, string>; dir?: string } = {},
+): Promise<Daemon> {
   const bin = process.env.TABSH_BIN ?? defaultBin;
-  const dir = await mkdtemp(path.join(tmpdir(), 'tabsh-e2e-'));
+  const dir = opts.dir ?? (await mkdtemp(path.join(tmpdir(), 'tabsh-e2e-')));
   const port = await freePort();
   const child = spawn(bin, [String(port)], {
     env: {
@@ -74,14 +79,14 @@ export async function startDaemon(opts: { env?: Record<string, string> } = {}): 
     check();
   }).catch(async (e: unknown) => {
     child.kill('SIGKILL');
-    await rm(dir, { recursive: true, force: true });
+    if (!opts.dir) await rm(dir, { recursive: true, force: true });
     throw e;
   });
 
   // The token file sits beside the database, written before "listening".
   const token = (await readFile(path.join(dir, 'token'), 'utf8')).trim();
 
-  const cleanup = async () => {
+  const stop = async () => {
     // SIGTERM is the daemon's own shutdown path: it flushes state and exits.
     child.kill('SIGTERM');
     await new Promise<void>((resolve) => {
@@ -91,8 +96,12 @@ export async function startDaemon(opts: { env?: Record<string, string> } = {}): 
         resolve();
       }, 5000).unref();
     });
+  };
+
+  const cleanup = async () => {
+    await stop();
     await rm(dir, { recursive: true, force: true });
   };
 
-  return { baseUrl: `http://127.0.0.1:${port}`, dir, token, cleanup };
+  return { baseUrl: `http://127.0.0.1:${port}`, dir, token, stop, cleanup };
 }

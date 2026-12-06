@@ -550,3 +550,102 @@ test('Create PR pushes, opens the PR URL, and links an existing PR on press-agai
     rmSync(ghDir, { recursive: true, force: true });
   }
 });
+
+test('merged PR cleanup removes the worktree and branch on daemon restart', async ({ page }) => {
+  test.setTimeout(90_000);
+  const { repo, bare } = makeRepoWithOrigin();
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-merge-')));
+  const log = path.join(ghDir, 'gh.log');
+  const headFile = path.join(ghDir, 'head-oid');
+  const mergedFlag = path.join(ghDir, 'merged');
+  const gh = path.join(ghDir, 'fake-gh');
+  writeFileSync(
+    gh,
+    `#!/bin/sh
+{ echo ---; for a in "$@"; do echo "$a"; done; } >> '${log}'
+if [ "$1" = pr ] && [ "$2" = create ]; then
+  echo ${PR_URL}
+  exit 0
+fi
+if [ "$1" = pr ] && [ "$2" = view ]; then
+  HEAD=$(cat '${headFile}' 2>/dev/null || echo abc)
+  if [ -f '${mergedFlag}' ]; then
+    echo "{\\"state\\":\\"MERGED\\",\\"url\\":\\"${PR_URL}\\",\\"baseRefName\\":\\"main\\",\\"headRefOid\\":\\"$HEAD\\"}"
+  else
+    echo "{\\"state\\":\\"OPEN\\",\\"url\\":\\"${PR_URL}\\",\\"baseRefName\\":\\"main\\",\\"headRefOid\\":\\"$HEAD\\"}"
+  fi
+  exit 0
+fi
+exit 1
+`,
+  );
+  execFileSync('chmod', ['+x', gh]);
+  let daemon = await startDaemon({ env: { TABSH_GH: gh } });
+  try {
+    await setOnboarded(page, daemon, true);
+    await setProviders(page, daemon);
+    await openApp(page, daemon);
+    await boardAlone(page);
+    await col(page, 'in_progress').locator('header .btn').click();
+    await fillDialog(page, 'Merge cleanup card', repo, true);
+    await page.locator('#new-card button[type="submit"]').click();
+    await expect(card(page, 'Merge cleanup card')).toBeVisible();
+    const id = await card(page, 'Merge cleanup card').getAttribute('data-id');
+    expect(id).toBeTruthy();
+    const wt = path.join(daemon.dir, 'worktrees', id!);
+    await card(page, 'Merge cleanup card').click();
+    await typeInTerminal(
+      page,
+      `echo more >> f.txt && git add f.txt && git commit -qm 'work' && git rev-parse HEAD > '${headFile}' && echo done`,
+    );
+    await page.keyboard.press('Enter');
+    await expect.poll(() => termText(page), { timeout: 15_000 }).toContain('done');
+    await boardAlone(page);
+    const popupPromise = page.waitForEvent('popup');
+    await openCreatePr(page, card(page, 'Merge cleanup card'));
+    const popup = await popupPromise;
+    await expect.poll(() => popup.url()).toBe(PR_URL);
+    await popup.close();
+
+    // Land the PR head on origin/main (merge), then mark gh as MERGED.
+    const head = readFileSync(headFile, 'utf8').trim();
+    execFileSync('git', ['merge', '-q', '--ff-only', `tabsh/${id}`], { cwd: repo });
+    execFileSync('git', ['push', 'origin', 'main'], { cwd: repo });
+    execFileSync('git', ['fetch', 'origin'], { cwd: repo });
+    writeFileSync(mergedFlag, '1');
+    writeFileSync(headFile, head);
+
+    const stateDir = daemon.dir;
+    const token = daemon.token;
+    await daemon.stop();
+    daemon = await startDaemon({ env: { TABSH_GH: gh }, dir: stateDir });
+    expect(daemon.token).toBe(token);
+
+    // Startup check (before any session sync from the page) removes the tree
+    // and deletes the branch; poll both so we don't race remove vs branch -D.
+    await expect
+      .poll(
+        () => {
+          const branches = execFileSync('git', ['branch', '--list', `tabsh/${id}`], {
+            cwd: repo,
+            encoding: 'utf8',
+          }).trim();
+          return !existsSync(wt) && branches === '';
+        },
+        { timeout: 20_000 },
+      )
+      .toBe(true);
+
+    await openApp(page, daemon);
+    await boardAlone(page);
+    const target = card(page, 'Merge cleanup card');
+    await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'merged', {
+      timeout: 20_000,
+    });
+  } finally {
+    await daemon.cleanup();
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(bare, { recursive: true, force: true });
+    rmSync(ghDir, { recursive: true, force: true });
+  }
+});

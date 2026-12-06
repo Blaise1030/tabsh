@@ -13,13 +13,147 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use ops::CleanupDecision;
+use ops::{CleanupDecision, MergeCleanupOutcome};
 use serde::Deserialize;
+use std::time::Instant;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/git/repo", get(repo))
         .route("/api/sessions/{id}/pr", post(create_pr))
+}
+
+/// Throttled merge-cleanup pass over every worktree card that has a PR.
+/// Called at daemon startup and on session sync (`GET /api/sessions`, F4.3).
+pub(crate) fn check_merged_cleanups(st: &AppState) {
+    let cards: Vec<SessionInfo> = {
+        let db = st.db.lock().unwrap();
+        let mut stmt = match db.prepare(&format!(
+            "SELECT {} FROM sessions WHERE worktree_path IS NOT NULL AND pr_url IS NOT NULL AND parent IS NULL",
+            store::INFO_COLUMNS
+        )) {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        stmt.query_map([], store::info_row)
+            .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+            .unwrap_or_default()
+    };
+    let now = Instant::now();
+    for info in cards {
+        {
+            let map = st.merge_cleanup_at.lock().unwrap();
+            if let Some(last) = map.get(&info.id)
+                && now.duration_since(*last) < ops::MERGE_CLEANUP_THROTTLE
+            {
+                continue;
+            }
+        }
+        match check_merged_cleanup_one(st, &info) {
+            // Stamp throttle only after a definitive outcome (not on errors).
+            Ok(()) => {
+                st.merge_cleanup_at
+                    .lock()
+                    .unwrap()
+                    .insert(info.id.clone(), now);
+            }
+            Err(e) => {
+                eprintln!("merge cleanup for {}: {e}", info.id);
+            }
+        }
+    }
+}
+
+/// One card: view the PR, update its state, and remove when eligible.
+/// Holds the session's starting turn so remove cannot race spawn/ensure.
+fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops::GitError> {
+    let (Some(wt), Some(repo), Some(branch), Some(pr_url)) = (
+        info.worktree_path.as_deref(),
+        info.repo_root.as_deref(),
+        info.branch.as_deref(),
+        info.pr_url.as_deref(),
+    ) else {
+        return Ok(());
+    };
+    let _turn = st.starting.turn(&info.id);
+    let active = crate::sessions::session_active(st, &info.id);
+    let wt_path = std::path::Path::new(wt);
+    let default_branch = match ops::repo_info(std::path::Path::new(repo))? {
+        Some(r) => r.default_branch,
+        None => return Ok(()),
+    };
+    let managed = ops::worktrees_dir(&st.db_path).join(&info.id);
+    let gh = ops::gh_path();
+
+    // Directory already gone (partial remove): still view the PR from the
+    // repo, delete the local branch when merged into default, and clear fields.
+    if !wt_path.is_dir() {
+        let view = ops::pr_view(&gh, std::path::Path::new(repo))?;
+        if view.state == "merged" && view.base_ref == default_branch {
+            let _ = ops::delete_local_branch(std::path::Path::new(repo), branch);
+            let _ = store::clear_merged_worktree(&st.db.lock().unwrap(), &info.id, repo);
+            let _ = store::set_pr(&st.db.lock().unwrap(), &info.id, &view.url, "merged");
+            let _ = st.events.send(BoardEvent::Pr {
+                pr: crate::board::PrEvent {
+                    session: info.id.clone(),
+                    pr_url: view.url,
+                    pr_state: "merged".into(),
+                },
+            });
+        }
+        return Ok(());
+    }
+
+    let view = ops::pr_view(&gh, wt_path)?;
+    if view.url != pr_url || info.pr_state.as_deref() != Some(view.state.as_str()) {
+        let _ = store::set_pr(&st.db.lock().unwrap(), &info.id, &view.url, &view.state);
+        let _ = st.events.send(BoardEvent::Pr {
+            pr: crate::board::PrEvent {
+                session: info.id.clone(),
+                pr_url: view.url.clone(),
+                pr_state: view.state.clone(),
+            },
+        });
+    }
+    // Re-check under the turn after gh (spawn may have started meanwhile).
+    let active = active || crate::sessions::session_active(st, &info.id);
+    let outcome = ops::try_merge_cleanup_from_view(
+        &view,
+        std::path::Path::new(repo),
+        wt_path,
+        branch,
+        &default_branch,
+        active,
+        &managed,
+    )?;
+    match outcome {
+        MergeCleanupOutcome::Removed => {
+            let _ = store::clear_merged_worktree(&st.db.lock().unwrap(), &info.id, repo);
+            let _ = store::set_pr(&st.db.lock().unwrap(), &info.id, &view.url, "merged");
+            let _ = st.events.send(BoardEvent::Pr {
+                pr: crate::board::PrEvent {
+                    session: info.id.clone(),
+                    pr_url: view.url.clone(),
+                    pr_state: "merged".into(),
+                },
+            });
+        }
+        MergeCleanupOutcome::Kept(note) => {
+            let _ = store::set_cleanup_note(&st.db.lock().unwrap(), &info.id, Some(&note));
+            let _ = st
+                .events
+                .send(BoardEvent::Status(crate::board::StatusEvent {
+                    id: info.id.clone(),
+                    status: info.status.clone(),
+                    status_at: info.status_at,
+                    note: info.note.clone(),
+                    source: "hook",
+                    cleanup_note: Some(note),
+                }));
+        }
+        MergeCleanupOutcome::Untouched => {}
+    }
+    Ok(())
 }
 
 /// Runs the cleanup gate for a worktree card after its shell/chat have
@@ -599,6 +733,179 @@ mod tests {
         assert!(
             body["error"].as_str().is_some_and(|e| !e.is_empty()),
             "a rejected push must not fall back silently: {body}"
+        );
+    }
+
+    /// Break: a second check_merged_cleanups inside the throttle window must
+    /// not re-run `gh`; clearing the map (as a restart does) retries (F4.3).
+    #[test]
+    fn check_merged_cleanups_throttles_gh_per_card() {
+        let _g = GH_ENV.lock().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = crate::test_support::scratch();
+        let db_path = scratch.join("state.db");
+        let st = crate::test_support::test_state_at(db_path.to_str().unwrap());
+        let repo = make_repo();
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        };
+        git(&["update-ref", "refs/remotes/origin/main", "main"]);
+        let card = {
+            let db = st.db.lock().unwrap();
+            store::insert_card(
+                &db,
+                &store::NewCard {
+                    name: Some("throttle"),
+                    status: "in_progress",
+                    cwd: Some(repo.to_str().unwrap()),
+                    repo_root: Some(repo.to_str().unwrap()),
+                    worktree_path: Some("pending"),
+                    branch: Some("tabsh/pending"),
+                    pr_url: Some("https://github.com/o/r/pull/9"),
+                    pr_state: Some("open"),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let wt = ops::worktrees_dir(&st.db_path).join(&card.id);
+        ops::create_worktree(&repo, &wt, &format!("tabsh/{}", card.id), "main").unwrap();
+        {
+            let db = st.db.lock().unwrap();
+            db.execute(
+                "UPDATE sessions SET worktree_path = ?1, branch = ?2, cwd = ?1 WHERE id = ?3",
+                rusqlite::params![wt.to_str().unwrap(), format!("tabsh/{}", card.id), card.id],
+            )
+            .unwrap();
+        }
+        let head = std::process::Command::new("git")
+            .args(["-C", wt.to_str().unwrap(), "rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
+        let log = scratch.join("gh.log");
+        let gh = scratch.join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n{{ echo ---; for a in \"$@\"; do echo \"$a\"; done; }} >> '{}'\nif [ \"$2\" = view ]; then echo '{{\"state\":\"OPEN\",\"url\":\"https://github.com/o/r/pull/9\",\"baseRefName\":\"main\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\nexit 1\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        check_merged_cleanups(&st);
+        check_merged_cleanups(&st);
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let views = text.matches("pr\nview").count();
+        assert_eq!(
+            views, 1,
+            "second check inside the window must not re-run gh: {text}"
+        );
+        // Restart clears the throttle map.
+        st.merge_cleanup_at.lock().unwrap().clear();
+        check_merged_cleanups(&st);
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let views = text.matches("pr\nview").count();
+        assert_eq!(views, 2, "after restart the check runs again: {text}");
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert!(wt.is_dir(), "OPEN PR must not remove the worktree");
+    }
+
+    /// Break: GET /api/sessions (session sync) must kick off merge cleanup (F4.3).
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn list_sessions_runs_merge_cleanup() {
+        let _g = GH_ENV.lock().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = crate::test_support::scratch();
+        let db_path = scratch.join("state.db");
+        let st = crate::test_support::test_state_at(db_path.to_str().unwrap());
+        let repo = make_repo();
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        };
+        git(&["update-ref", "refs/remotes/origin/main", "main"]);
+        let card = {
+            let db = st.db.lock().unwrap();
+            store::insert_card(
+                &db,
+                &store::NewCard {
+                    name: Some("sync"),
+                    status: "in_progress",
+                    cwd: Some(repo.to_str().unwrap()),
+                    repo_root: Some(repo.to_str().unwrap()),
+                    worktree_path: Some("pending"),
+                    branch: Some("tabsh/pending"),
+                    pr_url: Some("https://github.com/o/r/pull/10"),
+                    pr_state: Some("open"),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let wt = ops::worktrees_dir(&st.db_path).join(&card.id);
+        ops::create_worktree(&repo, &wt, &format!("tabsh/{}", card.id), "main").unwrap();
+        {
+            let db = st.db.lock().unwrap();
+            db.execute(
+                "UPDATE sessions SET worktree_path = ?1, branch = ?2, cwd = ?1 WHERE id = ?3",
+                rusqlite::params![wt.to_str().unwrap(), format!("tabsh/{}", card.id), card.id],
+            )
+            .unwrap();
+        }
+        let head = std::process::Command::new("git")
+            .args(["-C", wt.to_str().unwrap(), "rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
+        git(&["merge", "-q", "--ff-only", &format!("tabsh/{}", card.id)]);
+        git(&["update-ref", "refs/remotes/origin/main", "main"]);
+        let log = scratch.join("gh.log");
+        let gh = scratch.join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n{{ echo ---; for a in \"$@\"; do echo \"$a\"; done; }} >> '{}'\nif [ \"$2\" = view ]; then echo '{{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/10\",\"baseRefName\":\"main\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\nexit 1\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/sessions")
+            .header("Host", "127.0.0.1:7681")
+            .header("Authorization", format!("Bearer {}", st.token))
+            .extension(crate::test_support::loopback_peer())
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let res = router(st.clone()).oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        // spawn_blocking from list_sessions; wait for cleanup to finish.
+        for _ in 0..50 {
+            if !wt.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert!(!wt.exists(), "session sync must run merge cleanup");
+        assert!(
+            !std::fs::read_to_string(&log).unwrap_or_default().is_empty(),
+            "gh must have been called from the sync path"
         );
     }
 }
