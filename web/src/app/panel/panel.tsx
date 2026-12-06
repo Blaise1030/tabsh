@@ -63,11 +63,13 @@ function mark(): 'bell' | 'unread' | null {
 // A new terminal in the active card's folder, then its tab, selected.
 async function addTerminal(): Promise<void> {
   const card = store.active;
-  if (!card) return;
+  // Under 800px the panel is hidden: a shell nobody can see is not started.
+  if (!card || narrow.matches) return;
   const info = (await api<SessionInfo>('POST', '', { parent: card.id })) as SessionInfo | null;
   if (!info) return;
   openSession(info);
-  go({ panel: 'term', term: info.id });
+  // Another card came to the front while the shell started: it stays a tab of its own card.
+  if (store.active === card) go({ panel: 'term', term: info.id });
 }
 
 function open(kind: PanelKind): void {

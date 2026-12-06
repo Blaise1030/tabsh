@@ -51,11 +51,12 @@ async function sideFor(page: Page, daemon: Daemon, card: string): Promise<string
 // Panel, then Terminal: the Panel button is the one on show (the tab bar's in
 // the terminal view, the drawer bar's beside the board).
 // It returns once the new tab is there and selected.
-async function addTerminal(page: Page): Promise<void> {
+async function addTerminal(page: Page, { seen = true } = {}): Promise<void> {
   const tabs = panel(page).getByRole('tab');
   const before = (await panel(page).isVisible()) ? await tabs.count() : 0;
   await panelMenuButton(page).click();
   await page.getByRole('menuitem', { name: 'Terminal', exact: true }).click();
+  if (!seen) return;
   await expect(tabs).toHaveCount(before + 1);
   await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
 }
@@ -400,6 +401,10 @@ test('with the panel out of sight, the Panel button wears a background terminal 
   await openApp(page, daemon);
   await expect(panel(page)).toBeHidden();
   await expect(panelMenuButton(page)).not.toContainClass('bell');
+  // Under 800px nothing can be seen in the panel, so the menu starts no shell.
+  await addTerminal(page, { seen: false });
+  await page.waitForTimeout(500);
+  expect((await sessions(page, daemon)).filter((s) => s.parent)).toHaveLength(1);
   const side = (await sessions(page, daemon)).find((s) => s.parent)!;
   // The terminal in the hidden panel prints, then rings: only the daemon sees
   // it, through a socket of its own.
