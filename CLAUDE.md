@@ -1,5 +1,7 @@
 Read docs/architecture.md before changing code: it sets the module layout, boundaries and security invariants.
 Tracker: GitHub Issues in Blaise1030/tabsh (via `gh`, account Blaise1030); slice plans live in docs/superpowers/plans/.
+Feature work, or anything bigger than one PR: use the `shipkit` skill before planning or writing code.
+One ready issue or task: use `buildkit`. Rules: [docs/conventions/ai-sdlc.md](docs/conventions/ai-sdlc.md).
 
 # context-mode — MANDATORY routing rules
 

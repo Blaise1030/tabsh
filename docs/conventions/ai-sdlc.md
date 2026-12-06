@@ -1,0 +1,41 @@
+<!-- /shipkit SDLC conventions. Written by /shipkit init; edit freely. -->
+# SDLC
+
+How a feature goes from idea to release when agents do the work, with the `/shipkit` and `/buildkit` skills. The skills hold the process; this doc holds **this project's rules**, which they look up here. 🧑 marks a gate, where the agent stops for a human.
+
+## Project rules
+
+| Rule | Here |
+|---|---|
+| Tracker | GitHub Issues in `Blaise1030/tabsh`, through `gh` as account `Blaise1030` ([CLAUDE.md](../../CLAUDE.md)) |
+| Labels | ready: `ready` · blocked: `blocked` · lanes: none |
+| Specs | `docs/superpowers/specs/YYYY-MM-DD-<slug>-design.md` |
+| Plans | `docs/superpowers/plans/YYYY-MM-DD-<slug>.md` |
+| Demos | `docs/superpowers/demos/YYYY-MM-DD-<slug>.<ext>` |
+| Retros and trial log | `docs/superpowers/retros/YYYY-MM-DD-<slug>.md`, [`docs/superpowers/retros/trial-log.md`](../superpowers/retros/trial-log.md) |
+| Integration: branch names, base, building on unmerged work, PR target | [branching.md](branching.md) |
+| Commit and PR format, tracker linking, how a PR requests review | [git.md](git.md), [PR template](../../.github/pull_request_template.md) |
+| Required checks and known-flaky tests | [verification.md](verification.md) |
+| Tests and end-to-end location | [testing.md](testing.md) |
+| Area conventions | [docs/architecture.md](../architecture.md) |
+| Owners and shared seams | not set (owner's choice: one maintainer) |
+| Code review | [REVIEW.md](../../REVIEW.md) |
+| Security | [SECURITY.md](../../SECURITY.md) and the security invariants in [docs/architecture.md](../architecture.md); the `security-review` skill runs on any change to `src/web/`, auth or the token, the CSP (`APP_CSP`, `web/public/_headers`), file access, or process spawning |
+| Release checklist | [CONTRIBUTING.md § Commits and releases](../../CONTRIBUTING.md#commits-and-releases) |
+| Deployment: how changes reach production, and in what order | See Deployment below |
+
+A rule marked `not set` was skipped at init. A phase that needs it asks the human.
+
+## Deployment
+
+Merging a PR into `main` deploys nothing by itself; it updates the release PR (`release/next`). Merging the release PR builds the binaries, publishes the GitHub release, updates the Homebrew tap and deploys the site, all from `.github/workflows/release.yml`. There are no manual steps: no migrations, config or flags to apply by hand. Don't tag or edit a release by hand.
+
+## How work is sliced
+
+These hold for any work bigger than one PR, whether or not the `shipkit` skill is loaded.
+
+- No code before the spec is approved 🧑.
+- Slice by user-visible flow, never by layer. No "foundation", "types", "contract", "integration" or "e2e-only" slices.
+- Slice 1 is the walking skeleton: the thinnest end-to-end version of the main flow.
+- Each slice ships with the test that proves its flow end to end.
+- Dependencies are slice ids, listed only when a flow really needs the other slice. Independent slices run in parallel.
