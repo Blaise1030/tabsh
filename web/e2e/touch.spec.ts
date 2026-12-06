@@ -104,6 +104,28 @@ test('a phone has no tab mode: the board as columns, a list or focus', async ({ 
   await expect.poll(view).toBe('board');
 });
 
+test('a long-press on a Focus row opens its card menu', async ({ page, daemon, project }) => {
+  await setOnboarded(page, daemon, true);
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers,
+    data: { prompt: 'Press in focus', command: 'true', cwd: project },
+  });
+  const { id } = (await made.json()) as { id: string };
+  await page.request.patch(`${daemon.baseUrl}/api/sessions/${id}/status`, { headers, data: { status: 'needs_input' } });
+  await openApp(page, daemon, { phone: true });
+  await page.locator('#drawer-close').tap();
+  await page.locator('#board-btn').tap(); // list -> focus
+  await expect(page.locator('#board.focus')).toBeVisible();
+  const row = page.locator('#board.focus .focus-top .board-row').filter({ hasText: 'Press in focus' });
+  await expect(row).toBeVisible();
+  const box = await row.boundingBox();
+  const point = { clientX: (box?.x ?? 0) + 20, clientY: (box?.y ?? 0) + 20 };
+  await row.dispatchEvent('pointerdown', { pointerType: 'touch', button: 0, isPrimary: true, ...point });
+  await expect(page.getByRole('menu', { name: 'Card' })).toHaveCount(1, { timeout: 2_000 });
+  await row.dispatchEvent('pointerup', { pointerType: 'touch', button: 0, isPrimary: true, ...point });
+});
+
 test('a long-press opens a card menu, and its trailing click does not open the card', async ({
   page,
   daemon,

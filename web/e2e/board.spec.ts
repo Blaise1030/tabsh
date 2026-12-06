@@ -214,6 +214,11 @@ test('the board shortcut steps through columns, a list and focus', async ({ page
   // list (`#stage:has(#board.list)` hid it).
   const boardIcon = page.locator('#board-btn svg').first();
   const listIcon = await boardIcon.evaluate((el) => el.outerHTML);
+  const seam = () => page.locator('#frame').evaluate((el) => getComputedStyle(el, '::before').display);
+  await card(page, 'List me').click();
+  await expect(page.locator('#frame')).toContainClass('in-drawer');
+  expect(await seam()).toBe('none'); // the list: no fade
+  await page.locator('#drawer-close').click();
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toBeVisible();
   await expect(page.locator('#board')).toContainClass('focus');
@@ -223,7 +228,7 @@ test('the board shortcut steps through columns, a list and focus', async ({ page
   await expect(page.locator('#board.focus .board-row').filter({ hasText: 'List me' })).toBeVisible();
   await card(page, 'List me').click();
   await expect(page.locator('#frame')).toContainClass('in-drawer');
-  expect(await page.locator('#frame').evaluate((el) => getComputedStyle(el, '::before').display)).toBe('none');
+  expect(await seam()).toBe('none');
   await page.locator('#drawer-close').click();
 
   // It is still Focus after a reload.
@@ -236,6 +241,13 @@ test('the board shortcut steps through columns, a list and focus', async ({ page
   await expect(page.locator('#board')).not.toContainClass('list');
   await expect(page.locator('#board')).not.toContainClass('focus');
   await expect(col(page, 'needs_input').locator('.board-card:not(.board-row)')).toHaveCount(1);
+  // The columns wear another icon than the list and Focus, and keep the fade
+  // on the drawer's seam.
+  expect(await boardIcon.evaluate((el) => el.outerHTML)).not.toBe(listIcon);
+  await card(page, 'List me').click();
+  await expect(page.locator('#frame')).toContainClass('in-drawer');
+  expect(await seam()).not.toBe('none');
+  await page.locator('#drawer-close').click();
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toContainClass('list');
   await page.keyboard.press(BOARD_KEY);
@@ -250,11 +262,17 @@ test('the board shortcut steps through columns, a list and focus', async ({ page
   await page.locator('#board-btn').click();
   await expect(page.locator('#board')).toContainClass('focus');
 
-  // A hidden board shows again as it was left, Focus included.
-  await page.locator('#board-btn').click(); // columns
-  await page.locator('#board-btn').click(); // list
-  await page.locator('#board-btn').click(); // focus
+  // A hidden board shows again as it was left, Focus included, by the button
+  // and by the shortcut: neither steps the layout.
+  await leaveBoard(page);
+  await page.locator('#board-btn').click();
+  await expect(page.locator('#board')).toBeVisible();
   await expect(page.locator('#board')).toContainClass('focus');
+  await leaveBoard(page);
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toBeVisible();
+  await expect(page.locator('#board')).toContainClass('focus');
+  // An expanded drawer returns the same way.
   await card(page, 'List me').click();
   await page.locator('#drawer-expand').click(); // the drawer takes the page
   await expect(page.locator('#board')).toBeHidden();
@@ -453,6 +471,16 @@ test('Focus parks Backlog, Working and Settled in folding groups', async ({ page
   await expect(bottomStack(page).getByRole('button', { name: 'New card in Backlog' })).toBeVisible();
   await expect(bottomStack(page).getByRole('button', { name: 'New card in Working' })).toBeVisible();
   await expect(group(page, 'archived').getByRole('button', { name: /New card/ })).toHaveCount(0);
+  // Each + makes a card in its own group; Working's starts its agent at once.
+  await bottomStack(page).getByRole('button', { name: 'New card in Backlog' }).click();
+  await newCard(page, 'From Backlog plus', project);
+  await expect(group(page, 'backlog').locator('.board-row').filter({ hasText: 'From Backlog plus' })).toBeVisible();
+  await expect(group(page, 'backlog').locator('.col-count')).toHaveText('3');
+  await bottomStack(page).getByRole('button', { name: 'New card in Working' }).click();
+  await newCard(page, 'From Working plus', project, 'touch launched');
+  await expect(group(page, 'in_progress').locator('.board-row').filter({ hasText: 'From Working plus' })).toBeVisible();
+  await expect.poll(() => existsSync(join(project, 'launched')), { timeout: 10_000 }).toBe(true);
+  await expect(group(page, 'in_progress').locator('.col-count')).toHaveText('1');
 
   // Fold Working, open Settled; a reload keeps both.
   await group(page, 'in_progress').locator('.col-toggle').click();
@@ -505,7 +533,7 @@ test('Focus parks Backlog, Working and Settled in folding groups', async ({ page
   // With enough In progress cards, the stack stays within half the board and
   // scrolls on its own.
   for (let i = 1; i <= 8; i++) await seed(page, daemon, project, [[`Busy ${i}`, 'in_progress']]);
-  await expect(group(page, 'in_progress').locator('.col-count')).toHaveText('8');
+  await expect(group(page, 'in_progress').locator('.col-count')).toHaveText('9');
   const sizes = await page.evaluate(() => {
     const board = document.getElementById('board') as HTMLElement;
     const stack = board.querySelector('.focus-bottom') as HTMLElement;
@@ -547,10 +575,32 @@ test('Focus moves cards through the menu, never by drag', async ({ page, daemon,
   await expect(settled.locator('.board-row')).toBeHidden();
   await expect(group(page, 'in_progress').locator('.col-count')).toHaveText('1');
 
+  // From a group, by the keyboard: Completed puts a card on top, Backlog
+  // puts it in Backlog's group.
+  const needsMe = group(page, 'in_progress').locator('.board-row').filter({ hasText: 'Needs me' });
+  await needsMe.focus();
+  await page.keyboard.press('Shift+F10');
+  await visibleMenu(page).getByRole('menuitemradio', { name: 'Completed' }).click();
+  await expect(topList(page).locator('.board-row').filter({ hasText: 'Needs me' })).toBeVisible();
+  await expect(topList(page).locator('.board-row').filter({ hasText: 'Needs me' }).locator('i[data-status="completed"]')).toBeVisible();
+  await expect(group(page, 'in_progress').locator('.col-count')).toHaveText('0');
+  await topList(page).locator('.board-row').filter({ hasText: 'Needs me' }).focus();
+  await page.keyboard.press('Shift+F10');
+  await visibleMenu(page).getByRole('menuitemradio', { name: 'Needs input' }).click();
+  await expect(topList(page).locator('.board-row').filter({ hasText: 'Needs me' }).locator('i[data-status="needs_input"]')).toBeVisible();
+  await group(page, 'backlog').locator('.board-row').filter({ hasText: 'Idle one' }).click({ button: 'right' });
+  await visibleMenu(page).getByRole('menuitemradio', { name: 'Completed' }).click();
+  await expect(topList(page).locator('.board-row').filter({ hasText: 'Idle one' })).toBeVisible();
+  await expect(group(page, 'backlog').locator('.col-count')).toHaveText('0');
+  await hook(page, daemon, ids['Idle one'], 'in_progress');
+  await group(page, 'in_progress').locator('.board-row').filter({ hasText: 'Idle one' }).click({ button: 'right' });
+  await visibleMenu(page).getByRole('menuitemradio', { name: 'Backlog' }).click();
+  await expect(group(page, 'backlog').locator('.board-row').filter({ hasText: 'Idle one' })).toBeVisible();
+
   // Nothing drags: no top row or group row is draggable, and dragging one
   // moves nothing.
   await hook(page, daemon, ids['Idle one'], 'needs_input');
-  await expect(topList(page).locator('.board-row')).toHaveCount(1);
+  await expect(topList(page).locator('.board-row')).toHaveCount(2);
   const draggable = await focusBoardEl(page).locator('.board-card').evaluateAll((cs) => cs.map((c) => (c as HTMLElement).draggable));
   expect(draggable.length).toBeGreaterThan(1);
   expect(draggable.every((d) => d === false)).toBe(true);
@@ -561,7 +611,7 @@ test('Focus moves cards through the menu, never by drag', async ({ page, daemon,
   // The menu stays pinned to its row as the top scrolls, and closes when the
   // row scrolls out of the top list.
   for (let i = 1; i <= 8; i++) await seed(page, daemon, project, [[`Pile ${i}`, 'needs_input']]);
-  await expect.poll(async () => (await topTitles(page)).length).toBe(9);
+  await expect.poll(async () => (await topTitles(page)).length).toBe(10);
   const first = topList(page).locator('.board-row').first();
   await first.click({ button: 'right', position: { x: 40, y: 30 } });
   await expect(visibleMenu(page)).toHaveCount(1);
@@ -587,7 +637,7 @@ test('Focus moves cards through the menu, never by drag', async ({ page, daemon,
 
   // The same in the bottom stack: pinned, then closed once its row is out.
   for (let i = 1; i <= 6; i++) await seed(page, daemon, project, [[`Busy ${i}`, 'in_progress']]);
-  await expect(group(page, 'in_progress').locator('.col-count')).toHaveText('7');
+  await expect(group(page, 'in_progress').locator('.col-count')).toHaveText('6');
   await bottomStack(page).evaluate((el) => {
     el.scrollTop = 0;
   });
