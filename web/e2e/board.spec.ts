@@ -151,7 +151,7 @@ test('the board shortcut steps through columns and a list', async ({ page, daemo
   await newCard(page, 'List me', project);
 
   await expect(page.locator('#board')).not.toHaveClass(/\blist\b/);
-  await expect(page.locator('dialog[open]')).toHaveCount(0); // the shortcut does nothing while a dialog is open
+  await expect(page.locator('#new-card')).toBeHidden(); // the shortcut does nothing while a dialog is open
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toHaveClass(/\blist\b/);
   await expect(col(page, 'backlog').locator('.board-row').filter({ hasText: 'List me' })).toBeVisible();
