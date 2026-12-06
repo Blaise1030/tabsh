@@ -526,6 +526,27 @@ test("a card's menu has a Tags submenu: tags made and toggled there show on the 
   // Escape goes back; closing the menu closes it.
   await page.keyboard.press('Escape');
   await expect(submenu).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // From the keyboard: → on Tags opens it at the field, typing types, Enter
+  // makes the tag; ↓ goes on to the rows and ↑ from the first comes back.
+  await card(page, 'Tag from menu').focus();
+  await page.keyboard.press('Shift+F10');
+  const tagsItem = visibleMenu(page).getByRole('menuitem', { name: 'Tags' });
+  await expect(tagsItem).toBeVisible();
+  await page.keyboard.press('t'); // typeahead
+  await expect(tagsItem).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(field).toBeFocused();
+  await page.keyboard.type('kb');
+  await expect(field).toHaveValue('kb');
+  await page.keyboard.press('Enter');
+  await expect(card(page, 'Tag from menu').locator('.tag-badge')).toHaveText(['bug', 'kb']);
+  await expect(field).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(tagRow('bug')).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(field).toBeFocused();
 });
 
 // The card's menu is UI SDK's: a `role="menu"` in the top layer (the

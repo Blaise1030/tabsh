@@ -168,6 +168,15 @@ export function TagsSubmenu(props: { session: Session }): JSX.Element {
   const [offered, setOffered] = syncSignal<string[]>([]);
   const [typed, setTyped] = syncSignal('');
   let field!: HTMLInputElement;
+  let content!: HTMLElement;
+  // Opened from the keyboard: the menu's own first focus (the first tag row,
+  // or nothing with no tags yet) goes to the field instead, so it can type.
+  let fromKeys = false;
+  const toField = () => {
+    fromKeys = false;
+    field.focus({ preventScroll: true });
+  };
+  const rows = () => [...content.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
   const pick = () => {
     if (!field.value.trim()) return;
     const next = pickTyped(s.tags(), offered(), field.value);
@@ -180,16 +189,46 @@ export function TagsSubmenu(props: { session: Session }): JSX.Element {
   return (
     <ContextMenuSub
       onOpenChange={(open) => {
-        if (!open) return;
+        if (!open) {
+          fromKeys = false;
+          return;
+        }
         setOffered([...new Set([...usedTags(), ...s.tags()])].sort());
         setTyped('');
+        // With no rows, the menu focuses nothing in it: once it's shown.
+        if (fromKeys) requestAnimationFrame(() => fromKeys && toField());
       }}
     >
-      <ContextMenuSubTrigger class="gap-2">
+      <ContextMenuSubTrigger
+        class="gap-2"
+        ref={listen('keydown', (e) => {
+          fromKeys = ['ArrowRight', 'Enter', ' '].includes(e.key);
+        })}
+      >
         {icons.tag()}
         <span>Tags</span>
       </ContextMenuSubTrigger>
-      <ContextMenuSubContent aria-label="Tags" class="w-56">
+      <ContextMenuSubContent
+        aria-label="Tags"
+        class="w-56"
+        ref={[
+          (el: HTMLElement) => (content = el),
+          listen('focusin', (e) => {
+            if (fromKeys && e.target !== field) toField();
+          }),
+          // ↑ from the first row goes back up to the field.
+          listen(
+            'keydown',
+            (e) => {
+              if (e.key !== 'ArrowUp' || document.activeElement !== rows()[0]) return;
+              e.preventDefault();
+              e.stopPropagation();
+              field.focus();
+            },
+            { capture: true },
+          ),
+        ]}
+      >
         <input
           ref={[
             (el) => (field = el as HTMLInputElement),
