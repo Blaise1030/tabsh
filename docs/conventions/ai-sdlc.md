@@ -39,3 +39,5 @@ These hold for any work bigger than one PR, whether or not the `shipkit` skill i
 - Slice 1 is the walking skeleton: the thinnest end-to-end version of the main flow.
 - Each slice ships with the test that proves its flow end to end.
 - Dependencies are slice ids, listed only when a flow really needs the other slice. Independent slices run in parallel.
+- A criterion that **restores**, **resumes**, or **reopens** must name **what** comes back (git worktree, agent transcript/`resume_input`, scrollback, UI, …). Anything not named belongs in Out of scope or a later slice — never leave "restore" ambiguous.
+- Before closing the parent or running `/shipkit release`, the approved spec and plan files must be on `main` (merge the docs PR if it's still open).
