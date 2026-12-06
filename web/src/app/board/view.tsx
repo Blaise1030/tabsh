@@ -9,6 +9,7 @@ import { DOCS_URL } from '../../site.ts';
 import { focusAgentSurface } from '../chat/deliver.ts';
 import { api } from '../daemon/client.ts';
 import { listen } from '../kit/listen.ts';
+import { modalOpen } from '../kit/modal.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { go, here, onPlace } from '../nav/router.ts';
 import { tagColor } from '../sessions/labels.ts';
@@ -984,7 +985,7 @@ export function initBoard(): void {
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!matchesKey(e, current.saved.keyToggleBoard) || document.querySelector('dialog[open]')) return;
+      if (!matchesKey(e, current.saved.keyToggleBoard) || modalOpen()) return;
       e.preventDefault();
       e.stopPropagation(); // capture phase: keep it away from the terminal
       cycleBoard();
@@ -994,7 +995,7 @@ export function initBoard(): void {
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!matchesKey(e, current.saved.keyNewCard) || document.querySelector('dialog[open]')) return;
+      if (!matchesKey(e, current.saved.keyNewCard) || modalOpen()) return;
       e.preventDefault();
       e.stopPropagation(); // capture phase: keep it away from the terminal
       newCard('backlog');

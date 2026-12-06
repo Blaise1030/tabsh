@@ -176,6 +176,25 @@ test.describe('sessions in the palette', () => {
   });
 });
 
+// The page's own shortcuts wait while the palette, a modal, is open: New card
+// would open a second modal over it, and Toggle board change the page under it.
+test('page shortcuts do nothing while the palette is open', async ({ page, daemon }) => {
+  await setOnboarded(page, daemon, true);
+  try {
+    await openApp(page, daemon);
+    await openPaletteWithKeys(page);
+    const board = await page.locator('#board').isVisible();
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+KeyC' : 'Alt+Shift+KeyN');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+KeyB' : 'Control+Shift+KeyB');
+    await page.waitForTimeout(300);
+    await expect(page.locator('#new-card')).not.toHaveAttribute('open');
+    expect(await page.locator('#board').isVisible()).toBe(board);
+    expect(await paletteOpen(page)).toBe(true);
+  } finally {
+    await setOnboarded(page, daemon, false);
+  }
+});
+
 // Saved board views are in the palette: picking one applies it; Clear view
 // turns it off.
 test.describe('board views in the palette', () => {

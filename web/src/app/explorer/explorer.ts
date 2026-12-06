@@ -8,6 +8,7 @@ import { flush } from 'solid-js';
 import { deliverAgentText, focusAgentSurface } from '../chat/deliver.ts';
 import { daemonFetch } from '../daemon/client.ts';
 import { openInPane } from '../files/open.tsx';
+import { modalOpen } from '../kit/modal.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { go, here, onPlace } from '../nav/router.ts';
 import { isChatCard, newTabAt, onActivate, onScreen, store } from '../sessions/store.ts';
@@ -99,7 +100,7 @@ export function initExplorer(): void {
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!matchesKey(e, current.saved.keyToggleExplorer) || document.querySelector('dialog[open]')) return;
+      if (!matchesKey(e, current.saved.keyToggleExplorer) || modalOpen()) return;
       e.preventDefault();
       e.stopPropagation(); // capture phase: keep it away from the terminal
       toggleExplorer();
@@ -109,7 +110,7 @@ export function initExplorer(): void {
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!matchesKey(e, current.saved.keySearchFiles) || document.querySelector('dialog[open]')) return;
+      if (!matchesKey(e, current.saved.keySearchFiles) || modalOpen()) return;
       e.preventDefault();
       e.stopPropagation(); // capture phase: keep it away from the terminal
       searchFiles();

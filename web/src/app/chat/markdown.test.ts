@@ -12,6 +12,13 @@ test('safeHref allows http(s), relative, and tabsh-file; rejects javascript', ()
   assert.equal(safeHref(''), null);
 });
 
+test('safeHref rejects a path a browser reads as another host', () => {
+  assert.equal(safeHref('/\\evil.example/x'), null);
+  assert.equal(safeHref('//evil.example/x'), null);
+  assert.equal(safeHref('/ok\\x'), null);
+  assert.equal(safeHref('/Users/me/a.ts'), '/Users/me/a.ts');
+});
+
 test('transformLinkUri drops unsafe schemes', () => {
   assert.equal(transformLinkUri('https://ok.example'), 'https://ok.example');
   assert.equal(transformLinkUri('javascript:alert(1)'), '');

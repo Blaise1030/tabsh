@@ -17,6 +17,8 @@ export function safeHref(href: string | undefined | null): string | null {
   if (!t) return null;
   if (/^https?:\/\//i.test(t)) return t;
   if (t.startsWith(FILE_SCHEME)) return t;
+  // `//host` and `/\\host` are another host to a browser, not a path.
+  if (t.startsWith('//') || t.includes('\\')) return null;
   if (t.startsWith('#') || t.startsWith('/') || t.startsWith('./') || t.startsWith('../')) return t;
   return null;
 }

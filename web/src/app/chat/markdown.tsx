@@ -107,7 +107,15 @@ function MdNode(props: { node: Nodes; sessionId?: string }): JSX.Element {
       <Match when={props.node.type === 'table'}>
         <MdTable node={props.node as Table} sessionId={props.sessionId} />
       </Match>
-      {/* Footnotes and anything else: their text, in order. */}
+      <Match when={props.node.type === 'footnoteReference'}>
+        <sup>
+          [
+          {(props.node as { label?: string; identifier: string }).label ??
+            (props.node as { identifier: string }).identifier}
+          ]
+        </sup>
+      </Match>
+      {/* Footnote definitions and anything else: their text, in order. */}
       <Match when={'children' in props.node}>{inner()}</Match>
     </Switch>
   );
@@ -162,6 +170,7 @@ function MdLink(props: { node: Link; sessionId?: string; children: JSX.Element }
           href={href() || encodeFileHref(f().text, f().line)}
           title={props.node.title ?? f().text}
           class="badge chat-md-path"
+          rel="noopener noreferrer"
           onClick={(e) => {
             e.preventDefault();
             if (props.sessionId) openInPane({ id: props.sessionId, closed: false }, f());
