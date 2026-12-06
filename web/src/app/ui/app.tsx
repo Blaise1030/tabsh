@@ -1,7 +1,9 @@
 // The page: the dialogs, the tab bar, the board or the workspace under it
 // (or both: the workspace in a drawer beside the board), and the drop glow.
 // Features find their parts by id once this is mounted.
-import { createMemo, For, type JSX, untrack } from 'solid-js';
+
+import type { JSX } from '@solidjs/web';
+import { createMemo, For, untrack } from 'solid-js';
 import { DrawerMoveButton } from '../board/move-menu.tsx';
 import { NewCard } from '../board/new-card.tsx';
 import {
@@ -18,7 +20,7 @@ import { open as explorerOpen, toggleExplorer } from '../explorer/explorer.ts';
 import { Sidebar } from '../explorer/sidebar.tsx';
 import { paneShown } from '../files/open.tsx';
 import { go } from '../nav/router.ts';
-import { PaletteRows } from '../palette/palette.tsx';
+import { Palette } from '../palette/palette.tsx';
 import { grouping, TabStrip } from '../sessions/groups.tsx';
 import { KeyBar } from '../sessions/keybar.tsx';
 import { SessionBar } from '../sessions/session-bar.tsx';
@@ -27,33 +29,6 @@ import { TermHost, termSessions } from '../sessions/terminal.tsx';
 import { Welcome } from '../welcome/view.tsx';
 import { Gate } from './gate.tsx';
 import { type Icon, icons } from './icons.tsx';
-
-function Palette(): JSX.Element {
-  return (
-    <dialog id="palette" class="command-dialog" aria-label="Command menu">
-      {/* The palette filters its own rows (palette/search.ts), for the `>` prefix. */}
-      <div class="command" id="palette-command" data-filter="manual">
-        <header>
-          {icons.search()}
-          <input
-            type="text"
-            id="palette-input"
-            autocomplete="off"
-            autocorrect="off"
-            spellcheck="false"
-            aria-autocomplete="list"
-            role="combobox"
-            aria-expanded="true"
-            aria-controls="palette-menu"
-          />
-        </header>
-        <div role="menu" id="palette-menu" aria-orientation="vertical" data-empty="No results found.">
-          <PaletteRows />
-        </div>
-      </div>
-    </dialog>
-  );
-}
 
 // A ghost icon button in the tab bar.
 function BarButton(props: {
@@ -75,7 +50,7 @@ function BarButton(props: {
       aria-label={props.label}
       title={props.title}
       id={props.id}
-      aria-pressed={props.pressed}
+      aria-pressed={props.pressed === undefined ? undefined : props.pressed ? 'true' : 'false'}
       data-new-session={props.newSession ? '' : undefined}
       onClick={props.onClick}
     >
@@ -109,7 +84,7 @@ function TabBar(): JSX.Element {
         aria-label="Board"
         title="Board"
         id="board-btn"
-        aria-pressed={shown()}
+        aria-pressed={shown() ? 'true' : 'false'}
       >
         <BoardIcon />
       </button>
@@ -183,7 +158,7 @@ function DrawerBar(): JSX.Element {
 function Workspace(): JSX.Element {
   const empty = noTab;
   const pane = paneShown;
-  const terms = createMemo<Session[]>(termSessions, []);
+  const terms = createMemo<Session[]>((prev) => termSessions(prev ?? []));
   const shown = screen;
   // One chat panel per UI card (like TermHost): keep transcript state while
   // browsing other tabs so a switch never paints another card's messages.

@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test';
 import { DEFAULT_PROVIDERS } from '../src/app/settings/schema.ts';
 import { expect, openApp, test } from './fixture.ts';
 
-const item = (page: Page, label: string) => page.locator(`#palette [role="menuitem"][data-filter="${label}"]`);
+const item = (page: Page, label: string) => page.locator(`#palette [data-slot="command-item"][data-filter="${label}"]`);
 
 async function type(page: Page, text: string): Promise<void> {
   await page.locator('#palette-input').fill(text);

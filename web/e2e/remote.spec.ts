@@ -35,7 +35,7 @@ async function openDevices(page: Page) {
   return page.locator('#palette-menu');
 }
 
-const item = (page: Page, name: string | RegExp) => page.locator('#palette-menu').getByRole('menuitem', { name });
+const item = (page: Page, name: string | RegExp) => page.locator('#palette-menu').getByRole('option', { name });
 
 // Turns sharing on and waits for the row it unlocks.
 async function shareOn(page: Page) {
@@ -96,7 +96,7 @@ test('share, pair a device and revoke it', async ({ page, browser, playwright, r
   // Reopened, the page reads the device's use, and the link is gone.
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  await expect(page.locator('#palette')).not.toHaveAttribute('open');
+  await expect(page.locator('#palette')).toBeHidden();
   await openDevices(page);
   await expect(item(page, /^iPhone/)).toContainText('Just now');
   await expect(page.locator('#palette-menu .palette-figure')).toHaveCount(0);
@@ -135,7 +135,7 @@ test('a device added after the page was left is not shown when it reopens', asyn
   await page.locator('#palette-input').press('Enter');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  await expect(page.locator('#palette')).not.toHaveAttribute('open');
+  await expect(page.locator('#palette')).toBeHidden();
 
   release();
   await added;

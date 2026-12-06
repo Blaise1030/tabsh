@@ -31,8 +31,8 @@ async function rename(page: Page, daemon: Daemon, id: string, name: string): Pro
 // Picks a grouping from the group button's palette page.
 async function groupBy(page: Page, label: string): Promise<void> {
   await page.locator('#tab-group-btn').click();
-  await page.locator(`#palette [role="menuitem"][data-filter="${label}"]`).click();
-  await expect.poll(() => page.locator('#palette').evaluate((d) => (d as HTMLDialogElement).open)).toBe(false);
+  await page.locator(`#palette [data-slot="command-item"][data-filter="${label}"]`).click();
+  await expect.poll(() => page.locator('#palette').isVisible()).toBe(false);
 }
 
 test.beforeEach(async ({ page, daemon }) => dropSessions(page, daemon));

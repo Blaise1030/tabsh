@@ -314,7 +314,7 @@ test("settings from the daemon don't move you", async ({ page, daemon }) => {
 
 // The palette: opening it is a push, its pages replace, and closing it never
 // leaves a step that reopens it.
-const paletteOpen = (page: Page) => page.locator('#palette').evaluate((d) => (d as HTMLDialogElement).open);
+const paletteOpen = (page: Page) => page.locator('#palette').isVisible();
 const urlPalette = (page: Page) => new URL(page.url()).searchParams.get('palette');
 
 test('Back closes the palette', async ({ page, daemon }) => {
@@ -365,7 +365,7 @@ test('a reload reopens the palette page', async ({ page, daemon }) => {
   await openApp(page, daemon);
   await onTab(page, 0);
   await page.locator('#settings-btn').click();
-  await page.locator('#palette [role="menuitem"][data-filter="Theme…"]').click();
+  await page.locator('#palette [data-slot="command-item"][data-filter="Theme…"]').click();
   await expect(page.locator('#palette-input')).toHaveAttribute('placeholder', /Search themes/);
   await expect.poll(() => urlPalette(page)).toBe('theme');
   await page.reload();
