@@ -30,14 +30,14 @@
 
 | # | Fix | File | Approved? |
 |---|---|---|---|
-| 1 | Replace "none recorded" with a known-flaky table: spec, symptom, issue. A slice may ignore a listed failure that also fails on `main`. File one issue per flaky spec (#247 exists) | `docs/conventions/verification.md` | |
-| 2 | `docs/superpowers/retros/trial-log.md merge=union`, so parallel appends merge without conflicts | `.gitattributes` | |
-| 3 | A "Solid 2 and Tailwind" section with the five pitfalls from row 3 and their fixes | `docs/conventions/testing.md` (or a new `docs/conventions/web.md`) | |
-| 4 | Spec rule: a requirement that changes existing behaviour names the tests that assert the old behaviour, and says whether they change | `docs/conventions/ai-sdlc.md` | |
-| 5 | Review rule: code that deletes or overwrites user data (`git branch -D`, worktree remove, file deletion) also gets `security-review`, and needs a test where the target is the wrong object | `REVIEW.md` | |
-| 6 | Decide: set a first-load budget (for example 320 KiB) checked in CI, or open a follow-up to trim the bundle | a CI job, or a new issue | |
-| 7 | Merge #245 | PR #245 | |
-| 8 | File bugs: relative `TABSH_DB` worktree path; `uploads/` written by tests into the checkout | new issues | |
+| 1 | Replace "none recorded" with a known-flaky table: spec, symptom, issue. A slice may ignore a listed failure that also fails on `main`. File one issue per flaky spec (#247 exists) | `docs/conventions/verification.md` | Yes: table added; issues #263–#268 filed (#247 existed) |
+| 2 | `docs/superpowers/retros/trial-log.md merge=union`, so parallel appends merge without conflicts | `.gitattributes` | Yes: added |
+| 3 | A "Solid 2 and Tailwind" section with the five pitfalls from row 3 and their fixes | `docs/conventions/testing.md` (or a new `docs/conventions/web.md`) | Yes: added to testing.md |
+| 4 | Spec rule: a requirement that changes existing behaviour names the tests that assert the old behaviour, and says whether they change | `docs/conventions/ai-sdlc.md` | Yes: added |
+| 5 | Review rule: code that deletes or overwrites user data (`git branch -D`, worktree remove, file deletion) also gets `security-review`, and needs a test where the target is the wrong object | `REVIEW.md` | Yes: REVIEW.md item 5, and the security row in ai-sdlc.md |
+| 6 | Decide: set a first-load budget (for example 320 KiB) checked in CI, or open a follow-up to trim the bundle | a CI job, or a new issue | Yes: trim, #271 (no CI budget for now) |
+| 7 | Merge #245 | PR #245 | Yes: the owner merges #245 |
+| 8 | File bugs: relative `TABSH_DB` worktree path; `uploads/` written by tests into the checkout | new issues | Yes: #269, #270 |
 
 ## Keep doing
 

@@ -20,4 +20,16 @@ Any change under `web/src` that should show in the running daemon needs that emb
 
 While iterating, check types with `cargo check` (or `cargo clippy`) rather than a full build or test run: it skips codegen and linking, so it answers in seconds. Run the commands above once the change compiles.
 
-Known-flaky tests: none recorded.
+## Known-flaky tests
+
+A slice may treat a failure listed here as unrelated when the same spec also fails on `main` (run it there, or cite the issue). Don't retry it to green and don't skip it. When a spec is fixed, delete its row. When a new one turns up on `main`, file an issue and add a row.
+
+| Spec | Symptom | Issue |
+|---|---|---|
+| `tabs.spec.ts` "a rename mid-drag keeps the drag" | Fails about half the time, worse with another Chrome running | #247 |
+| `explorer-follow.spec.ts`, `explorer.spec.ts` | About 1 run in 4 on two workers: a 3 s wait against the 3 s repo poll | #263 |
+| `navigation.spec.ts` "unsaved edits ask before Back" | The URL gains `&line=2` | #264 |
+| `inactive-terminal-pause.spec.ts` "a parked tab flooding output…" | Intermittent in the full suite | #265 |
+| `board.spec.ts` "a card made from In progress's + starts its agent at once" | Intermittent in the full suite | #266 |
+| `attach-under-load.spec.ts` "attaching to a flooding shell…" | Intermittent, timing-sensitive | #267 |
+| `tab-groups.spec.ts` "by repo, a new tab…", `worktree.spec.ts` "dirty delete shows the kept reason…" | Fail in the full suite on two workers, pass alone | #268 |

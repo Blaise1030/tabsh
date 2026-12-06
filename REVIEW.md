@@ -9,3 +9,4 @@ A review of a PR checks:
    - Web only (`web/`, docs, config): the web checks (`npm run check`, `npm run lint`, `npm test`). Skip `cargo` entirely.
    - Rust (`src/`, `Cargo.toml`, `Cargo.lock`): `cargo fmt --check` and `cargo check`. Leave clippy, `cargo test` and the end-to-end build to CI unless a failure needs reproducing.
    - Docs only: no local checks.
+5. **Destructive operations:** code that deletes or overwrites user data (`git branch -D`, removing a worktree, deleting files or rows) also gets the `security-review` skill, and needs a test where the target is the wrong object (another branch, a switched worktree, a path outside the managed folder) and nothing is lost. #246 shipped because no review asked "is this the right thing to delete?"
