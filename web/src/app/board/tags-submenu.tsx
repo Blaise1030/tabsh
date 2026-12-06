@@ -1,28 +1,26 @@
 // The tags panel: a field searching the tags in use, or making a new one, over
-// those it finds, checked when picked; toggling keeps it open. The card menu's Tags submenu shows it
-// for a card (its "Tags ›" row opens it beside the menu), and New card's Tags
-// chip for the card being made (`TagsPanel`). Basecoat's dropdown has no
-// submenus, so the panel is the card menu's own: fixed beside the row (the
-// popover scales and clips, so it can't hold it), and kept out of Basecoat's
-// [role="menu"], whose clicks close the dropdown.
-// Its handlers are native: the menu stops clicks and keys at its root, before
-// Solid's delegated handlers on the document would see them.
+// those it finds, checked when picked; toggling keeps it open. New card's Tags
+// chip shows it for the card being made (`TagsPanel`); a card's menu has the
+// same rows as a kit submenu (`TagsSubmenu`).
+// The panel's handlers are native: its chip's popover would otherwise see
+// clicks and keys first.
 // biome-ignore-all lint/a11y/useFocusableInteractive: Basecoat's rows: the menu keeps focus and marks the active row
+import type { JSX } from '@solidjs/web';
 import { For, Show } from 'solid-js';
 import { menuStep } from '../explorer/listing.ts';
+import {
+  ContextMenuCheckboxItem,
+  ContextMenuItem,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+} from '../kit/context-menu.tsx';
 import { listen } from '../kit/listen.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { exactTag, pickLeftover, pickTyped, searchTags, tagColor, toggleTag } from '../sessions/labels.ts';
 import type { Session } from '../sessions/store.ts';
 import { CreateTagRow, SEARCH_TAGS, setTags, usedTags } from '../sessions/tags.tsx';
 import { icons } from '../ui/icons.tsx';
-
-export interface TagsSubmenu {
-  row: HTMLElement; // in the menu
-  panel: HTMLElement; // beside it
-  open(focus: boolean): void;
-  close(): void;
-}
 
 export interface TagsPanel {
   panel: HTMLElement;
@@ -156,70 +154,84 @@ export function TagsPanel(
   return { panel, field, withTyped, open, close };
 }
 
-export function TagsSubmenu(s: () => Session | null): TagsSubmenu {
-  const tags = TagsPanel(
-    () => {
-      const session = s();
-      return session ? session.tags() : [];
-    },
-    (next) => {
-      const session = s();
-      if (session) setTags(session, next);
-    },
-    () => {
-      close();
-      row.focus();
-    },
-    true,
-  );
-  const { panel } = tags;
-
-  // Beside the row: to the right of the menu, or to its left when there's
-  // no room.
-  const place = () => {
-    const menu = row.closest('[data-popover]')?.getBoundingClientRect();
-    const r = row.getBoundingClientRect();
-    if (!menu) return;
-    panel.style.top = `${Math.max(8, Math.min(r.top - 5, innerHeight - panel.offsetHeight - 8))}px`;
-    const width = panel.offsetWidth || 200;
-    if (menu.right + width + 4 <= innerWidth) {
-      panel.style.left = `${menu.right + 4}px`;
-      panel.style.right = '';
-    } else {
-      panel.style.right = `${innerWidth - menu.left + 4}px`;
-      panel.style.left = '';
-    }
+// A card menu's Tags submenu (move-menu.tsx), as the kit's: a field searching
+// the tags in use, or making a new one (Enter, or its Create row), over a
+// checkbox row per tag it finds; ticking keeps it open. The field keeps its
+// own keys from the menu's typeahead; ↓ goes on to the rows.
+export function TagsSubmenu(props: { session: Session }): JSX.Element {
+  const s = props.session;
+  // The tags offered: those in use when it opened, and any made since.
+  const [offered, setOffered] = syncSignal<string[]>([]);
+  const [typed, setTyped] = syncSignal('');
+  let field!: HTMLInputElement;
+  const pick = () => {
+    if (!field.value.trim()) return;
+    const next = pickTyped(s.tags(), offered(), field.value);
+    setTags(s, next);
+    setOffered([...new Set([...offered(), ...next])].sort());
+    field.value = '';
+    setTyped('');
+    field.focus();
   };
-  function open(focus: boolean) {
-    // Laid out by the next frame: placed, then focused (queued next).
-    requestAnimationFrame(place);
-    tags.open(focus);
-    row.setAttribute('aria-expanded', 'true');
-  }
-  function close() {
-    tags.close();
-    row.setAttribute('aria-expanded', 'false');
-  }
-
-  // A menu row: its click (and Basecoat's Enter, which clicks it) must not
-  // reach the menu, whose handler would close the dropdown.
-  const row = (
-    <div
-      role="menuitem"
-      aria-haspopup="menu"
-      aria-expanded="false"
-      class="tags-row"
-      // Opens it (pointing at the row already may have): never toggles shut.
-      ref={listen('click', (e) => {
-        e.stopPropagation();
-        open(false);
-      })}
-      onMouseEnter={() => open(false)}
+  return (
+    <ContextMenuSub
+      onOpenChange={(open) => {
+        if (!open) return;
+        setOffered([...new Set([...usedTags(), ...s.tags()])].sort());
+        setTyped('');
+      }}
     >
-      {icons.tag()}
-      <span>Tags</span>
-      {icons.chevronRight()}
-    </div>
-  ) as HTMLElement;
-  return { row, panel, open, close };
+      <ContextMenuSubTrigger class="gap-2">
+        {icons.tag()}
+        <span>Tags</span>
+      </ContextMenuSubTrigger>
+      <ContextMenuSubContent aria-label="Tags" class="w-56">
+        <input
+          ref={[
+            (el) => (field = el as HTMLInputElement),
+            listen('input', () => setTyped(field.value)),
+            listen('keydown', (e) => {
+              if (e.key === 'Enter' && !e.isComposing) {
+                e.preventDefault();
+                e.stopPropagation();
+                pick();
+                return;
+              }
+              // Escape, Tab and the arrows still move through the menu.
+              if (!['Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'ArrowLeft'].includes(e.key)) e.stopPropagation();
+            }),
+          ]}
+          class="mb-1 h-8 w-full rounded-md border border-input bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring"
+          placeholder={SEARCH_TAGS}
+          maxlength={24}
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Search or create tag"
+        />
+        <div class="max-h-56 overflow-y-auto">
+          <Show when={!offered().length && !typed().trim()}>
+            <div class="px-1.5 py-1 text-muted-foreground">No tags yet</div>
+          </Show>
+          <For each={searchTags(offered(), typed())}>
+            {(tag) => (
+              <ContextMenuCheckboxItem
+                class="gap-2"
+                checked={s.tags().includes(tag)}
+                onCheckedChange={(on) => setTags(s, toggleTag(s.tags(), tag, on))}
+              >
+                <i class="size-2 shrink-0 rounded-full" style={`background:${tagColor(tag)}`} />
+                <span class="min-w-0 flex-1 truncate">{tag}</span>
+              </ContextMenuCheckboxItem>
+            )}
+          </For>
+          <Show when={typed().trim() && !exactTag(offered(), typed())}>
+            <ContextMenuItem class="gap-2" closeOnSelect={false} onSelect={pick}>
+              {icons.plus()}
+              <span class="min-w-0 truncate">Create “{typed().trim()}”</span>
+            </ContextMenuItem>
+          </Show>
+        </div>
+      </ContextMenuSubContent>
+    </ContextMenuSub>
+  );
 }

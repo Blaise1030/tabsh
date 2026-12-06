@@ -134,7 +134,7 @@ function DrawerBar(): JSX.Element {
       />
       <span class="drawer-title">{title()}</span>
       {/* Made once: it follows the active card itself. */}
-      {untrack(() => DrawerMoveButton(tab))}
+      <DrawerMoveButton session={tab} />
       <BarButton
         icon={icons.explorer}
         label="Toggle file explorer"

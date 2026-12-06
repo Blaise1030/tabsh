@@ -53,17 +53,6 @@ body { font-family: var(--font-sans); }
 }
 .board-cards.fade-top { --fade-t: 4rem; }
 .board-cards.fade-bottom { --fade-b: 4rem; }
-/* A mask clips everything painted inside, fixed popovers too: a card's open
-   menu (and its Tags submenu) drops the fades rather than be cut off. */
-:is(#board, .board-cards):has(.move-menu [aria-expanded="true"]) { mask-image: none; }
-/* Create PR added rows; keep the tall menu usable in a short viewport.
-   overflow-y alone would compute overflow-x to auto (CSS overflow quirk)
-   and show a useless horizontal scrollbar. */
-.move-menu [data-popover] [role="menu"] {
-  max-height: min(70vh, 28rem);
-  overflow-x: hidden;
-  overflow-y: auto;
-}
 
 /* One height for the tab strip and the card header, so the split's two
    headers line up and switching views doesn't move the buttons. */
@@ -949,23 +938,10 @@ button.fm-row:hover, button.fm-row:focus-visible { background: var(--accent); co
 .badge.tag-badge { gap: .375rem; color: var(--foreground); font-weight: 500; background: color-mix(in srgb, var(--tag) 22%, transparent); }
 .badge.tag-badge i { width: .5rem; height: .5rem; border-radius: 999px; background: var(--tag); }
 .status-glyph { display: inline-flex; flex-shrink: 0; color: var(--muted-foreground); }
+/* The welcome tour's preview of the drawer's status button. */
 .drawer-move-label { display: inline-flex; align-items: center; gap: .375rem; }
 .drawer-move-label > svg { width: 14px; height: 14px; color: var(--muted-foreground); }
-/* The menu's root is only its listeners: the trigger (hidden on a card) and
-   its fixed popover take no room in the card or the drawer's bar. */
-.move-menu { display: contents; }
-.move-menu > button[hidden] { display: none; }
-/* Basecoat's dropdown, its popover fixed where move-menu.ts placed it so a
-   scrolling column doesn't clip it. */
-.move-menu > [data-popover] { position: fixed; margin-top: 0; }
-/* A list row's menu is placed at the pointer, so it appears there at once
-   instead of animating the dropdown's scale and position. */
-.board-row .move-menu > [data-popover] { transition: none; }
-.move-menu :is([role="menuitemradio"], [role="menuitem"]) > span { flex: 1; }
-.move-menu .menu-danger { color: var(--destructive); }
-.move-menu .tags-row > svg { width: 14px; height: 14px; }
-.move-menu .tags-row > svg:last-child { color: var(--muted-foreground); }
-/* The Tags submenu: fixed beside the card menu, styled as its popover. */
+/* New card's Tags panel, styled as a popover. */
 .tags-submenu {
   position: fixed; z-index: 51; min-width: 12rem; max-width: 16rem; padding: .25rem;
   display: flex; flex-direction: column; gap: .25rem;
@@ -981,7 +957,6 @@ button.fm-row:hover, button.fm-row:focus-visible { background: var(--accent); co
 .tags-create svg { flex-shrink: 0; width: 14px; height: 14px; color: var(--muted-foreground); }
 .tags-create span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tags-submenu-empty { padding: .375rem .5rem; color: var(--muted-foreground); }
-.move-menu :is(.menu-danger, .menu-edit) svg { width: 14px; height: 14px; }
 .status-glyph[data-status="needs_input"] { color: var(--needs-input); }
 /* The list layout: each status a full-width heading over one-line rows, as
    Linear's list view. Only the board scrolls, vertically. */

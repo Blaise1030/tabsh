@@ -512,6 +512,96 @@ test("a card's menu has a Tags submenu: tags made and toggled there show on the 
   await expect(submenu).toHaveCount(0);
 });
 
+// The card's menu is UI SDK's: a `role="menu"` in the top layer (the
+// `popover` attribute), opened by right-click or Shift+F10, focus going back
+// to the card once a stage is picked; anchored to the card as the board
+// scrolls. The Filter menu is a popover: Esc closes it, and focus goes back to
+// the Filter button.
+test('a card opens a Solid UI menu: move, tag, stay anchored; the Filter menu is a popover', async ({
+  page,
+  daemon,
+  twins,
+}) => {
+  const menu = page.getByRole('menu', { name: 'Card' });
+  const inTopLayer = (l: ReturnType<Page['locator']>) => l.evaluate((el) => el.matches(':popover-open'));
+  await twoCards(page, daemon, twins);
+  await page.locator('#drawer-close').click();
+  const alpha = card(page, 'Alpha');
+
+  // Right-click: the stages, Tags, Archive and Delete session.
+  await alpha.click({ button: 'right' });
+  await expect(menu).toBeVisible();
+  expect(await inTopLayer(menu)).toBe(true);
+  await expect(menu.getByRole('menuitemradio')).toHaveText([
+    'Backlog',
+    'In progress',
+    'Needs input',
+    'Completed',
+  ]);
+  await expect(menu.getByRole('menuitem', { name: 'Tags' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Archive' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Delete session' })).toBeVisible();
+
+  // Picking a stage moves the card, closes the menu and focuses the card.
+  await menu.getByRole('menuitemradio', { name: 'In progress' }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(col(page, 'in_progress').locator('.board-card').filter({ hasText: 'Alpha' })).toBeVisible();
+  await expect(alpha).toBeFocused();
+
+  // Shift+F10 opens the same menu from the keyboard.
+  await page.keyboard.press('Shift+F10');
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitemradio', { name: 'In progress' })).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(alpha).toBeFocused();
+
+  // Tags: tick the tag in use (ship, on Alpha) on Beta, and make a new one.
+  const beta = card(page, 'Beta');
+  await beta.click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Tags' }).click();
+  const tags = page.getByRole('menu', { name: 'Tags' });
+  await expect(tags).toBeVisible();
+  await tags.getByRole('menuitemcheckbox', { name: 'ship' }).click();
+  await expect(beta.locator('.tag-badge')).toHaveText(['ship']);
+  await tags.getByRole('textbox', { name: 'Search or create tag' }).fill('docs');
+  await page.keyboard.press('Enter');
+  await expect(beta.locator('.tag-badge')).toHaveText(['ship', 'docs']);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+
+  // Scrolling the board carries the open menu with its card.
+  await page.setViewportSize({ width: 700, height: 700 });
+  await beta.click({ button: 'right' });
+  await expect(menu).toBeVisible();
+  const gap = async () => {
+    const m = await menu.boundingBox();
+    const c = await beta.boundingBox();
+    return Math.round((m?.x ?? 0) - (c?.x ?? 0));
+  };
+  const before = await gap();
+  const cardX = (await beta.boundingBox())?.x ?? 0;
+  await page.locator('#board').evaluate((el) => el.scrollBy({ left: 120 }));
+  await expect.poll(async () => (await beta.boundingBox())?.x).not.toBe(cardX);
+  await expect.poll(gap).toBe(before);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+
+  // The Filter menu: its tag and folder choices; Esc closes it and focuses
+  // the Filter button again.
+  const filterBtn = page.locator('#board-filter-btn');
+  await filterBtn.click();
+  const filters = page.locator('.board-filter-menu');
+  await expect(filters).toBeVisible();
+  expect(await inTopLayer(filters)).toBe(true);
+  await expect(filters.locator('.fm-heading')).toHaveText(['Views', 'Tags', 'Folders']);
+  await expect(filters.locator('button.fm-row', { hasText: 'ship' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(filters).toHaveCount(0);
+  await expect(filterBtn).toBeFocused();
+});
+
 test('a hook moving a card to Needs input or Completed notifies; a move on the board does not', async ({
   page,
   daemon,
