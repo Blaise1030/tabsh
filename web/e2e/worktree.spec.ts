@@ -33,8 +33,11 @@ async function setProviders(page: Page, daemon: Daemon): Promise<void> {
 }
 
 async function boardAlone(page: Page): Promise<void> {
-  await page.locator('#board-btn').click();
-  await page.locator('#drawer-close').click();
+  if (await page.locator('#frame').isVisible()) {
+    await page.locator('#board-btn').click();
+  }
+  const close = page.locator('#drawer-close');
+  if (await close.isVisible()) await close.click();
   await expect(page.locator('#frame')).toBeHidden();
 }
 
@@ -181,11 +184,14 @@ function ghCalls(logPath: string): string[][] {
 }
 
 async function openCreatePr(page: Page, target: ReturnType<typeof card>): Promise<void> {
-  const box = (await target.boundingBox())!;
+  await target.scrollIntoViewIfNeeded();
+  await expect(target).toBeVisible();
+  const box = await target.boundingBox();
+  expect(box, 'card must be on screen to open its menu').toBeTruthy();
   // Near the top of the card so the tall menu still keeps Create PR on screen.
   await target.dispatchEvent('contextmenu', {
-    clientX: box.x + box.width / 2,
-    clientY: box.y + 8,
+    clientX: box!.x + box!.width / 2,
+    clientY: box!.y + 8,
     button: 2,
   });
   await expect(visibleMenu(page)).toBeVisible();
@@ -216,6 +222,8 @@ test('Create PR shows a gh auth error on the card', async ({ page }) => {
     await fillDialog(page, 'Broken gh card', repo, true);
     await page.locator('#new-card button[type="submit"]').click();
     await expect(card(page, 'Broken gh card')).toBeVisible();
+    // Stay on the board alone: a card created in In progress opens its terminal.
+    await boardAlone(page);
     await openCreatePr(page, card(page, 'Broken gh card'));
     await expect(card(page, 'Broken gh card').locator('.card-pr-error')).toContainText(
       'gh auth login',
