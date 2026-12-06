@@ -14,4 +14,6 @@ The checks a PR must pass, as CI runs them (`.github/workflows/ci.yml`).
 | End-to-end | `cd web && npm run build && cd .. && cargo build --locked && cd web && npm run test:e2e` (CI runs the specs `select-e2e.mjs` picks for the diff) |
 | Embedded app | `cd web && npm run build` from a clean checkout, then commit `src/app.html` and `src/app-assets/`; the release build fails if they don't match |
 
+While iterating, check types with `cargo check` (or `cargo clippy`) rather than a full build or test run: it skips codegen and linking, so it answers in seconds. Run the commands above once the change compiles.
+
 Known-flaky tests: none recorded.

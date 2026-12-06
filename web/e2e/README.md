@@ -117,6 +117,6 @@ Two more fixtures give a spec a directory on disk, deleted afterwards:
 
 - Specs import from `./fixture.ts`; only `daemon.ts` knows how to spawn the
   daemon, and only `fixture.ts` knows playwright.
-- One worker, one daemon, chromium only. Parallel workers are a later slice.
+- Two workers, one daemon per worker, chromium only. Spec files run in parallel; tests within a file run in order. Use `--workers=1` to rule out parallelism when a spec flakes.
 - Each spec leaves the daemon's state dir throw-away: never rely on state
   from a previous spec.
