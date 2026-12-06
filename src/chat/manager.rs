@@ -1013,7 +1013,12 @@ async fn launch_ui_async(st: AppState, id: String) {
     if info.mode != "ui" {
         return;
     }
-    if let Err(e) = crate::git::ensure_session_worktree(&st, &info) {
+    // Same starting turn as PTY spawn / cleanup so ensure cannot race remove.
+    let ensure = {
+        let _turn = st.starting.turn(&id);
+        crate::git::ensure_session_worktree(&st, &info)
+    };
+    if let Err(e) = ensure {
         eprintln!("chat: worktree ensure failed for {id}: {e}");
         st.chats.note_failure(&id, &e.0);
         return;

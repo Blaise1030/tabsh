@@ -88,7 +88,7 @@ pub(crate) struct Starting {
 }
 
 /// One session's turn at [`Starting`], until dropped.
-pub(super) struct Turn<'a> {
+pub(crate) struct Turn<'a> {
     starting: &'a Starting,
     id: String,
 }
@@ -96,7 +96,7 @@ pub(super) struct Turn<'a> {
 impl Starting {
     /// Waits for `id`'s turn: until no one else starts, restarts or closes
     /// its shell.
-    pub(super) fn turn(&self, id: &str) -> Turn<'_> {
+    pub(crate) fn turn(&self, id: &str) -> Turn<'_> {
         let mut busy = self.busy.lock().unwrap();
         while busy.contains(id) {
             busy = self.done.wait(busy).unwrap();

@@ -644,20 +644,23 @@ fn is_card(st: &AppState, id: &str) -> bool {
 }
 
 /// Stops the card's chat and shell (if any) and waits until nothing is live.
+/// Returns `true` when cleanup must treat the session as still active (live
+/// after stop, or the reader did not clear `live` in time after kill).
 /// Callers that already hold the starting turn use this; otherwise prefer
 /// [`stop_and_cleanup`].
-pub(crate) fn stop_session(st: &AppState, id: &str) {
+pub(crate) fn stop_session(st: &AppState, id: &str) -> bool {
     // Latch cancel on Live and Starting so a handshake cannot publish a
     // prompt after archive/delete decided to stop.
     st.chats.latch_cancel(id);
     st.chats.forget(id);
     st.defer_delete.lock().unwrap().insert(id.to_owned());
+    let mut hung = false;
     let live = st.live.lock().unwrap().get(id).cloned();
     if let Some(session) = live {
         let _ = session.killer.lock().unwrap().kill();
         // Wait briefly for the reader to drop it from `live`. If the
         // reader's child.wait hangs, drop the map entry so delete/archive
-        // (and e2e dropSessions) cannot stall for tens of seconds.
+        // cannot stall, but still report active so cleanup keeps the tree.
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while st.live.lock().unwrap().contains_key(id) {
             if std::time::Instant::now() > deadline {
@@ -665,6 +668,7 @@ pub(crate) fn stop_session(st: &AppState, id: &str) {
                 if live.get(id).is_some_and(|x| Arc::ptr_eq(x, &session)) {
                     live.remove(id);
                 }
+                hung = true;
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -675,16 +679,34 @@ pub(crate) fn stop_session(st: &AppState, id: &str) {
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while st.chats.is_live_or_starting(id) {
         if std::time::Instant::now() > deadline {
+            hung = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     st.chats.release_pty(id);
+    hung || session_active(st, id)
 }
 
-/// Whether a shell or chat is live/starting for this card (cleanup race).
+/// Whether a shell or chat is live/starting for this card or a side terminal
+/// (cleanup race after stop).
 fn session_active(st: &AppState, id: &str) -> bool {
-    st.live.lock().unwrap().contains_key(id) || st.chats.is_live_or_starting(id)
+    if st.live.lock().unwrap().contains_key(id) || st.chats.is_live_or_starting(id) {
+        return true;
+    }
+    let sides: Vec<String> = st
+        .db
+        .lock()
+        .unwrap()
+        .prepare("SELECT id FROM sessions WHERE parent = ?1")
+        .and_then(|mut stmt| {
+            stmt.query_map(params![id], |r| r.get(0))?
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .unwrap_or_default();
+    sides.iter().any(|side| {
+        st.live.lock().unwrap().contains_key(side) || st.chats.is_live_or_starting(side)
+    })
 }
 
 /// Archive path: take the starting turn, stop side shells and the card,
@@ -693,8 +715,7 @@ pub(crate) fn stop_and_cleanup(st: &AppState, id: &str) -> Option<String> {
     let _turn = st.starting.turn(id);
     // Same surface as delete: side terminals share the worktree cwd.
     close_children(st, id);
-    stop_session(st, id);
-    let active = session_active(st, id);
+    let active = stop_session(st, id);
     let note = crate::git::cleanup_worktree(st, id, active);
     st.defer_delete.lock().unwrap().remove(id);
     note
@@ -707,9 +728,9 @@ fn close(st: &AppState, id: &str) -> Result<Json<serde_json::Value>, StatusCode>
     }
     // Waits out a start of this tab's shell, so that shell is stopped too.
     let _turn = st.starting.turn(id);
-    stop_session(st, id);
-    // Re-check under the starting turn: a restart race keeps the worktree.
-    let active = session_active(st, id);
+    // Re-check under the starting turn: a restart race / hung stop keeps
+    // the worktree.
+    let active = stop_session(st, id);
     let cleanup_note = if card {
         crate::git::cleanup_worktree(st, id, active)
     } else {
@@ -1405,35 +1426,42 @@ mod tests {
 
     #[test]
     fn cleanup_keeps_when_session_still_active_under_the_turn() {
-        // Under the starting turn, re-check active after stop: a shell that
-        // is still live must keep the worktree (stop race / failed kill).
+        // Delete path under the starting turn: a killer that does not reap
+        // leaves the reader hung; stop times out, reports active, keeps the tree.
+        #[derive(Debug)]
+        struct NoKill;
+        impl ChildKiller for NoKill {
+            fn kill(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+                Box::new(NoKill)
+            }
+        }
         let dir = crate::test_support::scratch();
         let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
         let repo = make_repo();
         let (id, wt) = insert_worktree_card(&st, &repo);
-        pty::get_or_spawn(&st, &id).unwrap().unwrap();
-        let _turn = st.starting.turn(&id);
-        // Simulate stop failing to clear live (race): cleanup still sees active.
-        assert!(session_active(&st, &id));
-        let kept = crate::git::cleanup_worktree(&st, &id, session_active(&st, &id));
-        assert_eq!(kept.as_deref(), Some("kept: session active"));
-        assert!(wt.exists());
-        let stored: Option<String> = st
+        let session = pty::get_or_spawn(&st, &id).unwrap().unwrap();
+        let real_killer = std::mem::replace(&mut *session.killer.lock().unwrap(), Box::new(NoKill));
+        let Json(body) = close(&st, &id).unwrap();
+        assert_eq!(body["cleanup_note"], "kept: session active");
+        assert!(wt.exists(), "hung stop must not remove the worktree");
+        assert!(exists(&st, &id), "row kept while session still active");
+        // Teardown: restore the real killer so the reader can exit.
+        *session.killer.lock().unwrap() = real_killer;
+        let _ = session.killer.lock().unwrap().kill();
+        st.defer_delete.lock().unwrap().remove(&id);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while st.live.lock().unwrap().contains_key(&id) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        st.live.lock().unwrap().remove(&id);
+        let _ = st
             .db
             .lock()
             .unwrap()
-            .query_row(
-                "SELECT cleanup_note FROM sessions WHERE id=?1",
-                [&id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(stored.as_deref(), Some("kept: session active"));
-        drop(_turn);
-        let Json(body) = close(&st, &id).unwrap();
-        // After a real stop the shell is gone and a clean tree is removed.
-        assert!(body["cleanup_note"].is_null(), "{body}");
-        assert!(!wt.exists());
+            .execute("DELETE FROM sessions WHERE id = ?1", [&id]);
     }
 
     #[test]
@@ -1556,5 +1584,52 @@ mod tests {
         let spawned = pty::get_or_spawn(&st, &id);
         assert!(spawned.is_err(), "no shell when repo is missing");
         assert!(!st.live.lock().unwrap().contains_key(&id));
+    }
+
+    #[tokio::test]
+    async fn ui_launch_ensure_refuses_missing_repo_without_starting_chat() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo();
+        let (id, wt) = insert_worktree_card(&st, &repo);
+        let (cmd, args) = crate::chat::acp::fake_agent();
+        let acp = format!("{cmd} {}", args.join(" "));
+        st.db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE sessions SET mode='ui', acp_command=?1 WHERE id=?2",
+                params![acp, id],
+            )
+            .unwrap();
+        crate::git::ops::remove_worktree(&repo, &wt).unwrap();
+        let gone = dir.join("moved-away");
+        std::fs::rename(&repo, &gone).unwrap();
+        crate::chat::manager::launch_ui(&st, &id);
+        // launch_ui is fire-and-forget; wait for ensure to write the note.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut note: Option<String> = None;
+        while std::time::Instant::now() < deadline {
+            note = st
+                .db
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT cleanup_note FROM sessions WHERE id=?1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .ok();
+            if note.as_ref().is_some_and(|n| n.contains("repo missing")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(
+            note.as_deref().unwrap_or("").contains("repo missing"),
+            "{note:?}"
+        );
+        assert!(!st.chats.is_live_or_starting(&id), "chat must not start");
+        assert!(!wt.exists());
     }
 }

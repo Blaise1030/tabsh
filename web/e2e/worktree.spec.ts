@@ -469,6 +469,12 @@ test('restoring after a moved repo reports missing repo and starts no shell', as
     ).json()) as { id: string; cleanup_note?: string | null }[];
     const row = list.find((s) => s.id === id);
     expect(row?.cleanup_note).toMatch(/repo missing/);
+    // Opening the card must not spawn a shell elsewhere or recreate the tree.
+    await card(page, 'Missing repo').click();
+    await expect.poll(() => existsSync(wt), { timeout: 5_000 }).toBe(false);
+    await expect(card(page, 'Missing repo').locator('.card-cleanup-note')).toContainText(
+      'repo missing',
+    );
   } finally {
     rmSync(moved, { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });

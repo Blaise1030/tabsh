@@ -272,6 +272,21 @@ pub(crate) enum CleanupDecision {
     Keep(KeepReason),
 }
 
+/// True when `worktree_path` is the managed root, including after
+/// canonicalize so `/var` vs `/private/var` (and relative vs absolute) match.
+pub(crate) fn same_managed_path(worktree_path: &Path, managed_root: &Path) -> bool {
+    if worktree_path == managed_root {
+        return true;
+    }
+    match (
+        std::fs::canonicalize(worktree_path),
+        std::fs::canonicalize(managed_root),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// Pure cleanup gate. `managed_root` is `{data_dir}/worktrees/{id}`; a path
 /// that is not that directory is not tabsh-managed. `active` is re-checked
 /// under the session's starting turn after stop (a restart race keeps it).
@@ -285,7 +300,7 @@ pub(crate) fn cleanup_decision(
     if !has_worktree {
         return CleanupDecision::Keep(KeepReason::NotTabshManaged);
     }
-    if worktree_path != managed_root {
+    if !same_managed_path(worktree_path, managed_root) {
         return CleanupDecision::Keep(KeepReason::NotTabshManaged);
     }
     if active {
@@ -702,17 +717,20 @@ mod tests {
             cleanup_decision(false, false, true, &managed, &managed),
             CleanupDecision::Remove,
         );
-        // Simulated restart after stop: still active → keep.
-        let after_restart_active = true;
-        assert_eq!(
-            cleanup_decision(false, after_restart_active, true, &managed, &managed),
-            CleanupDecision::Keep(KeepReason::SessionActive),
-        );
         assert_eq!(KeepReason::LocalChanges.as_str(), "kept: local changes");
         assert_eq!(KeepReason::SessionActive.as_str(), "kept: session active");
         assert_eq!(
             KeepReason::NotTabshManaged.as_str(),
             "kept: not tabsh-managed"
+        );
+        // Canonical path identity: same directory via symlink / alt spelling.
+        let root = crate::test_support::scratch();
+        let real = root.join("worktrees").join("abc");
+        std::fs::create_dir_all(&real).unwrap();
+        let via_dot = root.join("worktrees").join(".").join("abc");
+        assert!(
+            same_managed_path(&via_dot, &real),
+            "canonicalize equates managed path spellings"
         );
     }
 
