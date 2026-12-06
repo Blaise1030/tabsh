@@ -16,6 +16,8 @@ The checks a PR must pass, as CI runs them (`.github/workflows/ci.yml`).
 
 Any change under `web/src` that should show in the running daemon needs that embedded rebuild **in the same commit**, then a daemon restart (or a hard refresh against a freshly built binary). Editing `web/src` alone leaves `src/app.html` / `src/app-assets/` stale.
 
+**What to run locally:** CI runs every check above, so locally run only what the diff touches (see [REVIEW.md](../../REVIEW.md)). A web-only or docs-only change needs no `cargo` command at all; the end-to-end row (which builds the daemon) is for changes that need it to be proven, otherwise CI runs the specs `select-e2e.mjs` picks.
+
 While iterating, check types with `cargo check` (or `cargo clippy`) rather than a full build or test run: it skips codegen and linking, so it answers in seconds. Run the commands above once the change compiles.
 
 Known-flaky tests: none recorded.
