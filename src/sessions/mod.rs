@@ -325,7 +325,7 @@ fn create_card(st: &AppState, body: NewSession) -> Result<SessionInfo, ApiErr> {
     {
         return Err(api_err(
             StatusCode::BAD_REQUEST,
-            format!("no folder at {cwd_path}"),
+            format!("No folder at {cwd_path}"),
         ));
     }
     let want_worktree = body.worktree == Some(true);
