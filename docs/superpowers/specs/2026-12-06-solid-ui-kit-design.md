@@ -1,7 +1,7 @@
 # Solid UI as the sole component kit
 
 - Status: approved (2026-12-06)
-- Tracker: none yet (made at plan time)
+- Tracker: #219
 - Areas: `web/` (all of `web/src/app`, `web/src/styles`, `web/src/pages/app/` and `web/src/pages/demo/`, `web/e2e`, `web/package.json`), `web/public/_headers`, `src/web/pages.rs` (`APP_CSP`), `src/app.html` and `src/app-assets/` (rebuilt), `docs/architecture.md`
 
 ## Problem

@@ -1,14 +1,14 @@
 # Solid UI as the sole component kit: slice plan
 
-- Status: draft
+- Status: approved (2026-12-06)
 - Spec: docs/superpowers/specs/2026-12-06-solid-ui-kit-design.md
-- Parent: (filled in when tracked)
+- Parent: #219
 
 Slices 2, 3 and 4 run in parallel once slice 1 has merged (slice 1 rewrites every `.tsx`, so stacking on it would mean three rebases of the same files). Each slice moves the components it rebuilds to Tailwind classes and deletes their `app.css` rules; slice 6 takes what remains. Each slice's last commit rebuilds `src/app.html` and `src/app-assets/` after its final rebase; on a conflict there, regenerate them, never hand-merge. Slice 1 is large by the owner's recorded exception (spec § Open questions).
 
 ## Slice 1: Use the palette on Solid UI's Command (Solid 2 walking skeleton)
 
-- Tracker: (filled in when tracked)
+- Tracker: #220
 - Depends on: none
 - Flow: user opens the palette (shortcut or button) and types → sees a Solid UI Command with filtered rows, arrow-key navigation and its pages (the palette's sub-lists, e.g. Board layout, Settings)
 - Acceptance criteria:
@@ -29,7 +29,7 @@ Slices 2, 3 and 4 run in parallel once slice 1 has merged (slice 1 rewrites ever
 
 ## Slice 2: Open a card's menu as a Solid UI menu
 
-- Tracker: (filled in when tracked)
+- Tracker: #221
 - Depends on: 1
 - Flow: user opens a card's menu (⋯, right-click, long-press, Shift+F10) or the drawer's status menu → sees a Solid UI dropdown or context menu with Move, Tags, Archive or Restore, Delete session
 - Acceptance criteria:
@@ -47,7 +47,7 @@ Slices 2, 3 and 4 run in parallel once slice 1 has merged (slice 1 rewrites ever
 
 ## Slice 3: Create a card and walk welcome in Solid UI dialogs
 
-- Tracker: (filled in when tracked)
+- Tracker: #222
 - Depends on: 1
 - Flow: user opens New card, Welcome, the key bar's dialog or a chat image's lightbox → sees a Solid UI dialog
 - Acceptance criteria:
@@ -64,7 +64,7 @@ Slices 2, 3 and 4 run in parallel once slice 1 has merged (slice 1 rewrites ever
 
 ## Slice 4: Chat with an agent in AI Elements
 
-- Tracker: (filled in when tracked)
+- Tracker: #223
 - Depends on: 1
 - Flow: user opens a UI-mode card (a card whose agent runs over ACP in the chat panel rather than a terminal, see docs/architecture.md) and chats → sees Solid UI's AI Elements
 - Acceptance criteria:
@@ -84,7 +84,7 @@ Slices 2, 3 and 4 run in parallel once slice 1 has merged (slice 1 rewrites ever
 
 ## Slice 5: Use Solid UI controls everywhere, with Basecoat gone
 
-- Tracker: (filled in when tracked)
+- Tracker: #224
 - Depends on: 2, 3, 4
 - Flow: user sees and uses buttons, inputs, badges and keys anywhere in the app → gets Solid UI's components · user loads the app → the page fetches no Basecoat asset
 - Acceptance criteria:
@@ -102,7 +102,7 @@ Slices 2, 3 and 4 run in parallel once slice 1 has merged (slice 1 rewrites ever
 
 ## Slice 6: See the whole app styled in Tailwind, following the terminal theme
 
-- Tracker: (filled in when tracked)
+- Tracker: #225
 - Depends on: 5
 - Flow: user switches the terminal theme or light/dark → sees every surface, menu and dialog follow it
 - Acceptance criteria:
