@@ -175,14 +175,29 @@ pub(crate) fn create_pr(
     }
 }
 
-/// The branch's existing PR, from `gh pr view` (includes base and head OID).
+/// The checked-out branch's existing PR, from `gh pr view` (includes base
+/// and head OID).
 pub(crate) fn pr_view(gh: &Path, worktree: &Path) -> Result<PrView, GitError> {
-    let args: Vec<String> = vec![
-        "pr".into(),
-        "view".into(),
-        "--json".into(),
-        "state,url,baseRefName,headRefOid".into(),
-    ];
+    pr_view_of(gh, worktree, None)
+}
+
+/// `branch`'s PR (`gh pr view <branch>`), whatever `dir` has checked out.
+/// Merge cleanup uses this: a branch-less view from the main checkout would
+/// read another branch's PR (#246).
+pub(crate) fn pr_view_branch(gh: &Path, dir: &Path, branch: &str) -> Result<PrView, GitError> {
+    if !valid_branch(branch) {
+        return Err(GitError(format!("invalid branch name: {branch}")));
+    }
+    pr_view_of(gh, dir, Some(branch))
+}
+
+fn pr_view_of(gh: &Path, worktree: &Path, branch: Option<&str>) -> Result<PrView, GitError> {
+    let mut args: Vec<String> = vec!["pr".into(), "view".into()];
+    if let Some(b) = branch {
+        args.push(b.into());
+    }
+    args.push("--json".into());
+    args.push("state,url,baseRefName,headRefOid".into());
     let out = run_gh(gh, worktree, &args)?;
     let v: serde_json::Value = serde_json::from_str(&out)
         .map_err(|e| GitError(format!("could not parse gh pr view output: {e}")))?;
@@ -247,6 +262,33 @@ pub(crate) fn head_oid(dir: &Path) -> Result<String, GitError> {
     run_git(&["-C", &dir_s, "rev-parse", "HEAD"])
 }
 
+/// The local branch's tip, or `None` when the branch doesn't exist.
+pub(crate) fn branch_oid(repo: &Path, branch: &str) -> Result<Option<String>, GitError> {
+    if !valid_branch(branch) {
+        return Err(GitError(format!("invalid branch name: {branch}")));
+    }
+    let root_s = repo.to_string_lossy().into_owned();
+    if run_git(&["-C", &root_s, "branch", "--list", branch])?.is_empty() {
+        return Ok(None);
+    }
+    let refname = format!("refs/heads/{branch}");
+    run_git(&["-C", &root_s, "rev-parse", "--verify", &refname]).map(Some)
+}
+
+/// True when deleting `branch` loses nothing: it's absent, its tip is the
+/// merged PR's head, or its tip is already in `origin_default`.
+pub(crate) fn branch_tip_merged(
+    repo: &Path,
+    branch: &str,
+    pr_head: &str,
+    origin_default: &str,
+) -> Result<bool, GitError> {
+    Ok(match branch_oid(repo, branch)? {
+        None => true,
+        Some(tip) => tip == pr_head || is_ancestor(repo, &tip, origin_default).unwrap_or(false),
+    })
+}
+
 /// Deletes a local branch (`git branch -D`). Fixed argv; never `--force` on
 /// the worktree remove path — that stays in `remove_worktree`.
 pub(crate) fn delete_local_branch(repo: &Path, branch: &str) -> Result<(), GitError> {
@@ -304,6 +346,13 @@ pub(crate) fn try_merge_cleanup_from_view(
         !wt_head.is_empty() && is_ancestor(repo, &wt_head, &origin_default).unwrap_or(false);
     if !merge_qualifies(view, default_branch, included, at_head, tip_in_default) {
         return Ok(MergeCleanupOutcome::Untouched);
+    }
+    // The worktree may sit on another commit than the card's branch; the
+    // branch is deleted below, so its own tip must be merged too (#246).
+    if !branch_tip_merged(repo, branch, &view.head_oid, &origin_default)? {
+        return Ok(MergeCleanupOutcome::Kept(format!(
+            "kept: branch has commits not in {origin_default}"
+        )));
     }
     let dirty = worktree_dirty(worktree).unwrap_or(true);
     match cleanup_decision(dirty, active, true, worktree, managed_root) {
