@@ -109,12 +109,13 @@ Slices 2, 3 and 4 run in parallel once slice 1 has merged (slice 1 rewrites ever
   - F7.1: Given `web/src/styles/`, then no hand-written component rules remain: components style through Tailwind classes, and what's left is the theme bridge, Tailwind's base layer, and rules for third-party hosts (xterm, CodeMirror, the file tree).
   - F7.2: Given the user picks a terminal theme, then the app's background, foreground, muted, border and accent colours, and those of every Solid UI component, follow it (computed-style asserts in an e2e spec for one light and one dark theme).
   - F7.3: Given a phone-sized viewport, then the board, drawer, key bar and chat stay usable (`touch` and the phone cases of `board` pass).
+  - F7.4: Given the board's list layout, then each stage group is a Solid UI Collapsible (its header toggles the group on click, Enter or Space, sets `aria-expanded`, and the folded groups persist across reloads as today), and each card row is built on the Item component (from Solid UI's registry, or shadcn's Item copied into `kit/` if Solid UI has none), keeping drag, the card menu, folder, agent icon and age as today.
   - F8.3: Given `docs/architecture.md`, then it documents the kit (`kit/`, copy-and-own via `solidui-cli`, added to the one-way dependency chain as its bottom), the Solid 2 rules for effects, events and timing, and drops Basecoat.
   - F8.4: Given a clean checkout, when `npm run build` runs in `web/`, then `src/app.html` and `src/app-assets/` match what is committed (the release workflow's embedded-app check).
   - F8.5: Given the last PR, then its body records the gzipped first-load size (page plus every script statically reachable from the entry) before and after.
-- End-to-end test: New `web/e2e/theme.spec.ts`: pick a dark terminal theme → the page background, foreground, muted, border and accent, and a Button's, a menu's and a dialog's computed colours match the theme's derived values → pick a light theme → they follow. `touch.spec.ts` and the phone cases of `board.spec.ts` pass at phone size. The release check: from a clean checkout, `npm run build` leaves `src/app.html` and `src/app-assets/` unchanged.
-- Unit tests: F7.1, F8.3 and F8.5 are one-time facts checked at review: what remains in `web/src/styles/` is listed in the PR, `docs/architecture.md` is read for `kit/` and no Basecoat, and the PR body records the gzipped sizes. F7.2, F7.3, F8.4: proven by the e2e and the clean build above.
-- Touches: `web/src/styles/app.css` (what slices 1–5 left: layout of the board, tab strip, explorer, pane, drawer) and `tokens.css`, the `.tsx` files using those rules, `docs/architecture.md`, `src/app.html`, `src/app-assets/`, new `web/e2e/theme.spec.ts`
+- End-to-end test: New `web/e2e/theme.spec.ts`: pick a dark terminal theme → the page background, foreground, muted, border and accent, and a Button's, a menu's and a dialog's computed colours match the theme's derived values → pick a light theme → they follow. `web/e2e/board.spec.ts`: switch to the list layout → each stage header is a Collapsible trigger with `aria-expanded` → Tab to In progress and press Enter → its rows hide and `aria-expanded` is false → reload → it stays folded → press Space → it opens → each row has the Item's `data-slot` → drag a row to Completed → it moves → right-click a row → the card menu opens. `touch.spec.ts` and the phone cases of `board.spec.ts` pass at phone size. The release check: from a clean checkout, `npm run build` leaves `src/app.html` and `src/app-assets/` unchanged.
+- Unit tests: F7.1, F8.3 and F8.5 are one-time facts checked at review: what remains in `web/src/styles/` is listed in the PR, `docs/architecture.md` is read for `kit/` and no Basecoat, and the PR body records the gzipped sizes. F7.2, F7.3, F7.4, F8.4: proven by the e2e and the clean build above.
+- Touches: `web/src/styles/app.css` (what slices 1–5 left: layout of the board, tab strip, explorer, pane, drawer) and `tokens.css`, the `.tsx` files using those rules, `docs/architecture.md`, `src/app.html`, `src/app-assets/`, new `web/e2e/theme.spec.ts`, `board/view.tsx`'s list layout, `kit/` (Collapsible, Item), `web/e2e/board.spec.ts`
 - Owner: Blaise1030 (ownership rule not set: one maintainer)  ·  Shared seams: `web/src/styles/`, `docs/architecture.md`
 - Not in this slice: nothing; this is the last slice
 - Done when: every criterion above has a passing test, the end-to-end test passes, the required checks in `docs/conventions/verification.md` are green, and the PR links this item
@@ -153,6 +154,7 @@ Slices 2, 3 and 4 run in parallel once slice 1 has merged (slice 1 rewrites ever
 | F7.1 | 6 |
 | F7.2 | 6 |
 | F7.3 | 6 |
+| F7.4 | 6 |
 | F8.1 | 5 |
 | F8.2 | 5 |
 | F8.3 | 6 |

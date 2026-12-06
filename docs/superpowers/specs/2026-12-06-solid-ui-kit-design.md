@@ -129,6 +129,7 @@ Each element below is in Solid UI's AI Elements list (checked 2026-12-06). The v
 - F7.1: Given `web/src/styles/`, then no hand-written component rules remain: components style through Tailwind classes, and what's left is the theme bridge, Tailwind's base layer, and rules for third-party hosts (xterm, CodeMirror, the file tree).
 - F7.2: Given the user picks a terminal theme, then the app's background, foreground, muted, border and accent colours, and those of every Solid UI component, follow it (computed-style asserts in an e2e spec for one light and one dark theme).
 - F7.3: Given a phone-sized viewport, then the board, drawer, key bar and chat stay usable (`touch` and the phone cases of `board` pass).
+- F7.4: Given the board's list layout, then each stage group is a Solid UI Collapsible (its header toggles the group on click, Enter or Space, sets `aria-expanded`, and the folded groups persist across reloads as today), and each card row is built on the Item component (from Solid UI's registry, or shadcn's Item copied into `kit/` if Solid UI has none), keeping drag, the card menu, folder, agent icon and age as today.
 
 ### F8: Basecoat is gone and the docs say so
 `user loads the app → the page fetches no Basecoat asset`
