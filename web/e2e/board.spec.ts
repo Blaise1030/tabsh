@@ -166,8 +166,16 @@ test('the board shortcut steps through columns and a list', async ({ page, daemo
   expect(rowBg).not.toBe(headerBg);
   // A row has no menu button either: right-click opens the same menu.
   await expect(row.locator('.card-move')).toHaveCount(0);
-  await row.click({ button: 'right' });
+  // It opens at the pointer.
+  await row.click({ button: 'right', position: { x: 40, y: 10 } });
   await expect(visibleMenu(page)).toHaveCount(1);
+  const rowBox = (await row.boundingBox())!;
+  await expect
+    .poll(async () => {
+      const m = (await visibleMenu(page).boundingBox())!;
+      return Math.abs(m.x - (rowBox.x + 40)) < 12 && Math.abs(m.y - (rowBox.y + 10)) < 12;
+    })
+    .toBe(true);
   await page.keyboard.press('Escape');
   await expect(visibleMenu(page)).toHaveCount(0);
   const settings = await page.request.get(`${daemon.baseUrl}/api/settings`, {
@@ -437,6 +445,12 @@ test("a card's Move menu sets its status, on the board and in the drawer", async
 
   await card(page, 'Move me').click();
   await expect(page.locator('.drawer-move')).toContainText('Completed');
+  // The drawer's button opens the same rows below it; Esc hands focus back.
+  await page.locator('.drawer-move').click();
+  await expect(item('Archive')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(shownMenu).toHaveCount(0);
+  await expect(page.locator('.drawer-move')).toBeFocused();
   await page.locator('.drawer-move').click();
   await item('Archive').click();
   await expect(col(page, 'completed').locator('.board-card')).toHaveCount(0);
@@ -447,9 +461,11 @@ test("a card's Move menu sets its status, on the board and in the drawer", async
   await openArchived(page);
   await expect(card(page, 'Move me').getByRole('button', { name: /Restore|Delete/ })).toHaveCount(0);
   await card(page, 'Move me').click({ button: 'right' });
+  await expect(shownMenu.getByRole('menuitem', { name: 'Archive', exact: true })).toHaveCount(0);
   await item('Restore').click();
   await expect(col(page, 'backlog').locator('.board-card').filter({ hasText: 'Move me' })).toBeVisible();
   await card(page, 'Move me').click({ button: 'right' });
+  await expect(shownMenu.getByRole('menuitem', { name: 'Restore', exact: true })).toHaveCount(0);
   await item('Archive').click();
   await expect(col(page, 'archived').locator('.board-card').filter({ hasText: 'Move me' })).toBeVisible();
 
@@ -523,6 +539,7 @@ test('a card opens a Solid UI menu: move, tag, stay anchored; the Filter menu is
 }) => {
   const menu = page.getByRole('menu', { name: 'Card' });
   const inTopLayer = (l: ReturnType<Page['locator']>) => l.evaluate((el) => el.matches(':popover-open'));
+  const stages = ['Backlog', 'In progress', 'Needs input', 'Completed'];
   await twoCards(page, daemon, twins);
   await page.locator('#drawer-close').click();
   const alpha = card(page, 'Alpha');
@@ -530,13 +547,8 @@ test('a card opens a Solid UI menu: move, tag, stay anchored; the Filter menu is
   // Right-click: the stages, Tags, Archive and Delete session.
   await alpha.click({ button: 'right' });
   await expect(menu).toBeVisible();
-  expect(await inTopLayer(menu)).toBe(true);
-  await expect(menu.getByRole('menuitemradio')).toHaveText([
-    'Backlog',
-    'In progress',
-    'Needs input',
-    'Completed',
-  ]);
+  await expect.poll(() => inTopLayer(menu)).toBe(true);
+  await expect(menu.getByRole('menuitemradio')).toHaveText(stages);
   await expect(menu.getByRole('menuitem', { name: 'Tags' })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Archive' })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Delete session' })).toBeVisible();
@@ -550,7 +562,10 @@ test('a card opens a Solid UI menu: move, tag, stay anchored; the Filter menu is
   // Shift+F10 opens the same menu from the keyboard.
   await page.keyboard.press('Shift+F10');
   await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitemradio')).toHaveText(stages);
+  await expect(menu.getByRole('menuitem', { name: 'Delete session' })).toBeVisible();
   await expect(menu.getByRole('menuitemradio', { name: 'In progress' })).toHaveAttribute('aria-checked', 'true');
+  await expect.poll(() => menu.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect(alpha).toBeFocused();
@@ -577,25 +592,35 @@ test('a card opens a Solid UI menu: move, tag, stay anchored; the Filter menu is
   const gap = async () => {
     const m = await menu.boundingBox();
     const c = await beta.boundingBox();
-    return Math.round((m?.x ?? 0) - (c?.x ?? 0));
+    if (!m || !c) throw new Error('no box for the menu or the card');
+    return `${Math.round(m.x - c.x)},${Math.round(m.y - c.y)}`;
   };
   const before = await gap();
   const cardX = (await beta.boundingBox())?.x ?? 0;
   await page.locator('#board').evaluate((el) => el.scrollBy({ left: 120 }));
   await expect.poll(async () => (await beta.boundingBox())?.x).not.toBe(cardX);
   await expect.poll(gap).toBe(before);
+  // And as its column scrolls down.
+  const cardY = (await beta.boundingBox())?.y ?? 0;
+  await col(page, 'backlog').locator('.board-cards').evaluate((el) => {
+    el.style.paddingBottom = '2000px'; // room to scroll
+    el.scrollBy({ top: 30 });
+  });
+  await expect.poll(async () => (await beta.boundingBox())?.y).not.toBe(cardY);
+  await expect.poll(gap).toBe(before);
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
 
   // The Filter menu: its tag and folder choices; Esc closes it and focuses
   // the Filter button again.
-  const filterBtn = page.locator('#board-filter-btn');
+  const filterBtn = page.getByRole('button', { name: 'Filter', exact: true });
   await filterBtn.click();
-  const filters = page.locator('.board-filter-menu');
+  const filters = page.getByRole('dialog', { name: 'Filter cards' });
   await expect(filters).toBeVisible();
-  expect(await inTopLayer(filters)).toBe(true);
+  await expect.poll(() => inTopLayer(filters)).toBe(true);
   await expect(filters.locator('.fm-heading')).toHaveText(['Views', 'Tags', 'Folders']);
-  await expect(filters.locator('button.fm-row', { hasText: 'ship' })).toBeVisible();
+  await expect(filters.getByRole('button', { name: 'ship' })).toBeVisible();
+  await expect(filters.getByRole('button', { name: twins.alpha.split('/').pop() as string })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(filters).toHaveCount(0);
   await expect(filterBtn).toBeFocused();

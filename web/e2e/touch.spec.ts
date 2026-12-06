@@ -107,6 +107,10 @@ test('a long-press opens a card menu, and its trailing click does not open the c
   const point = { clientX: (box?.x ?? 0) + 20, clientY: (box?.y ?? 0) + 20 };
   await menuCard.dispatchEvent('pointerdown', { pointerType: 'touch', button: 0, isPrimary: true, ...point });
   await expect(visibleMenu).toHaveCount(1, { timeout: 2_000 });
+  // The same menu as a right-click's.
+  await expect(visibleMenu.getByRole('menuitemradio')).toHaveText(['Backlog', 'In progress', 'Needs input', 'Completed']);
+  for (const name of ['Tags', 'Archive', 'Delete session'])
+    await expect(visibleMenu.getByRole('menuitem', { name })).toBeVisible();
   await menuCard.dispatchEvent('pointerup', { pointerType: 'touch', button: 0, isPrimary: true, ...point });
 
   // The click a touch makes after lifting neither opens the card nor closes the menu.

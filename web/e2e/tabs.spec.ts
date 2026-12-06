@@ -103,6 +103,16 @@ test('closing a tagged tab removes its copies', async ({ page, daemon }) => {
   }
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
+  // Opened again, the menu lists the tags in use, ticked for this tab; unticking
+  // one drops it.
+  await tagged.click({ button: 'right' });
+  await expect(menu.getByRole('checkbox', { name: 'a' })).toBeChecked();
+  await expect(menu.getByRole('checkbox', { name: 'b' })).toBeChecked();
+  await menu.getByRole('checkbox', { name: 'b' }).uncheck();
+  await expect(menu.getByRole('checkbox', { name: 'b' })).not.toBeChecked();
+  await menu.getByRole('checkbox', { name: 'b' }).check();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
   // The grouping is the daemon's setting, shared by the worker: put it back.
   try {
     await groupBy(page, 'By tag');

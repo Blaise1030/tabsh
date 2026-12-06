@@ -43,7 +43,7 @@ async function tagTab(page: Page, name: string, ...tags: string[]): Promise<void
   await tab(page, name).click({ button: 'right' });
   const menu = page.getByRole('dialog', { name: 'Tab tags' });
   await expect(menu).toBeVisible();
-  expect(await menu.evaluate((el) => el.matches(':popover-open'))).toBe(true);
+  await expect.poll(() => menu.evaluate((el) => el.matches(':popover-open'))).toBe(true);
   for (const tag of tags) {
     await menu.getByRole('textbox', { name: 'Search or create tag' }).fill(tag);
     await page.keyboard.press('Enter');
