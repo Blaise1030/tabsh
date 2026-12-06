@@ -475,13 +475,7 @@ mod tests {
         assert_eq!(
             gh_calls(&log),
             vec![vec![
-                "pr",
-                "create",
-                "--title",
-                "My title",
-                "--body",
-                "My body",
-                "--draft"
+                "pr", "create", "--title", "My title", "--body", "My body", "--draft"
             ]]
         );
     }
@@ -498,18 +492,10 @@ mod tests {
         assert_eq!(pr.state, "merged", "gh's uppercase state maps to lowercase");
         let calls = gh_calls(&log);
         assert_eq!(calls.len(), 2);
-        assert_eq!(
-            calls[0],
-            vec!["pr", "create", "--title", "T", "--body", ""]
-        );
+        assert_eq!(calls[0], vec!["pr", "create", "--title", "T", "--body", ""]);
         assert_eq!(
             calls[1],
-            vec![
-                "pr",
-                "view",
-                "--json",
-                "state,url,baseRefName,headRefOid"
-            ]
+            vec!["pr", "view", "--json", "state,url,baseRefName,headRefOid"]
         );
     }
     #[test]
@@ -542,7 +528,10 @@ mod tests {
         push_branch(&repo, "main").unwrap();
         let err = push_branch(&repo, "no-such-branch").unwrap_err();
         assert!(!err.0.is_empty(), "a rejected push must surface: {err}");
-        assert!(push_branch(&repo, "--force").is_err(), "dash-led branch refused");
+        assert!(
+            push_branch(&repo, "--force").is_err(),
+            "dash-led branch refused"
+        );
     }
     #[test]
     fn failed_create_removes_partial_path() {

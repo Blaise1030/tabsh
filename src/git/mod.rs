@@ -75,7 +75,8 @@ async fn create_pr(
 fn create_pr_blocking(st: &AppState, id: &str, draft: bool) -> Result<Json<SessionInfo>, ApiErr> {
     let info = {
         let db = st.db.lock().unwrap();
-        store::info(&db, id).map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        store::info(&db, id)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     };
     let Some(info) = info else {
         return Err(api_err(StatusCode::NOT_FOUND, "no such card"));
@@ -108,7 +109,8 @@ fn create_pr_blocking(st: &AppState, id: &str, draft: bool) -> Result<Json<Sessi
         let db = st.db.lock().unwrap();
         store::set_pr(&db, id, &pr.url, &pr.state)
             .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        store::info(&db, id).map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        store::info(&db, id)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     };
     let updated = updated.ok_or_else(|| api_err(StatusCode::NOT_FOUND, "no such card"))?;
     let _ = st.events.send(BoardEvent::Pr {
@@ -239,18 +241,36 @@ mod tests {
     fn pr_title_is_name_then_prompt_first_line_then_branch_body_is_prompt() {
         // The card's name wins over the prompt; body is the whole prompt.
         assert_eq!(
-            pr_title_body(&info(true, "Chosen", Some("prompt line\nmore"), Some("tabsh/x"))),
+            pr_title_body(&info(
+                true,
+                "Chosen",
+                Some("prompt line\nmore"),
+                Some("tabsh/x")
+            )),
             ("Chosen".to_string(), "prompt line\nmore".to_string())
         );
         // An unpinned (derived) name still wins: after launch the prompt is gone.
         assert_eq!(
-            pr_title_body(&info(false, "Derived", Some("  first line  \nsecond"), Some("tabsh/x"))),
+            pr_title_body(&info(
+                false,
+                "Derived",
+                Some("  first line  \nsecond"),
+                Some("tabsh/x")
+            )),
             ("Derived".to_string(), "  first line  \nsecond".to_string())
         );
         // Empty name: the prompt's first line, then the branch.
         assert_eq!(
-            pr_title_body(&info(false, "  ", Some("  first line  \nsecond"), Some("tabsh/x"))),
-            ("first line".to_string(), "  first line  \nsecond".to_string())
+            pr_title_body(&info(
+                false,
+                "  ",
+                Some("  first line  \nsecond"),
+                Some("tabsh/x")
+            )),
+            (
+                "first line".to_string(),
+                "  first line  \nsecond".to_string()
+            )
         );
         // No name and no prompt: the branch, and an empty body.
         assert_eq!(
@@ -300,7 +320,10 @@ mod tests {
             .unwrap();
         (code, serde_json::from_slice(&bytes).unwrap_or_default())
     }
+    // GH_ENV is a process-wide env mutex: holding it across awaits is the point
+    // (no other test may touch TABSH_GH while we await the route).
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn create_pr_route_pushes_links_and_records_and_plain_card_is_400() {
         let _g = GH_ENV.lock().unwrap();
         use std::os::unix::fs::PermissionsExt;
@@ -372,12 +395,17 @@ mod tests {
         // The branch must have been pushed: a missing push would leave origin bare.
         let branch = format!("tabsh/{card_id}");
         let listed = std::process::Command::new("git")
-            .args(["--git-dir", bare.to_str().unwrap(), "branch", "--list", &branch])
+            .args([
+                "--git-dir",
+                bare.to_str().unwrap(),
+                "branch",
+                "--list",
+                &branch,
+            ])
             .output()
             .unwrap();
         assert!(
-            listed.status.success()
-                && String::from_utf8_lossy(&listed.stdout).contains(&branch),
+            listed.status.success() && String::from_utf8_lossy(&listed.stdout).contains(&branch),
             "origin must have received {branch}"
         );
         // Draft uses the same route with draft: true (ops covers the argv).
@@ -391,7 +419,10 @@ mod tests {
         };
         let (code, body) = post_pr(&st, &plain.id, false).await;
         assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
-        assert!(body["error"].as_str().unwrap().contains("worktree"), "{body}");
+        assert!(
+            body["error"].as_str().unwrap().contains("worktree"),
+            "{body}"
+        );
         let (code, _) = post_pr(&st, "missing", false).await;
         assert_eq!(code, StatusCode::NOT_FOUND);
         // SAFETY: as above.
@@ -399,6 +430,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn create_pr_route_surfaces_gh_and_push_errors() {
         let _g = GH_ENV.lock().unwrap();
         use std::os::unix::fs::PermissionsExt;
@@ -414,19 +446,23 @@ mod tests {
         unsafe { std::env::set_var("TABSH_GH", &gh) };
         let repo = make_repo();
         let bare = dir.join("bare.git");
-        assert!(std::process::Command::new("git")
-            .args(["init", "-q", "--bare", bare.to_str().unwrap()])
-            .output()
-            .unwrap()
-            .status
-            .success());
-        assert!(std::process::Command::new("git")
-            .args(["remote", "add", "origin", bare.to_str().unwrap()])
-            .current_dir(&repo)
-            .output()
-            .unwrap()
-            .status
-            .success());
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q", "--bare", bare.to_str().unwrap()])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(
+            std::process::Command::new("git")
+                .args(["remote", "add", "origin", bare.to_str().unwrap()])
+                .current_dir(&repo)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
         let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
         let wt_root = crate::git::ops::worktrees_dir(&st.db_path);
         let card_id = {
@@ -463,13 +499,15 @@ mod tests {
             "unauthenticated gh must reach the client: {body}"
         );
         // No origin: the push fails before gh, and the error is the response.
-        assert!(std::process::Command::new("git")
-            .args(["remote", "remove", "origin"])
-            .current_dir(&repo)
-            .output()
-            .unwrap()
-            .status
-            .success());
+        assert!(
+            std::process::Command::new("git")
+                .args(["remote", "remove", "origin"])
+                .current_dir(&repo)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
         let good = dir.join("good-gh");
         std::fs::write(
             &good,
