@@ -10,10 +10,14 @@ import { Badge } from '../kit/badge.tsx';
 import { MarkdownImage } from './image-lightbox.tsx';
 import { chatTree, encodeFileHref, parseFileHref } from './markdown.ts';
 
+// A message's blocks: a column with no margins of their own.
+const BODY = 'chat-md flex min-w-0 flex-col gap-2';
+const HEADING = 'text-[1.1em] font-semibold';
+
 export function Markdown(props: { text: string; class?: string; sessionId?: string }): JSX.Element {
   const tree = createMemo(() => chatTree(props.text));
   return (
-    <div class={props.class ?? 'chat-md'}>
+    <div class={props.class ? `${BODY} ${props.class}` : BODY}>
       <MdNodes nodes={tree().children} sessionId={props.sessionId} />
     </div>
   );
@@ -50,27 +54,32 @@ function MdNode(props: { node: Nodes; sessionId?: string }): JSX.Element {
         <del>{inner()}</del>
       </Match>
       <Match when={props.node.type === 'inlineCode'}>
-        <code class="chat-md-codespan">{(props.node as Text).value}</code>
+        <code class="chat-md-codespan rounded-sm bg-muted px-[.35em] py-[.1em] font-mono text-[.875em] text-foreground">
+          {(props.node as Text).value}
+        </code>
       </Match>
       <Match when={props.node.type === 'code'}>
-        <pre class="chat-md-code">
+        <pre class="chat-md-code relative overflow-x-auto rounded-md border border-border bg-muted p-3">
           <code
-            class={
+            class={[
+              'font-mono text-[.875em] whitespace-pre',
               (props.node as { lang?: string | null }).lang
                 ? `language-${(props.node as { lang?: string }).lang}`
-                : undefined
-            }
+                : undefined,
+            ]}
           >
             {(props.node as Text).value}
           </code>
         </pre>
       </Match>
       <Match when={props.node.type === 'blockquote'}>
-        <blockquote>{inner()}</blockquote>
+        <blockquote class="border-l-2 border-border pl-3 text-muted-foreground">{inner()}</blockquote>
       </Match>
       <Match when={props.node.type === 'list'}>
-        <Show when={(props.node as List).ordered} fallback={<ul>{inner()}</ul>}>
-          <ol start={(props.node as List).start ?? undefined}>{inner()}</ol>
+        <Show when={(props.node as List).ordered} fallback={<ul class="pl-5">{inner()}</ul>}>
+          <ol class="pl-5" start={(props.node as List).start ?? undefined}>
+            {inner()}
+          </ol>
         </Show>
       </Match>
       <Match when={props.node.type === 'listItem'}>
@@ -140,13 +149,13 @@ function MdHeading(props: { depth: number; children: JSX.Element }): JSX.Element
   return (
     <Switch fallback={<h6>{props.children}</h6>}>
       <Match when={props.depth === 1}>
-        <h1>{props.children}</h1>
+        <h1 class={HEADING}>{props.children}</h1>
       </Match>
       <Match when={props.depth === 2}>
-        <h2>{props.children}</h2>
+        <h2 class={HEADING}>{props.children}</h2>
       </Match>
       <Match when={props.depth === 3}>
-        <h3>{props.children}</h3>
+        <h3 class={HEADING}>{props.children}</h3>
       </Match>
       <Match when={props.depth === 4}>
         <h4>{props.children}</h4>
@@ -172,7 +181,13 @@ function MdLink(props: { node: Link; sessionId?: string; children: JSX.Element }
     <Show
       when={props.sessionId ? file() : null}
       fallback={
-        <a href={href() || undefined} title={props.node.title ?? undefined} target="_blank" rel="noopener noreferrer">
+        <a
+          class="cursor-pointer text-primary underline underline-offset-2"
+          href={href() || undefined}
+          title={props.node.title ?? undefined}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           {props.children}
         </a>
       }
@@ -198,6 +213,10 @@ function MdLink(props: { node: Link; sessionId?: string; children: JSX.Element }
   );
 }
 
+// A table cell; a heading cell is bold on a muted band.
+const CELL =
+  'border border-border px-[.6rem] py-[.35rem] text-left align-top [overflow-wrap:anywhere] [th&]:bg-muted/70 [th&]:font-semibold';
+
 const ALIGN: Record<NonNullable<AlignType>, 'left' | 'right' | 'center'> = {
   left: 'left',
   right: 'right',
@@ -210,15 +229,15 @@ function MdTable(props: { node: Table; sessionId?: string }): JSX.Element {
     return a ? { 'text-align': ALIGN[a] } : undefined;
   };
   return (
-    <div class="chat-md-table">
-      <table>
+    <div class="chat-md-table w-full max-w-full overflow-x-auto">
+      <table class="w-max max-w-none min-w-full border-collapse text-[1em] leading-[1.4]">
         <thead>
           <Show when={props.node.children[0]}>
             {(head) => (
               <tr>
                 <For each={head().children} keyed={false}>
                   {(cell, i) => (
-                    <th style={align(i)}>
+                    <th class={CELL} style={align(i)}>
                       <MdNodes nodes={cell().children} sessionId={props.sessionId} />
                     </th>
                   )}
@@ -230,10 +249,10 @@ function MdTable(props: { node: Table; sessionId?: string }): JSX.Element {
         <tbody>
           <For each={props.node.children.slice(1)} keyed={false}>
             {(row) => (
-              <tr>
+              <tr class="even:[&>td]:bg-muted/35">
                 <For each={row().children} keyed={false}>
                   {(cell, i) => (
-                    <td style={align(i)}>
+                    <td class={CELL} style={align(i)}>
                       <MdNodes nodes={cell().children} sessionId={props.sessionId} />
                     </td>
                   )}

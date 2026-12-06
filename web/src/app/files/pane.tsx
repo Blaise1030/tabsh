@@ -292,7 +292,7 @@ function SendButton(props: { st: PaneState }): JSX.Element {
 
   return (
     <div
-      class="pane-send-wrap"
+      class="pane-send-wrap relative"
       ref={(el) => {
         st.commentsWrap = el;
       }}
@@ -308,10 +308,17 @@ function SendButton(props: { st: PaneState }): JSX.Element {
         onClick={() => st.setCommentsOpen(!st.commentsOpen())}
       >
         {icons.send()}
-        <span class="pane-send-badge">{String(n())}</span>
+        <span class="pane-send-badge pointer-events-none absolute -top-0.5 -right-0.5 h-3.5 min-w-3.5 rounded-full bg-primary px-[.2rem] text-center text-[.625rem] leading-3.5 font-semibold text-primary-foreground">
+          {String(n())}
+        </span>
       </Button>
-      <div class="row-menu pane-comments" role="menu" aria-label="Comments" hidden={!st.commentsOpen()}>
-        <div class="pane-comments-send">
+      <div
+        class="row-menu pane-comments absolute top-[calc(100%+.25rem)] right-0 z-5 flex max-h-72 w-64 flex-col overflow-auto rounded-lg border border-border bg-popover p-1 text-[.8125rem] text-popover-foreground shadow-[0_4px_16px_rgb(0_0_0/.25)]"
+        role="menu"
+        aria-label="Comments"
+        hidden={!st.commentsOpen()}
+      >
+        <div class="pane-comments-send sticky -top-1 z-1 -mx-1 -mt-1 mb-1 bg-popover p-1">
           <Button size="sm" class="w-full" onClick={() => st.notes.send()}>
             Send to terminal
           </Button>
@@ -329,14 +336,17 @@ function SendButton(props: { st: PaneState }): JSX.Element {
                   )}
                   onClick={() => revealComment(st, c.path, row())}
                 >
-                  <span class="comment-top">
-                    <span class="comment-file" title={row().path}>
+                  <span class="comment-top flex w-full min-w-0 items-baseline justify-between gap-1.5">
+                    <span
+                      class="comment-file min-w-0 truncate text-xs font-medium text-muted-foreground"
+                      title={row().path}
+                    >
                       {baseName(row().path)}
                     </span>
-                    <code class="comment-lines">{shortLines(row())}</code>
+                    <code class="comment-lines shrink-0 text-xs text-muted-foreground">{shortLines(row())}</code>
                   </span>
-                  <span class="comment-note">{oneLine(row().note, 160)}</span>
-                  <span class="comment-quote">{`“${oneLine(row().quote, 160)}”`}</span>
+                  <span class="comment-note block w-full min-w-0 truncate font-medium">{oneLine(row().note, 160)}</span>
+                  <span class="comment-quote block w-full min-w-0 truncate text-muted-foreground">{`“${oneLine(row().quote, 160)}”`}</span>
                 </Button>
               );
             }}
@@ -350,15 +360,20 @@ function SendButton(props: { st: PaneState }): JSX.Element {
 function PaneHead(props: { st: PaneState }): JSX.Element {
   const st = props.st;
   return (
-    <header class={st.scrolled() ? 'pane-head scrolled' : 'pane-head'}>
+    <header
+      class={[
+        "pane-head relative z-2 flex items-center gap-1 bg-background px-1 py-0.5 text-[.8125rem] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-4 after:bg-linear-to-b after:from-background after:to-transparent after:opacity-0 after:transition-opacity after:duration-150 after:content-['']",
+        { 'scrolled after:opacity-100': st.scrolled() },
+      ]}
+    >
       <IconButton icon={() => icons.collapse()} label="Close file" onClick={() => go({ file: null })} />
-      <span class="pane-path" title={st.path().abs}>
+      <span class="pane-path min-w-0 flex-1 truncate font-mono text-muted-foreground" title={st.path().abs}>
         {st.path().text}
       </span>
-      <span class="pane-status" role="status">
+      <span class="pane-status text-xs whitespace-nowrap text-muted-foreground" role="status">
         {st.status()}
       </span>
-      <span class="pane-dot" title="Unsaved changes" hidden={!st.dirty()}>
+      <span class="pane-dot text-primary" title="Unsaved changes" hidden={!st.dirty()}>
         ●
       </span>
       <SendButton st={st} />
@@ -370,8 +385,14 @@ function PaneHead(props: { st: PaneState }): JSX.Element {
 function ConflictBar(props: { st: PaneState }): JSX.Element {
   const st = props.st;
   return (
-    <div class="pane-bar" role="alert" hidden={st.conflict() === null}>
-      <span>Changed on disk. Your edits are unsaved.</span>
+    <div
+      class="pane-bar absolute inset-x-0 bottom-3 z-1 mx-auto flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-lg border border-border bg-background py-1 pr-1 pl-3 text-[.8125rem] text-foreground shadow-[0_4px_16px_rgb(0_0_0/.18)]"
+      role="alert"
+      hidden={st.conflict() === null}
+    >
+      <span class="mr-2 flex-1 before:text-destructive before:content-['●_']">
+        Changed on disk. Your edits are unsaved.
+      </span>
       <TextButton label="Reload" onClick={() => void reload(st)} />
       <TextButton label="Overwrite" onClick={() => void save(st, true)} />
     </div>
@@ -404,7 +425,7 @@ function PaneView(props: { st: PaneState }): JSX.Element {
       ref={(el) => {
         view = el;
       }}
-      class="pane-view"
+      class="pane-view relative flex min-h-0 flex-1 flex-col"
       hidden={current() !== st.id}
     >
       <PaneHead st={st} />
@@ -415,11 +436,14 @@ function PaneView(props: { st: PaneState }): JSX.Element {
   );
 }
 
+// Every preview frame and PDF viewer fills the pane's body.
+const FRAME = 'pane-frame block h-full w-full border-0 bg-white';
+
 // A preview: `srcdoc` in a frame sandboxed by `sandbox`. The sandbox is set
 // before the document, so the frame never loads without it.
 function Frame(srcdoc: string, sandbox: string, title: string): HTMLIFrameElement {
   const frame = document.createElement('iframe');
-  frame.className = 'pane-frame';
+  frame.className = FRAME;
   frame.title = title;
   frame.setAttribute('sandbox', sandbox);
   frame.srcdoc = srcdoc;
@@ -431,13 +455,13 @@ function Frame(srcdoc: string, sandbox: string, title: string): HTMLIFrameElemen
 function Blob(kind: 'image' | 'pdf', url: string, title: string): HTMLElement {
   if (kind === 'pdf') {
     const frame = document.createElement('iframe');
-    frame.className = 'pane-frame';
+    frame.className = FRAME;
     frame.src = url;
     frame.title = title;
     return frame;
   }
   const image = document.createElement('img');
-  image.className = 'pane-img';
+  image.className = 'pane-img mx-auto my-4 block max-w-full';
   image.src = url;
   image.alt = title;
   return image;
@@ -445,7 +469,7 @@ function Blob(kind: 'image' | 'pdf', url: string, title: string): HTMLElement {
 
 function Msg(text: string): HTMLElement {
   return (
-    <div class="pane-msg">
+    <div class="pane-msg grid h-full place-content-center gap-3 p-4 text-center text-muted-foreground">
       <p>{text}</p>
     </div>
   ) as HTMLDivElement;
@@ -894,7 +918,7 @@ function mountRich(st: PaneState): void {
           // is only so this pane can read a text selection and offer Comment.
           st.markdown = html;
           const frame = document.createElement('iframe');
-          frame.className = 'pane-frame';
+          frame.className = FRAME;
           frame.title = title;
           frame.setAttribute('sandbox', 'allow-same-origin');
           watchPreviewSelection(st, frame);
@@ -1014,7 +1038,7 @@ function newState(id: string, requested: string): PaneState {
   const [mount, setMount] = syncSignal<MountReq | null>(null);
   const [commentsOpen, setCommentsOpen] = syncSignal(false);
   const body = document.createElement('div');
-  body.className = 'pane-body';
+  body.className = 'pane-body relative min-h-0 flex-1 overflow-auto';
   const notes = createNotes({
     file: () => ({ path: st.path().abs, label: st.path().text }),
     paste: (text) => host.paste(id, text),

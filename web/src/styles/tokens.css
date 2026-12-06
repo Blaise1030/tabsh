@@ -1,6 +1,7 @@
 /* Shared design tokens: shadcn-shaped CSS variables for the kit and app.css,
    bridged into Tailwind via @theme. JS only sets --term-bg / --term-fg.
-   Preflight and the base layer sit under app.css, which is unlayered. */
+   Preflight and the base layer (the page itself: html, body, scrollbars)
+   sit under app.css, which is unlayered. */
 @import "@ui-sdk/core/layer.css";
 @import "tailwindcss/theme" layer(theme);
 @import "tailwindcss/preflight" layer(base);
@@ -60,6 +61,47 @@
   * { border-color: var(--color-border); outline-color: color-mix(in oklab, var(--color-ring) 50%, transparent); }
   html { scroll-behavior: smooth; }
   body { background-color: var(--color-background); color: var(--color-foreground); overscroll-behavior: none; }
+
+  /* The app page: the body is the frame, a column of the tab bar and the
+     stage. It reaches the screen's edges (viewport-fit=cover), its
+     background behind the notch, status bar and home indicator; the app
+     sits inside them. */
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body {
+    display: flex; flex-direction: column; box-sizing: border-box; font-family: var(--font-sans);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  /* UI chat: the home-indicator inset lives under the Prompt Input
+     (chat/panel.tsx), closer to the screen edge than body padding. */
+  body:has(.chat) { padding-bottom: 0; }
+  /* A wide window with the board's drawer open: the page is a grid, the tab
+     bar over the board in the first column, the drawer the full height of
+     the second (the `split` variant places them). */
+  @media (width >= 800px) {
+    body:has(#frame.in-drawer):not(:has(#stage.expanded)) {
+      display: grid;
+      grid-template-columns:
+        minmax(0, calc((1 - var(--drawer-width, .5)) * 100%))
+        minmax(0, calc(var(--drawer-width, .5) * 100%));
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    body:has(#stage.dragging) { user-select: none; cursor: col-resize; }
+    body:has(#stage.dragging) iframe { pointer-events: none; }
+  }
+
+  /* Thin scrollbars: Firefox + WebKit. */
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--foreground) 28%, transparent) transparent; }
+  *::-webkit-scrollbar { width: 6px; height: 6px; }
+  *::-webkit-scrollbar-track { background: transparent; }
+  *::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--foreground) 28%, transparent); border-radius: 9999px; }
+  *::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--foreground) 45%, transparent); }
+
+  /* iOS Safari zooms the page into a focused field whose text is under 16px
+     (the palette focuses its search on opening). Important, so it wins over
+     the fields' own text-size utilities. */
+  @media (max-width: 799px) {
+    input, textarea, select { font-size: max(16px, 1em) !important; }
+  }
 }
 
 /* The chrome follows the terminal theme. */

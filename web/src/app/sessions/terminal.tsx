@@ -224,7 +224,10 @@ export function openSession(info: SessionInfo): Session {
   const parent = info.parent ?? null;
   // Placed in #terms by TermHost, once the session is in the list.
   const el = document.createElement('div');
-  el.className = 'term';
+  // Shown while it is the active one (`active`). On touch screens a long
+  // press selects (sessions/touch.ts), not the system's text callout.
+  el.className =
+    'term absolute inset-0 hidden [&.active]:block pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]';
 
   const term = new Terminal({
     cursorBlink: true,

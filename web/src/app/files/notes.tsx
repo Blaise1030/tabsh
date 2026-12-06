@@ -97,21 +97,24 @@ export function createNotes(host: NotesHost): Notes {
   let nextId = 1;
   let hideTimer = 0;
 
-  // Hosts the Solid roots fill; they are the floating pieces in the pane view.
+  // Hosts the Solid roots fill; they are the floating pieces in the pane view,
+  // each a popover surface like the file tree's row menu.
+  const surface =
+    'row-menu absolute z-4 flex flex-col gap-1.5 rounded-lg border border-border bg-popover p-1 text-[.8125rem] text-popover-foreground shadow-[0_4px_16px_rgb(0_0_0/.25)]';
   const menu = document.createElement('div');
-  menu.className = 'row-menu comment-menu';
+  menu.className = `${surface} comment-menu w-max min-w-0`;
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', 'Selection');
   menu.hidden = true;
 
   const box = document.createElement('div');
-  box.className = 'row-menu comment-box';
+  box.className = `${surface} comment-box w-88`;
   box.setAttribute('role', 'dialog');
   box.setAttribute('aria-label', 'Comment');
   box.hidden = true;
 
   const card = document.createElement('div');
-  card.className = 'row-menu comment-hover';
+  card.className = `${surface} comment-hover w-64`;
   card.hidden = true;
 
   const note = (
@@ -312,7 +315,12 @@ export function createNotes(host: NotesHost): Notes {
   const stop = createRoot((dispose) => {
     render(
       () => (
-        <Button variant="ghost" role="menuitem" onClick={() => openBox(null)}>
+        <Button
+          variant="ghost"
+          role="menuitem"
+          class="h-auto justify-start gap-1.5 rounded-md px-2 py-1.5 font-normal hover:bg-accent focus-visible:bg-accent [&_svg]:size-4 [&_svg]:text-muted-foreground hover:[&_svg]:text-inherit focus-visible:[&_svg]:text-inherit"
+          onClick={() => openBox(null)}
+        >
           {icons.messageSquarePlus()}
           <span>Comment</span>
         </Button>
@@ -322,18 +330,21 @@ export function createNotes(host: NotesHost): Notes {
     render(
       () => (
         <>
-          <div class="comment-quote">
-            <p class="comment-quote-lead">{quoteLead()}</p>
-            <p class="comment-quote-rest" hidden={quoteRest() === ''}>
+          <div class="comment-quote flex max-h-30 flex-col gap-0.5 overflow-auto rounded-md bg-foreground/8 px-2 py-1.5 text-foreground">
+            <p class="comment-quote-lead leading-[1.35] font-semibold">{quoteLead()}</p>
+            <p
+              class="comment-quote-rest leading-[1.4] font-normal whitespace-pre-wrap text-muted-foreground"
+              hidden={quoteRest() === ''}
+            >
               {quoteRest()}
             </p>
           </div>
           {note}
-          <footer>
+          <footer class="flex w-full items-center justify-between gap-1">
             <Button variant="secondary" size="sm" onClick={() => hideAll()}>
               Cancel
             </Button>
-            <div class="comment-box-actions">
+            <div class="comment-box-actions flex items-center gap-1.5">
               <Button variant="outline" size="sm" class="gap-1.5" onClick={() => save()}>
                 Queue
                 <KbdHint keys={isMac ? '⇧↩' : 'Shift+Enter'} />
@@ -352,8 +363,8 @@ export function createNotes(host: NotesHost): Notes {
       () => (
         <>
           <p class="comment-note">{hovered()?.note ?? ''}</p>
-          <footer>
-            <code class="comment-lines">{hovered() ? shortLines(hovered()!) : ''}</code>
+          <footer class="flex items-center gap-1">
+            <code class="comment-lines text-xs text-muted-foreground">{hovered() ? shortLines(hovered()!) : ''}</code>
             <SmallButton
               icon={icons.edit}
               label="Edit comment"

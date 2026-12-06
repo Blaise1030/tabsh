@@ -140,7 +140,7 @@ function paneLoadFailed(retry: () => void, retried: boolean): void {
   errorDispose?.();
   errorDispose = render(
     () => (
-      <div class="pane-msg">
+      <div class="pane-msg grid h-full place-content-center gap-3 p-4 text-center text-muted-foreground">
         <p>Couldn't load the editor</p>
         <Button
           onClick={() => {

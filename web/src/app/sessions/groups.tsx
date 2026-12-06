@@ -247,7 +247,19 @@ function GroupBox(props: { group: Group; layout: Accessor<Layout> }): HTMLElemen
   ));
   let label!: HTMLButtonElement;
   const box = (
-    <div class={['tab-group-box', { collapsed: shut() }]} role="presentation" data-group={key}>
+    <div
+      // A group's box holds its label and tabs, set apart from the group
+      // before it, with a line in its color under them all while open (as
+      // Chrome's tab groups), in the strip's bottom padding so it takes no
+      // height of its own. It shrinks with the strip, down to its label and
+      // its tabs at their narrowest (--label and --tabs, measured below).
+      class={[
+        "tab-group-box relative ml-2.5 flex min-w-[calc(var(--label,0px)+var(--tabs,0)*(var(--tab-min)+.375rem))] flex-[0_1_auto] items-center gap-1.5 first:ml-0 after:absolute after:right-1 after:-bottom-[5px] after:left-1 after:h-0.5 after:rounded-[1px] after:bg-(--group) after:content-['']",
+        { 'collapsed after:hidden': shut() },
+      ]}
+      role="presentation"
+      data-group={key}
+    >
       {/* A tab's height and corners, tinted in the group's color. */}
       <Button
         ref={label}
@@ -318,7 +330,17 @@ export function TabStrip(): JSX.Element {
     </Presence>
   ));
   const el = (
-    <div id="tabs" role="tablist" aria-label="Terminals">
+    <div
+      id="tabs"
+      role="tablist"
+      aria-label="Terminals"
+      // Tab widths are here so a group's box can count its tabs at their
+      // narrowest. The padding leaves room for focus rings, which the scroll
+      // container would otherwise clip, and below the tabs for a group's
+      // underline (the same above, so the strip stays centred). Edge fades
+      // show only where tabs are scrolled out of view.
+      class="no-scrollbar fade-x flex min-w-0 items-center gap-1.5 overflow-x-auto scroll-px-[3px] px-[3px] py-[5px] [--tab-max:13rem] [--tab-min:6.5rem] [&.fade-left]:[--fade-l:2.5rem] [&.fade-right]:[--fade-r:2.5rem]"
+    >
       {rows()}
     </div>
   ) as HTMLElement;
