@@ -1,0 +1,13 @@
+{
+  "enabledPlugins": {
+    "shipit@shipit": true
+  },
+  "extraKnownMarketplaces": {
+    "shipit": {
+      "source": {
+        "source": "github",
+        "repo": "Blaise1030/shipit"
+      }
+    }
+  }
+}

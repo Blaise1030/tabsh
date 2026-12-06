@@ -6,7 +6,8 @@ web/.astro/
 web/.wrangler/
 web/test-results/
 .playwright-mcp/
-.claude/
+.claude/*
+!.claude/settings.json
 
 # Benchmark results (web/bench/README.md); only the baseline is kept.
 web/bench/results/*
