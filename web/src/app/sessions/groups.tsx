@@ -10,6 +10,7 @@
 
 import type { JSX } from '@solidjs/web';
 import { type Accessor, children, createEffect, createMemo, createRenderEffect, onCleanup, untrack } from 'solid-js';
+import { Button } from '../kit/button.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import type { TabGrouping } from '../settings/schema.ts';
 import { current, onApply } from '../settings/settings.ts';
@@ -211,7 +212,7 @@ function listed(parent: () => Element, rows: { toArray(): unknown[] }): void {
   onCleanup(() => lists.delete(list));
 }
 
-// A group's box: its label (a Basecoat badge with its color's dot, its name,
+// A group's box: its label (a button tinted as a badge, with its color's dot, its name,
 // and its tab count while collapsed), then its tabs, underlined in its color
 // while open. Collapsed, it shows only the active tab.
 function GroupBox(props: { group: Group; layout: Accessor<Layout> }): HTMLElement {
@@ -247,11 +248,11 @@ function GroupBox(props: { group: Group; layout: Accessor<Layout> }): HTMLElemen
   let label!: HTMLButtonElement;
   const box = (
     <div class={['tab-group-box', { collapsed: shut() }]} role="presentation" data-group={key}>
-      <button
+      {/* A tab's height and corners, tinted in the group's color. */}
+      <Button
         ref={label}
-        type="button"
-        class="badge tab-group"
-        data-variant="secondary"
+        variant="secondary"
+        class="tab-group h-6 rounded-md bg-[color-mix(in_srgb,var(--group)_22%,transparent)] px-2.5 text-sm text-foreground hover:bg-[color-mix(in_srgb,var(--group)_34%,transparent)] aria-expanded:bg-[color-mix(in_srgb,var(--group)_22%,transparent)] aria-expanded:text-foreground aria-expanded:hover:bg-[color-mix(in_srgb,var(--group)_34%,transparent)] dark:hover:bg-[color-mix(in_srgb,var(--group)_34%,transparent)] [&.drop-target]:shadow-[0_0_0_2px_var(--group)] [&>i]:size-2 [&>i]:rounded-full [&>i]:bg-(--group) [&>small]:text-[length:inherit] [&>small]:font-normal [&>small]:text-muted-foreground [&>small:empty]:hidden"
         title={`${shut() ? 'Expand' : 'Collapse'} ${name}`}
         aria-expanded={!shut() ? 'true' : 'false'}
         onClick={() => toggleCollapsed(key)}
@@ -259,7 +260,7 @@ function GroupBox(props: { group: Group; layout: Accessor<Layout> }): HTMLElemen
         <i />
         <span class="tab-group-name">{name}</span>
         <small>{shut() ? String(mine()?.group.ids.length ?? 0) : ''}</small>
-      </button>
+      </Button>
       {rows()}
     </div>
   ) as HTMLElement;

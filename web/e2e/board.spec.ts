@@ -89,7 +89,7 @@ test('a fresh settings blob opens the board as a list', async ({ page, daemon })
 test('cards move through the board', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await boardAlone(page);
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'Fix login', project);
 
   // Still on the board, with the card waiting in Backlog and its tab not
@@ -147,7 +147,7 @@ const BOARD_KEY = process.platform === 'darwin' ? 'Meta+KeyB' : 'Control+Shift+K
 test('the board shortcut steps through columns and a list', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await boardAlone(page);
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'List me', project);
 
   await expect(page.locator('#board')).not.toHaveClass(/\blist\b/);
@@ -216,7 +216,7 @@ test("a card made from In progress's + starts its agent at once", async ({ page,
   const mark = join(project, 'launched');
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await col(page, 'in_progress').locator('header .btn').click();
+  await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
   // The agent `touch`es a file (and one named for the prompt), so it shows it
   // ran.
   await newCard(page, 'Right away', project, 'touch launched');
@@ -228,7 +228,7 @@ test("dragging a card doesn't type its id into the active terminal", async ({ pa
   const mark = join(project, 'dragged');
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'Drag me', project, 'touch dragged');
   // Its own tab is the active one, so a stray paste would land before its
   // launch line.
@@ -249,7 +249,7 @@ test('a card dragged to In progress takes the title its agent sets, unopened', a
   await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...now, providers } });
   await openApp(page, daemon);
   await boardAlone(page);
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'Name me', project, TITLED);
   await card(page, 'Name me').dragTo(col(page, 'in_progress').locator('.board-cards'));
   // Never opened, so its tab has no socket: the title comes from the daemon.
@@ -262,7 +262,7 @@ test('a card dragged to In progress takes the title its agent sets, unopened', a
 test("a completed card is archived from its menu, and has no Archive button", async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'Ship it', project);
   const id = await card(page, 'Ship it').getAttribute('data-id');
   await page.request.patch(`${daemon.baseUrl}/api/sessions/${id}/status`, {
@@ -281,7 +281,7 @@ test("a completed card is archived from its menu, and has no Archive button", as
 test('a card menu opens on right-click or from the keyboard, with no menu button', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await boardAlone(page);
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'Menu me', project);
   const menuCard = card(page, 'Menu me');
   await expect(page.locator('#board .card-move')).toHaveCount(0);
@@ -379,7 +379,7 @@ test('the board hides the tabs, and the drawer expands over it', async ({ page, 
 test('a card opens its terminal in a drawer beside the board', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'In a drawer', project);
   await card(page, 'In a drawer').click();
   await expect(page.locator('#board')).toBeVisible();
@@ -427,7 +427,7 @@ test("a card's Move menu sets its status, on the board and in the drawer", async
   const item = (name: string) => shownMenu.locator('[role^="menuitem"]').filter({ hasText: name });
   await openApp(page, daemon);
   await boardAlone(page);
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'Move me', project);
 
   await card(page, 'Move me').click({ button: 'right' });
@@ -488,7 +488,7 @@ test("a card's menu has a Tags submenu: tags made and toggled there show on the 
   const rows = submenu.getByRole('menuitemcheckbox');
   await openApp(page, daemon);
   await boardAlone(page);
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'Tag from menu', project);
 
   await card(page, 'Tag from menu').click({ button: 'right' });
@@ -706,7 +706,7 @@ test('a hook moving a card to Needs input or Completed notifies; a move on the b
     });
   await openApp(page, daemon);
   await boardAlone(page);
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'Notify me', project);
   const id = await card(page, 'Notify me').getAttribute('data-id');
 
@@ -731,7 +731,7 @@ test('a hook moving a card to Needs input or Completed notifies; a move on the b
 test('dragging a card does not light the file drop', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await boardAlone(page);
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'Drag me', project);
   await card(page, 'Drag me').hover();
   await page.mouse.down();
@@ -745,8 +745,8 @@ test('dragging a card does not light the file drop', async ({ page, daemon, proj
 test('only Backlog and In progress offer a new card', async ({ page, daemon }) => {
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  for (const status of ['backlog', 'in_progress']) await expect(col(page, status).locator('header .btn')).toHaveCount(1);
-  for (const status of ['needs_input', 'completed', 'archived']) await expect(col(page, status).locator('header .btn')).toHaveCount(0);
+  for (const status of ['backlog', 'in_progress']) await expect(col(page, status).locator('header [aria-label^="New card"]')).toHaveCount(1);
+  for (const status of ['needs_input', 'completed', 'archived']) await expect(col(page, status).locator('header [aria-label^="New card"]')).toHaveCount(0);
   // The open columns' headers line up (folded Archived runs down its strip).
   const heights = await page.locator('#board .board-col:not(.folded) > header').evaluateAll((hs) => hs.map((h) => h.getBoundingClientRect().height));
   expect(new Set(heights).size).toBe(1);
@@ -756,7 +756,7 @@ test('a long note is clamped, with Show more', async ({ page, daemon, project })
   await openApp(page, daemon);
   await boardAlone(page);
   for (const name of ['Short', 'Long']) {
-    await col(page, 'backlog').locator('header .btn').click();
+    await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
     await newCard(page, name, project);
   }
   // A note as a hook sets it; titles are cut at 200 characters, two lines at most.
@@ -781,7 +781,7 @@ test('tags ticked in the Tags panel show on the card, and are offered next time'
   const rows = page.locator('#new-card .tags-submenu .menu-check');
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await page.locator('#new-card button[aria-label="Folder"]').click();
   await page.locator('#new-card input[name="cwd"]').fill(project);
   await page.locator('#new-card textarea[name="prompt"]').fill('Tag me');
@@ -806,7 +806,7 @@ test('tags ticked in the Tags panel show on the card, and are offered next time'
   await page.locator('#new-card button[type="submit"]').click();
 
   await expect(card(page, 'Tag me').locator('.tag-badge')).toHaveText(['ui', 'perf']);
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await expect(chip).toHaveText('Tags');
   // The tags in use, offered to tick several.
   await chip.click();
@@ -834,7 +834,7 @@ test('the folder is searched as it is typed, and Tab goes into the highlighted o
   const options = page.locator('#new-card-folders [role="option"]');
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await page.locator('#new-card button[aria-label="Folder"]').click();
   await folder.fill(`${project}/`);
   // Its folders, not its files, nor `.git` until a `.` is typed.
@@ -881,7 +881,7 @@ test("the group's tag starts as a chip, and taking it off leaves the card untagg
   await grouping('By tag').click();
 
   await page.locator('#board-btn').click();
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   const chips = page.locator('#new-card button[aria-label="Tags"] .tag-badge');
   await expect(chips).toHaveText(['deploy']);
   await page.locator('#new-card button[aria-label="Tags"]').click();
@@ -906,9 +906,9 @@ async function twoCards(page: Page, daemon: Daemon, twins: { alpha: string; beta
   const alphaTab = page.locator('#tabs .tab:not(.mirror)').filter({ hasText: 'Alpha' });
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'Alpha', twins.alpha);
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'Beta', twins.beta);
   await expect(page.locator('#tabs')).toBeHidden();
   await leaveBoard(page);
@@ -996,6 +996,17 @@ test('a filter query saves as a view and comes back after a reload', async ({ pa
   await filters.getByRole('button', { name: 'or', exact: true }).click();
   await filters.getByRole('button', { name: 'tag', exact: true }).click();
   await expect(filters.locator('.fm-heading')).toHaveText(['Tags']);
+  // Pressed and hovered, the field's button stays filled in the text color,
+  // in a dark theme too (the default theme follows the system's).
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+  const pressed = filters.getByRole('button', { name: 'tag', exact: true });
+  await pressed.hover();
+  const [fill, text] = await pressed.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((a) => a.finished)); // as it ends up
+    return [getComputedStyle(el).backgroundColor, getComputedStyle(document.body).color];
+  });
+  expect(fill).toBe(text);
   await filters.getByRole('option', { name: 'ship' }).click(); // already in: unticks it
   await expect(field).toHaveValue('');
 
@@ -1070,7 +1081,7 @@ test('a new card goes on top; cards reorder within a column', async ({ page, dae
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
   for (const name of ['First card', 'Second card']) {
-    await col(page, 'backlog').locator('header .btn').click();
+    await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
     await newCard(page, name, project);
     await expect(card(page, name)).toBeVisible();
   }
@@ -1103,7 +1114,7 @@ test('a card made by tabsh new shows up on an open board', async ({ page, daemon
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
   for (const name of ['One', 'Two']) {
-    await col(page, 'backlog').locator('header .btn').click();
+    await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
     await newCard(page, name, project);
     await expect(card(page, name)).toBeVisible();
   }
@@ -1136,7 +1147,7 @@ test("a hook's move puts the card at the end of its new column", async ({ page, 
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
   for (const name of ['One', 'Two', 'Three']) {
-    await col(page, 'backlog').locator('header .btn').click();
+    await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
     await newCard(page, name, project);
     await expect(card(page, name)).toBeVisible();
   }
@@ -1171,7 +1182,7 @@ test("an archived card's tab leaves the strip, grouped or not", async ({ page, d
   const grouping = (label: string) => page.locator(`#palette [data-slot="command-item"][data-filter="${label}"]`);
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'Old work', project);
   await expect(oldTab).toBeHidden(); // the board stays open after a new card, its tabs hidden
   await leaveBoard(page);
@@ -1236,7 +1247,7 @@ test("images attached to a new card reach its agent's prompt as paths", async ({
   );
   await openApp(page, daemon);
   await boardAlone(page);
-  await col(page, 'in_progress').locator('header .btn').click();
+  await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
   const dialog = page.locator('#new-card');
   await dialog.locator('input[type="file"]').setInputFiles([
     { name: 'shot.png', mimeType: 'image/png', buffer: png },
@@ -1263,7 +1274,7 @@ test("the column chip's select picks where a new card goes, and Esc closes only 
 }) => {
   await openApp(page, daemon);
   await boardAlone(page);
-  await col(page, 'backlog').locator('header .btn').click();
+  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   const chip = page.locator('#new-card').getByRole('combobox', { name: 'Column' });
   const rows = page.getByRole('listbox', { name: 'Column' }).getByRole('option');
   await expect(chip).toHaveText('Backlog');

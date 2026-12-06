@@ -4,7 +4,7 @@
 // same rows as a kit submenu (`TagsSubmenu`).
 // The panel's handlers are native: its chip's popover would otherwise see
 // clicks and keys first.
-// biome-ignore-all lint/a11y/useFocusableInteractive: TagsPanel's rows (New card's Basecoat popover): the panel keeps focus and marks the active row
+// biome-ignore-all lint/a11y/useFocusableInteractive: TagsPanel's rows (New card's popover): the panel keeps focus and marks the active row
 import type { JSX } from '@solidjs/web';
 import { For, Show } from 'solid-js';
 import { menuStep } from '../explorer/listing.ts';
@@ -15,6 +15,7 @@ import {
   ContextMenuSubContent,
   ContextMenuSubTrigger,
 } from '../kit/context-menu.tsx';
+import { inputClass } from '../kit/input.tsx';
 import { listen } from '../kit/listen.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { exactTag, pickLeftover, pickTyped, searchTags, tagColor, toggleTag } from '../sessions/labels.ts';
@@ -59,7 +60,7 @@ export function TagsPanel(
   };
   const field = (
     <input
-      class="input"
+      class={inputClass}
       placeholder={SEARCH_TAGS}
       maxlength={24}
       autocomplete="off"
@@ -83,7 +84,7 @@ export function TagsPanel(
       hidden={!shown()}
       // Arrows, Home and End move; Escape or ← goes back to the menu.
       ref={listen('keydown', (e) => {
-        e.stopPropagation(); // Basecoat's dropdown would take these keys
+        e.stopPropagation(); // the chip's popover would take these keys
         const all = items();
         const at = all.indexOf(document.activeElement as HTMLElement);
         if (e.key === 'Escape' || (left && e.key === 'ArrowLeft' && document.activeElement !== field)) {
@@ -109,7 +110,7 @@ export function TagsPanel(
             let box!: HTMLInputElement;
             return (
               <label
-                class="label menu-check"
+                class="menu-check flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent [&>i]:size-2 [&>i]:shrink-0 [&>i]:rounded-full [&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate"
                 // WebKit focuses the dialog when the label, not its box, is
                 // pressed: a focusout the chip's popover takes for leaving it.
                 // Keep that press from moving focus; its click still ticks the
@@ -119,7 +120,7 @@ export function TagsPanel(
                 <input
                   ref={box}
                   type="checkbox"
-                  class="input"
+                  class="m-0 size-4 shrink-0 accent-primary"
                   tabindex="-1"
                   checked={has(tag)}
                   onChange={() => set(toggleTag(get(), tag, box.checked))}

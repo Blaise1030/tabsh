@@ -128,7 +128,12 @@ test('by tag, each tag labels its tabs, collapsing hides them, and tab keys skip
 
   await test.step('a label collapses its group, and a reload keeps it', async () => {
     await tab(page, 'one').click();
+    // A label keeps its group's tint, open or collapsed.
+    const tint = (name: string) => chip(page, name).evaluate((el) => getComputedStyle(el).backgroundColor);
+    const open = await tint('blue');
     await chip(page, 'blue').click();
+    await page.mouse.move(0, 400);
+    await expect.poll(() => tint('blue')).toBe(open);
     await chip(page, 'Untagged').click();
     // The active tab stays, wherever it shows.
     expect(await inGroup(page, 'tag:blue')).toEqual(['one']);

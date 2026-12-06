@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const css = readFileSync(new URL('../../styles/app.css', import.meta.url), 'utf8');
+const view = readFileSync(new URL('./view.tsx', import.meta.url), 'utf8');
 
 function rule(selector: string): string {
   const match = new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`).exec(css);
@@ -80,11 +81,11 @@ test('welcome setting choices use stacked option cards', () => {
     /mask-image:\s*linear-gradient\(to bottom,\s*transparent,\s*#000 \.375rem/,
   );
   assert.match(rule('#welcome:has(.welcome-choice-list) .welcome-body'), /overflow:\s*hidden/);
-  assert.match(rule('.welcome-choice-card'), /min-height:\s*3\.375rem/);
-  assert.match(rule('.welcome-choice-card'), /box-sizing:\s*border-box/);
-  assert.match(rule('.welcome-choice-card'), /grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)\s+auto/);
-  assert.match(rule('.welcome-choice-card'), /align-items:\s*start/);
-  assert.match(rule('.welcome-choice-card'), /border-radius:\s*var\(--radius,\s*\.5rem\)/);
+  // The card is the kit's Button, laid out by its Tailwind classes.
+  const card = /class="(welcome-choice-card [^"]*)"/.exec(view)?.[1] ?? '';
+  for (const cls of ['min-h-13.5', 'grid-cols-[auto_minmax(0,1fr)_auto]', 'items-start', 'rounded-lg']) {
+    assert.ok(card.split(' ').includes(cls), `the choice card has ${cls}`);
+  }
   assert.match(rule('.welcome-choice-radio'), /border-radius:\s*999px/);
   assert.match(rule('.welcome-choice-radio'), /margin-top:\s*\.25rem/);
   assert.match(rule('.welcome-choice-swatch'), /grid-template-columns:\s*repeat\(4,\s*1fr\)/);

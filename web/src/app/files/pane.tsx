@@ -7,7 +7,9 @@
 
 import { type JSX, render } from '@solidjs/web';
 import { type Accessor, createEffect, createMemo, For, onSettled, type Setter, untrack } from 'solid-js';
+import { Button } from '../kit/button.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
+import { cn } from '../kit/utils.ts';
 import { go, here } from '../nav/router.ts';
 import { isMac } from '../ui/dom.ts';
 import { icons } from '../ui/icons.tsx';
@@ -189,26 +191,24 @@ function PaneChrome(): JSX.Element {
 
 function TextButton(props: { label: string; onClick: () => void }): JSX.Element {
   return (
-    <button type="button" class="btn" data-variant="ghost" data-size="sm" title={props.label} onClick={props.onClick}>
+    <Button variant="ghost" size="sm" title={props.label} onClick={props.onClick}>
       {props.label}
-    </button>
+    </Button>
   );
 }
 
 function IconButton(props: { icon: () => Node; label: string; onClick: () => void; disabled?: boolean }): JSX.Element {
   return (
-    <button
-      type="button"
-      class="btn"
-      data-variant="ghost"
-      data-size="icon-sm"
+    <Button
+      variant="ghost"
+      size="icon-sm"
       title={props.label}
       aria-label={props.label}
       disabled={props.disabled}
       onClick={props.onClick}
     >
       {props.icon()}
-    </button>
+    </Button>
   );
 }
 
@@ -297,11 +297,10 @@ function SendButton(props: { st: PaneState }): JSX.Element {
         st.commentsWrap = el;
       }}
     >
-      <button
-        type="button"
-        class="btn pane-send"
-        data-variant="ghost"
-        data-size="icon-sm"
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        class="pane-send relative overflow-visible"
         title={label()}
         aria-label={label()}
         aria-expanded={st.commentsOpen() ? 'true' : 'false'}
@@ -310,21 +309,24 @@ function SendButton(props: { st: PaneState }): JSX.Element {
       >
         {icons.send()}
         <span class="pane-send-badge">{String(n())}</span>
-      </button>
+      </Button>
       <div class="row-menu pane-comments" role="menu" aria-label="Comments" hidden={!st.commentsOpen()}>
         <div class="pane-comments-send">
-          <button type="button" class="btn" data-size="sm" onClick={() => st.notes.send()}>
+          <Button size="sm" class="w-full" onClick={() => st.notes.send()}>
             Send to terminal
-          </button>
+          </Button>
         </div>
         <div class="pane-comment-rows">
           <For each={listed()}>
             {(c) => {
               const row = () => currentOf(c);
               return (
-                <button
-                  type="button"
-                  class={row().lost ? 'comment-row lost' : 'comment-row'}
+                <Button
+                  variant="ghost"
+                  class={cn(
+                    'comment-row h-auto w-full min-w-0 cursor-default flex-col items-start justify-start gap-0.5 rounded-md px-2 py-1.5 text-left font-normal whitespace-normal hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:ring-0 dark:hover:bg-accent',
+                    row().lost && 'lost opacity-55',
+                  )}
                   onClick={() => revealComment(st, c.path, row())}
                 >
                   <span class="comment-top">
@@ -335,7 +337,7 @@ function SendButton(props: { st: PaneState }): JSX.Element {
                   </span>
                   <span class="comment-note">{oneLine(row().note, 160)}</span>
                   <span class="comment-quote">{`“${oneLine(row().quote, 160)}”`}</span>
-                </button>
+                </Button>
               );
             }}
           </For>

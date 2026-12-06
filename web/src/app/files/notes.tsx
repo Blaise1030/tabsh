@@ -5,6 +5,8 @@
 import type { ChangeSet, Text } from '@codemirror/state';
 import { type JSX, render } from '@solidjs/web';
 import { type Accessor, createRoot } from 'solid-js';
+import { Button } from '../kit/button.tsx';
+import { Kbd } from '../kit/kbd.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { isMac } from '../ui/dom.ts';
 import { type Icon, icons } from '../ui/icons.tsx';
@@ -54,19 +56,23 @@ interface Spot {
 const GAP = 6;
 const HIDE_MS = 250;
 
+// A key's hint inside a button, in the button's own colors.
+function KbdHint(props: { keys: string }): JSX.Element {
+  return <Kbd class="h-auto min-w-0 bg-transparent px-0 text-xs text-current opacity-72">{props.keys}</Kbd>;
+}
+
 function SmallButton(props: { icon: Icon; label: string; onClick: () => void }): JSX.Element {
   return (
-    <button
-      type="button"
-      class="btn"
-      data-variant="ghost"
-      data-size="icon-xs"
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      class="first-of-type:ml-auto"
       title={props.label}
       aria-label={props.label}
       onClick={props.onClick}
     >
       {props.icon()}
-    </button>
+    </Button>
   );
 }
 
@@ -109,7 +115,12 @@ export function createNotes(host: NotesHost): Notes {
   card.hidden = true;
 
   const note = (
-    <textarea class="textarea" rows={3} placeholder="What should change?" aria-label="Comment" />
+    <textarea
+      class="box-border w-full resize-y rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+      rows={3}
+      placeholder="What should change?"
+      aria-label="Comment"
+    />
   ) as HTMLTextAreaElement;
 
   function place(el: HTMLElement, rect: Rect, above: boolean, at?: Spot): Spot {
@@ -301,10 +312,10 @@ export function createNotes(host: NotesHost): Notes {
   const stop = createRoot((dispose) => {
     render(
       () => (
-        <button type="button" role="menuitem" onClick={() => openBox(null)}>
+        <Button variant="ghost" role="menuitem" onClick={() => openBox(null)}>
           {icons.messageSquarePlus()}
           <span>Comment</span>
-        </button>
+        </Button>
       ),
       menu,
     );
@@ -319,18 +330,18 @@ export function createNotes(host: NotesHost): Notes {
           </div>
           {note}
           <footer>
-            <button type="button" class="btn" data-variant="secondary" data-size="sm" onClick={() => hideAll()}>
+            <Button variant="secondary" size="sm" onClick={() => hideAll()}>
               Cancel
-            </button>
+            </Button>
             <div class="comment-box-actions">
-              <button type="button" class="btn" data-variant="outline" data-size="sm" onClick={() => save()}>
+              <Button variant="outline" size="sm" class="gap-1.5" onClick={() => save()}>
                 Queue
-                <span class="comment-kbd">{isMac ? '⇧↩' : 'Shift+Enter'}</span>
-              </button>
-              <button type="button" class="btn" data-size="sm" onClick={() => sendDirect()}>
+                <KbdHint keys={isMac ? '⇧↩' : 'Shift+Enter'} />
+              </Button>
+              <Button size="sm" class="gap-1.5" onClick={() => sendDirect()}>
                 Send directly
-                <span class="comment-kbd">{isMac ? '↩' : 'Enter'}</span>
-              </button>
+                <KbdHint keys={isMac ? '↩' : 'Enter'} />
+              </Button>
             </div>
           </footer>
         </>

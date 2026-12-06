@@ -6,6 +6,7 @@ import type { JSX } from '@solidjs/web';
 import type { AlignType, Heading, Image, Link, List, ListItem, Nodes, Parent, Table, Text } from 'mdast';
 import { createMemo, For, Match, Show, Switch } from 'solid-js';
 import { openInPane } from '../files/open.tsx';
+import { Badge } from '../kit/badge.tsx';
 import { MarkdownImage } from './image-lightbox.tsx';
 import { chatTree, encodeFileHref, parseFileHref } from './markdown.ts';
 
@@ -177,18 +178,21 @@ function MdLink(props: { node: Link; sessionId?: string; children: JSX.Element }
       }
     >
       {(f) => (
-        <a
+        // A file path is a pill, not an underlined link; one per line when listed.
+        <Badge
+          as="a"
+          variant="outline"
           href={href() || encodeFileHref(f().text, f().line)}
           title={props.node.title ?? f().text}
-          class="badge chat-md-path"
+          class="chat-md-path my-[.1rem] h-auto min-h-6.5 max-w-full cursor-pointer rounded-md border-border bg-muted/80 px-2 py-[.15rem] align-middle font-mono text-[.9em] leading-[1.35] break-all whitespace-normal text-foreground no-underline hover:bg-muted"
           rel="noopener noreferrer"
-          onClick={(e) => {
+          onClick={(e: MouseEvent) => {
             e.preventDefault();
             if (props.sessionId) openInPane({ id: props.sessionId, closed: false }, f());
           }}
         >
           {props.children}
-        </a>
+        </Badge>
       )}
     </Show>
   );

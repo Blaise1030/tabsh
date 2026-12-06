@@ -24,8 +24,8 @@ static APP_PAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     )
 });
 /// The hosted site's policy for /app/ (web/public/_headers), for our copy.
-const APP_CSP: &str = "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; \
-style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src https://fonts.gstatic.com; \
+const APP_CSP: &str = "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/@xterm/; \
+style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/@xterm/ https://fonts.googleapis.com; font-src https://fonts.gstatic.com; \
 img-src 'self' data: blob:; frame-src blob:; connect-src 'self' ws://tabsh.localhost:* ws://localhost:* ws://127.0.0.1:*; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 /// Opens the app in the default browser, unless there's no one at this
@@ -231,6 +231,74 @@ mod tests {
         }
     }
 
+    /// The CDN is in the policy for xterm alone: every asset the app and the
+    /// demo pages load from it is xterm's, and only scripts and styles may
+    /// come from it.
+    #[test]
+    fn the_cdn_serves_xterm_only() {
+        const CDN: &str = "https://cdn.jsdelivr.net/";
+        let demo = include_str!("../../web/src/pages/demo/index.astro");
+        let app_source = include_str!("../../web/src/pages/app/index.astro");
+        for (page, html) in [
+            ("app", APP_HTML),
+            ("app source", app_source),
+            ("demo", demo),
+        ] {
+            assert!(!html.contains("basecoat"), "{page} still loads Basecoat");
+            let urls: Vec<&str> = html
+                .split(CDN)
+                .skip(1)
+                .map(|rest| rest.split('"').next().unwrap())
+                .collect();
+            assert!(!urls.is_empty(), "{page}: xterm comes from the CDN");
+            for url in urls {
+                assert!(
+                    url.starts_with("npm/@xterm/") && !url.contains(".."),
+                    "{page} loads {CDN}{url}"
+                );
+            }
+            // Each CDN tag is pinned by its hash.
+            for tag in html.split('<').filter(|t| t.contains(CDN)) {
+                assert!(
+                    tag.contains(r#"integrity="sha384-"#) && tag.contains("crossorigin="),
+                    "{page}: no SRI on <{tag}"
+                );
+            }
+        }
+        let hosted = include_str!("../../web/public/_headers");
+        let policies = hosted
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("Content-Security-Policy: "))
+            .chain([APP_CSP]);
+        for csp in policies {
+            let mut hosts: Vec<&str> = Vec::new();
+            for d in csp.split(';').map(str::trim) {
+                let name = d.split(' ').next().unwrap();
+                let allowed = ["script-src", "style-src"].contains(&name);
+                assert!(
+                    allowed || !d.contains("cdn.jsdelivr.net"),
+                    "{name} allows the CDN"
+                );
+                if allowed {
+                    assert!(d.contains(" https://cdn.jsdelivr.net/npm/@xterm/"), "{d}");
+                }
+                hosts.extend(d.split(' ').filter(|s| s.starts_with("https://")));
+            }
+            hosts.sort_unstable();
+            hosts.dedup();
+            // xterm's path on the CDN, Google Fonts for Geist: nothing else.
+            assert_eq!(
+                hosts,
+                [
+                    "https://cdn.jsdelivr.net/npm/@xterm/",
+                    "https://fonts.googleapis.com",
+                    "https://fonts.gstatic.com"
+                ],
+                "{csp}"
+            );
+        }
+    }
+
     /// Our copy of the page gets the same policy as the hosted one, apart
     /// from where it may connect.
     #[test]
@@ -246,15 +314,19 @@ mod tests {
             .lines()
             .find_map(|l| l.trim().strip_prefix("Content-Security-Policy: "))
             .unwrap();
-        for name in [
-            "script-src",
-            "style-src",
-            "img-src",
-            "frame-src",
-            "default-src",
-            "manifest-src",
-            "worker-src",
-        ] {
+        let names = |csp: &str| -> Vec<String> {
+            let mut v: Vec<String> = csp
+                .split(';')
+                .filter_map(|d| d.split_whitespace().next())
+                .filter(|n| *n != "connect-src")
+                .map(str::to_owned)
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(names(APP_CSP), names(hosted_csp), "the same directives");
+        for name in names(APP_CSP) {
+            let name = name.as_str();
             assert_eq!(
                 directive(APP_CSP, name),
                 directive(hosted_csp, name),

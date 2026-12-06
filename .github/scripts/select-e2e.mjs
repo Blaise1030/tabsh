@@ -1,5 +1,6 @@
 // Conservative path-to-spec selection for ordinary CI changes. Unknown and
 // shared paths run the full suite. Keep feature mappings in step with new specs.
+// `kit` scans every screen for controls off the kit, so each UI feature runs it.
 import { appendFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -8,30 +9,30 @@ const smoke = 'e2e/smoke.spec.ts';
 const featureRules = [
   {
     paths: [/^web\/src\/app\/board\//, /^src\/board\//],
-    specs: ['board', 'dialogs', 'navigation', 'providers', 'tabs'],
+    specs: ['board', 'dialogs', 'kit', 'navigation', 'providers', 'tabs'],
   },
   {
     paths: [/^web\/src\/app\/explorer\//, /^src\/files\//],
     specs: [
       'board', 'editor-comments', 'explorer', 'explorer-actions',
       'explorer-chrome', 'explorer-follow', 'explorer-live',
-      'explorer-search', 'navigation', 'pane',
+      'explorer-search', 'kit', 'navigation', 'pane',
     ],
   },
   {
     paths: [/^web\/src\/app\/files\//, /^src\/upload\.rs$/],
-    specs: ['editor-comments', 'explorer', 'navigation', 'pane'],
+    specs: ['editor-comments', 'explorer', 'kit', 'navigation', 'pane'],
   },
   {
     paths: [/^web\/src\/app\/palette\//],
     specs: [
-      'board', 'dialogs', 'navigation', 'palette', 'providers',
+      'board', 'dialogs', 'kit', 'navigation', 'palette', 'providers',
       'tab-groups', 'tooltips', 'typing-sound', 'welcome',
     ],
   },
   {
     paths: [/^web\/src\/app\/welcome\//],
-    specs: ['welcome', 'board', 'palette'],
+    specs: ['welcome', 'board', 'kit', 'palette'],
   },
   {
     paths: [/^src\/remote\//, /^web\/src\/app\/remote\//],
@@ -43,7 +44,7 @@ const featureRules = [
   },
   {
     paths: [/^web\/src\/app\/chat\//, /^src\/chat\//],
-    specs: ['chat-ui'],
+    specs: ['chat-ui', 'kit'],
   },
 ];
 
