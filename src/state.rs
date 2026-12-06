@@ -1,6 +1,6 @@
 //! The daemon's shared state, and the router that puts every route behind the guard.
 
-use crate::{board, chat, files, perf, remote, sessions, settings, upload, web};
+use crate::{board, chat, files, git, perf, remote, sessions, settings, upload, web};
 use axum::{Router, middleware};
 use rusqlite::Connection;
 use sessions::Session;
@@ -52,6 +52,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .merge(files::routes())
         .merge(settings::routes())
         .merge(upload::routes())
+        .merge(git::routes())
         .merge(remote::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -117,6 +118,7 @@ mod tests {
             (Method::GET, "/api/files/tree?session=x"),
             (Method::GET, "/api/files/watch?session=x"),
             (Method::GET, "/ws?id=x"),
+            (Method::GET, "/api/git/repo?path=/a"),
             (Method::GET, "/api/remote"),
             (Method::PUT, "/api/remote"),
             (Method::POST, "/api/remote/devices"),

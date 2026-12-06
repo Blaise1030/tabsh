@@ -659,6 +659,7 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
   const q = url.searchParams;
   const shell = (id: string | null) => shells.find((s) => s.info.id === id);
 
+  if (path === '/api/git/repo') return json({ repo: false });
   if (path === '/api/about')
     return json({
       version: 'demo',

@@ -18,8 +18,8 @@
 // listen on their own elements and stop what they take, before Solid's
 // delegated handlers on the document would run.
 // biome-ignore-all lint/a11y/noNoninteractiveElementToInteractiveRole: the folder field's listbox, filled by folder-picker.ts
-import { type Accessor, createSignal, For, type JSX } from 'solid-js';
-import { ApiError, api, uploadFile } from '../daemon/client.ts';
+import { type Accessor, createEffect, createSignal, For, type JSX } from 'solid-js';
+import { ApiError, api, daemonFetch, uploadFile } from '../daemon/client.ts';
 import { newTabGroup } from '../sessions/groups.tsx';
 import { openTab, type Session, type SessionInfo, store } from '../sessions/store.ts';
 import { setName } from '../sessions/tabs.ts';
@@ -36,6 +36,7 @@ import { canUseUi, openTabCreateBody } from './new-card-mode.ts';
 import { applyCard, cardOf } from './status.ts';
 import { TagsPanel } from './tags-submenu.tsx';
 import { moveToTop, setNewCard } from './view.tsx';
+import { type RepoAnswer, worktreeBody, worktreeToggle } from './worktree.ts';
 
 // The columns a new card can go in.
 type Start = 'backlog' | 'in_progress';
@@ -62,6 +63,8 @@ const [dragging, setDragging] = createSignal(false); // files over the dialog
 const [busy, setBusy] = createSignal(false); // creating: uploads and the card
 // What the Folder and Tags chips show.
 const [folderText, setFolderText] = createSignal('');
+const [repoAnswer, setRepoAnswer] = createSignal<RepoAnswer>(null);
+const [worktreeOn, setWorktreeOn] = createSignal(false);
 const [pickedTags, setPickedTags] = createSignal<string[]>([]);
 // The card being edited (null: a new one), and the agent it had.
 const [editing, setEditing] = createSignal<Session | null>(null);
@@ -92,6 +95,8 @@ function clearImages(): void {
 
 export function openNewCard(status: Status): void {
   setEditing(null);
+  setWorktreeOn(false);
+  setRepoAnswer(null);
   setStart(status === 'backlog' ? 'backlog' : 'in_progress');
   formEl.reset();
   setError(null);
@@ -199,16 +204,14 @@ async function submit(e: Event): Promise<void> {
     }
     const prompt = withImages(String(data.get('prompt') ?? '').trim(), paths);
     try {
-      const body = openTabCreateBody(
-        { ...(cwd && { cwd }), prompt, command, resume: resume ?? '' },
-        chosen,
-        agentMode(),
-      );
+      const body = {
+        ...openTabCreateBody({ ...(cwd && { cwd }), prompt, command, resume: resume ?? '' }, chosen, agentMode()),
+        ...worktreeBody(worktreeOn() && worktreeToggle(repoAnswer()).enabled),
+      };
       s = await openTab(body, false);
     } catch (err) {
-      // The daemon answers 400 for a folder that isn't there.
-      const badFolder = err instanceof ApiError && err.status === 400 && cwd;
-      setError(badFolder ? `No folder at ${cwd}` : "Couldn't create the card");
+      // The daemon's typed error (a missing folder, a git failure) is shown as-is.
+      setError(err instanceof ApiError ? err.message : "Couldn't create the card");
       return;
     }
   } finally {
@@ -630,6 +633,24 @@ export function NewCard(): JSX.Element {
             />
           </span>
           {tagsChip.node}
+          <span hidden={!!editing()}>
+            <label class="nc-chip">
+              <input
+                type="checkbox"
+                role="switch"
+                class="input"
+                aria-label="Worktree"
+                aria-checked={worktreeOn()}
+                disabled={!worktreeToggle(repoAnswer()).enabled}
+                checked={worktreeOn()}
+                on:change={(e) => setWorktreeOn(e.currentTarget.checked)}
+              />
+              <span>Worktree</span>
+              <span class="nc-value" hidden={!worktreeToggle(repoAnswer()).branchLabel}>
+                {worktreeToggle(repoAnswer()).branchLabel ?? ''}
+              </span>
+            </label>
+          </span>
         </div>
         <p class="new-card-error" role="alert" hidden={error() === null}>
           {error() ?? ''}
@@ -673,6 +694,25 @@ export function NewCard(): JSX.Element {
       </form>
     </dialog>
   );
+  // Ask the daemon about the picked folder: a repo enables the Worktree toggle.
+  let repoTimer: ReturnType<typeof setTimeout> | undefined;
+  createEffect(() => {
+    const path = folderText();
+    clearTimeout(repoTimer);
+    if (!path) {
+      setRepoAnswer(null);
+      return;
+    }
+    repoTimer = setTimeout(async () => {
+      try {
+        const res = await daemonFetch(`/api/git/repo?path=${encodeURIComponent(path)}`);
+        setRepoAnswer(res.ok ? ((await res.json()) as RepoAnswer) : null);
+      } catch {
+        setRepoAnswer(null);
+      }
+      if (!worktreeToggle(repoAnswer()).enabled) setWorktreeOn(false);
+    }, 250);
+  });
   folder = initFolderPicker(cwd, folderList, () => {
     setFolderText(cwd.value);
     folderChip.close();

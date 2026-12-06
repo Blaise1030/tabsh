@@ -4,6 +4,32 @@ use crate::{AppState, auth, sessions::open_db};
 use std::sync::{Arc, Mutex};
 
 /// An in-memory daemon state with token `t0k3n`, accepting the hosted origin.
+pub(crate) fn test_state_at(db_path: &str) -> AppState {
+    let db = open_db(db_path).unwrap();
+    let remote = crate::remote::load(&db).unwrap();
+    let state = AppState {
+        db: Arc::new(Mutex::new(db)),
+        live: Default::default(),
+        starting: Default::default(),
+        db_path: db_path.into(),
+        started: std::time::Instant::now(),
+        token: "t0k3n".into(),
+        origins: vec!["https://tabsh.cc".to_string()].into(),
+        app_url: None,
+        self_url: "http://127.0.0.1:7681".into(),
+        events: tokio::sync::broadcast::channel(256).0,
+        chats: crate::chat::ChatManager::from_db_path(db_path),
+        remote: Arc::new(remote),
+        port: 7681,
+        host: None,
+    };
+    state
+        .chats
+        .bind_board(state.db.clone(), state.events.clone());
+    state.chats.bind_url(&state.self_url);
+    state
+}
+
 pub(crate) fn test_state() -> AppState {
     let db = open_db(":memory:").unwrap();
     let remote = crate::remote::load(&db).unwrap();

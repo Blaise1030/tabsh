@@ -79,6 +79,12 @@ export interface SessionInfo {
   agent_command?: string | null;
   parent?: string | null;
   mode: 'tui' | 'ui';
+  repo_root?: string | null;
+  worktree_path?: string | null;
+  branch?: string | null;
+  pr_url?: string | null;
+  pr_state?: string | null;
+  cleanup_note?: string | null;
 }
 
 const activateListeners: (() => void)[] = [];
@@ -157,6 +163,7 @@ export async function openTab(
     resume?: string;
     mode?: 'tui' | 'ui';
     acp_command?: string;
+    worktree?: boolean;
   },
   focus = true,
 ): Promise<Session> {
