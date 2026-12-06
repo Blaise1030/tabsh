@@ -26,9 +26,6 @@ A slice may treat a failure listed here as unrelated when the same spec also fai
 
 | Spec | Symptom | Issue |
 |---|---|---|
-| `tabs.spec.ts` "a rename mid-drag keeps the drag" | Fails about half the time, worse with another Chrome running | #247 |
-| `explorer-follow.spec.ts`, `explorer.spec.ts` | About 1 run in 4 on two workers: a 3 s wait against the 3 s repo poll | #263 |
-| `navigation.spec.ts` "unsaved edits ask before Back" | The URL gains `&line=2` | #264 |
 | `inactive-terminal-pause.spec.ts` "a parked tab flooding output…" | Intermittent in the full suite | #265 |
 | `board.spec.ts` "a card made from In progress's + starts its agent at once" | Intermittent in the full suite | #266 |
 | `attach-under-load.spec.ts` "attaching to a flooding shell…" | Intermittent, timing-sensitive | #267 |
