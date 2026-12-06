@@ -448,6 +448,7 @@ test("a card's Move menu sets its status, on the board and in the drawer", async
   // The drawer's button opens the same rows below it; Esc hands focus back.
   await page.locator('.drawer-move').click();
   await expect(item('Archive')).toBeVisible();
+  await expect.poll(() => shownMenu.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(shownMenu).toHaveCount(0);
   await expect(page.locator('.drawer-move')).toBeFocused();
@@ -570,8 +571,20 @@ test('a card opens a Solid UI menu: move, tag, stay anchored; the Filter menu is
   await expect(menu).toHaveCount(0);
   await expect(alpha).toBeFocused();
 
-  // Tags: tick the tag in use (ship, on Alpha) on Beta, and make a new one.
+  // On a card that never opened it, Shift+F10 opens it for that card; off the
+  // cards it opens nothing.
   const beta = card(page, 'Beta');
+  await beta.focus();
+  await page.keyboard.press('Shift+F10');
+  await expect(menu.getByRole('menuitemradio', { name: 'Backlog' })).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await expect(beta).toBeFocused();
+  await page.getByRole('button', { name: 'Filter', exact: true }).focus();
+  await page.keyboard.press('Shift+F10');
+  await page.waitForTimeout(300);
+  await expect(menu).toHaveCount(0);
+
+  // Tags: tick the tag in use (ship, on Alpha) on Beta, and make a new one.
   await beta.click({ button: 'right' });
   await menu.getByRole('menuitem', { name: 'Tags' }).click();
   const tags = page.getByRole('menu', { name: 'Tags' });
@@ -595,7 +608,16 @@ test('a card opens a Solid UI menu: move, tag, stay anchored; the Filter menu is
     if (!m || !c) throw new Error('no box for the menu or the card');
     return `${Math.round(m.x - c.x)},${Math.round(m.y - c.y)}`;
   };
-  const before = await gap();
+  // Read once its opening animation has settled.
+  let before = await gap();
+  await expect
+    .poll(async () => {
+      const now = await gap();
+      const settled = now === before;
+      before = now;
+      return settled;
+    })
+    .toBe(true);
   const cardX = (await beta.boundingBox())?.x ?? 0;
   await page.locator('#board').evaluate((el) => el.scrollBy({ left: 120 }));
   await expect.poll(async () => (await beta.boundingBox())?.x).not.toBe(cardX);
@@ -603,12 +625,17 @@ test('a card opens a Solid UI menu: move, tag, stay anchored; the Filter menu is
   // And as its column scrolls down.
   const cardY = (await beta.boundingBox())?.y ?? 0;
   await col(page, 'backlog').locator('.board-cards').evaluate((el) => {
-    el.style.paddingBottom = '2000px'; // room to scroll
+    const room = document.createElement('div'); // room to scroll
+    room.style.cssText = 'height:3000px;flex:none';
+    el.append(room);
     el.scrollBy({ top: 30 });
   });
   await expect.poll(async () => (await beta.boundingBox())?.y).not.toBe(cardY);
   await expect.poll(gap).toBe(before);
-  await page.keyboard.press('Escape');
+  // Scrolled out of its column, the card takes its menu with it: it closes.
+  await col(page, 'backlog')
+    .locator('.board-cards')
+    .evaluate((el) => el.scrollBy({ top: 1000 }));
   await expect(menu).toHaveCount(0);
 
   // The Filter menu: its tag and folder choices; Esc closes it and focuses
@@ -621,6 +648,7 @@ test('a card opens a Solid UI menu: move, tag, stay anchored; the Filter menu is
   await expect(filters.locator('.fm-heading')).toHaveText(['Views', 'Tags', 'Folders']);
   await expect(filters.getByRole('button', { name: 'ship' })).toBeVisible();
   await expect(filters.getByRole('button', { name: twins.alpha.split('/').pop() as string })).toBeVisible();
+  await expect.poll(() => filters.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(filters).toHaveCount(0);
   await expect(filterBtn).toBeFocused();

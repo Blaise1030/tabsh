@@ -2,15 +2,18 @@
 // layer and placement are its own). Every card shares one context menu,
 // opened from the card (view.tsx) by a right-click or a long press at the
 // pointer, or by Shift+F10 at its corner, with the card as its subject; it
-// stays pinned to that spot on the card as the board scrolls. The drawer's
-// status button opens a dropdown of the same rows below itself.
+// stays pinned to that spot on the card as the board scrolls, and closes once
+// the card scrolls out of its column or the board, or leaves the page. The
+// drawer's status button opens a dropdown of the same rows below itself (the
+// rows are the context menu kit's parts: both kit menus wrap UI SDK's one
+// Menu, so either's parts work in either).
 // The rows: the stages to move the card to (the current one checked, and not
 // picked again), its Tags (a submenu, tags-submenu.tsx), Edit for a Backlog
 // card still waiting on its prompt (in the New card dialog), Create PR for a
 // worktree card, then Archive (Restore, for an archived card) and Delete
-// session. Picking a stage hands focus back to the card, in its new column.
-import { type JSX, render } from '@solidjs/web';
-import { createMenuController } from '@ui-sdk/solid/menu';
+// session. Picking a stage in the card's own menu hands focus back to the
+// card, in its new column.
+import type { JSX } from '@solidjs/web';
 import { createMemo, flush, Show } from 'solid-js';
 import { ApiError, api } from '../daemon/client.ts';
 import {
@@ -22,6 +25,7 @@ import {
   ContextMenuRadioGroup,
   ContextMenuRadioItem,
   ContextMenuSeparator,
+  createMenuController,
 } from '../kit/context-menu.tsx';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../kit/dropdown-menu.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
@@ -50,21 +54,24 @@ const cardEl = (id: string): HTMLElement | null =>
   document.querySelector<HTMLElement>(`#board .board-card[data-id="${CSS.escape(id)}"]`);
 
 // After a move, focus goes back to the card where it now is, unless something
-// else took it meanwhile.
+// else took it meanwhile (it is only lost while the card is drawn again).
 function refocus(id: string): void {
   flush();
   const active = document.activeElement;
-  if (active && active !== document.body && active.isConnected && !active.matches('.board-card')) return;
+  if (active && active !== document.body && active.isConnected) return;
   cardEl(id)?.focus({ preventScroll: true });
 }
 
-let creatingPr = false;
+// The cards whose pull request is being made.
+const creatingPr = new Set<string>();
 function createPr(session: Session, draft: boolean): void {
-  if (creatingPr) return;
-  creatingPr = true;
+  if (creatingPr.has(session.id)) return;
+  creatingPr.add(session.id);
   // Open under the click gesture; set the URL after the daemon answers so
-  // a popup blocker does not swallow Create PR.
+  // a popup blocker does not swallow Create PR. The PR's page gets no hold
+  // on this one.
   const popup = window.open('about:blank', '_blank');
+  if (popup) popup.opener = null;
   void (async () => {
     try {
       const info = await api<SessionInfo>('POST', `/${session.id}/pr`, { draft });
@@ -80,13 +87,14 @@ function createPr(session: Session, draft: boolean): void {
       const message = err instanceof ApiError ? err.message : "Couldn't create the pull request";
       applyCard(session, { ...session.card(), prError: message });
     } finally {
-      creatingPr = false;
+      creatingPr.delete(session.id);
     }
   })();
 }
 
-// The rows, for one card.
-function CardMenuRows(props: { session: Session }): JSX.Element {
+// The rows, for one card. `refocus`: a move focuses the card again (its own
+// menu's; the drawer's button keeps focus).
+function CardMenuRows(props: { session: Session; refocus?: boolean }): JSX.Element {
   const s = props.session;
   const now = createMemo((): Status => s.card().status);
   const moveTo = (status: Status) => {
@@ -95,7 +103,7 @@ function CardMenuRows(props: { session: Session }): JSX.Element {
     // Archive stops the shell; mark archived before Exit so the card stays.
     if (status === 'archived') applyCard(s, { ...prev, status: 'archived' });
     void setStatus(s, status)
-      .then(() => refocus(s.id))
+      .then(() => props.refocus && refocus(s.id))
       .catch((err) => {
         console.error(err);
         if (status === 'archived') applyCard(s, prev);
@@ -159,15 +167,33 @@ const MENU_CLASS = 'min-w-48';
 const [subject, setSubject] = syncSignal<Session | null>(null);
 const cardMenu = createMenuController<Session>();
 
-// A spot on the card, (dx, dy) from its corner, read again as it moves.
-function pinned(el: HTMLElement, x: number, y: number) {
+// Whether a card's box `c` shows: inside its column's scrolling list, the
+// board, and the window.
+function inView(card: HTMLElement, c: DOMRect): boolean {
+  if (!c.width) return false;
+  const boxes = [card.closest('.board-cards'), document.getElementById('board')].map((b) => b?.getBoundingClientRect());
+  boxes.push(new DOMRect(0, 0, innerWidth, innerHeight));
+  return boxes.every((b) => !b || (c.bottom > b.top && c.top < b.bottom && c.right > b.left && c.left < b.right));
+}
+
+// A spot on the card, (dx, dy) from its corner, read again as it moves (the
+// card drawn again after a move is found by its id). Once the card is out of
+// view or gone, the menu closes.
+function pinned(id: string, el: HTMLElement, x: number, y: number) {
   const r = el.getBoundingClientRect();
   const dx = x - r.left;
   const dy = y - r.top;
+  let last = new DOMRect(x, y, 0, 0);
   return {
     getBoundingClientRect: () => {
-      const c = (el.isConnected ? el : (cardEl(el.dataset.id ?? '') ?? el)).getBoundingClientRect();
-      return new DOMRect(c.left + dx, c.top + dy, 0, 0);
+      const card = el.isConnected ? el : cardEl(id);
+      const c = card?.getBoundingClientRect();
+      if (!card || !c || !inView(card, c)) {
+        queueMicrotask(() => cardMenu.close());
+        return last;
+      }
+      last = new DOMRect(c.left + dx, c.top + dy, 0, 0);
+      return last;
     },
   };
 }
@@ -176,12 +202,24 @@ function pinned(el: HTMLElement, x: number, y: number) {
 export function openCardMenu(s: Session, el: HTMLElement, x: number, y: number): void {
   setSubject(s);
   flush();
-  void cardMenu.open({ payload: s, anchor: pinned(el, x, y) });
+  // The anchor closes it when it reads the card out of view; this checks on
+  // every scroll and resize too, so it never depends on when the SDK looks.
+  const check = () => {
+    const card = el.isConnected ? el : cardEl(s.id);
+    const c = card?.getBoundingClientRect();
+    if (!card || !c || !inView(card, c)) cardMenu.close();
+  };
+  addEventListener('scroll', check, true);
+  addEventListener('resize', check);
+  void cardMenu.open({ payload: s, anchor: pinned(s.id, el, x, y) }).then(() => {
+    removeEventListener('scroll', check, true);
+    removeEventListener('resize', check);
+  });
 }
 
-// The shared menu, on the page's body: outside every card, so its clicks
-// never reach one.
-function CardMenuHost(): JSX.Element {
+// The shared menu, mounted once by App() outside the board: its clicks never
+// reach a card.
+export function CardMenuHost(): JSX.Element {
   return (
     <ContextMenu controller={cardMenu}>
       <ContextMenuContent
@@ -195,7 +233,7 @@ function CardMenuHost(): JSX.Element {
         }}
       >
         <Show when={subject()} keyed>
-          {(s) => <CardMenuRows session={s} />}
+          {(s) => <CardMenuRows session={s} refocus />}
         </Show>
       </ContextMenuContent>
     </ContextMenu>
@@ -221,11 +259,4 @@ export function DrawerMoveButton(props: { session: () => Session | null }): JSX.
       </DropdownMenuContent>
     </DropdownMenu>
   );
-}
-
-export function initMoveMenu(): void {
-  const host = document.createElement('div');
-  host.id = 'card-menu-host';
-  document.body.append(host);
-  render(() => <CardMenuHost />, host);
 }

@@ -212,6 +212,11 @@ const resized = new ResizeObserver(() => {
 // for the keyboard. Its own click is delegated; its menu lives outside every
 // card (move-menu.tsx), so its clicks never reach one.
 const LONG_PRESS_MS = 500;
+// Until then, the next click (a long press's lift) reaches nothing: it would
+// open the card, and UI SDK's outside-press check (on the window, capturing)
+// would close the menu the press just opened when another popup was open.
+// initBoard listens first, before any popup does.
+let swallowClickUntil = 0;
 const PRESS_SLOP_PX = 8;
 
 function CardFrame(props: {
@@ -223,10 +228,9 @@ function CardFrame(props: {
   const s = props.session;
   let el!: HTMLElement;
   const openMenu = (x: number, y: number) => openCardMenu(s, el, x, y);
-  // A long press opens the menu; the click that follows lifting must not open
-  // the card (nor close the menu as an outside click).
+  // A long press opens the menu; the click that follows lifting is swallowed
+  // (swallowClickUntil).
   let press: { id: number; x: number; y: number; timer: number } | null = null;
-  let ignoreClickUntil = 0;
   const cancelPress = () => {
     if (press) window.clearTimeout(press.timer);
     press = null;
@@ -239,12 +243,6 @@ function CardFrame(props: {
           el = node;
           props.ref(node);
         },
-        listen('click', (e) => {
-          if (performance.now() < ignoreClickUntil) {
-            e.preventDefault();
-            e.stopPropagation();
-          }
-        }),
       ]}
       class={props.class}
       draggable="true"
@@ -263,7 +261,7 @@ function CardFrame(props: {
         const { pointerId: id, clientX: x, clientY: y } = e;
         const timer = window.setTimeout(() => {
           press = null;
-          ignoreClickUntil = performance.now() + 800;
+          swallowClickUntil = performance.now() + 800;
           openMenu(x, y);
         }, LONG_PRESS_MS);
         press = { id, x, y, timer };
@@ -955,6 +953,16 @@ export function openTerminalOnPhone(): void {
 }
 
 export function initBoard(): void {
+  addEventListener(
+    'click',
+    (e) => {
+      if (performance.now() >= swallowClickUntil) return;
+      swallowClickUntil = 0;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    },
+    true,
+  );
   onPlace('view', (to) => {
     const fix = to.view === 'terms' && phone.matches ? PHONE_FIX : undefined;
     const board = to.view === 'board' || !!fix;

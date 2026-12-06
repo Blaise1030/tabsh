@@ -2,12 +2,11 @@
 // checked in the tab's right-click menu (kept in this browser). A tagged tab
 // shows its tags' colors, and the strip groups tabs by either (groups.tsx).
 
-import { type JSX, render } from '@solidjs/web';
-import { createPopoverController } from '@ui-sdk/solid/popover';
+import type { JSX } from '@solidjs/web';
 import { For, flush, Show } from 'solid-js';
 import { daemonFetch } from '../daemon/client.ts';
 import { listen } from '../kit/listen.ts';
-import { Popover, PopoverContent } from '../kit/popover.tsx';
+import { createPopoverController, Popover, PopoverContent } from '../kit/popover.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { icons } from '../ui/icons.tsx';
 import {
@@ -213,7 +212,8 @@ export function openTagMenu(s: Session, tab: HTMLElement, x: number, y: number):
   void tagMenu.open({ payload: s, anchor: { x, y } });
 }
 
-function TagMenuHost(): JSX.Element {
+// Mounted once by App(), outside the tab strip.
+export function TagMenuHost(): JSX.Element {
   return (
     <Popover controller={tagMenu}>
       <PopoverContent
@@ -221,7 +221,12 @@ function TagMenuHost(): JSX.Element {
         side="bottom"
         align="start"
         class="w-64 gap-0 p-1"
-        finalFocus={() => tagged()?.tab}
+        // The tab, drawn again if a tag moved it to another group.
+        finalFocus={() => {
+          const t = tagged();
+          if (!t || t.tab.isConnected) return t?.tab;
+          return document.querySelector<HTMLElement>(`#tabs .tab:not(.mirror)[data-id="${CSS.escape(t.s.id)}"]`);
+        }}
       >
         <Show when={tagged()} keyed>
           {(t) => <TagMenu session={t.s} />}
@@ -238,11 +243,6 @@ export function labelTab(s: Session): void {
 }
 
 export function initTabLabels(): void {
-  // The tag menu lives on the page's body, outside the tab strip.
-  const host = document.createElement('div');
-  host.id = 'tag-menu-host';
-  document.body.append(host);
-  render(() => <TagMenuHost />, host);
   // Tags changed in another window of this browser reach these tabs.
   addEventListener('storage', (e) => {
     if (e.key !== TAGS_KEY && e.key !== null) return;

@@ -304,7 +304,7 @@ function QuickTicks(): JSX.Element {
           when={tags().length}
           fallback={
             <div class={EMPTY}>
-              {k().tags.length ? 'No matching tags' : "No tags yet. Add them from a card's ⋯ menu."}
+              {k().tags.length ? 'No matching tags' : "No tags yet. Add them from a card's menu (right-click it)."}
             </div>
           }
         >

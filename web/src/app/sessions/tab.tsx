@@ -50,6 +50,7 @@ export function Tab(props: { session: Session; group?: string; copy?: boolean; g
       // Toggled one by one, so the strip's own classes (dragging, …) stay.
       data-group={group}
       role="tab"
+      data-id={s.id}
       // Focusable by its tag menu only, which hands focus back to it.
       tabindex="-1"
       aria-selected={selected() ? 'true' : 'false'}

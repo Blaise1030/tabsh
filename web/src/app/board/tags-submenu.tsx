@@ -4,7 +4,7 @@
 // same rows as a kit submenu (`TagsSubmenu`).
 // The panel's handlers are native: its chip's popover would otherwise see
 // clicks and keys first.
-// biome-ignore-all lint/a11y/useFocusableInteractive: Basecoat's rows: the menu keeps focus and marks the active row
+// biome-ignore-all lint/a11y/useFocusableInteractive: TagsPanel's rows (New card's Basecoat popover): the panel keeps focus and marks the active row
 import type { JSX } from '@solidjs/web';
 import { For, Show } from 'solid-js';
 import { menuStep } from '../explorer/listing.ts';
@@ -197,8 +197,12 @@ export function TagsSubmenu(props: { session: Session }): JSX.Element {
                 pick();
                 return;
               }
-              // Escape, Tab and the arrows still move through the menu.
-              if (!['Escape', 'Tab', 'ArrowDown', 'ArrowUp', 'ArrowLeft'].includes(e.key)) e.stopPropagation();
+              // Other keys type, rather than the menu's type-to-select taking
+              // them. Escape, Tab, ↑ and ↓ still move through the menu, and ←
+              // from the start of the text goes back to it.
+              const atStart = field.selectionStart === 0 && field.selectionEnd === 0;
+              const menuKey = ['Escape', 'Tab', 'ArrowDown', 'ArrowUp'].includes(e.key);
+              if (!menuKey && !(e.key === 'ArrowLeft' && atStart)) e.stopPropagation();
             }),
           ]}
           class="mb-1 h-8 w-full rounded-md border border-input bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring"

@@ -4,7 +4,6 @@
 import { render } from '@solidjs/web';
 import { createRoot } from 'solid-js';
 import { initBoardEvents } from './board/events.ts';
-import { initMoveMenu } from './board/move-menu.tsx';
 import { initNotify } from './board/notify.ts';
 import { initBoard, openTerminalOnPhone } from './board/view.tsx';
 import { deliverAgentText, focusAgentSurface } from './chat/deliver.ts';
@@ -117,7 +116,6 @@ createRoot(() => {
   initTabGroups();
   initExplorer();
   initBoard();
-  initMoveMenu();
   initNotify();
   initChime();
   initTypingSound();

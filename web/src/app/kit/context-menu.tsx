@@ -230,6 +230,7 @@ const ContextMenuShortcut = (props: ContextMenuShortcutProps) => (
   />
 );
 
+export { createMenuController } from '@ui-sdk/solid/menu';
 export {
   ContextMenu,
   ContextMenuCheckboxItem,
