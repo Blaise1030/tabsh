@@ -445,6 +445,8 @@ export function closePalette(): void {
   if (!opened) return;
   opened = false;
   setIsOpen(false);
+  // The dialog lets go of the page (no longer inert) before focus moves back.
+  flush();
   forgetRemote();
   recording = null;
   editing = null;
