@@ -38,6 +38,37 @@ import {
   type View,
 } from './views.ts';
 
+// The menu's look, as Tailwind classes. `fm-heading`, `fm-row`, `fm-name` and
+// `fm-toast` stay as names the e2e specs find them by.
+const HEADING = 'fm-heading px-2 pt-2 pb-[.1875rem] text-[.6875rem] text-muted-foreground first:pt-1';
+const EMPTY = 'px-2 pt-1 pb-1.5 text-xs text-muted-foreground';
+const ROW =
+  'fm-row flex w-full cursor-default items-center gap-2 rounded-md px-2 py-[.3125rem] text-left outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground aria-selected:bg-accent aria-selected:text-accent-foreground';
+const ROW_NAME = 'fm-name min-w-0 flex-1 truncate';
+const VIEW_NAME = 'fm-name min-w-0 max-w-[70%] shrink truncate';
+const BOX =
+  'inline-flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border border-border bg-background data-checked:border-foreground data-checked:bg-foreground data-checked:text-background [&_svg]:size-2.5 [&_svg]:stroke-3';
+const DOT = 'size-2 shrink-0 rounded-full';
+const LIST = 'flex max-h-56 flex-col overflow-y-auto';
+const LINK =
+  'inline-flex cursor-default items-center gap-1.5 rounded-md p-1 text-xs outline-none hover:bg-accent focus-visible:bg-accent [&_svg]:size-3.5';
+const FOOT = '-mx-1 -mb-1 mt-1 flex items-center gap-1 border-t border-border px-2 py-1';
+const VIEW_ROW = 'group/row flex items-center rounded-md hover:bg-accent';
+const VIEW =
+  'group/view box-border flex min-w-0 flex-1 cursor-default items-center gap-2 rounded-[inherit] px-2 py-1.5 text-left outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
+const CHECK = 'inline-flex flex-[0_0_.875rem] text-foreground [&_svg]:size-3.5';
+// A view's query shows only while its row is hovered or focused.
+const VIEW_QUERY =
+  'min-w-0 flex-1 truncate text-right font-mono text-[.6875rem] text-muted-foreground opacity-0 transition-opacity duration-[120ms] group-hover/row:opacity-100 group-focus-visible/view:opacity-100';
+const ROW_ICON =
+  'btn text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [&_svg]:size-3.5';
+const FIELD =
+  'box-border w-full min-w-0 rounded-md px-2 py-1.5 text-foreground outline-none placeholder:text-muted-foreground aria-invalid:shadow-[inset_0_0_0_1px_var(--destructive)]';
+// The operators and fields as small outlined buttons; a field's stays filled
+// while the list shows only its values.
+const OP =
+  'box-border h-6 min-w-6 cursor-pointer rounded-md border border-border bg-background px-1.5 text-center font-mono text-xs leading-[calc(1.5rem-2px)] text-foreground shadow-[0_1px_1px_rgb(0_0_0/.04)] outline-none transition-[background-color,border-color] duration-100 hover:border-ring hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring active:translate-y-[.5px] aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background';
+
 const STATUS_LIST = STATUSES.map((st) => STATUS_NAMES[st]);
 // The list's section names, one over each kind of row.
 const HEADINGS: Record<string, string> = { field: 'Fields', tag: 'Tags', folder: 'Folders', status: 'Status' };
@@ -255,11 +286,11 @@ function QuickTicks(): JSX.Element {
   const folders = () => k().folders.filter((f) => match(f));
   return (
     <>
-      <div class="fm-sep" />
+      <div class="-mx-1 my-1 h-px bg-border" />
       <Show when={k().tags.length + k().folders.length > 8}>
         <input
           type="text"
-          class="fm-search"
+          class="box-border w-full bg-transparent px-2 py-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground"
           placeholder="Search tags and folders…"
           aria-label="Search tags and folders"
           autocomplete="off"
@@ -267,12 +298,12 @@ function QuickTicks(): JSX.Element {
           ref={listen('input', (e) => setTyped((e.currentTarget as HTMLInputElement).value))}
         />
       </Show>
-      <div class="fm-list">
-        <div class="fm-heading">Tags</div>
+      <div class={LIST}>
+        <div class={HEADING}>Tags</div>
         <Show
           when={tags().length}
           fallback={
-            <div class="fm-empty">
+            <div class={EMPTY}>
               {k().tags.length ? 'No matching tags' : "No tags yet. Add them from a card's ⋯ menu."}
             </div>
           }
@@ -288,10 +319,10 @@ function QuickTicks(): JSX.Element {
             )}
           </For>
         </Show>
-        <div class="fm-heading">Folders</div>
+        <div class={HEADING}>Folders</div>
         <Show
           when={folders().length}
-          fallback={<div class="fm-empty">{k().folders.length ? 'No matching folders' : 'No folders yet'}</div>}
+          fallback={<div class={EMPTY}>{k().folders.length ? 'No matching folders' : 'No folders yet'}</div>}
         >
           <For each={folders()}>
             {(f) => (
@@ -306,7 +337,11 @@ function QuickTicks(): JSX.Element {
         </Show>
       </div>
       <Show when={ticked()}>
-        <button type="button" class="fm-link fm-save-ticks" onClick={() => startEdit(null, true)}>
+        <button
+          type="button"
+          class={`${LINK} mx-1 mt-0.5 mb-1 text-muted-foreground hover:text-foreground`}
+          onClick={() => startEdit(null, true)}
+        >
           {icons.plus()}
           <span>Save these as a view</span>
         </button>
@@ -319,18 +354,18 @@ function TickRow(props: { label: string; title?: string; color?: string; checked
   return (
     <button
       type="button"
-      class="fm-row"
+      class={ROW}
       aria-pressed={props.checked ? 'true' : 'false'}
       title={props.title}
       onClick={props.pick}
     >
-      <span class="fm-box" data-checked={props.checked ? '' : undefined}>
+      <span class={BOX} data-checked={props.checked ? '' : undefined}>
         {props.checked ? icons.check() : null}
       </span>
       <Show when={props.color}>
-        <i class="fm-dot" style={`background:${props.color}`} />
+        <i class={DOT} style={`background:${props.color}`} />
       </Show>
-      <span class="fm-name">{props.label}</span>
+      <span class={ROW_NAME}>{props.label}</span>
     </button>
   );
 }
@@ -338,26 +373,26 @@ function TickRow(props: { label: string; title?: string; color?: string; checked
 function ViewsPane(): JSX.Element {
   return (
     <>
-      <div class="fm-heading">Views</div>
-      <Show when={views().length} fallback={<div class="fm-empty">No saved views yet</div>}>
-        <div class="fm-views" role="menu" aria-label="Saved views">
+      <div class={HEADING}>Views</div>
+      <Show when={views().length} fallback={<div class={EMPTY}>No saved views yet</div>}>
+        <div class="flex max-h-64 flex-col overflow-y-auto" role="menu" aria-label="Saved views">
           <For each={views()}>
             {(v) => (
-              <div class="fm-view-row">
+              <div class={VIEW_ROW}>
                 <button
                   type="button"
                   role="menuitemradio"
-                  class="fm-view"
+                  class={VIEW}
                   aria-checked={viewId() === v.id ? 'true' : 'false'}
                   onClick={() => applyView(viewId() === v.id ? null : v.id)}
                 >
-                  <span class="fm-check">{viewId() === v.id ? icons.check() : null}</span>
-                  <span class="fm-name">{v.name}</span>
-                  <span class="fm-query">{v.query}</span>
+                  <span class={CHECK}>{viewId() === v.id ? icons.check() : null}</span>
+                  <span class={VIEW_NAME}>{v.name}</span>
+                  <span class={VIEW_QUERY}>{v.query}</span>
                 </button>
                 <button
                   type="button"
-                  class="btn fm-icon"
+                  class={ROW_ICON}
                   data-variant="ghost"
                   data-size="icon-sm"
                   aria-label={`Edit ${v.name}`}
@@ -372,15 +407,15 @@ function ViewsPane(): JSX.Element {
         </div>
       </Show>
       <Show when={query() && !viewId()}>
-        <div class="fm-view-row fm-custom">
-          <div class="fm-view">
-            <span class="fm-check">{icons.check()}</span>
-            <span class="fm-name">Custom filter</span>
-            <span class="fm-query">{query()}</span>
+        <div class={VIEW_ROW}>
+          <div class={VIEW}>
+            <span class={CHECK}>{icons.check()}</span>
+            <span class={`${VIEW_NAME} text-muted-foreground`}>Custom filter</span>
+            <span class={VIEW_QUERY}>{query()}</span>
           </div>
           <button
             type="button"
-            class="btn fm-icon"
+            class={ROW_ICON}
             data-variant="ghost"
             data-size="icon-sm"
             aria-label="Save as a view"
@@ -392,13 +427,13 @@ function ViewsPane(): JSX.Element {
         </div>
       </Show>
       <QuickTicks />
-      <div class="fm-foot">
-        <button type="button" class="fm-link" onClick={() => startEdit(null)}>
+      <div class={FOOT}>
+        <button type="button" class={`${LINK} text-foreground`} onClick={() => startEdit(null)}>
           {icons.plus()}
           <span>New view</span>
         </button>
         <Show when={filterOn()}>
-          <button type="button" class="fm-link fm-muted" onClick={clearAll}>
+          <button type="button" class={`${LINK} ml-auto text-muted-foreground`} onClick={clearAll}>
             Clear filter
           </button>
         </Show>
@@ -560,10 +595,10 @@ function EditPane(): JSX.Element {
 
   return (
     <>
-      <div class="fm-head">
+      <div class="flex items-center gap-1 pb-0.5">
         <button
           type="button"
-          class="btn fm-icon"
+          class="btn text-muted-foreground [&_svg]:size-3.5"
           data-variant="ghost"
           data-size="icon-sm"
           aria-label="Back to views"
@@ -586,7 +621,7 @@ function EditPane(): JSX.Element {
             }),
           ]}
           type="text"
-          class="fm-name-field"
+          class={`${FIELD} bg-transparent font-medium`}
           placeholder="View name"
           aria-label="View name"
           aria-invalid={nameBad() ? 'true' : 'false'}
@@ -625,7 +660,7 @@ function EditPane(): JSX.Element {
         aria-controls="fm-list"
         aria-expanded={items().length > 0 ? 'true' : 'false'}
         aria-autocomplete="list"
-        class="fm-query-field"
+        class={`${FIELD} bg-muted font-mono text-xs`}
         placeholder="tag:bug and -tag:wip"
         autocomplete="off"
         spellcheck="false"
@@ -634,20 +669,24 @@ function EditPane(): JSX.Element {
         value={draft()}
         onSelect={() => setCaret(field.selectionStart ?? 0)}
       />
-      <div class="fm-ops" role="toolbar" aria-label="Insert into the query">
-        <button type="button" class="fm-op" title="Both must match" onClick={() => insert('and', { space: true })}>
+      <div
+        class="flex flex-wrap items-center gap-[.1875rem] pt-2 pb-1.5"
+        role="toolbar"
+        aria-label="Insert into the query"
+      >
+        <button type="button" class={OP} title="Both must match" onClick={() => insert('and', { space: true })}>
           and
         </button>
-        <button type="button" class="fm-op" title="Either can match" onClick={() => insert('or', { space: true })}>
+        <button type="button" class={OP} title="Either can match" onClick={() => insert('or', { space: true })}>
           or
         </button>
-        <button type="button" class="fm-op" title="Not" onClick={() => insert('-')}>
+        <button type="button" class={OP} title="Not" onClick={() => insert('-')}>
           not
         </button>
-        <span class="fm-op-gap" />
+        <span class="mx-0.5 h-3.5 w-px bg-border" />
         <button
           type="button"
-          class="fm-op"
+          class={OP}
           aria-pressed={scope() === 'tag' ? 'true' : 'false'}
           title="Show only tags to tick"
           onClick={() => {
@@ -659,7 +698,7 @@ function EditPane(): JSX.Element {
         </button>
         <button
           type="button"
-          class="fm-op"
+          class={OP}
           aria-pressed={scope() === 'folder' ? 'true' : 'false'}
           title="Show only folders to tick"
           onClick={() => {
@@ -671,7 +710,7 @@ function EditPane(): JSX.Element {
         </button>
         <button
           type="button"
-          class="fm-op"
+          class={OP}
           aria-pressed={scope() === 'status' ? 'true' : 'false'}
           title="Show only statuss to tick"
           onClick={() => {
@@ -682,18 +721,18 @@ function EditPane(): JSX.Element {
           status
         </button>
       </div>
-      <div class="fm-list" id="fm-list" role="listbox" aria-label="Suggestions">
-        <For each={items()} fallback={<div class="fm-empty">Nothing matches</div>}>
+      <div class={LIST} id="fm-list" role="listbox" aria-label="Suggestions">
+        <For each={items()} fallback={<div class={EMPTY}>Nothing matches</div>}>
           {(it, i) => (
             <>
               <Show when={i() === 0 || items()[i() - 1]?.kind !== it.kind}>
-                <div class="fm-heading">{HEADINGS[it.kind] ?? it.kind}</div>
+                <div class={HEADING}>{HEADINGS[it.kind] ?? it.kind}</div>
               </Show>
               {/* biome-ignore lint/a11y/useFocusableInteractive: tabindex=-1 makes it focusable; the rule reads only tabIndex */}
               <div
                 role="option"
                 tabindex={-1}
-                class="fm-row"
+                class={ROW}
                 title={it.title}
                 aria-selected={i() === pick() ? 'true' : 'false'}
                 ref={listen('pointerdown', (e) => {
@@ -702,24 +741,24 @@ function EditPane(): JSX.Element {
                 })}
               >
                 <Show when={it.kind !== 'field'}>
-                  <span class="fm-box" data-checked={it.checked ? '' : undefined}>
+                  <span class={BOX} data-checked={it.checked ? '' : undefined}>
                     {it.checked ? icons.check() : null}
                   </span>
                 </Show>
                 <Show when={it.color}>
-                  <i class="fm-dot" style={`background:${it.color}`} />
+                  <i class={DOT} style={`background:${it.color}`} />
                 </Show>
-                <span class="fm-name">{it.label}</span>
+                <span class={ROW_NAME}>{it.label}</span>
               </div>
             </>
           )}
         </For>
       </div>
-      <div class="fm-foot">
+      <div class={FOOT}>
         <Show when={view}>
           <button
             type="button"
-            class="btn fm-delete"
+            class="btn gap-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive [&_svg]:size-3.5"
             data-variant="ghost"
             data-size="sm"
             title="Delete this view"
@@ -729,7 +768,7 @@ function EditPane(): JSX.Element {
             <span>Delete</span>
           </button>
         </Show>
-        <span class="fm-spacer" />
+        <span class="flex-1" />
         <button type="button" class="btn" data-variant="ghost" data-size="sm" onClick={cancelEdit}>
           Cancel
         </button>
@@ -789,7 +828,10 @@ export function FilterControls(props: { visible: boolean }): JSX.Element {
       </Popover>
       <Show when={toastText()}>
         <Portal>
-          <div class="fm-toast" role="status">
+          <div
+            class="fm-toast fixed bottom-5 left-1/2 z-60 flex max-w-[min(28rem,calc(100vw-32px))] -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-popover px-3 py-2 text-[.8125rem] text-popover-foreground shadow-[0_6px_24px_rgb(0_0_0/.18)] duration-150 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1.5 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-destructive"
+            role="status"
+          >
             {icons.circleX()}
             <span>{toastText()}</span>
           </div>
