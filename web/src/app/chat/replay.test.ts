@@ -23,3 +23,9 @@ test('a replay waits the quiet gap until the deadline is nearer', () => {
   assert.equal(replayFlushDelay(0, 180), 20);
   assert.equal(replayFlushDelay(0, 200), 0);
 });
+
+test('the deadline counts from the first chunk, not from zero', () => {
+  assert.equal(replayFlushDelay(1000, 1010), 48);
+  assert.equal(replayFlushDelay(1000, 1180), 20);
+  assert.equal(replayFlushDelay(1000, 1200), 0);
+});

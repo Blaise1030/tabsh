@@ -2,6 +2,10 @@
 // history, sent over a few reads; they replace the transcript in one paint
 // once the stream goes quiet. A live reply that streams faster than that
 // never goes quiet, so the first paint also comes by a fixed deadline.
+// The cost: a history that takes longer than the deadline to arrive (a long
+// transcript over a slow link) paints in part, then the rest is applied at
+// the tip as it lands. The transcript ends the same; only the first paint is
+// partial.
 
 /** Quiet gap that ends a replay, in ms. */
 export const REPLAY_IDLE_MS = 48;
