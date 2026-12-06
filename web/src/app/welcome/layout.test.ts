@@ -10,9 +10,7 @@ function rule(selector: string): string {
   return match[1];
 }
 
-test('welcome dialog centers a capped page column', () => {
-  assert.match(rule('#welcome[open]'), /align-items:\s*stretch/);
-  assert.match(rule('#welcome[open]'), /justify-content:\s*center/);
+test('welcome screens center a capped page column', () => {
   assert.match(rule('.welcome-page'), /flex:\s*0\s+1\s+34rem/);
   assert.match(rule('.welcome-page'), /max-width:\s*calc\(100vw - 2rem\)/);
   assert.match(rule('.welcome-body'), /justify-content:\s*flex-start/);

@@ -40,7 +40,7 @@ test('the New card shortcut opens the dialog on Backlog', async ({ page, daemon 
   await openApp(page, daemon);
   await page.keyboard.press(newCardKey);
   const dialog = page.locator('#new-card');
-  await expect(dialog).toHaveAttribute('open', '');
+  await expect(dialog).toBeVisible();
   await expect(dialog.locator('button[aria-label="Column"]')).toContainText('Backlog');
 });
 
@@ -50,9 +50,9 @@ test('New card closes when its backdrop is clicked', async ({ page, daemon }) =>
   await page.locator('#board-btn').click();
   await page.locator('[aria-label="New card in Backlog"]').click();
   const dialog = page.locator('#new-card');
-  await expect(dialog).toHaveAttribute('open', '');
+  await expect(dialog).toBeVisible();
   await dialog.locator('textarea[name="prompt"]').click();
-  await expect(dialog).toHaveAttribute('open', '');
+  await expect(dialog).toBeVisible();
   // The dialog element is only the overlay; its panel is positioned out of
   // that box, so the click goes to the backdrop at the corner of the page.
   await page.mouse.click(8, 8);
@@ -73,7 +73,7 @@ test('New card stays open when a text selection is dragged out onto its backdrop
   await page.mouse.down();
   await page.mouse.move(8, 8, { steps: 5 });
   await page.mouse.up();
-  await expect(dialog).toHaveAttribute('open', '');
+  await expect(dialog).toBeVisible();
 });
 
 test('About is a palette page: it says so when the daemon does not answer, and lists the rows when it does', async ({
@@ -240,7 +240,7 @@ test("New card's chips open the kit's menu, select and popovers with today's cho
 
   await dialog.getByRole('button', { name: 'Agent' }).click();
   const agents = page.getByRole('menu', { name: 'Agent' });
-  await expect(agents).toHaveAttribute('data-slot', 'dropdown-menu-content');
+  await expect(agents).toHaveAttribute('data-slot', 'menu-content');
   await expect(agents.getByRole('menuitemradio')).toHaveText(['true', 'touch launched', 'touch dragged']);
   await expect(agents.getByRole('switch', { name: 'UI mode' })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -249,7 +249,7 @@ test("New card's chips open the kit's menu, select and popovers with today's cho
 
   await dialog.getByRole('combobox', { name: 'Column' }).click();
   const columns = page.getByRole('listbox', { name: 'Column' });
-  await expect(columns).toHaveAttribute('data-slot', 'select-content');
+  await expect(columns).toHaveAttribute('data-slot', 'select-list');
   await expect(columns.getByRole('option')).toHaveText(['Backlog', 'In progress']);
   await columns.getByRole('option', { name: 'In progress' }).click();
   await expect(dialog.getByRole('combobox', { name: 'Column' })).toHaveText('In progress');

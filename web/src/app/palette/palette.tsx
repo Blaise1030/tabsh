@@ -20,6 +20,7 @@ import {
   CommandList,
 } from '../kit/command.tsx';
 import { Dialog, DialogContent, DialogTitle } from '../kit/dialog.tsx';
+import { modalOpen } from '../kit/modal.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { back, backPastPalette, forward, go, here, isLeavingPalette, isPaletteEntry, onPlace } from '../nav/router.ts';
 import {
@@ -547,7 +548,7 @@ export function initPalette(): void {
         : matchesKey(e, current.saved.keyForward)
           ? 'forward'
           : '';
-      if (!step || document.querySelector('dialog[open]')) return;
+      if (!step || modalOpen('#palette')) return;
       e.preventDefault();
       e.stopPropagation(); // capture phase: keep it away from the terminal
       if (step === 'back') back();

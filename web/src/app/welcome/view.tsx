@@ -9,6 +9,8 @@ import { SETUP_PROMPT, type Status } from '../board/model.ts';
 import { setStatus } from '../board/status.ts';
 import { openSetupCard } from '../board/view.tsx';
 import { gateMode } from '../daemon/client.ts';
+import { Button } from '../kit/button.tsx';
+import { Dialog, DialogContent } from '../kit/dialog.tsx';
 import { listen } from '../kit/listen.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { go } from '../nav/router.ts';
@@ -47,7 +49,8 @@ const [chosenSound, setChosenSound] = syncSignal<string | null>(null);
 const on = () => WELCOME_SCREENS[step()];
 // Every screen is a split. The title and description sit above the preview.
 // The preview and the answer share a row and stay centered with each other.
-const el = () => document.getElementById('welcome') as HTMLDialogElement;
+// Whether the tour is open.
+const [open, setOpen] = syncSignal(false);
 
 // The view screen's two choices, as the saved layout names the chosen one.
 const chosenView = (): 'kanban' | 'list' => viewChoice(current.saved.boardLayout);
@@ -62,7 +65,7 @@ function pickView(choice: 'kanban' | 'list'): void {
 // ask for the split: the board and the terminal beside it, naming the setup
 // card when there is one. It writes nothing — a caller saves first.
 function closeWelcome(split = false, tab?: string): void {
-  el().close();
+  setOpen(false);
   if (split) go({ view: 'board', drawer: true, ...(tab ? { tab } : {}) });
   else if (pickedView() !== null) go({ view: 'board' });
 }
@@ -769,120 +772,109 @@ export function Welcome(): JSX.Element {
   };
 
   return (
-    <dialog
-      id="welcome"
-      aria-label="Welcome"
-      // A person expects Escape to dismiss a dialog; this one stays up.
-      onCancel={(e) => e.preventDefault()}
-    >
-      <div class="welcome-page" data-layout="split" data-screen={screen().id}>
-        <div class="welcome-question">
-          <h2 class="welcome-title" style={titleStyle()}>
-            {screen().title}
-          </h2>
-          <p class="welcome-text">{screen().body}</p>
-        </div>
-        <div class="welcome-visual">
-          <AppPreview selected={selected} theme={theme$} font={font$} />
-        </div>
-        <div class="welcome-main">
-          <div class="welcome-body">
-            <Switch fallback={<div style={{ display: 'none' }} />}>
-              <Match when={screen().id === 'intro'}>
-                <IntroMessage />
-              </Match>
-              <Match when={screen().id === 'view'}>
-                <ViewChoices selected={selected} />
-              </Match>
-              <Match when={screen().id === 'theme'}>
-                <ThemeChoices chosen={theme$} />
-              </Match>
-              <Match when={screen().id === 'font'}>
-                <FontChoices chosen={font$} />
-              </Match>
-              <Match when={screen().id === 'sound'}>
-                <SoundChoices chosen={sound$} />
-              </Match>
-              <Match when={screen().id === 'agents'}>
-                <AgentChoices names={providers$} chosen={provider$} />
-              </Match>
-            </Switch>
+    // A person expects Escape to dismiss a dialog; this one stays up, and
+    // fills the page, so there is no backdrop to press either.
+    <Dialog open={open()} dismissible={false}>
+      <DialogContent
+        id="welcome"
+        aria-label="Welcome"
+        showCloseButton={false}
+        // The first focus would be Skip (Back is hidden at step 0), and an
+        // accidental Enter there ends the tour for good: it lands on the
+        // safe button instead.
+        initialFocus="[data-welcome-next]"
+        class="inset-0 flex size-full max-w-none translate-0 items-stretch justify-center gap-0 overflow-hidden rounded-none bg-background p-0 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-base text-foreground ring-0 sm:max-w-none data-open:zoom-in-100 data-ending-style:zoom-out-100"
+      >
+        <div class="welcome-page" data-layout="split" data-screen={screen().id}>
+          <div class="welcome-question">
+            <h2 class="welcome-title" style={titleStyle()}>
+              {screen().title}
+            </h2>
+            <p class="welcome-text">{screen().body}</p>
           </div>
-          <footer class="welcome-foot">
-            <div class="welcome-dots" aria-hidden="true">
-              <For each={WELCOME_SCREENS}>
-                {(_, i) => <span class="welcome-dot" aria-current={step$() === i() ? 'step' : undefined} />}
-              </For>
+          <div class="welcome-visual">
+            <AppPreview selected={selected} theme={theme$} font={font$} />
+          </div>
+          <div class="welcome-main">
+            <div class="welcome-body">
+              <Switch fallback={<div style={{ display: 'none' }} />}>
+                <Match when={screen().id === 'intro'}>
+                  <IntroMessage />
+                </Match>
+                <Match when={screen().id === 'view'}>
+                  <ViewChoices selected={selected} />
+                </Match>
+                <Match when={screen().id === 'theme'}>
+                  <ThemeChoices chosen={theme$} />
+                </Match>
+                <Match when={screen().id === 'font'}>
+                  <FontChoices chosen={font$} />
+                </Match>
+                <Match when={screen().id === 'sound'}>
+                  <SoundChoices chosen={sound$} />
+                </Match>
+                <Match when={screen().id === 'agents'}>
+                  <AgentChoices names={providers$} chosen={provider$} />
+                </Match>
+              </Switch>
             </div>
-            <div class="welcome-actions">
-              <button
-                type="button"
-                class="btn"
-                data-variant="ghost"
-                hidden={step$() === 0}
-                disabled={busy()}
-                ref={listen('click', () => {
-                  setStep(clampStep(step() - 1));
-                })}
-              >
-                Back
-              </button>
-              <button
-                type="button"
-                class="btn"
-                data-variant="ghost"
-                hidden={!screen().skip}
-                disabled={busy()}
-                ref={listen('click', () => {
-                  saveSetting('welcomeSeen', dismissWelcome().welcomeSeen);
-                  closeWelcome();
-                })}
-              >
-                Skip
-              </button>
-              <Show when={screen().setup}>
-                {/* The explicit way past the last screen without wiring an
+            <footer class="flex items-center gap-3 pt-4">
+              <div class="flex items-center gap-1.5" aria-hidden="true">
+                <For each={WELCOME_SCREENS}>
+                  {(_, i) => (
+                    <span
+                      class="size-2 rounded-full bg-border transition-colors aria-[current=step]:bg-foreground"
+                      aria-current={step$() === i() ? 'step' : undefined}
+                    />
+                  )}
+                </For>
+              </div>
+              <div class="ml-auto flex items-center gap-2">
+                <Show when={step$() !== 0}>
+                  <Button variant="ghost" disabled={busy()} ref={listen('click', () => setStep(clampStep(step() - 1)))}>
+                    Back
+                  </Button>
+                </Show>
+                <Show when={screen().skip}>
+                  <Button
+                    variant="ghost"
+                    disabled={busy()}
+                    ref={listen('click', () => {
+                      saveSetting('welcomeSeen', dismissWelcome().welcomeSeen);
+                      closeWelcome();
+                    })}
+                  >
+                    Skip
+                  </Button>
+                </Show>
+                <Show when={screen().setup}>
+                  {/* The explicit way past the last screen without wiring an
                     agent: the board's own setup screen still waits. */}
-                <button
-                  type="button"
-                  class="btn"
-                  data-variant="ghost"
-                  disabled={busy()}
-                  ref={listen('click', () => {
-                    saveSettings(dismissWelcome());
-                    closeWelcome(true);
-                  })}
-                >
-                  Finish without setup
-                </button>
-                <button
-                  type="button"
-                  class="btn"
-                  autofocus
-                  disabled={busy()}
-                  ref={listen('click', () => void setUpAgent())}
-                >
-                  {busy() ? 'Setting up…' : 'Set up'}
-                </button>
-              </Show>
-              <Show when={!screen().setup}>
-                <button
-                  type="button"
-                  class="btn"
-                  // showModal() would put the first focus on Skip (Back is hidden
-                  // at step 0), and an accidental Enter there ends the tour for
-                  // good: focus lands on the safe button instead.
-                  autofocus
-                  ref={listen('click', () => setStep(clampStep(step() + 1)))}
-                >
-                  Continue
-                </button>
-              </Show>
-            </div>
-          </footer>
+                  <Button
+                    variant="ghost"
+                    disabled={busy()}
+                    ref={listen('click', () => {
+                      saveSettings(dismissWelcome());
+                      closeWelcome(true);
+                    })}
+                  >
+                    Finish without setup
+                  </Button>
+                  <Button data-welcome-next="" disabled={busy()} ref={listen('click', () => void setUpAgent())}>
+                    {busy() ? 'Setting up…' : 'Set up'}
+                  </Button>
+                </Show>
+                <Show when={!screen().setup}>
+                  <Button data-welcome-next="" ref={listen('click', () => setStep(clampStep(step() + 1)))}>
+                    Continue
+                  </Button>
+                </Show>
+              </div>
+            </footer>
+          </div>
         </div>
-      </div>
-    </dialog>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -901,7 +893,7 @@ export function showWelcome(): void {
   setChosenTheme(current.saved.theme);
   setChosenFont(current.saved.font);
   setChosenSound(null);
-  el().showModal();
+  setOpen(true);
 }
 
 // Drops `welcome` from the address so the trigger fires once per link, and

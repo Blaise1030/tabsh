@@ -160,7 +160,7 @@ test("the key bar's Paste reads the clipboard where the page may", async ({ page
   await page.evaluate(() => navigator.clipboard.writeText('from-clipboard'));
   await page.getByRole('toolbar', { name: 'Terminal keys' }).getByRole('button', { name: 'Paste' }).tap();
   await expect.poll(() => sent.join('')).toContain('from-clipboard');
-  await expect(page.locator('.paste-sheet')).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'Paste' })).toBeHidden();
 });
 
 test("without the clipboard API (plain HTTP), Paste opens a sheet the phone's own Paste works in", async ({
@@ -171,7 +171,7 @@ test("without the clipboard API (plain HTTP), Paste opens a sheet the phone's ow
   const sent = sentFrames(page);
   await openApp(page, daemon, { phone: true });
   const paste = page.getByRole('toolbar', { name: 'Terminal keys' }).getByRole('button', { name: 'Paste' });
-  const sheet = page.locator('.paste-sheet');
+  const sheet = page.getByRole('dialog', { name: 'Paste' });
   const box = sheet.getByRole('textbox', { name: 'Paste text' });
 
   await paste.tap();

@@ -1085,9 +1085,9 @@ test("images attached to a new card reach its agent's prompt as paths", async ({
     { name: 'shot.png', mimeType: 'image/png', buffer: png },
     { name: 'other.png', mimeType: 'image/png', buffer: png },
   ]);
-  await expect(dialog.locator('.nc-thumb img')).toHaveCount(2);
+  await expect(dialog.locator('img')).toHaveCount(2);
   await dialog.getByRole('button', { name: 'Remove other.png' }).click();
-  await expect(dialog.locator('.nc-thumb img')).toHaveAttribute('alt', 'shot.png');
+  await expect(dialog.locator('img')).toHaveAttribute('alt', 'shot.png');
   // The agent writes its prompt to a file, so the test can read it.
   await newCard(page, 'Look at this', project, WRITES_PROMPT);
   await expect(card(page, 'Look at this')).toBeVisible();
@@ -1099,7 +1099,7 @@ test("images attached to a new card reach its agent's prompt as paths", async ({
   expect(readFileSync(paths[0])).toEqual(png);
 });
 
-test("the column chip's menu picks where a new card goes, and Esc closes only the menu", async ({
+test("the column chip's select picks where a new card goes, and Esc closes only the select", async ({
   page,
   daemon,
   project,
@@ -1107,13 +1107,13 @@ test("the column chip's menu picks where a new card goes, and Esc closes only th
   await openApp(page, daemon);
   await boardAlone(page);
   await col(page, 'backlog').locator('header .btn').click();
-  const chip = page.locator('#new-card button[aria-label="Column"]');
-  const rows = page.locator('#new-card [role="menu"][aria-label="Column"] [role="menuitemradio"]');
+  const chip = page.locator('#new-card').getByRole('combobox', { name: 'Column' });
+  const rows = page.getByRole('listbox', { name: 'Column' }).getByRole('option');
   await expect(chip).toHaveText('Backlog');
   await chip.click();
   await expect(rows).toHaveText(['Backlog', 'In progress']);
-  await expect(rows.first()).toHaveAttribute('aria-checked', 'true');
-  await page.keyboard.press('Escape'); // the menu closes, not the dialog
+  await expect(rows.first()).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape'); // the select closes, not the dialog
   await expect(rows.first()).toBeHidden();
   await expect(page.locator('#new-card-form')).toBeVisible();
   await chip.click();
