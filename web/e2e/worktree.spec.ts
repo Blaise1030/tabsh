@@ -621,13 +621,20 @@ exit 1
     daemon = await startDaemon({ env: { TABSH_GH: gh }, dir: stateDir });
     expect(daemon.token).toBe(token);
 
-    // Startup check (before any session sync from the page) removes the tree.
-    await expect.poll(() => existsSync(wt), { timeout: 20_000 }).toBe(false);
-    const branches = execFileSync('git', ['branch', '--list', `tabsh/${id}`], {
-      cwd: repo,
-      encoding: 'utf8',
-    }).trim();
-    expect(branches).toBe('');
+    // Startup check (before any session sync from the page) removes the tree
+    // and deletes the branch; poll both so we don't race remove vs branch -D.
+    await expect
+      .poll(
+        () => {
+          const branches = execFileSync('git', ['branch', '--list', `tabsh/${id}`], {
+            cwd: repo,
+            encoding: 'utf8',
+          }).trim();
+          return !existsSync(wt) && branches === '';
+        },
+        { timeout: 20_000 },
+      )
+      .toBe(true);
 
     await openApp(page, daemon);
     await boardAlone(page);
