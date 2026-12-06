@@ -1,5 +1,52 @@
 # Changelog
 
+## v1.11.0
+
+[compare changes](https://github.com/Blaise1030/tabsh/compare/v1.10.0...v1.11.0)
+
+### Features
+
+- **board:** Create a worktree card with rollback ([018ad0a](https://github.com/Blaise1030/tabsh/commit/018ad0a))
+- **board:** Create a PR from a worktree card ([e53b7bf](https://github.com/Blaise1030/tabsh/commit/e53b7bf))
+- **chat:** Render markdown through an in-repo renderer ([8c5e75e](https://github.com/Blaise1030/tabsh/commit/8c5e75e))
+- **palette:** The palette is Solid UI's Command in a Solid UI Dialog ([9c2ff32](https://github.com/Blaise1030/tabsh/commit/9c2ff32))
+- **git:** Clean up worktrees on delete and archive when safe ([5457a2b](https://github.com/Blaise1030/tabsh/commit/5457a2b))
+- **git:** Remove worktree and branch when a card's PR merges ([93532e0](https://github.com/Blaise1030/tabsh/commit/93532e0))
+- **web:** Add the kit's Select, Popover and Dropdown Menu ([b6d9e7b](https://github.com/Blaise1030/tabsh/commit/b6d9e7b))
+- **web:** New card, Welcome, Paste and the image lightbox as kit dialogs ([29461bc](https://github.com/Blaise1030/tabsh/commit/29461bc))
+- **chat:** Build the chat panel from Solid UI's AI Elements ([a10d421](https://github.com/Blaise1030/tabsh/commit/a10d421))
+- **web:** Add the kit's Dropdown Menu, Context Menu and Popover ([cca2420](https://github.com/Blaise1030/tabsh/commit/cca2420))
+- **board:** Open a card's menu as a Solid UI context menu ([2f1bc28](https://github.com/Blaise1030/tabsh/commit/2f1bc28))
+- **board:** The Filter menu and a tab's tag menu are Solid UI popovers ([3d8d109](https://github.com/Blaise1030/tabsh/commit/3d8d109))
+- **web:** Use Solid UI controls everywhere and drop Basecoat ([57f8c05](https://github.com/Blaise1030/tabsh/commit/57f8c05))
+- **board:** Fold list groups with the kit's Collapsible, rows on Item ([c77885f](https://github.com/Blaise1030/tabsh/commit/c77885f))
+- **web:** Style the whole app through Tailwind classes ([48ddf5f](https://github.com/Blaise1030/tabsh/commit/48ddf5f))
+
+### Fixes
+
+- **board:** Harden worktree creation rollback and git argv ([8fda97f](https://github.com/Blaise1030/tabsh/commit/8fda97f))
+- **sessions:** Keep the No folder dialog wording ([a69be58](https://github.com/Blaise1030/tabsh/commit/a69be58))
+- **board:** Review fixes for Create PR UX and event shape ([b46968f](https://github.com/Blaise1030/tabsh/commit/b46968f))
+- **palette:** Drop Basecoat's command script; give focus back once the dialog lets go ([9ec1946](https://github.com/Blaise1030/tabsh/commit/9ec1946))
+- **web:** Page shortcuts wait while the palette is open; safer chat links ([49f3ff6](https://github.com/Blaise1030/tabsh/commit/49f3ff6))
+- **chat:** SafeHref reads a link as a browser does; footnotes keep their labels ([b3584a0](https://github.com/Blaise1030/tabsh/commit/b3584a0))
+- **sessions:** Bind spawn to worktree_path after ensure ([848380f](https://github.com/Blaise1030/tabsh/commit/848380f))
+- **board:** Keep archived cards through cleanup and surface ensure notes ([6bb1f50](https://github.com/Blaise1030/tabsh/commit/6bb1f50))
+- **sessions:** Stop side shells on archive and harden cleanup races ([52f904c](https://github.com/Blaise1030/tabsh/commit/52f904c))
+- **sessions:** Bound stop wait so delete cannot stall for 30s ([3716d6b](https://github.com/Blaise1030/tabsh/commit/3716d6b))
+- **sessions:** Address goldfish stop-race, ensure turn, and path identity ([c33493d](https://github.com/Blaise1030/tabsh/commit/c33493d))
+- **git:** Serialize merge cleanup and keep locally-ahead tips ([409b8c2](https://github.com/Blaise1030/tabsh/commit/409b8c2))
+- Worktree dogfood polish and retro process notes ([c167131](https://github.com/Blaise1030/tabsh/commit/c167131))
+- **chat:** Show live thinking, wrap permission prompts, index turns in one pass ([df45544](https://github.com/Blaise1030/tabsh/commit/df45544))
+- **board:** Address pass-1 review of the menus ([cce7f66](https://github.com/Blaise1030/tabsh/commit/cce7f66))
+- **board:** Keep the Tags panel's keys, and read the card menu once it's settled ([ccae136](https://github.com/Blaise1030/tabsh/commit/ccae136))
+- **board:** A card's Tags submenu opened from the keyboard starts at its field ([fac1d23](https://github.com/Blaise1030/tabsh/commit/fac1d23))
+- **web:** Let the CSP load only xterm's path from the CDN ([a3ff159](https://github.com/Blaise1030/tabsh/commit/a3ff159))
+- **web:** Keep group label tints and ghost hovers in dark themes ([db4a27e](https://github.com/Blaise1030/tabsh/commit/db4a27e))
+- **chat:** Paint a streaming reply before it ends ([36e758d](https://github.com/Blaise1030/tabsh/commit/36e758d))
+- **board:** Show the list heading's focus outline ([4ee9180](https://github.com/Blaise1030/tabsh/commit/4ee9180))
+- **git:** Merge cleanup reads the card's own PR before deleting its branch ([2e0ac7d](https://github.com/Blaise1030/tabsh/commit/2e0ac7d))
+
 ## v1.10.0
 
 [compare changes](https://github.com/Blaise1030/tabsh/compare/v1.9.0...v1.10.0)
