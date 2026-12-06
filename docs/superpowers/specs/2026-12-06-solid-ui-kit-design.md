@@ -1,6 +1,6 @@
 # Solid UI as the sole component kit
 
-- Status: draft
+- Status: approved (2026-12-06)
 - Tracker: none yet (made at plan time)
 - Areas: `web/` (all of `web/src/app`, `web/src/styles`, `web/src/pages/app/` and `web/src/pages/demo/`, `web/e2e`, `web/package.json`), `web/public/_headers`, `src/web/pages.rs` (`APP_CSP`), `src/app.html` and `src/app-assets/` (rebuilt), `docs/architecture.md`
 
@@ -35,8 +35,8 @@ moves to Solid 2 as part of the first slice.
 
 Solid 2 changes behaviour the app relies on. The ones that matter here:
 
-- Native element handlers (`on:click`) are gone. The app uses them in 92
-  places to stop a child's click from also firing its parent's handler (a
+- Native element handlers (`on:click`) are gone. The app uses them in about
+  125 places to stop a child's click from also firing its parent's handler (a
   tab's close button inside the tab). F1.4 pins that this still holds.
 - `createEffect` takes two functions (what it reads, then what it does);
   `batch` and `createComputed` are gone; setters apply on the next microtask.
@@ -81,7 +81,7 @@ The upgrade has no flow of its own. Because Solid UI can't run on Solid 1, slice
 ### F2: Every control is a Solid UI component
 `user sees and uses buttons, inputs, badges and keys anywhere in the app → gets Solid UI's components`
 
-- F2.1: Given any screen of the app (board, list, drawer, chat, explorer, pane, palette, welcome, settings dialogs), then every `<button>` outside xterm, CodeMirror and the file tree carries a `data-slot` attribute (UI SDK sets one on every part it renders; a hand-built button has none), checked by an e2e scan per screen.
+- F2.1: Given any screen of the app (board, list, drawer, chat, explorer, pane, palette, welcome, the key bar), then every `<button>` outside xterm, CodeMirror and the file tree carries a `data-slot` attribute (UI SDK sets one on every part it renders; a hand-built button has none), checked by an e2e scan per screen.
 - F2.2: Given the same screens, then no element has a Basecoat class (`btn`, `btn-*`, `badge`, `input`, `select`, `card`, `kbd`, `dropdown-menu`, `command`, `popover`, `tabs`) and no stylesheet or script from `basecoat-css` loads.
 - F2.3: Given a button, input or menu row, when it is reached with Tab, then it shows a visible focus ring and acts on Enter or Space.
 
@@ -93,9 +93,10 @@ The upgrade has no flow of its own. Because Solid UI can't run on Solid 1, slice
 - F3.3: Given the Tags submenu, when the user ticks a tag or types a new one, then the card's tags update as today (the tag cases in `board.spec.ts` pass).
 - F3.4: Given the New card dialog, then its agent chip opens a Solid UI Dropdown Menu, its column chip a Solid UI Select, and its tags and folder chips a Solid UI Popover, each with today's choices.
 - F3.5: Given the board scrolls while a card's menu is open, then the menu stays anchored to its trigger.
+- F3.6: Given the board's Filter menu or a tab's tag menu, when the user opens it, then it is a Solid UI menu or popover with today's choices that closes on Esc and returns focus to its trigger.
 
 ### F4: Dialogs are Solid UI dialogs
-`user opens New card, Welcome, About or a settings dialog → sees a Solid UI dialog`
+`user opens New card, Welcome, the key bar's dialog or a chat image's lightbox → sees a Solid UI dialog`
 
 - F4.1: Given any of these dialogs, when it opens, then it has `role="dialog"`, keeps focus inside, and closes on Esc and on a backdrop click.
 - F4.2: Given New card, when the user creates a card with "Create more", then the dialog stays open and empty for the next card (`board`, `dialogs` specs pass).
@@ -152,7 +153,7 @@ Unchanged invariants from `docs/architecture.md`: no `innerHTML`/`outerHTML`/`in
 
 ## Open questions
 
-- **Slice 1 size (for the owner):** `docs/conventions/ai-sdlc.md` asks for a thin walking skeleton and no foundation slices. Solid UI needs Solid 2, and Solid 2 can't be applied to half the app, so slice 1 carries the full upgrade, the markdown renderer and the palette. Recommended: accept it as a recorded exception to the rule for this feature. The alternative is a foundation-only slice 1 (upgrade + renderer, no visible change), which the rule forbids outright.
+- **Slice 1 size:** `docs/conventions/ai-sdlc.md` asks for a thin walking skeleton and no foundation slices. Solid UI needs Solid 2, and Solid 2 can't be applied to half the app, so slice 1 carries the full upgrade, the markdown renderer and the palette. Resolved 2026-12-06: the owner accepted it as a recorded exception to the rule for this feature.
 - If a UI SDK beta release breaks the copied components, the exact pin holds; upgrading is a separate change.
 
 ## Release notes
