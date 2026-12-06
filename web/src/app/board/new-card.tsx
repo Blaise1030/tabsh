@@ -706,9 +706,11 @@ export function NewCard(): JSX.Element {
     repoTimer = setTimeout(async () => {
       try {
         const res = await daemonFetch(`/api/git/repo?path=${encodeURIComponent(path)}`);
-        setRepoAnswer(res.ok ? ((await res.json()) as RepoAnswer) : null);
+        const answer = res.ok ? ((await res.json()) as RepoAnswer) : null;
+        if (folderText() !== path) return; // a newer folder's answer is on its way
+        setRepoAnswer(answer);
       } catch {
-        setRepoAnswer(null);
+        if (folderText() === path) setRepoAnswer(null);
       }
       if (!worktreeToggle(repoAnswer()).enabled) setWorktreeOn(false);
     }, 250);

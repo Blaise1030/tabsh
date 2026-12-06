@@ -292,18 +292,32 @@ fn api_err(code: StatusCode, msg: impl Into<String>) -> ApiErr {
     (code, Json(serde_json::json!({"error": msg.into()})))
 }
 
+/// On the blocking pool: creating a worktree runs git, which can take a while.
 async fn create_session(
     State(st): State<AppState>,
     body: Option<Json<NewSession>>,
 ) -> Result<Json<SessionInfo>, ApiErr> {
     let body = body.map(|Json(b)| b).unwrap_or_default();
+    tokio::task::spawn_blocking(move || create_card(&st, body).map(Json))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+}
+
+fn create_card(st: &AppState, body: NewSession) -> Result<SessionInfo, ApiErr> {
     let mode = match body.mode.as_deref() {
         None => "tui",
         Some(mode @ ("tui" | "ui")) => mode,
         Some(_) => return Err(api_err(StatusCode::BAD_REQUEST, "unknown mode")),
     };
+    if body.worktree == Some(true) && body.parent.is_some() {
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            "a side terminal cannot have a worktree",
+        ));
+    }
     if let Some(parent) = body.parent.clone() {
-        return create_side(&st, &parent, body)
+        return create_side(st, &parent, body)
+            .map(|Json(info)| info)
             .map_err(|c| api_err(c, "could not create side terminal"));
     }
     if let Some(cwd_path) = body.cwd.as_deref()
@@ -401,27 +415,52 @@ async fn create_session(
         let branch = format!("tabsh/{}", card.id);
         let wt_path = crate::git::ops::worktrees_dir(&st.db_path).join(&card.id);
         let wt_s = wt_path.to_string_lossy().into_owned();
-        match crate::git::ops::create_worktree(
+        // No shell or chat can start for this card while its worktree is made.
+        let _turn = st.starting.turn(&card.id);
+        let created = crate::git::ops::create_worktree(
             std::path::Path::new(&repo.root),
             &wt_path,
             &branch,
             &repo.default_branch,
-        ) {
+        );
+        match created {
             Ok(()) => {
-                let db = st.db.lock().unwrap();
-                db.execute("UPDATE sessions SET cwd=?1, repo_root=?2, worktree_path=?3, branch=?4 WHERE id=?5",
-                    params![wt_s, repo.root, wt_s, branch, card.id])
-                    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-                store::info(&db, &card.id)
-                    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-                    .ok_or_else(|| api_err(StatusCode::INTERNAL_SERVER_ERROR, "card vanished"))?
+                let updated = (|| -> Result<SessionInfo, rusqlite::Error> {
+                    let db = st.db.lock().unwrap();
+                    db.execute("UPDATE sessions SET cwd=?1, repo_root=?2, worktree_path=?3, branch=?4 WHERE id=?5",
+                        params![wt_s, repo.root, wt_s, branch, card.id])?;
+                    store::info(&db, &card.id).map(|o| o.expect("just updated"))
+                })();
+                match updated {
+                    Ok(info) => info,
+                    Err(e) => {
+                        // Roll the whole card back: worktree, branch and row.
+                        let _ = crate::git::ops::remove_created_worktree(
+                            std::path::Path::new(&repo.root),
+                            &wt_path,
+                            &branch,
+                        );
+                        let _ = st
+                            .db
+                            .lock()
+                            .unwrap()
+                            .execute("DELETE FROM sessions WHERE id=?1", params![card.id]);
+                        return Err(api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
+                    }
+                }
             }
             Err(e) => {
-                let _ = st
+                if let Err(d) = st
                     .db
                     .lock()
                     .unwrap()
-                    .execute("DELETE FROM sessions WHERE id=?1", params![card.id]);
+                    .execute("DELETE FROM sessions WHERE id=?1", params![card.id])
+                {
+                    return Err(api_err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!("{}; could not remove the card: {d}", e),
+                    ));
+                }
                 return Err(api_err(StatusCode::BAD_REQUEST, e.to_string()));
             }
         }
@@ -431,7 +470,7 @@ async fn create_session(
     let _ = st.events.send(crate::board::BoardEvent::Created {
         created: Box::new(card.clone()),
     });
-    Ok(Json(card))
+    Ok(card)
 }
 
 /// A side terminal of `parent`: a shell in that card's folder, named the
@@ -787,6 +826,24 @@ mod tests {
             "{body}"
         );
         assert!(std::path::Path::new(body["cwd"].as_str().unwrap()).is_dir());
+        assert_eq!(body["worktree_path"], body["cwd"]);
+        assert_eq!(
+            body["cwd"].as_str().unwrap(),
+            dir.join("worktrees").join(id).to_string_lossy().as_ref()
+        );
+        let branch_out = std::process::Command::new("git")
+            .args([
+                "-C",
+                body["cwd"].as_str().unwrap(),
+                "branch",
+                "--show-current",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&branch_out.stdout).trim(),
+            format!("tabsh/{id}")
+        );
         assert_eq!(
             std::path::Path::new(body["repo_root"].as_str().unwrap())
                 .canonicalize()
@@ -803,9 +860,22 @@ mod tests {
         assert!(
             plain["branch"].is_null()
                 && plain["repo_root"].is_null()
-                && plain["worktree_path"].is_null(),
+                && plain["worktree_path"].is_null()
+                && plain["pr_url"].is_null()
+                && plain["pr_state"].is_null()
+                && plain["cleanup_note"].is_null(),
             "{plain}"
         );
+        let (code, off) = create(
+            &st,
+            serde_json::json!({"cwd": repo.to_string_lossy(), "prompt": "z", "worktree": false}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(off["branch"].is_null() && off["worktree_path"].is_null());
+        let (code, shell) = create(&st, serde_json::json!({"cwd": repo.to_string_lossy()})).await;
+        assert_eq!(code, StatusCode::OK, "{shell}");
+        assert!(shell["branch"].is_null() && shell["repo_root"].is_null());
     }
 
     #[tokio::test]
@@ -821,7 +891,10 @@ mod tests {
         )
         .await;
         assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
-        assert!(!body["error"].as_str().unwrap_or("").is_empty(), "{body}");
+        assert!(
+            body["error"].as_str().unwrap_or("").contains("worktrees"),
+            "{body}"
+        );
         assert_eq!(count_rows(&st), 0, "no half-made card");
     }
 
