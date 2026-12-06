@@ -301,7 +301,7 @@ fn apply_status(
         .note
         .map(|n| n.trim().chars().take(NOTE_CHARS).collect::<String>())
         .filter(|n| !n.is_empty());
-    let db = st.db.lock().unwrap();
+    let mut db = st.db.lock().unwrap();
     let row: Option<(String, Option<String>, Option<String>, String)> = db
         .query_row(
             "SELECT status, resume_command, parent, mode FROM sessions WHERE id = ?1",
@@ -345,13 +345,8 @@ fn apply_status(
     }
     let apply = rules::applies(&current, source, body.unless.as_deref());
     let archiving = apply && body.status == "archived" && current != "archived";
-    // Archive stops the shell/chat first, then runs worktree cleanup under
-    // the starting turn (same gate as delete). Drop the db lock first.
-    drop(db);
-    if archiving {
-        let _ = crate::sessions::stop_and_cleanup(st, id);
-    }
-    let mut db = st.db.lock().unwrap();
+    // Apply the status first so pages mark the card archived before the
+    // shell exit arrives (stop would otherwise look like a delete).
     if apply {
         db.execute(
             "UPDATE sessions SET note = ?2,
@@ -371,15 +366,54 @@ fn apply_status(
         .map_err(internal_error)?
         .ok_or(StatusCode::NOT_FOUND)?;
     drop(db);
-    if apply && rules::launches(&body.status, source) {
+    if apply {
+        let _ = st.events.send(BoardEvent::Status(StatusEvent {
+            id: info.id.clone(),
+            status: info.status.clone(),
+            status_at: info.status_at,
+            note: info.note.clone(),
+            source: match source {
+                Source::User => "user",
+                Source::Hook => "hook",
+            },
+            cleanup_note: info.cleanup_note.clone(),
+        }));
+    }
+    // Archive: stop the shell/chat, then run worktree cleanup under the
+    // starting turn (same gate as delete). Pages already have archived.
+    let info = if archiving {
+        let _ = crate::sessions::stop_and_cleanup(st, id);
+        store::info(&st.db.lock().unwrap(), id)
+            .map_err(internal_error)?
+            .ok_or(StatusCode::NOT_FOUND)?
+    } else {
+        info
+    };
+    if apply && !archiving && rules::launches(&body.status, source) {
         // A UI card starts its ACP chat; it never gets a PTY launch line.
         if mode == "ui" {
             crate::chat::manager::launch_ui(st, id);
         } else {
             crate::sessions::launch(st, id);
         }
+        // Launch may write cleanup_note (missing repo/branch); return that.
+        let info = store::info(&st.db.lock().unwrap(), id)
+            .map_err(internal_error)?
+            .ok_or(StatusCode::NOT_FOUND)?;
+        let _ = st.events.send(BoardEvent::Status(StatusEvent {
+            id: info.id.clone(),
+            status: info.status.clone(),
+            status_at: info.status_at,
+            note: info.note.clone(),
+            source: match source {
+                Source::User => "user",
+                Source::Hook => "hook",
+            },
+            cleanup_note: info.cleanup_note.clone(),
+        }));
+        return Ok(Json(info));
     }
-    if apply {
+    if archiving {
         let _ = st.events.send(BoardEvent::Status(StatusEvent {
             id: info.id.clone(),
             status: info.status.clone(),

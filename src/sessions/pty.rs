@@ -479,6 +479,7 @@ fn spawn_session(
         // may start for this card from here on.
         st.chats.release_pty(&id);
         // A card's exit takes its side terminals. Not on restart: the row stays.
+        // (delete/archive sets defer_delete so forget_exited keeps the row.)
         super::forget_exited(&st, &id);
     });
 

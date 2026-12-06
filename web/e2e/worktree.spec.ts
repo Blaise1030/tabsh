@@ -376,9 +376,9 @@ test('dirty archive keeps the worktree with a reason; restore starts in it', asy
     await card(page, 'Dirty archive').click();
     await typeInTerminal(page, `pwd; echo restored-in-wt`);
     await page.keyboard.press('Enter');
-    await expect.poll(() => termText(page).replace(/\s+/g, ''), { timeout: 15_000 }).toContain(
-      `/worktrees/${id}`,
-    );
+    await expect
+      .poll(async () => (await termText(page)).replace(/\s+/g, ''), { timeout: 15_000 })
+      .toContain(`/worktrees/${id}`);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

@@ -476,6 +476,13 @@ function connect(s: Session): Promise<boolean> {
           // doesn't need a second scan on the main thread for every chunk.
           ring(s);
         } else if (msg.exit) {
+          // Archive stops the shell for cleanup; keep the card on the board.
+          if (s.card().status === 'archived') {
+            s.ws?.close();
+            s.ws = null;
+            finish(false);
+            return;
+          }
           removeSession(s);
           finish(false);
         }
