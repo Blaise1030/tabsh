@@ -1429,7 +1429,10 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert!(note.as_deref().unwrap().contains("repo missing"), "{note:?}");
+        assert!(
+            note.as_deref().unwrap().contains("repo missing"),
+            "{note:?}"
+        );
         // get_or_spawn must refuse rather than start in a wrong directory.
         let spawned = pty::get_or_spawn(&st, &id);
         assert!(spawned.is_err(), "no shell when repo is missing");

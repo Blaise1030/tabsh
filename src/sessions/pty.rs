@@ -165,25 +165,21 @@ pub(crate) fn get_or_spawn(st: &AppState, id: &str) -> Result<Option<Arc<Session
         st.chats.release_pty(id);
         return Err(e.into());
     }
-    let (cwd, scrollback, status, prompt, pending, resume) = match st
-        .db
-        .lock()
-        .unwrap()
-        .query_row(
-            "SELECT cwd, scrollback, status, pending_prompt, pending_input, resume_input
+    let (cwd, scrollback, status, prompt, pending, resume) = match st.db.lock().unwrap().query_row(
+        "SELECT cwd, scrollback, status, pending_prompt, pending_input, resume_input
              FROM sessions WHERE id = ?1",
-            params![id],
-            |r| {
-                Ok((
-                    r.get::<_, Option<String>>(0)?,
-                    r.get::<_, Vec<u8>>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                ))
-            },
-        ) {
+        params![id],
+        |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+            ))
+        },
+    ) {
         Ok(row) => row,
         Err(e) => {
             st.chats.release_pty(id);

@@ -346,9 +346,7 @@ pub(crate) fn ensure_worktree(
             .map_err(|e| GitError(format!("could not create {}: {e}", parent.display())))?;
     }
     let wt_s = worktree.to_string_lossy().into_owned();
-    run_git(&[
-        "-C", &root_s, "worktree", "add", "--", &wt_s, branch,
-    ])?;
+    run_git(&["-C", &root_s, "worktree", "add", "--", &wt_s, branch])?;
     Ok(())
 }
 
@@ -776,6 +774,9 @@ mod tests {
         // Repo gone → typed error.
         let gone = crate::test_support::scratch().join("vanished");
         let err = ensure_worktree(&gone, &wt, "tabsh/x").unwrap_err();
-        assert!(err.0.contains("repo") || err.0.contains("repository"), "{err}");
+        assert!(
+            err.0.contains("repo") || err.0.contains("repository"),
+            "{err}"
+        );
     }
 }

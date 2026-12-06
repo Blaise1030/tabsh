@@ -7,13 +7,13 @@ use crate::{
     board::BoardEvent,
     sessions::{SessionInfo, store},
 };
-use ops::CleanupDecision;
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, post},
 };
+use ops::CleanupDecision;
 use serde::Deserialize;
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -30,9 +30,7 @@ pub(crate) fn cleanup_worktree(st: &AppState, id: &str, active: bool) -> Option<
         let db = st.db.lock().unwrap();
         store::info(&db, id).ok().flatten()
     };
-    let Some(info) = info else {
-        return None;
-    };
+    let info = info?;
     let (Some(wt), Some(repo), Some(_branch)) = (
         info.worktree_path.as_deref(),
         info.repo_root.as_deref(),
@@ -67,7 +65,10 @@ pub(crate) fn cleanup_worktree(st: &AppState, id: &str, active: bool) -> Option<
 
 /// Recreates a missing worktree before PTY/ACP start. Plain cards are a
 /// no-op. Failures are typed and written to `cleanup_note` for the card.
-pub(crate) fn ensure_session_worktree(st: &AppState, info: &SessionInfo) -> Result<(), ops::GitError> {
+pub(crate) fn ensure_session_worktree(
+    st: &AppState,
+    info: &SessionInfo,
+) -> Result<(), ops::GitError> {
     let (Some(wt), Some(repo), Some(branch)) = (
         info.worktree_path.as_deref(),
         info.repo_root.as_deref(),
@@ -82,14 +83,16 @@ pub(crate) fn ensure_session_worktree(st: &AppState, info: &SessionInfo) -> Resu
         }
         Err(e) => {
             let _ = store::set_cleanup_note(&st.db.lock().unwrap(), &info.id, Some(&e.0));
-            let _ = st.events.send(BoardEvent::Status(crate::board::StatusEvent {
-                id: info.id.clone(),
-                status: info.status.clone(),
-                status_at: info.status_at,
-                note: info.note.clone(),
-                source: "user",
-                cleanup_note: Some(e.0.clone()),
-            }));
+            let _ = st
+                .events
+                .send(BoardEvent::Status(crate::board::StatusEvent {
+                    id: info.id.clone(),
+                    status: info.status.clone(),
+                    status_at: info.status_at,
+                    note: info.note.clone(),
+                    source: "user",
+                    cleanup_note: Some(e.0.clone()),
+                }));
             Err(e)
         }
     }
