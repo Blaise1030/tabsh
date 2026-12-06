@@ -24,6 +24,10 @@ const card = (status: Card['status'], cwd: string | null = null, statusAt = 0): 
   prompt: null,
   command: null,
   agent: null,
+  branch: null,
+  prUrl: null,
+  prState: null,
+  prError: null,
 });
 const item = (id: string, status: Card['status'], cwd: string | null = null, statusAt = 0) => ({
   id,

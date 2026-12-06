@@ -60,6 +60,11 @@ body { font-family: var(--font-sans); }
 /* A mask clips everything painted inside, fixed popovers too: a card's open
    menu (and its Tags submenu) drops the fades rather than be cut off. */
 :is(#board, .board-cards):has(.move-menu [aria-expanded="true"]) { mask-image: none; }
+/* Create PR added rows; keep the tall menu usable in a short viewport. */
+.move-menu [data-popover] [role="menu"] {
+  max-height: min(70vh, 28rem);
+  overflow-y: auto;
+}
 .command-dialog [role="menuitem"] .swatch { display: flex; gap: 2px; padding: 3px; border-radius: 4px; border: 1px solid var(--border); }
 .command-dialog [role="menuitem"] .swatch i { width: 6px; height: 10px; border-radius: 1px; }
 
@@ -1307,6 +1312,11 @@ button.fm-row:hover, button.fm-row:focus-visible { background: var(--accent); co
 .card-agent { display: inline-flex; flex: none; }
 .card-agent svg { width: 12px; height: 12px; }
 .card-note { color: var(--muted-foreground); font-size: .75rem; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card-pr-error { color: var(--destructive, #b91c1c); }
+.pr-badge { display: inline-flex; align-items: center; font-size: .6875rem; font-weight: 500; line-height: 1; padding: .2rem .45rem; border-radius: .25rem; text-decoration: none; width: fit-content; }
+.pr-badge[data-state="open"] { color: #166534; background: color-mix(in srgb, #22c55e 18%, transparent); }
+.pr-badge[data-state="merged"] { color: #5b21b6; background: color-mix(in srgb, #8b5cf6 18%, transparent); }
+.pr-badge[data-state="closed"] { color: #9f1239; background: color-mix(in srgb, #f43f5e 18%, transparent); }
 .board-card.expanded :is(.card-title, .card-note) { -webkit-line-clamp: unset; }
 .card-more { align-self: flex-start; background: none; border: 0; padding: 0; font: inherit; font-size: .75rem; color: var(--muted-foreground); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .card-more:hover, .card-more:focus-visible { color: var(--foreground); outline: none; }

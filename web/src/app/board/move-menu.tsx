@@ -4,8 +4,8 @@
 // button opens it below itself. It lists the stages to move the card to (the
 // current one checked, and not picked again), its Tags (a submenu,
 // tags-submenu.tsx), Edit for a Backlog card still waiting on its prompt
-// (in the New card dialog), then Archive (Restore, for an archived card) and
-// Delete session.
+// (in the New card dialog), Create PR for a worktree card, then Archive
+// (Restore, for an archived card) and Delete session.
 // Open, its popover is fixed where it was placed, so a column that scrolls
 // doesn't clip it; a pointer-opened menu closes once its card scrolls out of
 // view.
@@ -17,11 +17,12 @@
 // biome-ignore-all lint/a11y/useAriaPropsForRole: Basecoat's dropdown markup, which its script and styles read
 // biome-ignore-all lint/a11y/noRedundantRoles: Basecoat's dropdown markup, which its script and styles read
 import { createMemo, type JSX, onCleanup, Show } from 'solid-js';
-import { closeSession, type Session } from '../sessions/store.ts';
+import { ApiError, api } from '../daemon/client.ts';
+import { closeSession, type Session, type SessionInfo } from '../sessions/store.ts';
 import { glyph, icons } from '../ui/icons.tsx';
 import { STATUS_NAMES } from './glyph.ts';
 import { COLUMNS, type Status } from './model.ts';
-import { setStatus } from './status.ts';
+import { applyCard, cardOf, setStatus } from './status.ts';
 import { TagsSubmenu } from './tags-submenu.tsx';
 
 // Basecoat's root, and this file's own: placing its fixed popover again.
@@ -70,6 +71,37 @@ function MoveMenu(s: () => Session | null, trigger: Record<string, string>, face
     return session && card?.status === 'backlog' && card.prompt ? session : null;
   };
   const archived = () => now() === 'archived';
+  const worktree = () => {
+    const session = s();
+    return session?.card().branch ? session : null;
+  };
+  let creatingPr = false;
+  const createPr = (draft: boolean) => {
+    const session = s();
+    if (!session || creatingPr) return;
+    creatingPr = true;
+    // Open under the click gesture; set the URL after the daemon answers so
+    // a popup blocker does not swallow Create PR.
+    const popup = window.open('about:blank', '_blank');
+    void (async () => {
+      try {
+        const info = await api<SessionInfo>('POST', `/${session.id}/pr`, { draft });
+        if (!info) {
+          popup?.close();
+          return;
+        }
+        applyCard(session, { ...cardOf(info), prError: null });
+        if (info.pr_url && popup) popup.location.href = info.pr_url;
+        else popup?.close();
+      } catch (err) {
+        popup?.close();
+        const message = err instanceof ApiError ? err.message : "Couldn't create the pull request";
+        applyCard(session, { ...session.card(), prError: message });
+      } finally {
+        creatingPr = false;
+      }
+    })();
+  };
   const tags = TagsSubmenu(s);
   const stages = COLUMNS.map(({ status }) => (
     <div
@@ -108,6 +140,18 @@ function MoveMenu(s: () => Session | null, trigger: Record<string, string>, face
               <span>Edit card</span>
             </div>
           )}
+        </Show>
+        <Show when={worktree()} fallback={<span hidden />}>
+          <div role="menuitem" on:click={() => createPr(false)}>
+            {icons.arrowUpRight()}
+            <span>Create PR</span>
+          </div>
+        </Show>
+        <Show when={worktree()} fallback={<span hidden />}>
+          <div role="menuitem" on:click={() => createPr(true)}>
+            {icons.arrowUpRight()}
+            <span>Create draft PR</span>
+          </div>
         </Show>
         <hr role="separator" />
         {/* Archive, or for an archived card, Restore (to Backlog). */}

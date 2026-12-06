@@ -23,6 +23,12 @@ export interface Card {
   command: string | null;
   // The agent it runs, by command, for its icon.
   agent: string | null;
+  // Worktree card fields: null on a plain card. `prError` is local only
+  // (Create PR failed); the rest come from the daemon.
+  branch: string | null;
+  prUrl: string | null;
+  prState: string | null;
+  prError: string | null;
 }
 
 export const asStatus = (v: unknown): Status => (STATUSES.includes(v as Status) ? (v as Status) : 'backlog');

@@ -2,17 +2,125 @@
 
 pub(crate) mod ops;
 
-use crate::AppState;
+use crate::{
+    AppState,
+    board::BoardEvent,
+    sessions::{SessionInfo, store},
+};
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::StatusCode,
-    routing::get,
+    routing::{get, post},
 };
 use serde::Deserialize;
 
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route("/api/git/repo", get(repo))
+    Router::new()
+        .route("/api/git/repo", get(repo))
+        .route("/api/sessions/{id}/pr", post(create_pr))
+}
+
+/// A PR's title and body for a card: the title is the card's name, else its
+/// prompt's first line, else the branch; the body is the card's prompt, else
+/// empty. The name wins even when unpinned: after launch `pending_prompt` is
+/// cleared, and the derived title on the card is still the right PR title.
+pub(crate) fn pr_title_body(info: &SessionInfo) -> (String, String) {
+    let title = {
+        let name = info.name.trim();
+        if !name.is_empty() {
+            name.to_owned()
+        } else if let Some(t) = info
+            .pending_prompt
+            .as_deref()
+            .and_then(crate::board::prompt_title)
+        {
+            t
+        } else if let Some(b) = &info.branch {
+            b.clone()
+        } else {
+            info.name.clone()
+        }
+    };
+    let body = info.pending_prompt.clone().unwrap_or_default();
+    (title, body)
+}
+
+#[derive(Deserialize, Default)]
+struct CreatePr {
+    #[serde(default)]
+    draft: bool,
+}
+
+type ApiErr = (StatusCode, Json<serde_json::Value>);
+fn api_err(code: StatusCode, msg: impl Into<String>) -> ApiErr {
+    (code, Json(serde_json::json!({"error": msg.into()})))
+}
+
+/// Pushes the card's branch and opens its PR (or links the existing one),
+/// then records the PR on the card and tells every page through the board
+/// events socket. Every git/`gh` failure is the response's error: nothing
+/// falls back silently.
+async fn create_pr(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    body: Option<Json<CreatePr>>,
+) -> Result<Json<SessionInfo>, ApiErr> {
+    let draft = body.map(|Json(b)| b.draft).unwrap_or(false);
+    tokio::task::spawn_blocking(move || create_pr_blocking(&st, &id, draft))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+}
+
+fn create_pr_blocking(st: &AppState, id: &str, draft: bool) -> Result<Json<SessionInfo>, ApiErr> {
+    let info = {
+        let db = st.db.lock().unwrap();
+        store::info(&db, id)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    };
+    let Some(info) = info else {
+        return Err(api_err(StatusCode::NOT_FOUND, "no such card"));
+    };
+    if info.parent.is_some() {
+        return Err(api_err(
+            StatusCode::CONFLICT,
+            "a side terminal has no pull request",
+        ));
+    }
+    let (Some(worktree), Some(branch)) = (info.worktree_path.clone(), info.branch.clone()) else {
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            "not a worktree card: it has no branch to push",
+        ));
+    };
+    let wt = std::path::Path::new(&worktree);
+    if !wt.is_dir() {
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            format!("worktree {worktree} is gone"),
+        ));
+    }
+    let (title, body) = pr_title_body(&info);
+    let gh = ops::gh_path();
+    ops::push_branch(wt, &branch).map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let pr = ops::create_pr(&gh, wt, &title, &body, draft)
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let updated = {
+        let db = st.db.lock().unwrap();
+        store::set_pr(&db, id, &pr.url, &pr.state)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        store::info(&db, id)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    };
+    let updated = updated.ok_or_else(|| api_err(StatusCode::NOT_FOUND, "no such card"))?;
+    let _ = st.events.send(BoardEvent::Pr {
+        pr: crate::board::PrEvent {
+            session: id.to_owned(),
+            pr_url: pr.url,
+            pr_state: pr.state,
+        },
+    });
+    Ok(Json(updated))
 }
 
 #[derive(Deserialize)]
@@ -47,7 +155,8 @@ async fn repo(
 
 #[cfg(test)]
 mod tests {
-    use crate::state::router;
+    use super::*;
+    use crate::{sessions::store, state::router};
     use axum::http::{Method, Request, StatusCode};
     use tower::ServiceExt;
     async fn get(st: &crate::AppState, path: &str) -> (StatusCode, serde_json::Value) {
@@ -105,6 +214,70 @@ mod tests {
             (StatusCode::OK, serde_json::json!({"repo": false}))
         );
     }
+    fn info(pinned: bool, name: &str, prompt: Option<&str>, branch: Option<&str>) -> SessionInfo {
+        SessionInfo {
+            id: "x".into(),
+            name: name.into(),
+            status: "in_progress".into(),
+            status_at: 0,
+            note: None,
+            cwd: None,
+            pinned,
+            pending_prompt: prompt.map(str::to_owned),
+            pending_command: None,
+            agent_command: None,
+            parent: None,
+            mode: "tui".into(),
+            acp_command: None,
+            repo_root: None,
+            worktree_path: None,
+            branch: branch.map(str::to_owned),
+            pr_url: None,
+            pr_state: None,
+            cleanup_note: None,
+        }
+    }
+    #[test]
+    fn pr_title_is_name_then_prompt_first_line_then_branch_body_is_prompt() {
+        // The card's name wins over the prompt; body is the whole prompt.
+        assert_eq!(
+            pr_title_body(&info(
+                true,
+                "Chosen",
+                Some("prompt line\nmore"),
+                Some("tabsh/x")
+            )),
+            ("Chosen".to_string(), "prompt line\nmore".to_string())
+        );
+        // An unpinned (derived) name still wins: after launch the prompt is gone.
+        assert_eq!(
+            pr_title_body(&info(
+                false,
+                "Derived",
+                Some("  first line  \nsecond"),
+                Some("tabsh/x")
+            )),
+            ("Derived".to_string(), "  first line  \nsecond".to_string())
+        );
+        // Empty name: the prompt's first line, then the branch.
+        assert_eq!(
+            pr_title_body(&info(
+                false,
+                "  ",
+                Some("  first line  \nsecond"),
+                Some("tabsh/x")
+            )),
+            (
+                "first line".to_string(),
+                "  first line  \nsecond".to_string()
+            )
+        );
+        // No name and no prompt: the branch, and an empty body.
+        assert_eq!(
+            pr_title_body(&info(false, "", None, Some("tabsh/x"))),
+            ("tabsh/x".to_string(), String::new())
+        );
+    }
     #[tokio::test]
     async fn detached_repo_is_a_typed_error() {
         let st = crate::test_support::test_state();
@@ -120,6 +293,235 @@ mod tests {
         assert!(
             body["error"].as_str().unwrap().contains("default branch"),
             "{body}"
+        );
+    }
+
+    static GH_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    async fn post_pr(
+        st: &crate::AppState,
+        id: &str,
+        draft: bool,
+    ) -> (StatusCode, serde_json::Value) {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/sessions/{id}/pr"))
+            .header("Host", "127.0.0.1:7681")
+            .header("Authorization", format!("Bearer {}", st.token))
+            .header("Content-Type", "application/json")
+            .extension(crate::test_support::loopback_peer())
+            .body(axum::body::Body::from(
+                serde_json::json!({"draft": draft}).to_string(),
+            ))
+            .unwrap();
+        let res = router(st.clone()).oneshot(req).await.unwrap();
+        let code = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (code, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+    // GH_ENV is a process-wide env mutex: holding it across awaits is the point
+    // (no other test may touch TABSH_GH while we await the route).
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn create_pr_route_pushes_links_and_records_and_plain_card_is_400() {
+        let _g = GH_ENV.lock().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_support::scratch();
+        // Fake gh: create prints a URL; view (existing) prints merged JSON.
+        let gh = dir.join("gh");
+        std::fs::write(&gh, "#!/bin/sh\nif [ \"$2\" = create ]; then echo https://github.com/o/r/pull/3; exit 0; fi\nif [ \"$2\" = view ]; then echo '{\"state\":\"OPEN\",\"url\":\"https://github.com/o/r/pull/3\",\"baseRefName\":\"main\",\"headRefOid\":\"a\"}'; exit 0; fi\nexit 1\n").unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // SAFETY: GH_ENV serialises TABSH_GH in this module's tests.
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let repo = make_repo();
+        // A bare origin so the push has somewhere to go.
+        let bare = dir.join("bare.git");
+        let o = std::process::Command::new("git")
+            .args(["init", "-q", "--bare", bare.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        let o = std::process::Command::new("git")
+            .args(["remote", "add", "origin", bare.to_str().unwrap()])
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        // A worktree card, made as session creation makes it.
+        let wt_root = crate::git::ops::worktrees_dir(&st.db_path);
+        let (card_id, wt) = {
+            let db = st.db.lock().unwrap();
+            let card = store::insert_card(
+                &db,
+                &store::NewCard {
+                    cwd: Some(&repo.to_string_lossy()),
+                    prompt: Some("Ship it"),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let branch = format!("tabsh/{}", card.id);
+            let wt = wt_root.join(&card.id);
+            crate::git::ops::create_worktree(&repo, &wt, &branch, "main").unwrap();
+            db.execute(
+                "UPDATE sessions SET cwd=?1, repo_root=?2, worktree_path=?3, branch=?4 WHERE id=?5",
+                rusqlite::params![
+                    wt.to_string_lossy(),
+                    repo.to_string_lossy(),
+                    wt.to_string_lossy(),
+                    branch,
+                    card.id
+                ],
+            )
+            .unwrap();
+            (card.id, wt)
+        };
+        // A commit on the branch, so there is something to push.
+        std::fs::write(wt.join("work.txt"), "work\n").unwrap();
+        for args in [&["add", "."][..], &["commit", "-qm", "work"][..]] {
+            let o = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&wt)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        }
+        let (code, body) = post_pr(&st, &card_id, false).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["pr_url"], "https://github.com/o/r/pull/3");
+        assert_eq!(body["pr_state"], "open");
+        // The branch must have been pushed: a missing push would leave origin bare.
+        let branch = format!("tabsh/{card_id}");
+        let listed = std::process::Command::new("git")
+            .args([
+                "--git-dir",
+                bare.to_str().unwrap(),
+                "branch",
+                "--list",
+                &branch,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            listed.status.success() && String::from_utf8_lossy(&listed.stdout).contains(&branch),
+            "origin must have received {branch}"
+        );
+        // Draft uses the same route with draft: true (ops covers the argv).
+        let (code, body) = post_pr(&st, &card_id, true).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["pr_url"], "https://github.com/o/r/pull/3");
+        // A plain card has no branch: a typed 400, no silent fallback.
+        let plain = {
+            let db = st.db.lock().unwrap();
+            store::insert_card(&db, &store::NewCard::default()).unwrap()
+        };
+        let (code, body) = post_pr(&st, &plain.id, false).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"].as_str().unwrap().contains("worktree"),
+            "{body}"
+        );
+        let (code, _) = post_pr(&st, "missing", false).await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("TABSH_GH") };
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn create_pr_route_surfaces_gh_and_push_errors() {
+        let _g = GH_ENV.lock().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_support::scratch();
+        let gh = dir.join("gh");
+        std::fs::write(
+            &gh,
+            "#!/bin/sh\necho 'You are not logged into any GitHub hosts. Run gh auth login' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // SAFETY: GH_ENV serialises TABSH_GH in this module's tests.
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let repo = make_repo();
+        let bare = dir.join("bare.git");
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q", "--bare", bare.to_str().unwrap()])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(
+            std::process::Command::new("git")
+                .args(["remote", "add", "origin", bare.to_str().unwrap()])
+                .current_dir(&repo)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let wt_root = crate::git::ops::worktrees_dir(&st.db_path);
+        let card_id = {
+            let db = st.db.lock().unwrap();
+            let card = store::insert_card(
+                &db,
+                &store::NewCard {
+                    cwd: Some(&repo.to_string_lossy()),
+                    prompt: Some("Ship it"),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let branch = format!("tabsh/{}", card.id);
+            let wt = wt_root.join(&card.id);
+            crate::git::ops::create_worktree(&repo, &wt, &branch, "main").unwrap();
+            db.execute(
+                "UPDATE sessions SET cwd=?1, repo_root=?2, worktree_path=?3, branch=?4 WHERE id=?5",
+                rusqlite::params![
+                    wt.to_string_lossy(),
+                    repo.to_string_lossy(),
+                    wt.to_string_lossy(),
+                    branch,
+                    card.id
+                ],
+            )
+            .unwrap();
+            card.id
+        };
+        let (code, body) = post_pr(&st, &card_id, false).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"].as_str().unwrap().contains("gh auth login"),
+            "unauthenticated gh must reach the client: {body}"
+        );
+        // No origin: the push fails before gh, and the error is the response.
+        assert!(
+            std::process::Command::new("git")
+                .args(["remote", "remove", "origin"])
+                .current_dir(&repo)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let good = dir.join("good-gh");
+        std::fs::write(
+            &good,
+            "#!/bin/sh\necho https://github.com/o/r/pull/1; exit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&good, std::fs::Permissions::from_mode(0o755)).unwrap();
+        unsafe { std::env::set_var("TABSH_GH", &good) };
+        let (code, body) = post_pr(&st, &card_id, false).await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"].as_str().is_some_and(|e| !e.is_empty()),
+            "a rejected push must not fall back silently: {body}"
         );
     }
 }

@@ -760,6 +760,9 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
       sh.socket?.deliver(JSON.stringify({ exit: 0 }));
       return empty(204);
     }
+    if (method === 'POST' && action === 'pr') {
+      return json({ error: 'Create PR is not available in the demo' }, 400);
+    }
     if (method === 'PATCH' && action === 'status') {
       sh.info = { ...sh.info, status: String(b.status), status_at: now() };
     } else if (method === 'PATCH' && !action && typeof b.name === 'string') {

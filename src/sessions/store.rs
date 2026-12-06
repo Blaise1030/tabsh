@@ -317,6 +317,20 @@ pub(crate) fn insert_card(db: &Connection, card: &NewCard) -> rusqlite::Result<S
     Ok(info(db, &id)?.expect("just inserted"))
 }
 
+/// Records a card's PR link and state after Create PR.
+pub(crate) fn set_pr(
+    db: &Connection,
+    id: &str,
+    pr_url: &str,
+    pr_state: &str,
+) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE sessions SET pr_url = ?1, pr_state = ?2 WHERE id = ?3",
+        params![pr_url, pr_state, id],
+    )?;
+    Ok(())
+}
+
 /// Sets the tab order: `ids` first, in that order, then any other sessions in
 /// their old order.
 pub(crate) fn reorder(db: &mut Connection, ids: &[String]) -> rusqlite::Result<()> {

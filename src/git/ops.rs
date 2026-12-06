@@ -38,6 +38,117 @@ fn run_git(args: &[&str]) -> Result<String, GitError> {
     }
 }
 
+/// The `gh` program: `TABSH_GH` when set, else `gh` on `PATH`.
+pub(crate) fn gh_path() -> PathBuf {
+    std::env::var_os("TABSH_GH")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("gh"))
+}
+
+/// A pull request as the card shows it: its URL and lowercase state
+/// (`open | merged | closed`, mapped from `gh`'s uppercase).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PrInfo {
+    pub(crate) url: String,
+    pub(crate) state: String,
+}
+
+fn run_gh(gh: &Path, dir: &Path, args: &[String]) -> Result<String, GitError> {
+    let out = Command::new(gh)
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .map_err(|e| GitError(format!("could not run gh: {e}")))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        Err(GitError(if msg.is_empty() {
+            format!("gh {} failed", args.join(" "))
+        } else {
+            msg
+        }))
+    }
+}
+
+/// Pushes `branch` from `worktree` to `origin`, tracking it. A rejected
+/// push (or no remote) is the caller's error to show, never a fallback.
+pub(crate) fn push_branch(worktree: &Path, branch: &str) -> Result<(), GitError> {
+    if !valid_branch(branch) {
+        return Err(GitError(format!("invalid branch name: {branch}")));
+    }
+    let wt_s = worktree.to_string_lossy().into_owned();
+    run_git(&["-C", &wt_s, "push", "-u", "origin", branch])?;
+    Ok(())
+}
+
+/// Creates the branch's PR with one fixed `gh pr create` call and parses
+/// the URL `gh` prints. When `gh` says a PR already exists, the existing
+/// one is read back with `gh pr view` and returned instead of an error.
+pub(crate) fn create_pr(
+    gh: &Path,
+    worktree: &Path,
+    title: &str,
+    body: &str,
+    draft: bool,
+) -> Result<PrInfo, GitError> {
+    let mut args: Vec<String> = vec![
+        "pr".into(),
+        "create".into(),
+        "--title".into(),
+        title.to_owned(),
+        "--body".into(),
+        body.to_owned(),
+    ];
+    if draft {
+        args.push("--draft".into());
+    }
+    match run_gh(gh, worktree, &args) {
+        Ok(out) => {
+            let url = out
+                .lines()
+                .rev()
+                .find(|l| l.starts_with("http"))
+                .ok_or_else(|| GitError(format!("gh pr create printed no PR URL: {out}")))?;
+            Ok(PrInfo {
+                url: url.trim().to_owned(),
+                state: "open".into(),
+            })
+        }
+        Err(e) if e.0.contains("already exists") => pr_view(gh, worktree),
+        Err(e) => Err(e),
+    }
+}
+
+/// The branch's existing PR, from `gh pr view`.
+pub(crate) fn pr_view(gh: &Path, worktree: &Path) -> Result<PrInfo, GitError> {
+    let args: Vec<String> = vec![
+        "pr".into(),
+        "view".into(),
+        "--json".into(),
+        "state,url,baseRefName,headRefOid".into(),
+    ];
+    let out = run_gh(gh, worktree, &args)?;
+    let v: serde_json::Value = serde_json::from_str(&out)
+        .map_err(|e| GitError(format!("could not parse gh pr view output: {e}")))?;
+    let url = v["url"]
+        .as_str()
+        .filter(|u| !u.is_empty())
+        .ok_or_else(|| GitError("gh pr view printed no PR URL".into()))?;
+    let state = match v["state"].as_str() {
+        Some("OPEN") => "open",
+        Some("MERGED") => "merged",
+        Some("CLOSED") => "closed",
+        Some(s) => return Err(GitError(format!("unknown PR state from gh: {s}"))),
+        None => return Err(GitError("gh pr view printed no PR state".into())),
+    };
+    Ok(PrInfo {
+        url: url.to_owned(),
+        state: state.to_owned(),
+    })
+}
+
 pub(crate) fn repo_info(path: &Path) -> Result<Option<RepoInfo>, GitError> {
     let path_s = path.to_string_lossy().into_owned();
     let root = match run_git(&["-C", &path_s, "rev-parse", "--show-toplevel"]) {
@@ -318,6 +429,108 @@ mod tests {
             ])
             .unwrap()
             .is_empty()
+        );
+    }
+    static GH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    /// A fake `gh` script in `dir`, recording every call's argv (one arg per
+    /// line under a `---` header) to `log`; its behaviour comes from `body`.
+    fn fake_gh(dir: &Path, body: &str) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let log = dir.join("gh.log");
+        let gh = dir.join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n{{ echo ---; for a in \"$@\"; do echo \"$a\"; done; }} >> '{}'\n{body}\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (gh, log)
+    }
+    fn gh_calls(log: &Path) -> Vec<Vec<String>> {
+        let text = std::fs::read_to_string(log).unwrap_or_default();
+        text.split("---\n")
+            .filter(|c| !c.trim().is_empty())
+            .map(|c| c.lines().map(str::to_owned).collect())
+            .collect()
+    }
+    #[test]
+    fn create_pr_parses_the_url_and_records_one_fixed_call() {
+        let _g = GH_LOCK.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, log) = fake_gh(
+            &dir,
+            "if [ \"$1\" = pr ] && [ \"$2\" = create ]; then echo https://github.com/o/r/pull/7; exit 0; fi\nexit 1",
+        );
+        let pr = create_pr(&gh, &dir, "My title", "My body", true).unwrap();
+        assert_eq!(
+            pr,
+            PrInfo {
+                url: "https://github.com/o/r/pull/7".into(),
+                state: "open".into()
+            }
+        );
+        assert_eq!(
+            gh_calls(&log),
+            vec![vec![
+                "pr", "create", "--title", "My title", "--body", "My body", "--draft"
+            ]]
+        );
+    }
+    #[test]
+    fn create_pr_ready_omits_draft_and_existing_pr_is_linked_via_view() {
+        let _g = GH_LOCK.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, log) = fake_gh(
+            &dir,
+            "if [ \"$2\" = create ]; then echo 'a pull request for branch \"tabsh/x\" already exists' >&2; exit 1; fi\nif [ \"$2\" = view ]; then echo '{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/9\",\"baseRefName\":\"main\",\"headRefOid\":\"abc\"}'; exit 0; fi\nexit 1",
+        );
+        let pr = create_pr(&gh, &dir, "T", "", false).unwrap();
+        assert_eq!(pr.url, "https://github.com/o/r/pull/9");
+        assert_eq!(pr.state, "merged", "gh's uppercase state maps to lowercase");
+        let calls = gh_calls(&log);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0], vec!["pr", "create", "--title", "T", "--body", ""]);
+        assert_eq!(
+            calls[1],
+            vec!["pr", "view", "--json", "state,url,baseRefName,headRefOid"]
+        );
+    }
+    #[test]
+    fn missing_and_unauthenticated_gh_are_typed_errors() {
+        let _g = GH_LOCK.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let missing = dir.join("no-gh");
+        let err = create_pr(&missing, &dir, "T", "", false).unwrap_err();
+        assert!(err.0.contains("could not run gh"), "{err}");
+        let (gh, _log) = fake_gh(
+            &dir,
+            "echo 'You are not logged into any GitHub hosts. Run gh auth login' >&2; exit 1",
+        );
+        let err = create_pr(&gh, &dir, "T", "", false).unwrap_err();
+        assert!(err.0.contains("gh auth login"), "{err}");
+        // pr_view maps CLOSED too, and a view failure is an error, not a PR.
+        let pr = pr_view(&gh, &dir).unwrap_err();
+        assert!(pr.0.contains("gh auth login"), "{pr}");
+    }
+    #[test]
+    fn push_branch_uses_fixed_argv_and_reports_rejection() {
+        let repo = make_repo();
+        let bare = crate::test_support::scratch().join("bare.git");
+        let out = Command::new("git")
+            .args(["init", "-q", "--bare", &bare.to_string_lossy()])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        git(&repo, &["remote", "add", "origin", &bare.to_string_lossy()]);
+        push_branch(&repo, "main").unwrap();
+        let err = push_branch(&repo, "no-such-branch").unwrap_err();
+        assert!(!err.0.is_empty(), "a rejected push must surface: {err}");
+        assert!(
+            push_branch(&repo, "--force").is_err(),
+            "dash-led branch refused"
         );
     }
     #[test]
