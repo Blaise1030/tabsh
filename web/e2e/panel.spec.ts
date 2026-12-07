@@ -3,6 +3,10 @@
 // of docs/superpowers/specs/2026-12-06-agent-panel-tabs-design.md), as the
 // slice's flow runs: open a card, pick Panel, Terminal, work, close.
 import type { Locator, Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import type { Daemon } from './daemon.ts';
 import {
   dropSessions,
@@ -597,4 +601,163 @@ test('Back and Forward walk the selected panel tab, and closing a tab adds no st
   await expect(panelTab(page, 'Terminal 1')).toHaveCount(0);
   expect(await entries(page)).toBe(mid);
   await expect(selected(page)).toHaveText('Terminal 3');
+});
+
+// F8.1, F8.3: a card with Explorer, files, terminals and a Pull request, and its links.
+function makeRepo(): string {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-panel-repo-')));
+  const git = (args: string[]) => execFileSync('git', args, { cwd: dir });
+  git(['init', '-q', '-b', 'main']);
+  git(['config', 'user.email', 't@t.t']);
+  git(['config', 'user.name', 'T']);
+  writeFileSync(path.join(dir, 'a.txt'), 'a\n');
+  writeFileSync(path.join(dir, 'b.txt'), 'b\n');
+  git(['add', '.']);
+  git(['commit', '-qm', 'init']);
+  return dir;
+}
+
+// A worktree card (one with a branch, so it can have a Pull request tab) in `repo`: its id and folder.
+async function worktreeCard(page: Page, daemon: Daemon, repo: string): Promise<{ id: string; dir: string }> {
+  const res = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers: headers(daemon),
+    data: { cwd: repo, worktree: true },
+  });
+  expect(res.status()).toBe(200);
+  const row = (await res.json()) as Row & { cwd: string };
+  return { id: row.id, dir: realpathSync(row.cwd) };
+}
+
+// Opens the app on a link to `card`'s place, as a typed or followed link does. A
+// pause first: the page's last write to localStorage may not have reached the
+// browser's store yet, and a link that follows a millisecond after is no one's
+// real use (a person takes far longer to type it).
+const link = async (page: Page, daemon: Daemon, card: string, query: string) => {
+  await page.waitForTimeout(300);
+  await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${card}${query ? `&${query}` : ''}#token=${daemon.token}`);
+};
+const strip = (page: Page) => panel(page).getByRole('tab');
+const names = (page: Page) => strip(page).evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.trim()));
+const param = (page: Page, name: string) => new URL(page.url()).searchParams.get(name);
+
+test('F8.1: a reload brings back the same tabs with the same one selected; a deleted file and an exited terminal are gone', async ({
+  page,
+  daemon,
+}) => {
+  test.setTimeout(60_000);
+  const repo = makeRepo();
+  try {
+    const { id, dir } = await worktreeCard(page, daemon, repo);
+    const first = await sideFor(page, daemon, id);
+    const second = await sideFor(page, daemon, id);
+    await openApp(page, daemon);
+    await link(page, daemon, id, 'panel=explorer');
+    await expect(panelTab(page, 'Explorer')).toHaveAttribute('aria-selected', 'true');
+    await link(page, daemon, id, `file=${encodeURIComponent(`${dir}/a.txt`)}`);
+    await expect(panelTab(page, 'a.txt')).toHaveAttribute('aria-selected', 'true');
+    await link(page, daemon, id, `file=${encodeURIComponent(`${dir}/b.txt`)}`);
+    await expect(panelTab(page, 'b.txt')).toHaveAttribute('aria-selected', 'true');
+    await link(page, daemon, id, 'panel=pr');
+    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    const all = ['Explorer', 'Terminal 1', 'Terminal 2', 'a.txt', 'b.txt', 'Pull request'];
+    await expect.poll(() => names(page)).toEqual(all);
+
+    // The same tabs come back, whichever one was selected.
+    for (const name of ['a.txt', 'Terminal 2', 'Explorer', 'Pull request']) {
+      await panelTab(page, name).click();
+      await expect(panelTab(page, name)).toHaveAttribute('aria-selected', 'true');
+      const url = page.url();
+      await page.reload();
+      await expect.poll(() => names(page)).toEqual(all);
+      await expect(selected(page)).toHaveAccessibleName(name);
+      expect(page.url()).toBe(url);
+    }
+
+    // A file that is gone is dropped on the way back (it was not the selected one), and a terminal that has exited is gone.
+    rmSync(path.join(dir, 'b.txt'));
+    await page.request.delete(`${daemon.baseUrl}/api/sessions/${second}`, { headers: headers(daemon) });
+    await page.reload();
+    await expect.poll(() => names(page)).toEqual(['Explorer', 'Terminal 1', 'a.txt', 'Pull request']);
+    await expect(selected(page)).toHaveText('Pull request');
+    expect((await sessions(page, daemon)).filter((s) => s.parent === id).map((s) => s.id)).toEqual([first]);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('F8.3: each row of the link table selects what exists, and a link never creates anything', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  test.setTimeout(90_000);
+  const repo = makeRepo();
+  try {
+    const { id, dir } = await worktreeCard(page, daemon, repo);
+    const plain = await cardIn(page, daemon, project);
+    const first = await sideFor(page, daemon, id);
+    const second = await sideFor(page, daemon, id);
+    await openApp(page, daemon);
+    const before = (await sessions(page, daemon)).length;
+    const file = (name: string) => encodeURIComponent(`${dir}/${name}`);
+    const on = async (name: string) => expect(panelTab(page, name)).toHaveAttribute('aria-selected', 'true');
+
+    // `panel=term&term=<id>` and `term=<id>` select that card's side terminal.
+    await link(page, daemon, id, `panel=term&term=${second}`);
+    await on('Terminal 2');
+    await link(page, daemon, id, `term=${first}`);
+    await on('Terminal 1');
+    // An unknown id is ignored: no tab for it, and what shows is what a link without it shows.
+    await link(page, daemon, id, 'term=nope');
+    await expect.poll(() => names(page)).toEqual(['Terminal 1', 'Terminal 2']);
+    await on('Terminal 1');
+    await expect.poll(() => param(page, 'term')).not.toBe('nope');
+
+    // `panel=file` alone, with no file open, selects nothing new.
+    await link(page, daemon, id, 'panel=file');
+    await expect.poll(() => names(page)).toEqual(['Terminal 1', 'Terminal 2']);
+
+    // `file=<path>` and `panel=file&file=<path>` add the file as a tab and select it; a relative path as `file=` reads it today.
+    await link(page, daemon, id, `file=${file('a.txt')}`);
+    await on('a.txt');
+    await link(page, daemon, id, `panel=file&file=b.txt`);
+    await on('b.txt');
+    await expect.poll(() => param(page, 'file')).toMatch(/\/worktrees\/[^/]+\/b\.txt$/);
+    await expect.poll(() => names(page)).toEqual(['Terminal 1', 'Terminal 2', 'a.txt', 'b.txt']);
+
+    // `panel=file` alone selects the card's last file.
+    await link(page, daemon, id, `term=${first}`);
+    await on('Terminal 1');
+    await link(page, daemon, id, 'panel=file');
+    await on('b.txt');
+
+    // `panel=explorer` and `explorer=1` select the Explorer (opened for the card); the old link is written back as the new one.
+    await link(page, daemon, id, 'panel=explorer');
+    await on('Explorer');
+    await link(page, daemon, id, `term=${first}`);
+    await on('Terminal 1');
+    await link(page, daemon, id, 'explorer=1');
+    await on('Explorer');
+    await expect.poll(() => param(page, 'panel')).toBe('explorer');
+    expect(param(page, 'explorer')).toBeNull();
+
+    // Several of file, term and explorer without panel: file, then term, then explorer wins.
+    await link(page, daemon, id, `term=${first}&file=${file('a.txt')}&explorer=1`);
+    await on('a.txt');
+    await link(page, daemon, id, `explorer=1&term=${second}`);
+    await on('Terminal 2');
+
+    // `panel=pr` on a worktree card selects the Pull request, on another card it is ignored.
+    await link(page, daemon, id, 'panel=pr');
+    await on('Pull request');
+    await link(page, daemon, plain, 'panel=pr');
+    await expect(agent(page)).toBeVisible();
+    await expect(panelTab(page, 'Pull request')).toHaveCount(0);
+    await expect(panel(page)).toBeHidden();
+    await expect.poll(() => param(page, 'panel')).toBeNull();
+
+    expect((await sessions(page, daemon)).length).toBe(before);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });

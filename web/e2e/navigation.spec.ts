@@ -354,14 +354,57 @@ test('a deleted file is dropped quietly', async ({ page, daemon, project }) => {
   await expect(fileTabs(page)).toHaveCount(2);
   rmSync(path.join(project, 'README.md'));
 
-  // After a reload README is a tab that is not loaded; picking it finds the file gone.
+  // A reload finds README gone from disk: it is dropped with the rest of the card's
+  // files, not left as a tab that fails when it is picked (F8.1).
   await page.reload();
-  await expect(fileTabs(page)).toHaveCount(2);
-  await fileTab(page, 'README.md').click();
+  await expect(fileTab(page, 'main.rs')).toHaveAttribute('aria-selected', 'true');
   await expect(fileTab(page, 'README.md')).toHaveCount(0);
   await expect(fileTabs(page)).toHaveCount(1);
   await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
   await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('main.rs');
+});
+
+test('a deleted file that is selected is dropped quietly too, and the other tab takes the selection', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await cdInTerminal(page, project, 'in-project');
+  await openLink(page, 'README.md', 'README.md');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/README.md`);
+  await openLink(page, 'src/main.rs', 'src/main.rs');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
+  await expect(fileTabs(page)).toHaveCount(2);
+  rmSync(path.join(project, 'src/main.rs'));
+
+  await page.reload();
+  await expect(fileTab(page, 'main.rs')).toHaveCount(0);
+  await expect(fileTabs(page)).toHaveCount(1);
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/README.md`);
+});
+
+test('the Explorer tab is kept for the card across a reload, selected or not (F8.1)', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await cdInTerminal(page, project, 'in-project');
+  await openExplorer(page);
+  await openLink(page, 'README.md', 'README.md');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/README.md`);
+  const explorer = pane(page).getByRole('tab', { name: 'Explorer', exact: true });
+  await expect(explorer).toHaveAttribute('aria-selected', 'false');
+
+  // The URL selects the file, and the Explorer, which it does not name, is still a tab.
+  await page.reload();
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  await expect(explorer).toHaveAttribute('aria-selected', 'false');
+
+  // Closed, it stays closed.
+  await page.getByRole('button', { name: 'Close Explorer', exact: true }).click();
+  await expect(explorer).toHaveCount(0);
+  await page.reload();
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  await expect(explorer).toHaveCount(0);
 });
 
 test('steps an overtaken Back never ran still run', async ({ page, daemon, project }) => {

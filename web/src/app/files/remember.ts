@@ -1,4 +1,5 @@
-// Where a card's open files are kept in this browser, so a reload reopens them:
+// Where a card's open panel tabs (its File paths, and whether its Explorer and
+// Pull request are open) are kept in this browser, so a reload reopens them:
 // the text under `tabsh.panel` (what it holds, and how it is read, is
 // panel/model.ts's). `tabsh.files`, where an earlier version kept one file per
 // card, is read once when there is no `tabsh.panel` yet, then removed.
