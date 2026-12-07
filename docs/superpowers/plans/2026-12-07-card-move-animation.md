@@ -1,6 +1,6 @@
 # Card move animation: slice plan
 
-- Status: draft
+- Status: approved (2026-12-07)
 - Spec: [2026-12-07-card-move-animation-design.md](../specs/2026-12-07-card-move-animation-design.md)
 - Parent: [#272](https://github.com/Blaise1030/tabsh/issues/272)
 
