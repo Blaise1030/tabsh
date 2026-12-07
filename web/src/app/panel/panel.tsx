@@ -623,8 +623,10 @@ export function restorePanel(): void {
 const checked = new Set<string>();
 
 // A reload brings back a card's files, and one of them may be gone from disk since: it
-// is dropped. The selected file is the file step's to find out (it loads it); a file
-// the daemon cannot answer for stays.
+// is dropped (the daemon answers 404; any other answer keeps it). The selected file is
+// the file step's to find out (it loads it), and one the user has selected since the
+// question was asked stays for the same reason. A daemon that can't be asked is asked
+// again at the card's next panel step.
 function dropMissingFiles(card: string, selected: string | null): void {
   if (checked.has(card)) return;
   checked.add(card);
@@ -632,9 +634,9 @@ function dropMissingFiles(card: string, selected: string | null): void {
     if (path === selected || !isResolved(path)) continue;
     fileVersion(daemonFetch, card, path)
       .then((version) => {
-        if (version === null) dropFile(card, path);
+        if (version === null && here().file !== path) dropFile(card, path);
       })
-      .catch(() => {});
+      .catch(() => checked.delete(card));
   }
 }
 

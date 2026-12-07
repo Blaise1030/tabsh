@@ -376,8 +376,11 @@ test('a file deleted while its tab is open is dropped quietly when the tab is pi
   await openLink(page, 'src/main.rs', 'src/main.rs');
   await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
   await expect(fileTabs(page)).toHaveCount(2);
-  // README is a tab that is not loaded; it goes missing while the page is open.
+  // README is a tab that is not loaded; it goes missing while the page is open (after the
+  // reload's own check of the card's files has found it there).
+  const checked = page.waitForResponse((r) => r.request().method() === 'HEAD' && r.url().includes('README.md'));
   await page.reload();
+  await checked;
   await expect(fileTabs(page)).toHaveCount(2);
   rmSync(path.join(project, 'README.md'));
   await fileTab(page, 'README.md').click();
