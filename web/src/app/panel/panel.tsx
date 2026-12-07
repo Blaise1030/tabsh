@@ -2,17 +2,20 @@
 // wide screen. Under 800px there is room for one: the agent, until a panel tab
 // is opened, then the panel in its place, with a Back control to the agent. A
 // card's side terminals are its terminal tabs (the daemon's `sides`, so another
-// browser's show too). The tab bodies live in a registry by kind, so the files,
+// browser's show too); each file it has open is a File tab (kept in this
+// browser, tabs.ts). The tab bodies live in a registry by kind, so the
 // explorer and pull request tabs add an entry rather than edit this one.
 //
-// Which tab is selected is part of the place (`panel`, with `term`); the panel
-// step below applies it, and `go()` moves it. Opening a terminal makes a side
-// terminal on the daemon, then selects it.
+// Which tab is selected is part of the place (`panel`, with `term` or `file`);
+// the panel step below applies it, and `go()` moves it. Opening a terminal makes
+// a side terminal on the daemon, then selects it; opening a file (the router
+// step) adds its tab to the card's list as it selects it.
 
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, For, Show, untrack } from 'solid-js';
 import { api } from '../daemon/client.ts';
 import { DIVIDER } from '../explorer/sidebar.tsx';
+import { confirmClose, dirtyFiles, forgetFile, onFileEvents } from '../files/open.tsx';
 import { Button } from '../kit/button.tsx';
 import {
   DropdownMenu,
@@ -39,6 +42,7 @@ import {
   panelTerm,
   type Session,
   type SessionInfo,
+  sessionList,
   setPanelCovers,
   setPanelFocused,
   setPanelTerm,
@@ -49,22 +53,38 @@ import {
 import { openSession, sideSessions, syncTerminalVisibility, TermHost } from '../sessions/terminal.tsx';
 import { narrow } from '../ui/dom.ts';
 import { icons } from '../ui/icons.tsx';
-import { createRegistry, itemKey, menuEntries, type PanelItem, reconcile, termItems } from './model.ts';
+import {
+  createRegistry,
+  fileItems,
+  isResolved,
+  itemKey,
+  menuEntries,
+  type PanelItem,
+  reconcile,
+  tabLabels,
+  termItems,
+} from './model.ts';
+import { addFile, dropFile, filesOf, lastPick, pruneFiles, renameFile, setLastPick } from './tabs.ts';
 
 type Body = (props: { item: PanelItem }) => JSX.Element;
 const bodies = createRegistry<Body>();
 
 // A terminal tab's body: the side terminal's own element, never a new one.
 function TerminalBody(props: { item: PanelItem }): JSX.Element {
-  const s = findTerm(props.item.id);
+  const s = props.item.kind === 'term' ? findTerm(props.item.id) : undefined;
   return s ? <TermHost session={s} /> : null;
 }
 
 const [isNarrow, setIsNarrow] = syncSignal(narrow.matches);
 
-// The panel shows while the active card has tabs and, under 800px, while it
-// has the screen: a phone shows the agent until a tab is opened.
-const shown = () => (active()?.sides().length ?? 0) > 0 && (!isNarrow() || panelCovers());
+// The File tab selected (its path), set by the panel step: the strip follows it.
+const [panelFile, setPanelFile] = syncSignal<string | null>(null);
+
+// The panel shows while the active card has tabs (terminals or files) and,
+// under 800px, while it has the screen: a phone shows the agent until a tab is
+// opened.
+const shown = () =>
+  (active()?.sides().length ?? 0) + filesOf(active()?.id ?? null).length > 0 && (!isNarrow() || panelCovers());
 
 // Under 800px, whether the panel is on screen in the agent's place.
 export const coversAgent = () => isNarrow() && shown();
@@ -124,6 +144,19 @@ function show(side: Session): void {
   }
 }
 
+// A File tab that is already open, from the Panel menu under 800px: it has the
+// screen. Picking the one selected only brings the panel back.
+function showFile(path: string): void {
+  const was = panelFile() === path;
+  setPanelCovers(true);
+  if (was) {
+    syncTerminalVisibility();
+    lookAtScreen();
+  } else {
+    go({ panel: 'file', file: path });
+  }
+}
+
 function open(kind: PanelKind): void {
   if (kind === 'term') void addTerminal();
 }
@@ -139,14 +172,24 @@ const DOT_ON_BUTTON =
 // lists the open tabs too.
 function Entries(props: { tabs?: boolean }): JSX.Element {
   const sides = () => active()?.sides() ?? [];
+  const files = () => filesOf(active()?.id ?? null);
+  const labels = createMemo(() => tabLabels(files()));
   return (
     <>
-      <Show when={props.tabs && isNarrow() && sides().length > 0}>
+      <Show when={props.tabs && isNarrow() && sides().length + files().length > 0}>
         <For each={sides()}>
           {(side) => (
             <DropdownMenuItem onSelect={() => show(side)}>
               {icons.terminal()}
               <span>{side.name()}</span>
+            </DropdownMenuItem>
+          )}
+        </For>
+        <For each={files()}>
+          {(path, i) => (
+            <DropdownMenuItem onSelect={() => showFile(path)}>
+              {icons.edit()}
+              <span>{labels()[i()] ?? path}</span>
             </DropdownMenuItem>
           )}
         </For>
@@ -228,12 +271,89 @@ function TerminalTab(props: { side: Session }): JSX.Element {
   );
 }
 
+// A File tab: the file's name, a dot while it has unsaved edits, and a close
+// that asks about those edits first.
+function FileTab(props: { card: () => string | null; path: string; label: string }): JSX.Element {
+  const key = itemKey({ kind: 'file', path: props.path });
+  const selected = () => panelFile() === props.path;
+  const dirty = () => dirtyFiles().has(`${props.card()}\0${props.path}`);
+  const close = () => {
+    const card = props.card();
+    if (card) closeFileTab(card, props.path);
+  };
+  return (
+    <div
+      class={cn('panel-tab group/panel-tab relative flex flex-none items-center', { selected: selected() })}
+      onAuxClick={(e) => e.button === 1 && close()}
+    >
+      <TabsTrigger value={key} title={props.path} class="h-7 max-w-48 flex-none pr-6">
+        <span class="overflow-hidden text-ellipsis">{props.label}</span>
+        <span class="tab-dot text-primary" aria-hidden="true" hidden={!dirty()}>
+          ●
+        </span>
+      </TabsTrigger>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        class="absolute right-0.5 size-5 p-0 opacity-0 group-hover/panel-tab:opacity-100 focus-visible:opacity-100 group-[.selected]/panel-tab:opacity-100"
+        aria-label={`Close ${props.label}`}
+        onClick={close}
+      >
+        {icons.close()}
+      </Button>
+    </div>
+  );
+}
+
+// The tab to select when `path`'s closes, if it is the selected one: its
+// neighbour, to the right first.
+function neighbour(card: string, sideIds: readonly string[], path: string): PanelItem | null {
+  const items = [...termItems(sideIds), ...fileItems(filesOf(card))];
+  const at = items.findIndex((i) => i.kind === 'file' && i.path === path);
+  return items[at + 1] ?? items[at - 1] ?? null;
+}
+
+// Closes a File tab: asks about its unsaved edits (declining keeps it), drops
+// its view and takes it off the card's list. Its comments stay on the card's
+// list. When it was the selected tab, the selection moves to a neighbour.
+export function closeFileTab(card: string, path: string): void {
+  if (!confirmClose(card, path)) return;
+  const place = here();
+  if (place.tab === card && place.panel === 'file' && place.file === path) {
+    const sides =
+      sessionList()
+        .find((c) => c.id === card)
+        ?.sides() ?? [];
+    setLastPick(
+      card,
+      neighbour(
+        card,
+        sides.map((s) => s.id),
+        path,
+      ),
+    );
+  }
+  forgetFile(card, path);
+  dropFile(card, path);
+}
+
+// The palette's Close file: the selected File tab.
+export function closeSelectedFile(): void {
+  const { tab, panel, file } = here();
+  if (tab && panel === 'file' && file) closeFileTab(tab, file);
+}
+
 export function Panel(): JSX.Element {
   const sides = createMemo<Session[]>(() => active()?.sides() ?? []);
   const all = createMemo<Session[]>((prev) => sideSessions(prev ?? []));
+  const files = createMemo<readonly string[]>(() => filesOf(active()?.id ?? null));
+  const labels = createMemo(() => tabLabels(files()));
+  const card = () => active()?.id ?? null;
   const selected = () => {
     const s = panelTerm();
-    return s ? itemKey({ kind: 'term', id: s.id }) : null;
+    if (s) return itemKey({ kind: 'term', id: s.id });
+    const f = panelFile();
+    return f ? itemKey({ kind: 'file', path: f }) : null;
   };
   return (
     <>
@@ -245,7 +365,7 @@ export function Panel(): JSX.Element {
       />
       {/* The share the divider sets (panelWidth) of the workspace; past what leaves the
           agent 20rem (and the divider's pixel) it gives way, so the agent never goes under.
-          It also shrinks, for when the file pane or the explorer sit beside it too:
+          It also shrinks, for when the explorer sits beside it too:
           the agent's min width (ui/app.tsx) holds, and the panel is what yields. */}
       <aside
         id="panel"
@@ -272,7 +392,9 @@ export function Panel(): JSX.Element {
             activation="manual"
             onValueChange={(value) => {
               const id = sides().find((s) => itemKey({ kind: 'term', id: s.id }) === value)?.id;
-              if (id) go({ panel: 'term', term: id });
+              if (id) return go({ panel: 'term', term: id });
+              const path = files().find((p) => itemKey({ kind: 'file', path: p }) === value);
+              if (path) go({ panel: 'file', file: path });
             }}
             class="min-w-0 flex-1 gap-0"
           >
@@ -291,6 +413,7 @@ export function Panel(): JSX.Element {
               class="h-8 w-full justify-start gap-0.5 overflow-x-auto overflow-y-hidden p-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               <For each={sides()}>{(side) => <TerminalTab side={side} />}</For>
+              <For each={files()}>{(path, i) => <FileTab card={card} path={path} label={labels()[i()] ?? path} />}</For>
             </TabsList>
           </Tabs>
           <DropdownMenu>
@@ -314,7 +437,8 @@ export function Panel(): JSX.Element {
           </DropdownMenu>
         </div>
         {/* Every card's terminals stay here, hidden but for the selected one, so
-          xterm and its scrollback outlive a switch of tab or card. */}
+          xterm and its scrollback outlive a switch of tab or card. The files'
+          views (files/pane.tsx) are drawn into #files, one shown. */}
         <div id="panel-body" class="relative min-h-0 flex-1 overflow-hidden">
           <For each={all()}>
             {(s) => {
@@ -322,6 +446,13 @@ export function Panel(): JSX.Element {
               return Tab ? <Tab item={{ kind: 'term', id: s.id }} /> : null;
             }}
           </For>
+          <section
+            id="files"
+            aria-label="File"
+            tabindex="-1"
+            class="absolute inset-0 flex flex-col bg-background focus:outline-none"
+            hidden={panelFile() === null}
+          />
         </div>
         <KeyBar under="panel" />
       </aside>
@@ -329,11 +460,19 @@ export function Panel(): JSX.Element {
   );
 }
 
-// The panel step: the place's selected tab becomes the panel's terminal. A
-// place that names no open tab is corrected (an unknown id, or tabs open and
-// none selected, gives way to the first; no tabs closes the panel). A terminal
-// the user picked, a new tab or a click, takes the keyboard; one the panel
-// chose for itself, or one a switch of card brings, does not.
+// Once the sessions are listed: the files of cards that are gone are forgotten.
+const [known, setKnown] = syncSignal(false);
+export function restorePanel(): void {
+  setKnown(true);
+}
+
+// The panel step: the place's selected tab becomes the panel's. A place that
+// names no open tab is corrected (an unknown terminal or file, or tabs open and
+// none selected, gives way to the card's last selection, else the first tab; no
+// tabs closes the panel). A file the place names is added to the card's list
+// first: opening it and selecting it are one step. A terminal the user picked,
+// a new tab or a click, takes the keyboard; one the panel chose for itself, or
+// one a switch of card brings, does not.
 export function initPanel(): void {
   bodies.register('term', TerminalBody);
   narrow.addEventListener('change', () => setIsNarrow(narrow.matches));
@@ -341,18 +480,34 @@ export function initPanel(): void {
   document.addEventListener('focusin', (e) =>
     setPanelFocused(e.target instanceof Element && !!e.target.closest('#panel')),
   );
+  // What the file step learns: a link's path resolved (its tab keeps its place),
+  // or a file that can't be shown (no tab).
+  onFileEvents({ resolved: renameFile, dropped: dropFile });
 
   onPlace('panel', (to, from, _signal, initial) => {
     const card = store.sessions.find((c) => c.id === to.tab) ?? null;
     const sides = card?.sides() ?? [];
-    const fix = reconcile(termItems(sides.map((s) => s.id)), to);
-    const want = fix ?? to;
+    // A relative path is a tab once the daemon resolves it (renameFile); until then it
+    // counts as open here.
+    const pending = to.panel === 'file' && to.file && !isResolved(to.file) ? to.file : null;
+    if (card && to.panel === 'file' && to.file && !pending) addFile(card.id, to.file);
+    const files = card ? [...filesOf(card.id)] : [];
+    if (pending && !files.includes(pending)) files.push(pending);
+    const items = [...termItems(sides.map((s) => s.id)), ...fileItems(files)];
+    const fix = reconcile(items, to, card ? lastPick(card.id) : null);
+    const want = { ...to, ...fix };
     const side = want.panel === 'term' ? (sides.find((s) => s.id === want.term) ?? null) : null;
     const picked = side !== null && side !== panelTerm() && !fix && !initial && from.tab === to.tab;
     // Under 800px the panel gives the screen back to the agent when it has no
     // tab to show, and when another card comes forward.
     if (want.panel === null || from.tab !== to.tab) showAgent();
+    const file = want.panel === 'file' ? want.file : null;
+    // A file opened under 800px (a clicked path, the explorer) has the screen, as
+    // a new terminal does.
+    if (file && narrow.matches && !initial && !fix && from.tab === to.tab && from.file !== file) setPanelCovers(true);
     setPanelTerm(side);
+    setPanelFile(file);
+    if (card) setLastPick(card.id, side ? { kind: 'term', id: side.id } : file ? { kind: 'file', path: file } : null);
     if (side && looked(side)) {
       side.setUnread(false);
       clearBell(side);
@@ -363,19 +518,33 @@ export function initPanel(): void {
     return fix;
   });
 
-  // The card's side terminals change (made, closed or exited here, or made in
-  // another browser): the selection follows. A switch of card is the step's.
+  // The card's side terminals or files change (made, closed or exited here, or
+  // made in another browser): the selection follows. A switch of card is the step's.
   let lastCard: string | null = null;
   createEffect(
-    () => ({ card: active()?.id ?? null, ids: (active()?.sides() ?? []).map((s) => s.id) }),
-    ({ card, ids }) =>
+    () => ({
+      card: active()?.id ?? null,
+      ids: (active()?.sides() ?? []).map((s) => s.id),
+      files: filesOf(active()?.id ?? null),
+    }),
+    ({ card, ids, files }) =>
       untrack(() => {
         const sameCard = card !== null && card === lastCard;
         lastCard = card;
         const place = here();
         if (!sameCard || place.tab !== card) return;
-        const fix = reconcile(termItems(ids), place);
+        // A link's path the daemon has not resolved yet is the step's to settle.
+        if (place.panel === 'file' && place.file && !isResolved(place.file)) return;
+        const fix = reconcile([...termItems(ids), ...fileItems(files)], place, lastPick(card));
         if (fix) go(fix, 'replace');
       }),
+  );
+
+  // Cards that are closed take their files with them, once the sessions are known.
+  createEffect(
+    () => (known() ? sessionList().map((s) => s.id) : null),
+    (ids) => {
+      if (ids) pruneFiles(ids);
+    },
   );
 }

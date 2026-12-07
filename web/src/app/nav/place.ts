@@ -1,7 +1,7 @@
 export type View = 'terms' | 'board';
 export type Step = 'tab' | 'view' | 'drawer' | 'panel' | 'file' | 'explorer' | 'palette';
-// What the panel's selected tab shows. Only `term` is read from a link so far;
-// the rest arrive with their tabs.
+// What the panel's selected tab shows. `term` and `file` are read from a link so
+// far; the rest arrive with their tabs.
 export type PanelKind = 'explorer' | 'pr' | 'term' | 'file';
 export type Place = {
   tab: string | null;
@@ -12,6 +12,7 @@ export type Place = {
   view: View;
   // On the board: the tab's terminal shows in a drawer beside it.
   drawer: boolean;
+  // With `panel` `file`, the File tab it shows, and the line it scrolls to.
   file: string | null;
   line: number | null;
   explorer: boolean;
@@ -40,19 +41,22 @@ export function fromQuery(q: URLSearchParams): Partial<Place> {
   const out: Partial<Place> = {};
   const tab = q.get('tab');
   if (tab && tab.length <= MAX_VALUE) out.tab = tab;
-  // `term=<id>` alone selects a side terminal, as `panel=term&term=<id>` does.
+  // `term=<id>` alone selects a side terminal, as `panel=term&term=<id>` does,
+  // and `file=<path>` alone a File tab (which wins over a terminal).
   const term = q.get('term');
   if (term && term.length <= MAX_VALUE) {
     out.term = term;
     out.panel = 'term';
   }
-  if (q.get('panel') === 'term') out.panel = 'term';
+  const panel = q.get('panel');
+  if (panel === 'term' || panel === 'file') out.panel = panel;
   const view = q.get('view');
   if (view === 'terms' || view === 'board') out.view = view;
   if (view === 'board' && q.get('drawer') === '1') out.drawer = true;
   const file = q.get('file');
   if (file && file.length <= MAX_FILE) {
     out.file = file;
+    if (panel !== 'term') out.panel = 'file';
     const raw = q.get('line');
     if (raw && raw.length <= MAX_VALUE && /^\d+$/.test(raw) && Number(raw) > 0) out.line = Number(raw);
   }
@@ -82,8 +86,9 @@ export function toQuery(p: Place, keep: URLSearchParams): string {
 }
 
 // A push closes the palette unless the patch sets it; a different tab drops the old tab's file
-// and panel selection. Naming a terminal selects the panel's terminal; with another tab
-// (or none) selected, the panel has no terminal.
+// and panel selection. Naming a terminal selects the panel's terminal, naming a file its File
+// tab (the file, when both are named); with another tab (or none) selected, the panel has
+// neither.
 export function merge(from: Place, patch: Partial<Place>, how: 'push' | 'replace'): Place {
   const to = { ...from, ...patch };
   if (to.view !== 'board') to.drawer = false;
@@ -92,7 +97,9 @@ export function merge(from: Place, patch: Partial<Place>, how: 'push' | 'replace
   if (patch.tab !== undefined && patch.tab !== from.tab && patch.term === undefined) to.term = null;
   if (patch.tab !== undefined && patch.tab !== from.tab && patch.panel === undefined) to.panel = null;
   if (patch.term && patch.panel === undefined) to.panel = 'term';
+  if (patch.file && patch.panel === undefined) to.panel = 'file';
   if (to.panel !== 'term') to.term = null;
+  if (to.panel !== 'file') to.file = null;
   if (patch.file !== undefined && patch.line === undefined) to.line = null;
   if (!to.file) to.line = null;
   return to;
@@ -103,18 +110,9 @@ export function changed(from: Place, to: Place): Step[] {
   if (from.tab !== to.tab) out.push('tab');
   if (from.view !== to.view) out.push('view');
   if (from.drawer !== to.drawer) out.push('drawer');
-  if (from.panel !== to.panel || from.term !== to.term) out.push('panel');
+  if (from.panel !== to.panel || from.term !== to.term || from.file !== to.file) out.push('panel');
   if (from.file !== to.file || from.line !== to.line) out.push('file');
   if (from.explorer !== to.explorer) out.push('explorer');
   if (from.palette !== to.palette) out.push('palette');
   return out;
-}
-
-export function fileAction(from: Place, to: Place): 'keep' | 'adopt' | 'open' | 'close' {
-  if (!to.file) {
-    if (from.tab !== to.tab) return 'adopt';
-    return from.file ? 'close' : 'keep';
-  }
-  if (from.tab === to.tab && from.file === to.file && from.line === to.line) return 'keep';
-  return 'open';
 }

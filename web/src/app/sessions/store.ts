@@ -302,7 +302,7 @@ export function activate(s: Session | null): void {
   }
   // What follows, and the listeners, read the new tab.
   flush();
-  loadedPane()?.show(s?.id ?? null);
+  loadedPane()?.select(null);
   updateBadge();
   if (s && !document.hidden) clearBell(s);
   rememberActive();

@@ -10,7 +10,6 @@ import { setBoardLayout, toggleBoard } from '../board/view.tsx';
 import { focusAgentSurface } from '../chat/deliver.ts';
 import { daemonFetch } from '../daemon/client.ts';
 import { searchFiles, toggleExplorer } from '../explorer/explorer.ts';
-import { loadedPane } from '../files/open.tsx';
 import {
   Command,
   CommandEmpty,
@@ -23,6 +22,7 @@ import {
 import { Dialog, DialogContent, DialogTitle } from '../kit/dialog.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { back, backPastPalette, go, here, isLeavingPalette, isPaletteEntry } from '../nav/router.ts';
+import { closeSelectedFile } from '../panel/panel.tsx';
 import {
   addRemoteDevice,
   forgetRemote,
@@ -88,8 +88,8 @@ function paletteSessions(): PaletteSession[] {
 function palettePages(): ReturnType<typeof pages> {
   const active = store.active;
   return pages({
-    hasFile: !!active && !!loadedPane()?.hasFile(active.id),
-    closeFile: () => go({ file: null }),
+    hasFile: !!active && here().panel === 'file',
+    closeFile: closeSelectedFile,
     about: aboutRows,
     performance: performanceView,
     toggleExplorer,

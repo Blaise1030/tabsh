@@ -39,14 +39,14 @@ test('the explorer shows the tab\'s project and opens a file in the pane', async
     expect(img).toBeNull();
   });
 
-  await test.step('clicking a file opens it in the pane', async () => {
+  await test.step('clicking a file opens it in a File tab', async () => {
     await row('src').click();
     await row('main.rs').click();
-    await expect(page.locator('#pane')).toBeVisible();
-    await expect(page.locator('#pane .pane-head')).toContainText('main.rs');
-    // The tree keeps the window's right edge; the file opens beside it.
+    await expect(page.locator('#panel')).toBeVisible();
+    await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('main.rs');
+    // The tree keeps the window's right edge; the file opens in the panel beside it.
     const box = async (sel: string) => (await page.locator(sel).boundingBox())!;
-    expect((await box('#explorer')).x).toBeGreaterThan((await box('#pane')).x);
+    expect((await box('#explorer')).x).toBeGreaterThan((await box('#panel')).x);
   });
 
   await test.step('the width survives a reload', async () => {

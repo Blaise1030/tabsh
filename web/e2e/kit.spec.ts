@@ -126,7 +126,7 @@ test('the terminals, explorer, pane and palette are all kit controls, with no Ba
 
   await test.step('the file pane', async () => {
     await page.locator('#explorer').getByRole('treeitem', { name: 'README.md', exact: true }).click();
-    await expect(page.locator('#pane')).toBeVisible();
+    await expect(page.locator('#panel')).toBeVisible();
     await expectOnKit(page);
   });
 

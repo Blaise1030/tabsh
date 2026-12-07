@@ -1,21 +1,21 @@
-// Which file each tab shows, kept in this browser so a reload reopens it.
-const FILES_KEY = 'tabsh.files';
+// Where a card's open files are kept in this browser, so a reload reopens them:
+// the text under `tabsh.panel` (what it holds, and how it is read, is
+// panel/model.ts's). `tabsh.files`, where an earlier version kept one file per
+// card, is read once when there is no `tabsh.panel` yet, then removed.
+const PANEL_KEY = 'tabsh.panel';
+const LEGACY_KEY = 'tabsh.files';
 
-export function rememberedFiles(): Record<string, string> {
+export function readRemembered(): { panel: string | null; legacy: string | null } {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(FILES_KEY) ?? '{}');
-    return v && typeof v === 'object' ? (v as Record<string, string>) : {};
+    return { panel: localStorage.getItem(PANEL_KEY), legacy: localStorage.getItem(LEGACY_KEY) };
   } catch {
-    return {};
+    return { panel: null, legacy: null };
   }
 }
 
-// `path` null forgets the tab's file.
-export function rememberFile(sessionId: string, path: string | null): void {
-  const files = rememberedFiles();
-  if (path === null) delete files[sessionId];
-  else files[sessionId] = path;
+export function writeRemembered(text: string): void {
   try {
-    localStorage.setItem(FILES_KEY, JSON.stringify(files));
+    localStorage.setItem(PANEL_KEY, text);
+    localStorage.removeItem(LEGACY_KEY);
   } catch {}
 }

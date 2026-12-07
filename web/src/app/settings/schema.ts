@@ -142,7 +142,6 @@ export interface Settings {
   typingSound: string;
   needsInputSound: string; // played when a card starts needing input
   completedSound: string; // played when a card completes
-  paneWidth: number;
   panelWidth: number; // the panel beside the agent, as a share of the drawer's content width
   drawerWidth: number; // the board's drawer, as a share of the page's width
   explorerOpen: boolean;
@@ -175,7 +174,6 @@ export function defaults(isMac: boolean): Settings {
     typingSound: 'mx-black-pbt',
     needsInputSound: 'ping',
     completedSound: 'arpeggio',
-    paneWidth: 0.5,
     panelWidth: PANEL_WIDTH.default,
     drawerWidth: 0.5,
     explorerOpen: false,
@@ -234,10 +232,6 @@ export function cleanSettings(stored: Record<string, unknown>, isMac: boolean): 
     typingSound: TYPING_SOUNDS[str(stored.typingSound)] ? str(stored.typingSound) : d.typingSound,
     needsInputSound: CARD_SOUNDS[str(stored.needsInputSound)] ? str(stored.needsInputSound) : d.needsInputSound,
     completedSound: CARD_SOUNDS[str(stored.completedSound)] ? str(stored.completedSound) : d.completedSound,
-    paneWidth:
-      typeof stored.paneWidth === 'number' && stored.paneWidth >= 0.2 && stored.paneWidth <= 0.8
-        ? stored.paneWidth
-        : d.paneWidth,
     panelWidth:
       typeof stored.panelWidth === 'number' && Number.isFinite(stored.panelWidth)
         ? Math.min(PANEL_WIDTH.max, Math.max(PANEL_WIDTH.min, stored.panelWidth))

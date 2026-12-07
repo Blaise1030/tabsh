@@ -17,8 +17,8 @@ test('cleanSettings keeps valid values and drops unknown ones', () => {
   assert.equal(cleanSettings({ theme: 'gone' }, true).theme, 'tabsh');
   assert.equal(cleanSettings({ theme: 'webterm' }, true).theme, 'tabsh');
   assert.equal(cleanSettings({ fontSize: 17 }, true).fontSize, 13);
-  assert.equal(cleanSettings({ paneWidth: 0.9 }, true).paneWidth, 0.5);
-  assert.equal(cleanSettings({ paneWidth: 0.3 }, true).paneWidth, 0.3);
+  // The file pane's width setting is retired with the pane: a File tab sits in the panel.
+  assert.equal('paneWidth' in cleanSettings({ paneWidth: 0.3 }, true), false);
   assert.equal(cleanSettings({ typingSound: 'off' }, true).typingSound, 'off');
   assert.equal(cleanSettings({ needsInputSound: 'pop' }, true).needsInputSound, 'pop');
   assert.equal(cleanSettings({ completedSound: 'off' }, true).completedSound, 'off');

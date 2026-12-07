@@ -44,12 +44,13 @@ test('explorer changes include file-opening flows', () => {
   assert.ok(result.specs.includes('e2e/pane.spec.ts'));
 });
 
-test('panel changes run the panel, the terminals it holds and its phone layout', () => {
+test('panel changes run the panel, the terminals, the files it holds and its phone layout', () => {
   assert.deepEqual(selectE2e(['web/src/app/panel/model.ts']), {
     mode: 'selected',
     specs: [
-      'e2e/kit.spec.ts', 'e2e/navigation.spec.ts', 'e2e/panel.spec.ts', 'e2e/side-terminals.spec.ts',
-      'e2e/smoke.spec.ts', 'e2e/tabs.spec.ts', 'e2e/touch.spec.ts',
+      'e2e/editor-comments.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts', 'e2e/pane.spec.ts',
+      'e2e/panel.spec.ts', 'e2e/side-terminals.spec.ts', 'e2e/smoke.spec.ts', 'e2e/tabs.spec.ts',
+      'e2e/touch.spec.ts',
     ],
   });
 });

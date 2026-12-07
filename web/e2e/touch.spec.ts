@@ -379,6 +379,38 @@ test('closing the last panel tab gives the screen back to the agent', async ({ p
   await expect(page.getByRole('button', { name: 'Back to agent' })).toBeHidden();
 });
 
+test('a File tab has the screen on a phone, and Back returns to the agent', async ({ page, daemon, project }) => {
+  const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
+  await openApp(page, daemon, { phone: true });
+  await expect(agentTerm(page)).toBeVisible();
+  await typeInTerminal(page, `cd '${project}'`);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#panel')).toBeHidden();
+
+  // Opening a file from the explorer puts its tab on screen in the agent's place.
+  await page.getByRole('button', { name: 'Toggle file explorer' }).locator('visible=true').tap();
+  await row('README.md').tap();
+  const back = page.getByRole('button', { name: 'Back to agent' });
+  await expect(page.locator('#panel .pane-view:not([hidden])')).toBeVisible();
+  await expect(agentTerm(page)).toBeHidden();
+  await expect(back).toBeVisible();
+  await expect(page.locator('#panel').getByRole('tab', { name: 'README.md' })).toHaveAttribute('aria-selected', 'true');
+
+  // Back gives the agent the screen; the tab is kept, and the Panel menu lists it.
+  await back.tap();
+  await expect(agentTerm(page)).toBeVisible();
+  await expect(page.locator('#panel')).toBeHidden();
+  await panelMenuButton(page).tap();
+  await page.getByRole('menuitem', { name: 'README.md', exact: true }).tap();
+  await expect(page.locator('#panel .pane-view:not([hidden])')).toBeVisible();
+  await expect(agentTerm(page)).toBeHidden();
+
+  // Closing the last tab gives the screen back to the agent.
+  await page.locator('#panel').getByRole('button', { name: 'Close README.md' }).tap();
+  await expect(page.locator('#panel')).toBeHidden();
+  await expect(agentTerm(page)).toBeVisible();
+});
+
 test('the key bar sits under the terminal that has focus, and types into it', async ({ page, daemon }) => {
   await openApp(page, daemon, { phone: true });
   const bar = page.getByRole('toolbar', { name: 'Terminal keys' });

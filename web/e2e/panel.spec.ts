@@ -509,19 +509,19 @@ test('the agent keeps 20rem, and the panel gives way', async ({ page, daemon, pr
   expect(p!.x + p!.width).toBeLessThanOrEqual(w!.x + w!.width + 1);
 });
 
-// F2.5: the panel is what gives way when the file pane and the explorer take room too.
-test('the agent keeps 20rem with the file pane and the explorer open beside the panel', async ({
+// F2.5: the panel is what gives way when the explorer takes room too, with a File tab open in it.
+test('the agent keeps 20rem with a File tab in the panel and the explorer open beside it', async ({
   page,
   daemon,
   project,
 }) => {
   const card = await cardIn(page, daemon, project);
   await sideFor(page, daemon, card);
-  await page.setViewportSize({ width: 1400, height: 800 });
+  await page.setViewportSize({ width: 1000, height: 800 });
   await openApp(page, daemon);
   const file = encodeURIComponent(`${project}/README.md`);
   await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${card}&file=${file}&explorer=1#token=${daemon.token}`);
-  await expect(page.locator('#pane')).toBeVisible();
+  await expect(page.locator('#files')).toBeVisible();
   await expect(page.locator('#explorer')).toBeVisible();
   await expect(panel(page)).toBeVisible();
   const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
