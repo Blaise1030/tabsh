@@ -57,6 +57,8 @@ export const seen = (box: Box | null, clip: Box): boolean;
 // null = the card has no row on the page (hidden by a filter, folded, not mounted).
 export type Motion = { kind: 'slide'; from: Box; to: Box } | { kind: 'fade-out'; at: Box } | { kind: 'fade-in' } | { kind: 'none' };
 export function planMove(from: Box | null, to: Box | null, clip: Box): Motion; // none when from and to are the same box
+// F4.2: whether another animation may start while `running` are in flight (limit 8).
+export const canStart = (running: number, limit = 8): boolean => running < limit;
 // The menu's mark: expectMove(id, status, now), takeMark(id, status, now) -> true once, false after 3 s.
 export function expectMove(marks: Marks, id: string, status: Status, now: number): void;
 export function takeMark(marks: Marks, id: string, status: Status, now: number): boolean;
@@ -76,7 +78,7 @@ export function setMotion(fn: (id: string, apply: () => void) => void): void; //
 
 - **Unit** (`web/src/app/board/motion.test.ts`): `clipBox` and `seen` (half in, edge cases, zero size); `planMove`'s table: seen to seen is a slide, equal boxes none, seen to unseen a fade-out, unseen to seen a fade-in, neither none, null boxes; `canStart(running, limit)` (the cap of F4.2); the mark table: consumed once, expired after 3 s, a different status, the echo before the response, a drop to the same status within 3 s (F1.1, F2.1–F2.3, F3.1, F4.2). The gates that need the page (reduced motion, `document.hidden`, the board hidden) are checked before any layout read, and are covered by the e2e.
 - **Existing e2e.** No config default changes: the existing specs now run the animated path, which many read right after a move. The full suite runs; a spec that fails because of a slide gets `test.use({ reducedMotion: 'reduce' })` at its file level, and is named in the PR.
-- **New e2e** (`web/e2e/board-motion.spec.ts`). A init script wraps `Element.prototype.animate` so every animation starts paused, and a test finishes them explicitly (`document.getAnimations()`), so no assertion races the 250 ms. A ghost is found by `[data-board-ghost]`; the real cards by the existing `col()` and role helpers.
+- **New e2e** (`web/e2e/board-motion.spec.ts`). An init script wraps `Element.prototype.animate` so every animation starts paused, and a test finishes them explicitly (`document.getAnimations()`), so no assertion races the 250 ms. A ghost is found by `[data-board-ghost]`; the real cards by the existing `col()` and role helpers.
   1. *a hook move slides a ghost* in the columns, the list and Focus (inside the top list, between the top list and the stack, between groups): the ghost is outside `#board`, `aria-hidden`, `inert`, within the board's box, the real card sits at its new place, then the ghost is gone and the card shows; a hook move to the end of a column slides to the end position (F1.1, F1.2, F1.3).
   2. *the real card works while its ghost flies*: click, Enter and the card menu on it (F1.3).
   3. *a ghost is cancelled* by: a second hook move (a new ghost starts from the first's place), a drop, a menu move, the Archive rollback, a delete, a filter change, a layout switch, the board hidden, and the page hidden (`document.hidden` overridden, then `visibilitychange`); the real card shows each time (F1.4).
