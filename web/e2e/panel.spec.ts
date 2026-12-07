@@ -473,13 +473,13 @@ test('dragging the panel divider sets its width, kept across a reload and clampe
   expect(await panelShare(page)).toBeCloseTo(0.45, 1);
 
   const ws = (await page.locator('#workspace').boundingBox())!;
-  await dragDividerTo(page, ws.x + ws.width * 0.6);
-  await expect.poll(() => panelShare(page)).toBeCloseTo(0.4, 1);
-  await expect.poll(async () => (await settingsOf(page, daemon)).panelWidth).toBeCloseTo(0.4, 1);
+  await dragDividerTo(page, ws.x + ws.width * 0.7);
+  await expect.poll(() => panelShare(page)).toBeCloseTo(0.3, 1);
+  await expect.poll(async () => (await settingsOf(page, daemon)).panelWidth).toBeCloseTo(0.3, 1);
 
   await page.reload();
   await expect(panel(page)).toBeVisible();
-  expect(await panelShare(page)).toBeCloseTo(0.4, 1);
+  expect(await panelShare(page)).toBeCloseTo(0.3, 1);
 
   // Far left: the share stops at 0.8. Far right: at 0.2.
   await dragDividerTo(page, ws.x + 5);
@@ -590,7 +590,7 @@ test('Back and Forward walk the selected panel tab, and closing a tab adds no st
   const before = await entries(page);
   await panel(page).getByRole('button', { name: 'Close Terminal 4' }).click();
   await expect(panelTab(page, 'Terminal 4')).toHaveCount(0);
-  await expect(selected(page)).toHaveCount(1);
+  await expect(selected(page)).toHaveText('Terminal 1');
   expect(await entries(page)).toBe(before);
   // Back goes to the tab selected before the closed one, not through it.
   await page.goBack();
