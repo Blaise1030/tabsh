@@ -85,7 +85,9 @@ function PrCard(props: { session: Session }): JSX.Element {
           </div>
         )}
       </Show>
-      <Show when={card().prError}>{(err) => <p class="pr-error m-0 text-destructive text-xs">{err()}</p>}</Show>
+      <Show when={card().prError}>
+        {(err) => <p class="pr-error m-0 wrap-anywhere text-destructive text-xs">{err()}</p>}
+      </Show>
     </div>
   );
 }

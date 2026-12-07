@@ -2,8 +2,8 @@
 // last had selected. The files are kept in this browser (`tabsh.panel`) and read
 // back on a reload; the terminals are the daemon's, so they are not here. Whether
 // a card's Explorer or Pull request is open is kept in memory for now (a reload
-// brings back the one the place selects). Written by the panel step (a file or the Explorer
-// opened), by the files' own events (a path the daemon resolved, a file that
+// brings back the one the place selects). Written by the panel step (a file, the Explorer
+// or the Pull request opened), by the files' own events (a path the daemon resolved, a file that
 // could not be read) and by a tab's close.
 
 import { readRemembered, writeRemembered } from '../files/remember.ts';

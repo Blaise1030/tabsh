@@ -833,3 +833,22 @@ test('F2.3: picking Explorer or Pull request again selects the open tab, and Bac
     await expect(tabs).toHaveCount(2);
   });
 });
+
+test('a link to the Pull request selects it on a worktree card, and on a plain card selects nothing', async ({ page }) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    const worktreeId = await openNewCard(page, repo, 'Linked worktree', true);
+    const plainId = await openNewCard(page, repo, 'Linked plain', false);
+    const open = (id: string) => page.goto(`${daemon.baseUrl}/app/?tab=${id}&view=board&drawer=1&panel=pr`);
+
+    await open(plainId);
+    await expect(panelMenuButton(page)).toBeVisible();
+    await expect(panelTab(page, 'Pull request')).toHaveCount(0);
+    await expect(panel(page)).toBeHidden();
+
+    // A reload of a link to the worktree card's Pull request brings its tab back, selected.
+    await open(worktreeId);
+    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    await expect(prBody(page)).toContainText(`tabsh/${worktreeId}`);
+  });
+});

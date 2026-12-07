@@ -4,8 +4,8 @@
 // card's side terminals are its terminal tabs (the daemon's `sides`, so another
 // browser's show too); each file it has open is a File tab (kept in this
 // browser, tabs.ts); the Explorer is one tab per card, the file tree of
-// `explorer/`, and so is the Pull request (worktree cards only, pr.tsx). The tab bodies live in a registry by kind, so the pull request
-// tab adds an entry rather than edits this one.
+// `explorer/`, and so is the Pull request (worktree cards only, pr.tsx). The tab
+// bodies live in a registry by kind, so a kind's feature registers its own.
 //
 // Which tab is selected is part of the place (`panel`, with `term` or `file`);
 // the panel step below applies it, and `go()` moves it. Opening a terminal makes

@@ -5,7 +5,7 @@
 
 import type { PanelKind, Place } from '../nav/place.ts';
 
-// One tab. A kind is added here with the slice that builds its body.
+// One tab.
 export type PanelItem =
   | { kind: 'explorer' }
   | { kind: 'pr' }
