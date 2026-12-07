@@ -14,7 +14,7 @@ import { adoptToken } from './daemon/token.ts';
 import { initExplorer } from './explorer/explorer.ts';
 import { initFilePane, loadedPane, restoreFiles } from './files/open.tsx';
 import { rememberedFiles } from './files/remember.ts';
-import { go, startRouter } from './nav/router.ts';
+import { startRouter } from './nav/router.ts';
 import { initPalette } from './palette/init.ts';
 import { initPanel } from './panel/panel.tsx';
 import { initPwa } from './pwa/register.ts';
