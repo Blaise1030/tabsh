@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   addPath,
+  changeFile,
+  changeNote,
   createRegistry,
   dropPath,
   explorerItems,
@@ -15,8 +17,10 @@ import {
   readStored,
   reconcile,
   renamePath,
+  statusLabel,
   tabLabels,
   termItems,
+  unlisted,
   withOpen,
   writeStored,
 } from './model.ts';
@@ -317,4 +321,24 @@ test("with tabs open and none selected, the card's last selection, the Pull requ
 test('the Pull request stays open when a file is selected, and the file needs no correction', () => {
   const items = panelItems(false, [], ['/r/a.ts'], true);
   assert.equal(reconcile(items, { panel: 'file', term: null, file: '/r/a.ts' }), undefined);
+});
+
+test('F6.4: a changed file opens by its path under the worktree root, and a deleted one is not openable', () => {
+  const root = '/data/worktrees/abc';
+  assert.equal(changeFile(root, { path: 'src/a.rs', status: 'M' }), '/data/worktrees/abc/src/a.rs');
+  assert.equal(changeFile(root, { path: 'moved.txt', status: 'R', from: 'old.txt' }), '/data/worktrees/abc/moved.txt');
+  assert.equal(changeFile(root, { path: 'new.txt', status: 'A' }), '/data/worktrees/abc/new.txt');
+  assert.equal(changeFile(root, { path: 'gone.txt', status: 'D' }), null);
+});
+
+test('F6.5: the tab says how many changed files it does not list, and nothing when it lists them all', () => {
+  assert.equal(unlisted(0), null);
+  assert.equal(unlisted(1), '1 more file not shown');
+  assert.equal(unlisted(12), '12 more files not shown');
+});
+
+test('F6.3: a status reads as added, modified, deleted or renamed, and a rename names the old path', () => {
+  assert.deepEqual((['A', 'M', 'D', 'R'] as const).map(statusLabel), ['Added', 'Modified', 'Deleted', 'Renamed']);
+  assert.equal(changeNote({ path: 'b', status: 'R', from: 'a' }), 'from a');
+  assert.equal(changeNote({ path: 'b', status: 'M' }), null);
 });

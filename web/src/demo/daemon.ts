@@ -125,6 +125,8 @@ interface Info {
   acp_command?: string | null;
   // Set on a side terminal: the card it belongs to.
   parent?: string | null;
+  // Set on a worktree card: its branch, which gives it a Pull request tab.
+  branch?: string | null;
 }
 interface Shell {
   info: Info;
@@ -252,6 +254,8 @@ claude.info.note = 'Run the tests before I commit?';
 // Open on claude's tab, the one asking for you (sessions/store.ts's key).
 storage.setItem('tabsh.active', claude.info.id);
 claude.info.agent_command = 'claude';
+// A worktree card, so the panel's Pull request tab shows what its branch changed.
+claude.info.branch = 'tabsh/fix-refund-status';
 
 // ---- the board's figure ----------------------------------------------------
 // Framed at ?view=board (fig. 2), the demo is a fuller board: a card per agent,
@@ -309,6 +313,8 @@ const FILES: Record<string, Record<string, string>> = {
       'export function Cart({ items }: { items: Item[] }) {\n  const total = items.reduce((sum, i) => sum + i.price * i.qty, 0);\n  return <aside className="cart">Total: {format(total)}</aside>;\n}\n',
     'src/refund.ts':
       "export async function refund(order: Order) {\n  if (order.status !== 'paid') throw new Error('only a paid order can be refunded');\n  return payments.refund(order.paymentId, order.total);\n}\n",
+    'src/refund.test.ts':
+      "import { refund } from './refund';\n\ntest('an unpaid order is not refunded', async () => {\n  await expect(refund({ status: 'open' } as Order)).rejects.toThrow('paid');\n});\n",
     'src/main.tsx':
       "import { createRoot } from 'react-dom/client';\nimport { App } from './App';\n\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
   },
@@ -781,6 +787,24 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
     }
     if (method === 'POST' && action === 'pr') {
       return json({ error: 'Create PR is not available in the demo' }, 400);
+    }
+    if (method === 'GET' && action === 'changes') {
+      if (!sh.info.branch || sh.info.parent)
+        return json({ error: 'not a worktree card: it has no branch to compare' }, 400);
+      // What the refund fix touched: one of each status. A deleted file has no row to open.
+      const root = rootOf(sh);
+      return json({
+        root,
+        base: 'origin/main',
+        branch: sh.info.branch,
+        files: [
+          { path: 'src/legacy-refund.ts', status: 'D' },
+          { path: 'src/main.tsx', status: 'R', from: 'src/index.tsx' },
+          { path: 'src/refund.test.ts', status: 'A' },
+          { path: 'src/refund.ts', status: 'M' },
+        ],
+        truncated: 0,
+      });
     }
     if (method === 'PATCH' && action === 'status') {
       sh.info = { ...sh.info, status: String(b.status), status_at: now() };
