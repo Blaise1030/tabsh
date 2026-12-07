@@ -10,6 +10,7 @@
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, For, untrack } from 'solid-js';
 import { api } from '../daemon/client.ts';
+import { DIVIDER } from '../explorer/sidebar.tsx';
 import { Button } from '../kit/button.tsx';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../kit/dropdown-menu.tsx';
 import { listen } from '../kit/listen.ts';
@@ -134,7 +135,12 @@ function TerminalTab(props: { side: Session }): JSX.Element {
     >
       <TabsTrigger
         value={itemKey({ kind: 'term', id: side.id })}
-        class={cn('h-7 max-w-48 flex-none pr-6', { unread: side.unread(), bell: side.bell() }, DOT)}
+        // The selected mark sits on the tab's own edge: the strip scrolls, so it would be cut off below.
+        class={cn(
+          'h-7 max-w-48 flex-none pr-6 group-data-[orientation=horizontal]/tabs:after:bottom-0',
+          { unread: side.unread(), bell: side.bell() },
+          DOT,
+        )}
         // Picking the tab that is already selected gives its terminal the keyboard
         // (a pick of another one does, through the place). Native: it runs before the
         // tab's own focus handling, so the terminal has the last word.
@@ -163,59 +169,82 @@ export function Panel(): JSX.Element {
     return s ? itemKey({ kind: 'term', id: s.id }) : null;
   };
   return (
-    <aside
-      id="panel"
-      aria-label="Panel"
-      hidden={!shown()}
-      class="flex min-w-0 flex-[0_0_calc(var(--panel-width,.45)*100%)] flex-col border-l border-foreground/10 bg-background max-[799px]:hidden"
-    >
-      <div class="panel-bar flex h-9 flex-none items-center gap-1 px-1.5">
-        <Tabs
-          value={selected()}
-          // An arrow moves focus along the strip; Enter or Space picks. Picking a
-          // terminal takes the keyboard into it, so picking on arrival would end the walk.
-          activation="manual"
-          onValueChange={(value) => {
-            const id = sides().find((s) => itemKey({ kind: 'term', id: s.id }) === value)?.id;
-            if (id) go({ panel: 'term', term: id });
-          }}
-          class="min-w-0 flex-1 gap-0"
-        >
-          <TabsList variant="line" aria-label="Panel tabs" class="h-8 w-full justify-start gap-0.5 p-0">
-            <For each={sides()}>{(side) => <TerminalTab side={side} />}</For>
-          </TabsList>
-        </Tabs>
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={(trigger) => (
-              <Button
-                {...trigger}
-                variant="ghost"
-                size="icon-xs"
-                class="flex-none"
-                aria-label="Add panel tab"
-                title="Add panel tab"
-              >
-                {icons.plus()}
-              </Button>
-            )}
-          />
-          <DropdownMenuContent aria-label="Panel" side="bottom" align="end" class="min-w-40">
-            <Entries />
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-      {/* Every card's terminals stay here, hidden but for the selected one, so
+    <>
+      <div
+        id="panel-divider"
+        class={cn(DIVIDER, 'bg-foreground/10 max-[799px]:hidden')}
+        hidden={!shown()}
+        title="Drag to resize"
+      />
+      {/* The share the divider sets (panelWidth) of the workspace; past what leaves the
+          agent 20rem (and the divider's pixel) it gives way, so the agent never goes under. */}
+      <aside
+        id="panel"
+        aria-label="Panel"
+        hidden={!shown()}
+        class="flex min-w-0 flex-[0_0_min(calc(var(--panel-width,.45)*100%),max(0px,calc(100%_-_20rem_-_1px)))] flex-col bg-background max-[799px]:hidden"
+      >
+        <div class="panel-bar flex h-9 flex-none items-center gap-1 px-1.5">
+          <Tabs
+            value={selected()}
+            // An arrow moves focus along the strip; Enter or Space picks. Picking a
+            // terminal takes the keyboard into it, so picking on arrival would end the walk.
+            activation="manual"
+            onValueChange={(value) => {
+              const id = sides().find((s) => itemKey({ kind: 'term', id: s.id }) === value)?.id;
+              if (id) go({ panel: 'term', term: id });
+            }}
+            class="min-w-0 flex-1 gap-0"
+          >
+            {/* Many tabs scroll the strip sideways: each keeps its width, and the arrow
+              keys bring the focused one into view. */}
+            <TabsList
+              variant="line"
+              aria-label="Panel tabs"
+              // A mouse wheel, which turns up and down, walks the strip sideways.
+              ref={listen('wheel', (e) => {
+                const strip = e.currentTarget as HTMLElement;
+                if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || strip.scrollWidth <= strip.clientWidth) return;
+                e.preventDefault();
+                strip.scrollLeft += e.deltaY;
+              })}
+              class="h-8 w-full justify-start gap-0.5 overflow-x-auto overflow-y-hidden p-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              <For each={sides()}>{(side) => <TerminalTab side={side} />}</For>
+            </TabsList>
+          </Tabs>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={(trigger) => (
+                <Button
+                  {...trigger}
+                  variant="ghost"
+                  size="icon-xs"
+                  class="flex-none"
+                  aria-label="Add panel tab"
+                  title="Add panel tab"
+                >
+                  {icons.plus()}
+                </Button>
+              )}
+            />
+            <DropdownMenuContent aria-label="Panel" side="bottom" align="end" class="min-w-40">
+              <Entries />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        {/* Every card's terminals stay here, hidden but for the selected one, so
           xterm and its scrollback outlive a switch of tab or card. */}
-      <div id="panel-body" class="relative min-h-0 flex-1 overflow-hidden">
-        <For each={all()}>
-          {(s) => {
-            const Tab = bodies.get('term');
-            return Tab ? <Tab item={{ kind: 'term', id: s.id }} /> : null;
-          }}
-        </For>
-      </div>
-    </aside>
+        <div id="panel-body" class="relative min-h-0 flex-1 overflow-hidden">
+          <For each={all()}>
+            {(s) => {
+              const Tab = bodies.get('term');
+              return Tab ? <Tab item={{ kind: 'term', id: s.id }} /> : null;
+            }}
+          </For>
+        </div>
+      </aside>
+    </>
   );
 }
 

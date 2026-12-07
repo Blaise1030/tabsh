@@ -94,6 +94,8 @@ async function expectNoSessionBar(page: Page): Promise<void> {
 test.beforeEach(async ({ page, daemon }) => {
   await dropSessions(page, daemon);
   await setOnboarded(page, daemon, true);
+  // The daemon is the worker's: a width an earlier test saved is not this test's.
+  await savePanelWidth(page, daemon, 0.45);
 });
 test.afterEach(async ({ page, daemon }) => dropSessions(page, daemon));
 
@@ -427,4 +429,176 @@ test('with the panel out of sight, the Panel button wears a background terminal 
   await page.setViewportSize({ width: 1000, height: 800 });
   await expect(panel(page)).toBeVisible();
   await expect(panelMenuButton(page)).not.toContainClass('bell');
+});
+
+async function savePanelWidth(page: Page, daemon: Daemon, panelWidth: number): Promise<void> {
+  const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers: headers(daemon) })).json();
+  const res = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+    headers: headers(daemon),
+    data: { ...now, panelWidth },
+  });
+  expect(res.status()).toBe(204);
+}
+
+const settingsOf = async (page: Page, daemon: Daemon) =>
+  (await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers: headers(daemon) })).json()) as {
+    panelWidth?: number;
+  };
+
+// The share of the workspace the panel takes.
+const panelShare = async (page: Page) => (await width(panel(page))) / (await width(page.locator('#workspace')));
+
+// Drags the panel's divider to `x`, in steps, as a hand would.
+async function dragDividerTo(page: Page, x: number): Promise<void> {
+  const box = (await page.locator('#panel-divider').boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 8 });
+  await page.mouse.up();
+}
+
+// F2.5: dragging the divider sets the panel's width, kept in settings as a
+// share of the workspace (0.2 to 0.8) and applied on reload.
+test('dragging the panel divider sets its width, kept across a reload and clamped to 0.2 to 0.8', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 800 });
+  const card = await cardIn(page, daemon, project);
+  await sideFor(page, daemon, card);
+  await openApp(page, daemon);
+  await expect(panel(page)).toBeVisible();
+  expect(await panelShare(page)).toBeCloseTo(0.45, 1);
+
+  const ws = (await page.locator('#workspace').boundingBox())!;
+  await dragDividerTo(page, ws.x + ws.width * 0.6);
+  await expect.poll(() => panelShare(page)).toBeCloseTo(0.4, 1);
+  await expect.poll(async () => (await settingsOf(page, daemon)).panelWidth).toBeCloseTo(0.4, 1);
+
+  await page.reload();
+  await expect(panel(page)).toBeVisible();
+  expect(await panelShare(page)).toBeCloseTo(0.4, 1);
+
+  // Far left: the share stops at 0.8. Far right: at 0.2.
+  await dragDividerTo(page, ws.x + 5);
+  await expect.poll(async () => (await settingsOf(page, daemon)).panelWidth).toBe(0.8);
+  await dragDividerTo(page, ws.x + ws.width - 5);
+  await expect.poll(async () => (await settingsOf(page, daemon)).panelWidth).toBe(0.2);
+  await expect.poll(() => panelShare(page)).toBeCloseTo(0.2, 1);
+});
+
+// F2.5: the agent never gets narrower than 20rem; the panel gives way first.
+test('the agent keeps 20rem, and the panel gives way', async ({ page, daemon, project }) => {
+  const card = await cardIn(page, daemon, project);
+  await sideFor(page, daemon, card);
+  await page.setViewportSize({ width: 900, height: 800 });
+  await openApp(page, daemon);
+  await savePanelWidth(page, daemon, 0.8);
+  await page.reload();
+  await expect(panel(page)).toBeVisible();
+  const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+  // 0.8 of the workspace would leave the agent about 180px; it keeps 20rem and the panel is the rest.
+  await expect.poll(async () => await width(agent(page))).toBeGreaterThanOrEqual(20 * rem - 1);
+  const [a, p, w] = [
+    await agent(page).boundingBox(),
+    await panel(page).boundingBox(),
+    await page.locator('#workspace').boundingBox(),
+  ];
+  // The panel took more than its default share, then gave way at the agent's 20rem.
+  expect(p!.width).toBeGreaterThan(0.45 * w!.width);
+  expect(p!.width).toBeLessThan(0.8 * w!.width - 1);
+  expect(a!.x + a!.width).toBeLessThanOrEqual(p!.x + 1);
+  expect(p!.x + p!.width).toBeLessThanOrEqual(w!.x + w!.width + 1);
+});
+
+// F2.6: many tabs scroll the strip sideways; it is a tablist the arrows walk.
+test('many panel tabs scroll the strip, and the arrow keys move along it', async ({ page, daemon, project }) => {
+  const card = await cardIn(page, daemon, project);
+  for (let i = 0; i < 12; i++) await sideFor(page, daemon, card);
+  await openApp(page, daemon);
+  const list = panel(page).getByRole('tablist', { name: 'Panel tabs' });
+  await expect(list).toBeVisible();
+  await expect(panel(page).getByRole('tab')).toHaveCount(12);
+  // The strip is wider than its box and scrolls; the panel itself does not widen.
+  const scrolls = () => list.evaluate((el) => ({ scroll: el.scrollWidth, box: el.clientWidth, left: el.scrollLeft }));
+  const before = await scrolls();
+  expect(before.scroll).toBeGreaterThan(before.box);
+  expect(await list.evaluate((el) => getComputedStyle(el).overflowX)).toMatch(/auto|scroll/);
+  expect(await width(panel(page))).toBeLessThan(0.5 * (await width(page.locator('#workspace'))));
+  // Every tab keeps its own width: they are not squeezed to fit.
+  expect(await width(panelTab(page, 'Terminal 12'))).toBeGreaterThan(40);
+
+  // The arrows move focus tab to tab, and the strip follows to show the focused one.
+  await panelTab(page, 'Terminal 1').focus();
+  await page.keyboard.press('End');
+  await expect(panelTab(page, 'Terminal 12')).toBeFocused();
+  await expect.poll(async () => (await scrolls()).left).toBeGreaterThan(0);
+  const last = (await panelTab(page, 'Terminal 12').boundingBox())!;
+  const strip = (await list.boundingBox())!;
+  expect(last.x + last.width).toBeLessThanOrEqual(strip.x + strip.width + 1);
+  await page.keyboard.press('ArrowLeft');
+  await expect(panelTab(page, 'Terminal 11')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  // Past the last tab, the arrow wraps to the first.
+  await expect(panelTab(page, 'Terminal 1')).toBeFocused();
+  await expect.poll(async () => (await scrolls()).left).toBe(0);
+
+  // A tab picked out of sight, or walked back to, is brought into view.
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await expect(panelTab(page, 'Terminal 12')).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(async () => (await scrolls()).left).toBeGreaterThan(0);
+  await page.goBack();
+  await expect(panelTab(page, 'Terminal 1')).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(async () => (await scrolls()).left).toBe(0);
+});
+
+const entries = (page: Page) => page.evaluate(() => navigation.entries().length);
+const selected = (page: Page) => panel(page).getByRole('tab', { selected: true });
+
+// F8.2: Back and Forward walk the selected panel tab; closing a tab is not a step.
+test('Back and Forward walk the selected panel tab, and closing a tab adds no step', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  const card = await cardIn(page, daemon, project);
+  for (let i = 0; i < 4; i++) await sideFor(page, daemon, card);
+  await openApp(page, daemon);
+  await expect(selected(page)).toHaveText('Terminal 1');
+
+  await panelTab(page, 'Terminal 2').click();
+  await expect(selected(page)).toHaveText('Terminal 2');
+  await panelTab(page, 'Terminal 3').click();
+  await expect(selected(page)).toHaveText('Terminal 3');
+  await panelTab(page, 'Terminal 4').click();
+  await expect(selected(page)).toHaveText('Terminal 4');
+
+  await page.goBack();
+  await expect(selected(page)).toHaveText('Terminal 3');
+  await page.goBack();
+  await expect(selected(page)).toHaveText('Terminal 2');
+  await page.goForward();
+  await expect(selected(page)).toHaveText('Terminal 3');
+  await page.goForward();
+  await expect(selected(page)).toHaveText('Terminal 4');
+
+  // Closing the selected tab moves the selection without a step of its own.
+  const before = await entries(page);
+  await panel(page).getByRole('button', { name: 'Close Terminal 4' }).click();
+  await expect(panelTab(page, 'Terminal 4')).toHaveCount(0);
+  await expect(selected(page)).toHaveCount(1);
+  expect(await entries(page)).toBe(before);
+  // Back goes to the tab selected before the closed one, not through it.
+  await page.goBack();
+  await expect(selected(page)).toHaveText('Terminal 3');
+  // Closing a tab that is not selected is no step either.
+  const mid = await entries(page);
+  await panel(page).getByRole('button', { name: 'Close Terminal 1' }).click();
+  await expect(panelTab(page, 'Terminal 1')).toHaveCount(0);
+  expect(await entries(page)).toBe(mid);
+  await expect(selected(page)).toHaveText('Terminal 3');
 });

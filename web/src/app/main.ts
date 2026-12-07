@@ -40,7 +40,7 @@ import { applySettings, current, loadSettings, onApply, terminalOptions } from '
 import { initChime } from './sound/chime.ts';
 import { initTypingSound } from './sound/typing.ts';
 import { App } from './ui/app.tsx';
-import { initDivider, initDrawerDivider } from './ui/divider.ts';
+import { initDivider, initDrawerDivider, initPanelDivider } from './ui/divider.ts';
 import { initDrop } from './ui/drop.ts';
 import { initKeyboardInset } from './ui/keyboard.ts';
 import { initWelcome } from './welcome/welcome.ts';
@@ -122,6 +122,7 @@ createRoot(() => {
   initTypingSound();
   initPalette();
   initDivider();
+  initPanelDivider();
   initDrawerDivider();
   initDrop();
   initKeyboardInset();
