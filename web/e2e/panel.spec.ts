@@ -390,8 +390,8 @@ test('a background terminal marks its tab and the card; the selected one does no
   expect(await draws(panelTab(page, 'Terminal 2'), '::before')).toBe(false);
 });
 
-// F3.4, panel closed: the Panel button wears the mark. Under 800px the panel is
-// hidden (until phones get their own layout), so a terminal there is out of sight.
+// F3.4, panel closed: the Panel button wears the mark. Under 800px the agent has
+// the screen until a panel tab is opened, so a terminal there is out of sight.
 test('with the panel out of sight, the Panel button wears a background terminal mark', async ({
   page,
   daemon,
@@ -403,10 +403,6 @@ test('with the panel out of sight, the Panel button wears a background terminal 
   await openApp(page, daemon);
   await expect(panel(page)).toBeHidden();
   await expect(panelMenuButton(page)).not.toContainClass('bell');
-  // Under 800px nothing can be seen in the panel, so the menu starts no shell.
-  await addTerminal(page, { seen: false });
-  await page.waitForTimeout(500);
-  expect((await sessions(page, daemon)).filter((s) => s.parent)).toHaveLength(1);
   const side = (await sessions(page, daemon)).find((s) => s.parent)!;
   // The terminal in the hidden panel prints, then rings: only the daemon sees
   // it, through a socket of its own.

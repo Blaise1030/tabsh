@@ -109,6 +109,10 @@ export const [panelTerm, setPanelTerm] = syncSignal<Session | null>(null);
 // Whether the keyboard is in the panel: the terminal the touch key bar, a
 // drop and a paste go to, rather than the agent.
 export const [panelFocused, setPanelFocused] = syncSignal(false);
+// Under 800px, whether the panel is on screen in the agent's place: a phone
+// shows one or the other, never both. Written only by the panel (opening a
+// tab, its Back control); false while the panel has no tab open.
+export const [panelCovers, setPanelCovers] = syncSignal(false);
 // A new value each time the tab step puts the agent on screen, even the one
 // already there: TermHost then fits and focuses it, and brings its tab into
 // view. Written after `active`, so the card shows before this is heard.
@@ -120,14 +124,15 @@ export const [panelTurn, setPanelTurn] = syncSignal<object>({});
 
 // The two terminals that can be on screen at once: the agent of the active
 // card, and the panel's selected terminal while the panel shows. Each holds a
-// socket (terminal.tsx), so at most two are live. Under 800px the panel is
-// hidden, and so is its terminal.
+// socket (terminal.tsx), so at most two are live. Under 800px only one of them
+// is: the panel's, while it covers the agent, else the agent's.
 export function onScreen(): Session[] {
   const out: Session[] = [];
+  const covered = narrow.matches && panelCovers();
   const agent = active();
-  if (agent) out.push(agent);
+  if (agent && !covered) out.push(agent);
   const side = panelTerm();
-  if (side && !narrow.matches) out.push(side);
+  if (side && (!narrow.matches || covered)) out.push(side);
   return out;
 }
 export function isOnScreen(s: Session): boolean {
@@ -135,11 +140,15 @@ export function isOnScreen(s: Session): boolean {
 }
 // The terminal with the keyboard: the panel's when it has the focus, else the
 // agent. Focus that left the panel without a focusin (a closed tab's button
-// leaving the page) no longer counts.
+// leaving the page) no longer counts. Under 800px only one of them is on
+// screen, and it is the one: a phone keyboard's Done blurs it, and the key bar
+// still types into what is shown.
 export function focusedTerm(): Session | null {
   const side = panelTerm();
+  const covered = panelCovers();
+  if (narrow.matches) return covered && side ? side : active();
   const inPanel = !!document.activeElement?.closest('#panel');
-  return panelFocused() && inPanel && side && !narrow.matches ? side : active();
+  return panelFocused() && inPanel && side ? side : active();
 }
 // Whether the user is looking at `s`: no unread mark, bell mark or notification for it.
 export function looked(s: Session): boolean {

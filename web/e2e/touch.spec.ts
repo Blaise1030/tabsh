@@ -1,7 +1,7 @@
 // A phone's terminal: the key bar types what the phone keyboard lacks, and a
 // finger drags the scrollback by whole lines (sessions/keybar.ts, touch.ts).
-import type { Page } from '@playwright/test';
-import { dropSessions, expect, openApp, setOnboarded, test, typeInTerminal } from './fixture.ts';
+import type { Locator, Page } from '@playwright/test';
+import { dropSessions, expect, openApp, setOnboarded, termText, test, typeInTerminal } from './fixture.ts';
 
 type TouchType = 'touchStart' | 'touchMove' | 'touchEnd';
 
@@ -311,4 +311,128 @@ test("a card's terminal has the screen: no tab bar, no Expand", async ({ page, d
   await page.locator('#drawer-close').tap();
   await expect(page.locator('#board')).toBeVisible();
   await expect(tabbar).toBeVisible();
+});
+
+// The panel on a phone (F7.1 to F7.3 of
+// docs/superpowers/specs/2026-12-06-agent-panel-tabs-design.md): the agent
+// fills the drawer; a panel tab replaces it, never beside it; a control returns.
+const agentTerm = (page: Page) => page.locator('#terms .term.active');
+const panelTerm = (page: Page) => page.locator('#panel .term.active');
+const panelMenuButton = (page: Page) => page.getByRole('button', { name: 'Panel', exact: true }).locator('visible=true');
+
+// Whether the key bar ends where the terminal ends: under it, not over or beside it.
+async function barUnder(page: Page, terminal: Locator): Promise<void> {
+  const bar = page.getByRole('toolbar', { name: 'Terminal keys' });
+  const [b, t] = await Promise.all([bar.boundingBox(), terminal.boundingBox()]);
+  expect(b && t && b.y >= t.y + t.height - 1).toBe(true);
+}
+
+async function addTerminal(page: Page): Promise<void> {
+  await panelMenuButton(page).tap();
+  await page.getByRole('menuitem', { name: 'Terminal', exact: true }).tap();
+}
+
+test('a panel tab replaces the agent on a phone, and Back returns to it', async ({ page, daemon }) => {
+  await openApp(page, daemon, { phone: true });
+  // F7.1: the panel is closed, so the agent fills the drawer.
+  await expect(agentTerm(page)).toBeVisible();
+  await expect(page.locator('#panel')).toBeHidden();
+  const back = page.getByRole('button', { name: 'Back to agent' });
+  await expect(back).toBeHidden();
+
+  // F7.2: opening a tab puts the panel on screen in the agent's place. Terminal is
+  // the only kind of panel tab so far; each later kind's slice adds its own case.
+  await addTerminal(page);
+  await expect(panelTerm(page)).toBeVisible();
+  await expect(agentTerm(page)).toBeHidden();
+  await expect(page.locator('#main')).toBeHidden();
+  await expect(back).toBeVisible();
+  await expect(page.locator('#panel').getByRole('tab', { name: 'Terminal 1', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+
+  // The control returns to the agent; the panel steps aside, its tab kept.
+  await back.tap();
+  await expect(agentTerm(page)).toBeVisible();
+  await expect(page.locator('#panel')).toBeHidden();
+  await expect(back).toBeHidden();
+
+  // A tab that is already open comes back from the Panel menu, again in the agent's place.
+  await panelMenuButton(page).tap();
+  await page.getByRole('menuitem', { name: 'Terminal 1', exact: true }).tap();
+  await expect(panelTerm(page)).toBeVisible();
+  await expect(agentTerm(page)).toBeHidden();
+  // Wherever the menu leaves the focus, the key bar is under the terminal on screen.
+  await expect(page.locator('#panel').getByRole('toolbar', { name: 'Terminal keys' })).toBeVisible();
+  await expect(page.locator('#main').getByRole('toolbar', { name: 'Terminal keys' })).toBeHidden();
+});
+
+test('closing the last panel tab gives the screen back to the agent', async ({ page, daemon }) => {
+  await openApp(page, daemon, { phone: true });
+  await addTerminal(page);
+  await expect(panelTerm(page)).toBeVisible();
+  await expect(agentTerm(page)).toBeHidden();
+  await page.locator('#panel').getByRole('button', { name: 'Close Terminal 1' }).tap();
+  await expect(page.locator('#panel')).toBeHidden();
+  await expect(agentTerm(page)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back to agent' })).toBeHidden();
+});
+
+test('the key bar sits under the terminal that has focus, and types into it', async ({ page, daemon }) => {
+  await openApp(page, daemon, { phone: true });
+  const bar = page.getByRole('toolbar', { name: 'Terminal keys' });
+  const text = (where: 'agent' | 'panel') => termText(page, where);
+
+  // The agent has focus: the bar is under it, and Enter runs what was typed there.
+  await typeInTerminal(page, 'echo $((20+22))');
+  await expect(page.locator('#main').getByRole('toolbar', { name: 'Terminal keys' })).toBeVisible();
+  await barUnder(page, agentTerm(page));
+  await bar.getByRole('button', { name: 'Enter' }).tap();
+  await expect.poll(() => text('agent')).toMatch(/^42$/m);
+
+  // A side terminal has focus: the bar moves under it, and types into it alone.
+  await addTerminal(page);
+  await expect(panelTerm(page)).toBeVisible();
+  await expect(page.locator('#panel').getByRole('toolbar', { name: 'Terminal keys' })).toBeVisible();
+  await expect(page.locator('#main').getByRole('toolbar', { name: 'Terminal keys' })).toBeHidden();
+  await expect(bar).toHaveCount(1);
+  await expect(panelTerm(page).locator('.xterm-helper-textarea')).toBeFocused();
+  await barUnder(page, panelTerm(page));
+  // A shell that is still starting drops what is typed: clear the line and retype until it echoes.
+  await expect(async () => {
+    await page.keyboard.press('Control+U');
+    await page.keyboard.type('echo $((30+3))');
+    expect(await text('panel')).toContain('echo $((30+3))');
+  }).toPass({ timeout: 10_000 });
+  await bar.getByRole('button', { name: 'Enter' }).tap();
+  await expect.poll(() => text('panel')).toMatch(/^33$/m);
+  // The agent's 42 stayed in the agent.
+  expect(await text('panel')).not.toMatch(/^42$/m);
+  // The phone keyboard's Done blurs the terminal: the bar still types into the
+  // one on screen, not into the agent behind it.
+  await page.keyboard.type('echo $((60+7))');
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await bar.getByRole('button', { name: 'Enter' }).tap();
+  await expect.poll(() => text('panel')).toMatch(/^67$/m);
+
+  // Back at the agent, the bar is under it again and its Enter reaches the agent.
+  await page.getByRole('button', { name: 'Back to agent' }).tap();
+  await expect(page.locator('#main').getByRole('toolbar', { name: 'Terminal keys' })).toBeVisible();
+  await expect(agentTerm(page).locator('.xterm-helper-textarea')).toBeFocused();
+  // The agent's shell was off the screen, so its socket attaches again: what is
+  // typed before that is dropped, so each try clears the line and types anew.
+  await expect(async () => {
+    await page.keyboard.press('Control+U');
+    await page.keyboard.type('echo $((50+5))');
+    expect(await text('agent')).toContain('echo $((50+5))');
+  }).toPass({ timeout: 10_000 });
+  await bar.getByRole('button', { name: 'Enter' }).tap();
+  await expect.poll(() => text('agent')).toMatch(/^55$/m);
+  expect(await text('agent')).not.toMatch(/^33$/m);
+  // And the 55 did not reach the panel's shell.
+  await panelMenuButton(page).tap();
+  await page.getByRole('menuitem', { name: 'Terminal 1', exact: true }).tap();
+  await expect(panelTerm(page)).toBeVisible();
+  expect(await text('panel')).not.toMatch(/^55$/m);
 });
