@@ -247,7 +247,6 @@ test.describe('a chunk that fails to load', () => {
   await expect(palette(page)).toBeHidden();
 });
 });
-});
 
 // The Board layout row is three: one per layout, the shown one hinted Active.
 test('the palette has a row per board layout', async ({ page, daemon }) => {
