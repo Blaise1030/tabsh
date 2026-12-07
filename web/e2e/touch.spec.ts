@@ -363,6 +363,20 @@ test('a panel tab replaces the agent on a phone, and Back returns to it', async 
   await page.getByRole('menuitem', { name: 'Terminal 1', exact: true }).tap();
   await expect(panelTerm(page)).toBeVisible();
   await expect(agentTerm(page)).toBeHidden();
+  // Wherever the menu leaves the focus, the key bar is under the terminal on screen.
+  await expect(page.locator('#panel').getByRole('toolbar', { name: 'Terminal keys' })).toBeVisible();
+  await expect(page.locator('#main').getByRole('toolbar', { name: 'Terminal keys' })).toBeHidden();
+});
+
+test('closing the last panel tab gives the screen back to the agent', async ({ page, daemon }) => {
+  await openApp(page, daemon, { phone: true });
+  await addTerminal(page);
+  await expect(panelTerm(page)).toBeVisible();
+  await expect(agentTerm(page)).toBeHidden();
+  await page.locator('#panel').getByRole('button', { name: 'Close Terminal 1' }).tap();
+  await expect(page.locator('#panel')).toBeHidden();
+  await expect(agentTerm(page)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Back to agent' })).toBeHidden();
 });
 
 test('the key bar sits under the terminal that has focus, and types into it', async ({ page, daemon }) => {
@@ -395,6 +409,12 @@ test('the key bar sits under the terminal that has focus, and types into it', as
   await expect.poll(() => text('panel')).toMatch(/^33$/m);
   // The agent's 42 stayed in the agent.
   expect(await text('panel')).not.toMatch(/^42$/m);
+  // The phone keyboard's Done blurs the terminal: the bar still types into the
+  // one on screen, not into the agent behind it.
+  await page.keyboard.type('echo $((60+7))');
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await bar.getByRole('button', { name: 'Enter' }).tap();
+  await expect.poll(() => text('panel')).toMatch(/^67$/m);
 
   // Back at the agent, the bar is under it again and its Enter reaches the agent.
   await page.getByRole('button', { name: 'Back to agent' }).tap();

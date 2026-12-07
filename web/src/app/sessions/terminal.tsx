@@ -123,7 +123,7 @@ function watchWake(): void {
   window.addEventListener('online', probeActive);
   window.addEventListener('pageshow', probeActive);
   onActivate(() => syncTerminalVisibility());
-  // The panel is hidden under 800px, and so is its terminal.
+  // Under 800px the agent and the panel take turns on the screen.
   narrow.addEventListener('change', syncTerminalVisibility);
 }
 

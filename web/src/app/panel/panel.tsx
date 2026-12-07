@@ -33,6 +33,7 @@ import {
   closeSession,
   findTerm,
   looked,
+  onScreen,
   panelCovers,
   panelTerm,
   type Session,
@@ -67,15 +68,24 @@ const shown = () => (active()?.sides().length ?? 0) > 0 && (!isNarrow() || panel
 // Under 800px, whether the panel is on screen in the agent's place.
 export const coversAgent = () => isNarrow() && shown();
 
-// Puts the panel on screen in the agent's place, or the agent back (under
-// 800px). Terminals attach where they are on screen, and the one coming back
-// fits its view again and takes the keyboard.
-function cover(on: boolean): void {
-  if (panelCovers() === on) return;
-  setPanelCovers(on);
+// What was off screen and is now in view, a terminal swapped in, is looked at:
+// its unread and bell marks clear, as a selection's do.
+function lookAtScreen(): void {
+  for (const s of onScreen()) {
+    if (!looked(s)) continue;
+    s.setUnread(false);
+    clearBell(s);
+  }
+}
+
+// Gives the screen back to the agent (under 800px). Terminals attach where they
+// are on screen, and the agent fits its view again and takes the keyboard.
+function showAgent(): void {
+  if (!panelCovers()) return;
+  setPanelCovers(false);
   syncTerminalVisibility();
-  if (on) setPanelTurn({});
-  else setShownTurn({});
+  lookAtScreen();
+  setShownTurn({});
 }
 
 // A bell or unread output on a terminal tab of the active card, for the Panel
@@ -106,6 +116,7 @@ function show(side: Session): void {
   setPanelCovers(true);
   if (was) {
     syncTerminalVisibility();
+    lookAtScreen();
     setPanelTurn({});
   } else {
     go({ panel: 'term', term: side.id });
@@ -123,12 +134,13 @@ const DOT =
 const DOT_ON_BUTTON =
   "after:absolute after:top-1 after:right-1 after:size-1.5 after:rounded-full after:bg-muted-foreground after:content-[''] [&.bell]:after:bg-bell";
 
-function Entries(): JSX.Element {
+// `tabs`: under 800px the strip is behind the agent, so the Panel button's menu
+// lists the open tabs too.
+function Entries(props: { tabs?: boolean }): JSX.Element {
   const sides = () => active()?.sides() ?? [];
   return (
     <>
-      {/* Under 800px the strip is behind the agent: the open tabs are here. */}
-      <Show when={isNarrow() && sides().length > 0}>
+      <Show when={props.tabs && isNarrow() && sides().length > 0}>
         <For each={sides()}>
           {(side) => (
             <DropdownMenuItem onSelect={() => show(side)}>
@@ -172,7 +184,7 @@ export function PanelButton(): JSX.Element {
         )}
       />
       <DropdownMenuContent aria-label="Panel" side="bottom" align="end" class="min-w-40">
-        <Entries />
+        <Entries tabs />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -232,7 +244,7 @@ export function Panel(): JSX.Element {
           class="flex-none min-[800px]:hidden pointer-coarse:size-11"
           aria-label="Back to agent"
           title="Back to agent"
-          onClick={() => cover(false)}
+          onClick={showAgent}
         >
           {icons.back()}
         </Button>
@@ -308,7 +320,7 @@ export function initPanel(): void {
     const picked = side !== null && side !== panelTerm() && !fix && !initial && from.tab === to.tab;
     // Under 800px the panel gives the screen back to the agent when it has no
     // tab to show, and when another card comes forward.
-    if (want.panel === null || from.tab !== to.tab) cover(false);
+    if (want.panel === null || from.tab !== to.tab) showAgent();
     setPanelTerm(side);
     if (side && looked(side)) {
       side.setUnread(false);

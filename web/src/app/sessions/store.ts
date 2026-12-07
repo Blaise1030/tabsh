@@ -140,11 +140,15 @@ export function isOnScreen(s: Session): boolean {
 }
 // The terminal with the keyboard: the panel's when it has the focus, else the
 // agent. Focus that left the panel without a focusin (a closed tab's button
-// leaving the page) no longer counts.
+// leaving the page) no longer counts. Under 800px only one of them is on
+// screen, and it is the one: a phone keyboard's Done blurs it, and the key bar
+// still types into what is shown.
 export function focusedTerm(): Session | null {
   const side = panelTerm();
+  const covered = panelCovers();
+  if (narrow.matches) return covered && side ? side : active();
   const inPanel = !!document.activeElement?.closest('#panel');
-  return panelFocused() && inPanel && side && (!narrow.matches || panelCovers()) ? side : active();
+  return panelFocused() && inPanel && side ? side : active();
 }
 // Whether the user is looking at `s`: no unread mark, bell mark or notification for it.
 export function looked(s: Session): boolean {
