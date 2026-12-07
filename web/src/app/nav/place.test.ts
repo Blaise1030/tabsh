@@ -209,3 +209,48 @@ test('panel=pr selects the Pull request tab, is written back as it was, and a fi
   const pr = merge(on, { panel: 'pr' }, 'push');
   assert.deepEqual([pr.panel, pr.term, pr.file, pr.line], ['pr', null, null, null]);
 });
+
+// F8.3: a link selects what exists. What each row of the link table reads as; the panel step
+// then selects it only if it exists (an unknown terminal, or the Pull request of a card with no
+// branch, gives way: panel/model.ts `reconcile`).
+test('F8.3: every row of the link table reads as the panel it names', () => {
+  const table: [string, Partial<Place>][] = [
+    ['panel=term&term=side', { panel: 'term', term: 'side' }],
+    ['term=side', { panel: 'term', term: 'side' }],
+    ['term=nope', { panel: 'term', term: 'nope' }],
+    ['panel=file&file=/r/x', { panel: 'file', file: '/r/x' }],
+    ['file=/r/x', { panel: 'file', file: '/r/x' }],
+    ['file=src/a.rs', { panel: 'file', file: 'src/a.rs' }],
+    ['panel=file', { panel: 'file' }],
+    ['panel=explorer', { panel: 'explorer' }],
+    ['explorer=1', { panel: 'explorer' }],
+    ['panel=pr', { panel: 'pr' }],
+  ];
+  for (const [link, want] of table) assert.deepEqual(q(link), want, link);
+  // Only `explorer=1` is the old link; any other value is not.
+  assert.deepEqual(q('explorer=0'), {});
+  assert.deepEqual(q('explorer=true'), {});
+});
+
+test('F8.3: several of term, file and explorer without panel: file, then term, then explorer wins', () => {
+  assert.equal(q('term=side&file=/r/x&explorer=1').panel, 'file');
+  assert.equal(q('explorer=1&file=/r/x&term=side').panel, 'file');
+  assert.equal(q('term=side&explorer=1').panel, 'term');
+  assert.equal(q('explorer=1&term=side').panel, 'term');
+  assert.equal(q('file=/r/x&explorer=1').panel, 'file');
+  // The one that wins is the whole place: the others are not selected with it.
+  const place = (s: string) => merge(HOME, q(s), 'replace');
+  assert.deepEqual(pick(place('term=side&file=/r/x&explorer=1')), { panel: 'file', term: null });
+  assert.equal(place('term=side&file=/r/x&explorer=1').file, '/r/x');
+  assert.deepEqual(pick(place('term=side&explorer=1')), { panel: 'term', term: 'side' });
+  assert.deepEqual(pick(place('explorer=1')), { panel: 'explorer', term: null });
+});
+
+test('F8.3: a link written back is the same link, and the old explorer=1 is dropped from it', () => {
+  const url = (s: string) => toQuery(merge(HOME, q(s), 'replace'), new URLSearchParams(s));
+  assert.equal(url('explorer=1'), '?panel=explorer');
+  assert.equal(url('term=side'), '?panel=term&term=side');
+  assert.equal(url('file=/r/x'), '?panel=file&file=%2Fr%2Fx');
+  assert.equal(url('term=side&file=/r/x&explorer=1'), '?panel=file&file=%2Fr%2Fx');
+  assert.equal(url('panel=pr'), '?panel=pr');
+});

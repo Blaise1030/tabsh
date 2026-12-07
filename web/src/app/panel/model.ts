@@ -171,10 +171,12 @@ export function tabLabels(paths: readonly string[]): string[] {
   });
 }
 
-// What a card's files are kept as in this browser: `tabsh.panel` holds
-// `{ [card]: { files: [path, …] } }`. The tab list of an earlier version,
-// `tabsh.files` (`{ [card]: path }`), is read when there is no `tabsh.panel`
-// yet.
+// What a card has open, as kept in this browser: `tabsh.panel` holds
+// `{ [card]: { files: [path, …], explorer?: true, pr?: true } }`: the open File
+// paths, and whether its Explorer and Pull request tabs are open. The selected
+// tab is the URL's, and the terminals the daemon's, so neither is here. The
+// tab list of an earlier version, `tabsh.files` (`{ [card]: path }`), is read
+// when there is no `tabsh.panel` yet.
 const MAX_FILES = 100;
 const MAX_PATH = 4096;
 
@@ -196,13 +198,18 @@ function cleanPaths(v: unknown): string[] {
   return out.slice(0, MAX_FILES);
 }
 
-export function readStoredFiles(panel: string | null, legacy: string | null): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
+export type StoredCard = { files: readonly string[]; explorer: boolean; pr: boolean };
+
+const isEmpty = (c: StoredCard): boolean => !c.files.length && !c.explorer && !c.pr;
+
+export function readStored(panel: string | null, legacy: string | null): Record<string, StoredCard> {
+  const out: Record<string, StoredCard> = {};
   const now = parseJson(panel);
   if (isRecord(now)) {
     for (const [card, entry] of Object.entries(now)) {
-      const files = isRecord(entry) ? cleanPaths(entry.files) : [];
-      if (files.length) out[card] = files;
+      if (!isRecord(entry)) continue;
+      const stored = { files: cleanPaths(entry.files), explorer: entry.explorer === true, pr: entry.pr === true };
+      if (!isEmpty(stored)) out[card] = stored;
     }
     return out;
   }
@@ -210,15 +217,23 @@ export function readStoredFiles(panel: string | null, legacy: string | null): Re
   if (isRecord(old)) {
     for (const [card, path] of Object.entries(old)) {
       const files = cleanPaths([path]);
-      if (files.length) out[card] = files;
+      if (files.length) out[card] = { files, explorer: false, pr: false };
     }
   }
   return out;
 }
 
-export function writeStoredFiles(lists: Readonly<Record<string, readonly string[]>>): string {
-  const out: Record<string, { files: readonly string[] }> = {};
-  for (const [card, files] of Object.entries(lists)) if (files.length) out[card] = { files };
+// A card with nothing open is not written; a flag only when it is set.
+export function writeStored(cards: Readonly<Record<string, StoredCard>>): string {
+  const out: Record<string, { files: readonly string[]; explorer?: true; pr?: true }> = {};
+  for (const [card, c] of Object.entries(cards)) {
+    if (isEmpty(c)) continue;
+    out[card] = {
+      files: c.files,
+      ...(c.explorer ? { explorer: true as const } : {}),
+      ...(c.pr ? { pr: true as const } : {}),
+    };
+  }
   return JSON.stringify(out);
 }
 

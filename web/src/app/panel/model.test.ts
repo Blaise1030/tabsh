@@ -14,7 +14,7 @@ import {
   menuEntries,
   panelItems,
   prItems,
-  readStoredFiles,
+  readStored,
   reconcile,
   renamePath,
   statusLabel,
@@ -22,7 +22,7 @@ import {
   termItems,
   unlisted,
   withOpen,
-  writeStoredFiles,
+  writeStored,
 } from './model.ts';
 
 test('the side terminals of a card are its terminal tabs, in order, keyed by id', () => {
@@ -170,37 +170,60 @@ test('tabs are named by file, with the folder when two files share a name', () =
   assert.deepEqual(tabLabels(['/r/a/index.ts', '/r/b/index.ts', '/r/c.ts']), ['a/index.ts', 'b/index.ts', 'c.ts']);
 });
 
-// F5.1 and the interim reload: the files kept in this browser, per card.
+// F8.1: what a card has open, kept in this browser (`tabsh.panel`).
 
-test('the stored files read back as written', () => {
-  const lists = { c1: ['/r/a.ts', '/r/b.ts'], c2: ['/r/c.ts'] };
-  const raw = writeStoredFiles(lists);
-  assert.deepEqual(JSON.parse(raw), { c1: { files: ['/r/a.ts', '/r/b.ts'] }, c2: { files: ['/r/c.ts'] } });
-  assert.deepEqual(readStoredFiles(raw, null), lists);
+const card = (files: string[] = [], explorer = false, pr = false) => ({ files, explorer, pr });
+
+test('F8.1: the stored list of a card holds its files, and whether its Explorer and Pull request are open', () => {
+  const cards = { c1: card(['/r/a.ts', '/r/b.ts'], true, true), c2: card(['/r/c.ts']), c3: card([], false, true) };
+  const raw = writeStored(cards);
+  assert.deepEqual(JSON.parse(raw), {
+    c1: { files: ['/r/a.ts', '/r/b.ts'], explorer: true, pr: true },
+    c2: { files: ['/r/c.ts'] },
+    c3: { files: [], pr: true },
+  });
+  assert.deepEqual(readStored(raw, null), cards);
+});
+
+test('F8.1: a card with nothing open is not stored', () => {
+  assert.deepEqual(JSON.parse(writeStored({ c1: card(), c2: card([], true) })), { c2: { files: [], explorer: true } });
+  assert.deepEqual(readStored(writeStored({ c1: card() }), null), {});
+});
+
+test('F8.1: a list written before the Explorer and the Pull request were kept reads them as closed', () => {
+  assert.deepEqual(readStored(JSON.stringify({ c1: { files: ['/r/a.ts'] } }), null), { c1: card(['/r/a.ts']) });
 });
 
 test('storage migration: with no tabsh.panel, the one file a card kept in tabsh.files becomes its list', () => {
-  assert.deepEqual(readStoredFiles(null, JSON.stringify({ c1: '/r/a.ts', c2: '/r/b.ts' })), {
-    c1: ['/r/a.ts'],
-    c2: ['/r/b.ts'],
+  assert.deepEqual(readStored(null, JSON.stringify({ c1: '/r/a.ts', c2: '/r/b.ts' })), {
+    c1: card(['/r/a.ts']),
+    c2: card(['/r/b.ts']),
   });
 });
 
 test('storage migration: tabsh.panel wins over tabsh.files once it exists', () => {
-  const panel = writeStoredFiles({ c1: ['/r/new.ts'] });
-  assert.deepEqual(readStoredFiles(panel, JSON.stringify({ c1: '/r/old.ts' })), { c1: ['/r/new.ts'] });
-  assert.deepEqual(readStoredFiles(writeStoredFiles({}), JSON.stringify({ c1: '/r/old.ts' })), {});
+  const panel = writeStored({ c1: card(['/r/new.ts']) });
+  assert.deepEqual(readStored(panel, JSON.stringify({ c1: '/r/old.ts' })), { c1: card(['/r/new.ts']) });
+  assert.deepEqual(readStored(writeStored({}), JSON.stringify({ c1: '/r/old.ts' })), {});
 });
 
-test('stored files that are damaged read as none', () => {
-  assert.deepEqual(readStoredFiles('{not json', null), {});
+test('stored lists that are damaged read as none; a flag counts only when it is true', () => {
+  assert.deepEqual(readStored('{not json', null), {});
   assert.deepEqual(
-    readStoredFiles(JSON.stringify({ c1: { files: 'x' }, c2: { files: [1, '', '/ok'] }, c3: 5 }), null),
-    {
-      c2: ['/ok'],
-    },
+    readStored(
+      JSON.stringify({
+        c1: { files: 'x' },
+        c2: { files: [1, '', '/ok'] },
+        c3: 5,
+        c4: { explorer: 'yes', pr: 1, files: ['/a'] },
+        c5: { explorer: true },
+        c6: { pr: true, files: 7 },
+      }),
+      null,
+    ),
+    { c2: card(['/ok']), c4: card(['/a']), c5: card([], true), c6: card([], false, true) },
   );
-  assert.deepEqual(readStoredFiles(null, JSON.stringify({ c1: 7, c2: ['a'] })), {});
+  assert.deepEqual(readStored(null, JSON.stringify({ c1: 7, c2: ['a'] })), {});
 });
 
 test('a selected file that is open needs no correction', () => {

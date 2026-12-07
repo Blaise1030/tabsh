@@ -178,6 +178,8 @@ createRoot(() => {
     // The router has picked the active tab: attach its socket (sessions opened
     // during sync had no active tab yet, so they stayed parked).
     syncTerminalVisibility();
-    restorePanel();
+    // A failed sync leaves no sessions: every card would look gone, and its remembered tabs
+    // would be forgotten with it.
+    if (store.sessions.length) restorePanel();
   })();
 });

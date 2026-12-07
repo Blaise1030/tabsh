@@ -14,10 +14,11 @@
 
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, For, Show, untrack } from 'solid-js';
-import { api } from '../daemon/client.ts';
+import { api, daemonFetch } from '../daemon/client.ts';
 import { searchFiles as searchTree, showExplorer } from '../explorer/explorer.ts';
 import { opensSearch } from '../explorer/listing.ts';
 import { DIVIDER, ExplorerBody } from '../explorer/sidebar.tsx';
+import { fileVersion } from '../files/api.ts';
 import { confirmClose, dirtyFiles, forgetFile, onFileEvents } from '../files/open.tsx';
 import { Button } from '../kit/button.tsx';
 import {
@@ -264,7 +265,9 @@ function Entries(props: { tabs?: boolean }): JSX.Element {
         </For>
         <DropdownMenuSeparator />
       </Show>
-      <For each={menuEntries(isWorktree(active()?.card().branch))}>
+      {/* Under 800px this menu is how an open tab is reached: the Pull request, though its card
+          has lost its branch (merge cleanup), stays on it while its tab is open. */}
+      <For each={menuEntries(isWorktree(active()?.card().branch) || prOf(active()?.id ?? null))}>
         {(entry) => (
           <DropdownMenuItem onSelect={() => open(entry.kind)}>
             {entry.kind === 'explorer'
@@ -615,6 +618,28 @@ export function restorePanel(): void {
   setKnown(true);
 }
 
+// The cards whose remembered files have been looked for on disk (once, as the card
+// first comes to the front after a load).
+const checked = new Set<string>();
+
+// A reload brings back a card's files, and one of them may be gone from disk since: it
+// is dropped (the daemon answers 404; any other answer keeps it). The selected file is
+// the file step's to find out (it loads it), and one the user has selected since the
+// question was asked stays for the same reason. A daemon that can't be asked is asked
+// again at the card's next panel step.
+function dropMissingFiles(card: string, selected: string | null): void {
+  if (checked.has(card)) return;
+  checked.add(card);
+  for (const path of filesOf(card)) {
+    if (path === selected || !isResolved(path)) continue;
+    fileVersion(daemonFetch, card, path)
+      .then((version) => {
+        if (version === null && here().file !== path) dropFile(card, path);
+      })
+      .catch(() => checked.delete(card));
+  }
+}
+
 // The panel step: the place's selected tab becomes the panel's. A place that
 // names no open tab is corrected (an unknown terminal or file, or tabs open and
 // none selected, gives way to the card's last selection, else the first tab; no
@@ -632,7 +657,21 @@ export function initPanel(): void {
   );
   // What the file step learns: a link's path resolved (its tab keeps its place),
   // or a file that can't be shown (no tab).
-  onFileEvents({ resolved: renameFile, dropped: dropFile });
+  // A page on its way out (a reload) has its file requests cut off: that is no word on the
+  // file, and the card's tabs, kept for the page that comes next, stay as they were.
+  let leaving = false;
+  addEventListener('pagehide', () => {
+    leaving = true;
+  });
+  addEventListener('pageshow', () => {
+    leaving = false;
+  });
+  onFileEvents({
+    resolved: renameFile,
+    dropped: (card, path) => {
+      if (!leaving) dropFile(card, path);
+    },
+  });
   // `/` on the tab strip (a tab has focus, say after a click) is Search files, as it is in the tree.
   document.addEventListener('keydown', (e) => {
     if (!opensSearch(e, false) || !(e.target instanceof Element) || !e.target.closest('[aria-label="Panel tabs"]'))
@@ -660,6 +699,7 @@ export function initPanel(): void {
     // A relative path is a tab once the daemon resolves it (renameFile); until then it
     // counts as open here.
     const pending = to.panel === 'file' && to.file && !isResolved(to.file) ? to.file : null;
+    if (card) dropMissingFiles(card.id, to.panel === 'file' ? to.file : null);
     if (card && to.panel === 'file' && to.file && !pending) addFile(card.id, to.file);
     if (card && to.panel === 'explorer') setExplorerOf(card.id, true);
     // A link to the Pull request of a card with no branch selects nothing.
