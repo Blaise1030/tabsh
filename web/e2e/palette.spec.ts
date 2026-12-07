@@ -230,3 +230,20 @@ test('a saved board view is picked and cleared from the palette', async ({ page,
   await expect(chip).toBeHidden();
 });
 });
+
+// A page left open across a daemon update asks for chunks the new binary no
+// longer serves: the palette can't load, and a banner offers a reload
+// instead of the button doing nothing.
+test.describe('a chunk that fails to load', () => {
+  // Routes don't see what a service worker serves.
+  test.use({ serviceWorkers: 'block' });
+  test('the palette shows a reload banner', async ({ page, daemon }) => {
+  await page.route(/\/_astro\/palette\./, (route) => route.abort());
+  await openApp(page, daemon);
+  await page.locator('#settings-btn').click();
+  const banner = page.getByRole('alert').filter({ hasText: "Couldn't load part of tabsh" });
+  await expect(banner).toBeVisible();
+  await expect(banner.getByRole('button', { name: 'Reload' })).toBeVisible();
+  await expect(palette(page)).toBeHidden();
+});
+});
