@@ -22,7 +22,7 @@ import { later } from '../kit/later.tsx';
 import { cn } from '../kit/utils.ts';
 import { go } from '../nav/router.ts';
 import { Palette } from '../palette/init.ts';
-import { Panel, PanelButton } from '../panel/panel.tsx';
+import { coversAgent, Panel, PanelButton } from '../panel/panel.tsx';
 import { grouping, TabStrip } from '../sessions/groups.tsx';
 import { KeyBar } from '../sessions/keybar.tsx';
 import { active, isChatCard, noTab, type Session, sessionList } from '../sessions/store.ts';
@@ -186,6 +186,7 @@ function DrawerBar(): JSX.Element {
 // then (until the panel holds it) the file sidebar.
 function Workspace(): JSX.Element {
   const empty = noTab;
+  const covers = coversAgent;
   const terms = createMemo<Session[]>((prev) => termSessions(prev ?? []));
   // One chat panel per UI card (like TermHost): keep transcript state while
   // browsing other tabs so a switch never paints another card's messages.
@@ -201,6 +202,8 @@ function Workspace(): JSX.Element {
           bottom of the screen. */}
       <div
         id="main"
+        // Under 800px the panel has the screen while a tab of it is open.
+        hidden={covers()}
         class="flex min-w-0 flex-1 flex-col pointer-coarse:[body:has(.chat_textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))] pointer-coarse:[body:has(.term_.xterm-helper-textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))]"
       >
         <div id="terms" class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -221,7 +224,7 @@ function Workspace(): JSX.Element {
             }}
           </For>
         </div>
-        <KeyBar />
+        <KeyBar under="agent" />
       </div>
       <Panel />
       <Sidebar />
