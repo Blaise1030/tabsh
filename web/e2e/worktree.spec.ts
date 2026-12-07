@@ -4,6 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -851,4 +852,235 @@ test('a link to the Pull request selects it on a worktree card, and on a plain c
     await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
     await expect(prBody(page)).toContainText(`tabsh/${worktreeId}`);
   });
+});
+
+// The files the branch changed (F6.3 to F6.7), listed in the Pull request tab.
+const changeList = (page: Page) => prBody(page).getByRole('list', { name: 'Changed files' });
+const changeRow = (page: Page, file: string) =>
+  changeList(page)
+    .getByRole('listitem')
+    .filter({ has: page.getByText(file, { exact: true }) });
+
+function wtOf(daemon: Daemon, id: string): string {
+  return path.join(daemon.dir, 'worktrees', id);
+}
+const runGit = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd });
+
+// Files on main that the branch will then delete and rename, pushed so the base has them.
+function seedBase(repo: string): void {
+  writeFileSync(path.join(repo, 'gone.txt'), 'goes away\n');
+  writeFileSync(path.join(repo, 'keep.txt'), 'a long enough body\nto be seen as a rename\nby the tool\n');
+  runGit(repo, 'add', '.');
+  runGit(repo, 'commit', '-qm', 'base files');
+  runGit(repo, 'push', 'origin', 'main');
+}
+
+// One of each: committed, edited, deleted, renamed and untracked.
+function changeWorktree(wt: string): void {
+  mkdirSync(path.join(wt, 'sub'));
+  writeFileSync(path.join(wt, 'sub', 'work.txt'), 'work\n');
+  runGit(wt, 'add', 'sub/work.txt');
+  runGit(wt, 'commit', '-qm', 'work');
+  writeFileSync(path.join(wt, 'f.txt'), 'hi\nedited\n');
+  runGit(wt, 'rm', '-q', 'gone.txt');
+  runGit(wt, 'mv', 'keep.txt', 'moved.txt');
+  writeFileSync(path.join(wt, 'loose.txt'), 'loose\n');
+}
+
+test('F6.3, F6.4: the tab lists what the branch changed with a status each, and a row opens its File tab but a deleted one does not', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    seedBase(repo);
+    const id = await openNewCard(page, repo, 'Changed files', true);
+    changeWorktree(wtOf(daemon, id));
+    await pickPanelEntry(page, 'Pull request');
+
+    await expect(changeList(page).getByRole('listitem')).toHaveCount(5);
+    const want: [string, string, string][] = [
+      ['sub/work.txt', 'A', 'Added'],
+      ['f.txt', 'M', 'Modified'],
+      ['gone.txt', 'D', 'Deleted'],
+      ['moved.txt', 'R', 'Renamed'],
+      ['loose.txt', 'A', 'Added'],
+    ];
+    for (const [file, status, label] of want) {
+      await expect(changeRow(page, file)).toHaveAttribute('data-status', status);
+      await expect(changeRow(page, file).getByLabel(label)).toBeVisible();
+    }
+    await expect(changeRow(page, 'moved.txt')).toContainText('from keep.txt');
+    // Nothing is claimed as left out when the daemon lists them all.
+    await expect(prBody(page)).not.toContainText('not shown');
+
+    // A row opens its file in a File tab (the file as it is in the worktree), and the
+    // Pull request stays open beside it.
+    const view = (name: string) =>
+      page
+        .locator('#panel .pane-view')
+        .filter({ has: page.locator('.pane-head', { hasText: name }) })
+        .locator('.cm-content');
+    await changeRow(page, 'f.txt').getByRole('button').click();
+    await expect(panelTab(page, 'f.txt')).toHaveAttribute('aria-selected', 'true');
+    await expect(view('f.txt')).toContainText('edited');
+    await expect(panelTab(page, 'Pull request')).toBeVisible();
+    await panelTab(page, 'Pull request').click();
+    await expect(changeList(page)).toBeVisible();
+    await changeRow(page, 'sub/work.txt').getByRole('button').click();
+    await expect(panelTab(page, 'work.txt')).toHaveAttribute('aria-selected', 'true');
+    await expect(view('work.txt')).toContainText('work');
+    await panelTab(page, 'Pull request').click();
+
+    // A deleted file is on no disk: its row has nothing to click.
+    await expect(changeRow(page, 'gone.txt').getByRole('button')).toHaveCount(0);
+    await changeRow(page, 'gone.txt').click();
+    await expect(panelTab(page, 'gone.txt')).toHaveCount(0);
+    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+test('F6.5: more than 500 changed files lists 500 and says how many are not shown', async ({ page }) => {
+  test.setTimeout(90_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    const id = await openNewCard(page, repo, 'Many files', true);
+    const wt = wtOf(daemon, id);
+    for (let i = 0; i < 507; i++) writeFileSync(path.join(wt, `n${String(i).padStart(4, '0')}.txt`), 'x\n');
+    await pickPanelEntry(page, 'Pull request');
+    await expect(changeList(page).getByRole('listitem')).toHaveCount(500);
+    await expect(prBody(page)).toContainText('7 more files not shown');
+  });
+});
+
+test('F6.6: the tab loads its list when selected and again on Refresh, and a PR event updates its PR line', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    const id = await openNewCard(page, repo, 'Refreshing', true);
+    const wt = wtOf(daemon, id);
+    // How many times the page has asked for the list: once on selection, once more on each Refresh
+    // or later selection, and never on its own.
+    let asked = 0;
+    page.on('request', (r) => {
+      if (r.url().endsWith(`/api/sessions/${id}/changes`)) asked++;
+    });
+    writeFileSync(path.join(wt, 'first.txt'), '1\n');
+    await pickPanelEntry(page, 'Pull request');
+    await expect(changeRow(page, 'first.txt')).toBeVisible();
+    expect(asked).toBe(1);
+
+    // A change made after the list loaded is not there until Refresh is pressed.
+    writeFileSync(path.join(wt, 'second.txt'), '2\n');
+    await page.waitForTimeout(1_500);
+    await expect(changeRow(page, 'second.txt')).toHaveCount(0);
+    expect(asked).toBe(1);
+    await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(changeRow(page, 'second.txt')).toBeVisible();
+    expect(asked).toBe(2);
+
+    // Selecting the tab loads it: leave it, change the worktree, come back.
+    await pickPanelEntry(page, 'Explorer');
+    writeFileSync(path.join(wt, 'third.txt'), '3\n');
+    await panelTab(page, 'Pull request').click();
+    await expect(changeRow(page, 'third.txt')).toBeVisible();
+    expect(asked).toBe(3);
+
+    // A PR made elsewhere (another browser, or `gh`) comes as the daemon's board event.
+    await expect(prBody(page).getByRole('link', { name: /pull request/i })).toHaveCount(0);
+    runGit(wt, 'add', '.');
+    runGit(wt, 'commit', '-qm', 'work');
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions/${id}/pr`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+      data: {},
+    });
+    expect(made.ok()).toBe(true);
+    await expect(prBody(page).getByRole('link', { name: /pull request/i })).toHaveAttribute('href', PR_URL);
+    await expect(prBody(page).getByText('Open', { exact: true })).toBeVisible();
+    await expect(changeRow(page, 'first.txt')).toBeVisible();
+    // The event updates the PR line alone: the list is not asked for again.
+    expect(asked).toBe(3);
+  });
+});
+
+test('F6.7: a missing worktree shows the daemon\'s message', async ({ page }) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    const id = await openNewCard(page, repo, 'Lost worktree', true);
+    await pickPanelEntry(page, 'Pull request');
+    await expect(prBody(page)).toContainText('No changes yet');
+    rmSync(wtOf(daemon, id), { recursive: true, force: true });
+    await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+    // Git's own message, naming the folder; no list, and the branch and the rest stay.
+    await expect(prBody(page).getByRole('alert')).toContainText(wtOf(daemon, id));
+    await expect(changeList(page)).toHaveCount(0);
+    await expect(prBody(page)).toContainText(`tabsh/${id}`);
+  });
+});
+
+test('F6.7: once merge cleanup has cleared the worktree the tab says "No worktree", keeps the PR link and lists no files', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const { repo, bare } = makeRepoWithOrigin();
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-clean-')));
+  const mergedFlag = path.join(ghDir, 'merged');
+  const headFile = path.join(ghDir, 'head-oid');
+  const gh = path.join(ghDir, 'fake-gh');
+  writeFileSync(
+    gh,
+    `#!/bin/sh
+if [ "$1" = pr ] && [ "$2" = create ]; then echo ${PR_URL}; exit 0; fi
+if [ "$1" = pr ] && [ "$2" = view ]; then
+  HEAD=$(cat '${headFile}' 2>/dev/null || echo abc)
+  if [ -f '${mergedFlag}' ]; then S=MERGED; else S=OPEN; fi
+  echo "{\\"state\\":\\"$S\\",\\"url\\":\\"${PR_URL}\\",\\"baseRefName\\":\\"main\\",\\"headRefOid\\":\\"$HEAD\\"}"
+  exit 0
+fi
+exit 1
+`,
+  );
+  execFileSync('chmod', ['+x', gh]);
+  let daemon = await startDaemon({ env: { TABSH_GH: gh } });
+  try {
+    await setOnboarded(page, daemon, true);
+    await setProviders(page, daemon);
+    await openApp(page, daemon);
+    const id = await openNewCard(page, repo, 'Cleaned up', true);
+    const wt = wtOf(daemon, id);
+    writeFileSync(path.join(wt, 'work.txt'), 'work\n');
+    runGit(wt, 'add', '.');
+    runGit(wt, 'commit', '-qm', 'work');
+    await pickPanelEntry(page, 'Pull request');
+    await expect(changeRow(page, 'work.txt')).toBeVisible();
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions/${id}/pr`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+      data: {},
+    });
+    expect(made.ok()).toBe(true);
+    await expect(prBody(page).getByRole('link', { name: /pull request/i })).toHaveAttribute('href', PR_URL);
+
+    // The PR merges: its head is on origin/main and gh says MERGED. Restarting the daemon
+    // ends the card's shell and runs its merge cleanup at startup, as the merged PR cleanup
+    // test above does; the page stays open on the same address and reconnects.
+    runGit(wt, 'push', 'origin', 'HEAD:main');
+    runGit(repo, 'fetch', 'origin');
+    writeFileSync(headFile, runGit(wt, 'rev-parse', 'HEAD').toString().trim());
+    writeFileSync(mergedFlag, '1');
+    const { dir } = daemon;
+    const port = Number(new URL(daemon.baseUrl).port);
+    await daemon.stop();
+    daemon = await startDaemon({ env: { TABSH_GH: gh }, dir, port });
+    await expect.poll(() => existsSync(wt), { timeout: 20_000 }).toBe(false);
+
+    await expect(prBody(page)).toContainText('No worktree', { timeout: 20_000 });
+    await expect(prBody(page).getByRole('link', { name: /pull request/i })).toHaveAttribute('href', PR_URL);
+    await expect(prBody(page).getByText('Merged', { exact: true })).toBeVisible();
+    await expect(changeList(page)).toHaveCount(0);
+    await expect(prBody(page).getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0);
+  } finally {
+    await daemon.cleanup();
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(bare, { recursive: true, force: true });
+    rmSync(ghDir, { recursive: true, force: true });
+  }
 });
