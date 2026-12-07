@@ -161,7 +161,8 @@ test('the mode Select and the Model Selector list the agent choices and change t
   const models = page.getByRole('dialog', { name: 'Model' });
   await expectInViewport(page, models);
   await expect(models.getByRole('option')).toHaveText(['Fast', 'Smart', 'Claude Sonnet 4.5', 'GPT-5']);
-  await expect(models.getByRole('option', { name: 'Fast' })).toHaveAttribute('data-current', '');
+  await expect(models.getByRole('option', { name: 'Fast' })).toHaveAttribute('aria-current', 'true');
+  await expect(models.getByRole('option', { name: 'Smart' })).not.toHaveAttribute('aria-current', 'true');
   await models.getByRole('option', { name: 'Smart' }).click();
   await expect(model).toContainText('Smart');
   await expect(models).toBeHidden();
@@ -190,14 +191,14 @@ test('the Model Selector search narrows the models and picks one by keys', async
   await search.fill('');
   await search.pressSequentially('4.5');
   await expect(models.getByRole('option')).toHaveText(['Claude Sonnet 4.5']);
-  // "5" leaves Sonnet and GPT-5, the last two: the arrows move among those
-  // left, from the first match, so one ↓ and Enter is GPT-5.
+  // "5" leaves Sonnet and GPT-5. The arrows move among those left, from the
+  // first match: ↑ wraps to GPT-5 (over the whole list it would be Smart).
   await search.fill('');
   await search.pressSequentially('5');
   const left = models.getByRole('option');
   await expect(left).toHaveText(['Claude Sonnet 4.5', 'GPT-5']);
   await expect(left.first()).toHaveAttribute('aria-selected', 'true');
-  await search.press('ArrowDown');
+  await search.press('ArrowUp');
   await expect(left.last()).toHaveAttribute('aria-selected', 'true');
   await search.press('Enter');
   await expect(models).toBeHidden();

@@ -201,7 +201,11 @@ export function ModelSelector(props: PickerProps & { agentCommand?: string | nul
               <CommandList class="max-h-64 p-1">
                 <For each={searchChoices(m().options, query())}>
                   {(opt) => (
-                    <CommandItem value={opt.id} label={opt.name} data-current={opt.id === m().current ? '' : undefined}>
+                    <CommandItem
+                      value={opt.id}
+                      label={opt.name}
+                      aria-current={opt.id === m().current ? 'true' : undefined}
+                    >
                       {mark(opt)}
                       <span class="flex min-w-0 flex-1 flex-col">
                         <span class="truncate">{opt.name}</span>
