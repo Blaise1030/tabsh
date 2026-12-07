@@ -21,6 +21,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/git/repo", get(repo))
         .route("/api/sessions/{id}/pr", post(create_pr))
+        .route("/api/sessions/{id}/changes", get(changes))
 }
 
 /// Throttled merge-cleanup pass over every worktree card that has a PR.
@@ -347,6 +348,47 @@ fn create_pr_blocking(st: &AppState, id: &str, draft: bool) -> Result<Json<Sessi
     Ok(Json(updated))
 }
 
+/// The files a worktree card's branch changed since it left the default
+/// branch (`ops::changed_files`), for the panel's Pull request tab. Reads
+/// only; the card comes from the session store, never from the request.
+async fn changes(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiErr> {
+    tokio::task::spawn_blocking(move || changes_blocking(&st, &id))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+}
+
+fn changes_blocking(st: &AppState, id: &str) -> Result<Json<serde_json::Value>, ApiErr> {
+    let info = {
+        let db = st.db.lock().unwrap();
+        store::info(&db, id)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    };
+    let Some(info) = info else {
+        return Err(api_err(StatusCode::NOT_FOUND, "no such card"));
+    };
+    let (None, Some(worktree), Some(branch)) = (&info.parent, &info.worktree_path, &info.branch)
+    else {
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            "not a worktree card: it has no branch to compare",
+        ));
+    };
+    let wt = std::path::Path::new(worktree);
+    let repo_root = info.repo_root.as_deref().map_or(wt, std::path::Path::new);
+    let changes = ops::changed_files(repo_root, wt)
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(serde_json::json!({
+        "root": worktree,
+        "base": changes.base,
+        "branch": branch,
+        "files": changes.files,
+        "truncated": changes.truncated,
+    })))
+}
+
 #[derive(Deserialize)]
 struct RepoQuery {
     path: String,
@@ -430,6 +472,136 @@ mod tests {
         git(&["add", "."]);
         git(&["commit", "-qm", "i"]);
         dir
+    }
+    async fn get_changes(st: &crate::AppState, id: &str) -> (StatusCode, serde_json::Value) {
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/api/sessions/{id}/changes"))
+            .header("Host", "127.0.0.1:7681")
+            .header("Authorization", format!("Bearer {}", st.token))
+            .extension(crate::test_support::loopback_peer())
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let res = router(st.clone()).oneshot(req).await.unwrap();
+        let code = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (code, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+    /// A worktree card in a real repo, made as session creation makes it.
+    fn worktree_card(st: &crate::AppState) -> (String, std::path::PathBuf) {
+        let repo = make_repo();
+        let db = st.db.lock().unwrap();
+        let card = store::insert_card(
+            &db,
+            &store::NewCard {
+                cwd: Some(&repo.to_string_lossy()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let branch = format!("tabsh/{}", card.id);
+        let wt = ops::worktrees_dir(&st.db_path).join(&card.id);
+        ops::create_worktree(&repo, &wt, &branch, "main").unwrap();
+        db.execute(
+            "UPDATE sessions SET cwd=?1, repo_root=?2, worktree_path=?3, branch=?4 WHERE id=?5",
+            rusqlite::params![
+                wt.to_string_lossy(),
+                repo.to_string_lossy(),
+                wt.to_string_lossy(),
+                branch,
+                card.id
+            ],
+        )
+        .unwrap();
+        (card.id, wt)
+    }
+    #[tokio::test]
+    async fn changes_route_lists_the_worktrees_files_with_root_base_and_branch() {
+        let st = crate::test_support::test_state_at(
+            crate::test_support::scratch()
+                .join("state.db")
+                .to_str()
+                .unwrap(),
+        );
+        let (id, wt) = worktree_card(&st);
+        std::fs::write(wt.join("f"), "x\nedited\n").unwrap();
+        std::fs::write(wt.join("loose.txt"), "u\n").unwrap();
+        let (code, body) = get_changes(&st, &id).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["root"], wt.to_string_lossy().as_ref());
+        assert_eq!(body["base"], "main");
+        assert_eq!(body["branch"], format!("tabsh/{id}"));
+        assert_eq!(body["truncated"], 0);
+        assert_eq!(
+            body["files"],
+            serde_json::json!([
+                {"path": "f", "status": "M"},
+                {"path": "loose.txt", "status": "A"},
+            ])
+        );
+    }
+    #[tokio::test]
+    async fn changes_route_caps_the_list_and_counts_the_rest() {
+        let st = crate::test_support::test_state_at(
+            crate::test_support::scratch()
+                .join("state.db")
+                .to_str()
+                .unwrap(),
+        );
+        let (id, wt) = worktree_card(&st);
+        for i in 0..ops::CHANGES_LIMIT + 7 {
+            std::fs::write(wt.join(format!("n{i:04}.txt")), "x\n").unwrap();
+        }
+        let (code, body) = get_changes(&st, &id).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["files"].as_array().unwrap().len(), ops::CHANGES_LIMIT);
+        assert_eq!(body["truncated"], 7);
+    }
+    #[tokio::test]
+    async fn changes_route_refuses_what_has_no_worktree_and_reports_a_missing_one() {
+        let st = crate::test_support::test_state_at(
+            crate::test_support::scratch()
+                .join("state.db")
+                .to_str()
+                .unwrap(),
+        );
+        let (code, _) = get_changes(&st, "missing").await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+        let (plain, side) = {
+            let db = st.db.lock().unwrap();
+            let plain = store::insert_card(&db, &store::NewCard::default()).unwrap();
+            let side = store::insert_card(
+                &db,
+                &store::NewCard {
+                    parent: Some(&plain.id),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            (plain.id, side.id)
+        };
+        for id in [plain, side] {
+            let (code, body) = get_changes(&st, &id).await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+            assert!(
+                body["error"].as_str().unwrap().contains("worktree"),
+                "{body}"
+            );
+        }
+        // The worktree folder is gone: git's own message, as a 400.
+        let (id, wt) = worktree_card(&st);
+        std::fs::remove_dir_all(&wt).unwrap();
+        let (code, body) = get_changes(&st, &id).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains(wt.to_string_lossy().as_ref()),
+            "{body}"
+        );
     }
     #[tokio::test]
     async fn repo_answers_root_and_default_branch_and_repo_false_outside() {

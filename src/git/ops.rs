@@ -24,13 +24,15 @@ pub(crate) struct RepoInfo {
     pub(crate) default_branch: String,
 }
 
-fn run_git(args: &[&str]) -> Result<String, GitError> {
+/// Runs git and returns its stdout as is (NUL-separated output keeps its
+/// whitespace); an error is git's own message.
+fn run_git_raw(args: &[&str]) -> Result<String, GitError> {
     let out = Command::new("git")
         .args(args)
         .output()
         .map_err(|e| GitError(format!("could not run git: {e}")))?;
     if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         Err(GitError(if msg.is_empty() {
@@ -39,6 +41,10 @@ fn run_git(args: &[&str]) -> Result<String, GitError> {
             msg
         }))
     }
+}
+
+fn run_git(args: &[&str]) -> Result<String, GitError> {
+    run_git_raw(args).map(|s| s.trim().to_owned())
 }
 
 /// The `gh` program: `TABSH_GH` when set, else `gh` on `PATH`.
@@ -420,7 +426,7 @@ pub(crate) fn valid_branch(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
 }
 
-fn default_branch(root: &str) -> Result<String, GitError> {
+pub(crate) fn default_branch(root: &str) -> Result<String, GitError> {
     let mut candidate: Option<String> = None;
     if let Ok(b) = run_git(&[
         "-C",
@@ -452,6 +458,133 @@ fn default_branch(root: &str) -> Result<String, GitError> {
         )));
     }
     Ok(branch)
+}
+
+/// The most files the Pull request tab lists; the rest are counted, not sent.
+pub(crate) const CHANGES_LIMIT: usize = 500;
+
+/// One file the branch changed. `status` is `A`, `M`, `D` or `R`; `from` is
+/// a rename's old path. Paths are relative to the worktree.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct ChangedFile {
+    pub(crate) path: String,
+    pub(crate) status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) from: Option<String>,
+}
+
+/// What a worktree changed since its branch left the default branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Changes {
+    /// The ref the branch is measured from: `origin/<default>`, or the local
+    /// default branch when there is no remote one.
+    pub(crate) base: String,
+    pub(crate) files: Vec<ChangedFile>,
+    /// How many more changed files than `CHANGES_LIMIT` there were.
+    pub(crate) truncated: usize,
+}
+
+/// `git diff --name-status -z -M` as files. A rename is `R`; a copy, a type
+/// change and an unmerged path count as `M`.
+pub(crate) fn parse_name_status(raw: &str) -> Vec<ChangedFile> {
+    let mut fields = raw.split('\0');
+    let mut files = Vec::new();
+    while let Some(code) = fields.next() {
+        let Some(letter) = code.chars().next() else {
+            continue;
+        };
+        let two = matches!(letter, 'R' | 'C');
+        let Some(first) = fields.next() else { break };
+        let (path, from) = if two {
+            let Some(second) = fields.next() else { break };
+            (second, Some(first))
+        } else {
+            (first, None)
+        };
+        let (status, from) = match letter {
+            'A' => ("A", None),
+            'D' => ("D", None),
+            'R' => ("R", from.map(str::to_owned)),
+            _ => ("M", None),
+        };
+        files.push(ChangedFile {
+            path: path.to_owned(),
+            status,
+            from,
+        });
+    }
+    files
+}
+
+/// `git ls-files -z --others` as added files.
+pub(crate) fn parse_untracked(raw: &str) -> Vec<ChangedFile> {
+    raw.split('\0')
+        .filter(|p| !p.is_empty())
+        .map(|p| ChangedFile {
+            path: p.to_owned(),
+            status: "A",
+            from: None,
+        })
+        .collect()
+}
+
+/// At most `CHANGES_LIMIT` files, in path order, and how many were left out.
+pub(crate) fn cap_changes(mut files: Vec<ChangedFile>) -> (Vec<ChangedFile>, usize) {
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let left_out = files.len().saturating_sub(CHANGES_LIMIT);
+    files.truncate(CHANGES_LIMIT);
+    (files, left_out)
+}
+
+/// The files `worktree` changed since its branch left the default branch of
+/// `repo_root`, committed and not, untracked ones included. Fixed argv, read
+/// only (`--no-optional-locks`: no index refresh written back).
+pub(crate) fn changed_files(repo_root: &Path, worktree: &Path) -> Result<Changes, GitError> {
+    let root_s = repo_root.to_string_lossy().into_owned();
+    let wt_s = worktree.to_string_lossy().into_owned();
+    let default = default_branch(&root_s)?;
+    let remote = format!("refs/remotes/origin/{default}");
+    let base = if run_git(&["-C", &root_s, "rev-parse", "--verify", "-q", &remote]).is_ok() {
+        format!("origin/{default}")
+    } else {
+        default
+    };
+    let fork = run_git(&[
+        "--no-optional-locks",
+        "-C",
+        &wt_s,
+        "merge-base",
+        "HEAD",
+        &base,
+    ])?;
+    let diff = run_git_raw(&[
+        "--no-optional-locks",
+        "-C",
+        &wt_s,
+        "diff",
+        "--name-status",
+        "-z",
+        "-M",
+        &fork,
+        "--",
+    ])?;
+    let untracked = run_git_raw(&[
+        "--no-optional-locks",
+        "-C",
+        &wt_s,
+        "ls-files",
+        "-z",
+        "--others",
+        "--exclude-standard",
+    ])?;
+    let mut files = parse_name_status(&diff);
+    files.extend(parse_untracked(&untracked));
+    let (files, truncated) = cap_changes(files);
+    Ok(Changes {
+        base,
+        files,
+        truncated,
+    })
 }
 
 /// Where worktree cards' checkouts live: beside the database, as an
@@ -678,6 +811,120 @@ mod tests {
         git(&dir, &["add", "."]);
         git(&dir, &["commit", "-qm", "init"]);
         dir
+    }
+    fn cf(path: &str, status: &'static str, from: Option<&str>) -> ChangedFile {
+        ChangedFile {
+            path: path.into(),
+            status,
+            from: from.map(Into::into),
+        }
+    }
+    #[test]
+    fn name_status_z_maps_each_letter_to_one_of_four_statuses() {
+        // NUL-separated: a rename and a copy carry two paths, the rest one.
+        let raw = "A\0new.txt\0M\0src/a b.rs\0D\0gone.txt\0R087\0old.txt\0moved.txt\0\
+                   C100\0src.txt\0copy.txt\0T\0link\0U\0clash\0";
+        assert_eq!(
+            parse_name_status(raw),
+            vec![
+                cf("new.txt", "A", None),
+                cf("src/a b.rs", "M", None),
+                cf("gone.txt", "D", None),
+                cf("moved.txt", "R", Some("old.txt")),
+                cf("copy.txt", "M", None),
+                cf("link", "M", None),
+                cf("clash", "M", None),
+            ]
+        );
+        assert_eq!(parse_name_status(""), vec![]);
+    }
+    #[test]
+    fn untracked_z_lists_each_path_as_added_even_with_odd_names() {
+        assert_eq!(
+            parse_untracked("a.txt\0dir/b c.txt\0 lead\0\u{e9}.txt\0"),
+            vec![
+                cf("a.txt", "A", None),
+                cf("dir/b c.txt", "A", None),
+                cf(" lead", "A", None),
+                cf("\u{e9}.txt", "A", None),
+            ]
+        );
+    }
+    #[test]
+    fn cap_changes_keeps_the_limit_in_path_order_and_counts_the_rest() {
+        let files: Vec<ChangedFile> = (0..CHANGES_LIMIT + 3)
+            .rev()
+            .map(|i| cf(&format!("f{i:04}"), "A", None))
+            .collect();
+        let (kept, left_out) = cap_changes(files);
+        assert_eq!(kept.len(), CHANGES_LIMIT);
+        assert_eq!(left_out, 3);
+        assert_eq!(kept[0].path, "f0000");
+        assert_eq!(
+            kept[CHANGES_LIMIT - 1].path,
+            format!("f{:04}", CHANGES_LIMIT - 1)
+        );
+        let (all, none) = cap_changes(vec![cf("a", "A", None)]);
+        assert_eq!((all.len(), none), (1, 0));
+    }
+    /// A repo with `origin/main` at main, and a worktree on `tabsh/x` off it.
+    fn branch_worktree() -> (PathBuf, PathBuf) {
+        let repo = make_repo();
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/x", "main").unwrap();
+        (repo, wt)
+    }
+    #[test]
+    fn changed_files_lists_committed_edited_deleted_renamed_and_untracked() {
+        let (repo, wt) = branch_worktree();
+        // Both on main already: the base has them.
+        std::fs::write(repo.join("kept.txt"), "k\n").unwrap();
+        std::fs::write(repo.join("old.txt"), "a long enough body\nto be a rename\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-qm", "more"]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git(&wt, &["merge", "-q", "main"]);
+        // Committed on the branch, so it differs from the base.
+        std::fs::write(wt.join("committed.txt"), "c\n").unwrap();
+        git(&wt, &["add", "committed.txt"]);
+        git(&wt, &["commit", "-qm", "c"]);
+        // Uncommitted: an edit, a delete, a rename, and untracked files.
+        std::fs::write(wt.join("f.txt"), "hi\nedited\n").unwrap();
+        git(&wt, &["rm", "-q", "kept.txt"]);
+        git(&wt, &["mv", "old.txt", "new.txt"]);
+        std::fs::write(wt.join("loose.txt"), "u\n").unwrap();
+        std::fs::write(wt.join(".gitignore"), "ignored.txt\n").unwrap();
+        std::fs::write(wt.join("ignored.txt"), "x\n").unwrap();
+        let c = changed_files(&repo, &wt).unwrap();
+        assert_eq!(c.base, "origin/main");
+        assert_eq!(c.truncated, 0);
+        assert_eq!(
+            c.files,
+            vec![
+                cf(".gitignore", "A", None),
+                cf("committed.txt", "A", None),
+                cf("f.txt", "M", None),
+                cf("kept.txt", "D", None),
+                cf("loose.txt", "A", None),
+                cf("new.txt", "R", Some("old.txt")),
+            ]
+        );
+    }
+    #[test]
+    fn changed_files_with_nothing_changed_is_empty_and_uses_the_local_default_without_a_remote() {
+        let repo = make_repo();
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/y", "main").unwrap();
+        let c = changed_files(&repo, &wt).unwrap();
+        assert_eq!(c.base, "main");
+        assert!(c.files.is_empty());
+    }
+    #[test]
+    fn changed_files_of_a_missing_worktree_is_gits_own_error() {
+        let repo = make_repo();
+        let err = changed_files(&repo, &repo.join("gone")).unwrap_err();
+        assert!(err.0.contains("gone"), "{err}");
     }
     #[test]
     fn subfolder_resolves_to_root() {
