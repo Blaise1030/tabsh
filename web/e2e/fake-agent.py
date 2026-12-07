@@ -34,6 +34,7 @@ def mode_options():
             "options": [
                 {"value": "ask", "name": "Ask", "description": "Request permission before making changes"},
                 {"value": "code", "name": "Code", "description": "Write and modify code with full tool access"},
+                {"value": "plan", "name": "Plan", "description": "Read and plan without changing anything"},
             ],
         }
     ]

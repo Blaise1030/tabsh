@@ -184,10 +184,10 @@ export function ModelSelector(props: PickerProps & { agentCommand?: string | nul
   );
 }
 
-/** A mode's icon, named in `data-icon`; no current mode wears the shield. */
+/** A mode's icon, named in `data-icon`; no current mode wears the neutral one. */
 function modeMark(choice: ChatSelectChoice | null): SVGSVGElement {
-  const name = choice ? modeIcon(choice.id, choice.name) : 'shield';
-  const svg = icons[name]();
+  const name = choice ? modeIcon(choice.id, choice.name) : 'neutral';
+  const svg = (name === 'neutral' ? icons.circleDashed : icons[name])();
   svg.dataset.icon = name;
   return svg;
 }
