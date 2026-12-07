@@ -1,6 +1,6 @@
 export type View = 'terms' | 'board';
 export type Step = 'tab' | 'view' | 'drawer' | 'panel' | 'file' | 'palette';
-// What the panel's selected tab shows. The Pull request tab arrives with its slice.
+// What the panel's selected tab shows.
 export type PanelKind = 'explorer' | 'pr' | 'term' | 'file';
 export type Place = {
   tab: string | null;
@@ -48,7 +48,7 @@ export function fromQuery(q: URLSearchParams): Partial<Place> {
     out.panel = 'term';
   }
   const panel = q.get('panel');
-  if (panel === 'term' || panel === 'file' || panel === 'explorer') out.panel = panel;
+  if (panel === 'term' || panel === 'file' || panel === 'explorer' || panel === 'pr') out.panel = panel;
   const view = q.get('view');
   if (view === 'terms' || view === 'board') out.view = view;
   if (view === 'board' && q.get('drawer') === '1') out.drawer = true;

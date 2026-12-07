@@ -56,7 +56,7 @@ import {
 import { MotionLayer } from './motion-layer.tsx';
 import { matches } from './query.ts';
 import { setStatus } from './status.ts';
-import { prBadge } from './worktree.ts';
+import { PR_BADGE, prBadge } from './worktree.ts';
 
 // Whether the board is shown (else the terminals are): set only by the
 // router's view step.
@@ -447,9 +447,6 @@ function Row(props: { session: Session; still?: boolean }): JSX.Element {
 const META = 'card-meta flex min-w-0 items-center gap-1.5 text-[.75rem] text-muted-foreground [&_span]:truncate';
 const ROW_NOTE = 'row-note w-24 min-w-0 flex-[1_1_6rem] truncate text-[.75rem] text-muted-foreground';
 const NOTE = 'card-note line-clamp-2 text-[.75rem] wrap-anywhere text-muted-foreground in-[.expanded]:line-clamp-none';
-// A worktree card's pull request, in its state's colour.
-const PR_BADGE =
-  'pr-badge inline-flex w-fit items-center rounded-sm px-[.45rem] py-[.2rem] text-[.6875rem] leading-none font-medium no-underline data-[state=closed]:bg-[color-mix(in_srgb,#f43f5e_18%,transparent)] data-[state=closed]:text-[#9f1239] data-[state=merged]:bg-[color-mix(in_srgb,#8b5cf6_18%,transparent)] data-[state=merged]:text-[#5b21b6] data-[state=open]:bg-[color-mix(in_srgb,#22c55e_18%,transparent)] data-[state=open]:text-[#166534]';
 
 function fitRowEnd(row: HTMLElement, tags: string[]): void {
   const folder = row.querySelector<HTMLElement>('.row-folder');

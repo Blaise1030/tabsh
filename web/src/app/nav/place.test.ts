@@ -180,7 +180,7 @@ test('explorer=1 still selects the Explorer tab, as panel=explorer does', () => 
   assert.equal(q('explorer=0').panel, undefined);
 });
 
-test('the Explorer is written as panel=explorer, and a file or a terminal named with it wins', () => {
+test('the Explorer is written as panel=explorer, and a file named with it wins', () => {
   assert.equal(
     toQuery({ ...HOME, tab: 'a', panel: 'explorer' }, new URLSearchParams('explorer=1')),
     '?tab=a&panel=explorer',
@@ -198,4 +198,14 @@ test('selecting the Explorer is the panel step, and it replaces a terminal or fi
   assert.deepEqual(changed(on, explorer), ['panel', 'file']);
   const term = merge({ ...HOME, tab: 'a', panel: 'term' as const, term: 's' }, { panel: 'explorer' }, 'push');
   assert.deepEqual([term.panel, term.term], ['explorer', null]);
+});
+
+test('panel=pr selects the Pull request tab, is written back as it was, and a file named with it wins', () => {
+  assert.deepEqual(q('tab=a&panel=pr'), { tab: 'a', panel: 'pr' });
+  assert.equal(toQuery({ ...HOME, tab: 'a', panel: 'pr' }, new URLSearchParams()), '?tab=a&panel=pr');
+  assert.equal(q('file=/r/x&panel=pr').panel, 'file');
+  assert.deepEqual(changed(HOME, { ...HOME, tab: 'a', panel: 'pr' }), ['tab', 'panel']);
+  const on = { ...HOME, tab: 'a', panel: 'file' as const, file: '/r/x', line: 3 };
+  const pr = merge(on, { panel: 'pr' }, 'push');
+  assert.deepEqual([pr.panel, pr.term, pr.file, pr.line], ['pr', null, null, null]);
 });
