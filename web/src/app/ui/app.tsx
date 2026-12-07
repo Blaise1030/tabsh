@@ -202,9 +202,10 @@ function Workspace(): JSX.Element {
           bottom of the screen. */}
       <div
         id="main"
+        // With the panel showing, the agent keeps 20rem: the panel is what gives way.
         // Under 800px the panel has the screen while a tab of it is open.
         hidden={covers()}
-        class="flex min-w-0 flex-1 flex-col pointer-coarse:[body:has(.chat_textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))] pointer-coarse:[body:has(.term_.xterm-helper-textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))]"
+        class="flex min-w-0 flex-1 flex-col [#workspace:has(#panel:not([hidden]))>&]:min-w-80 pointer-coarse:[body:has(.chat_textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))] pointer-coarse:[body:has(.term_.xterm-helper-textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))]"
       >
         <div id="terms" class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <div class={EMPTY} id="empty" hidden={!empty()}>
