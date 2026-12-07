@@ -657,7 +657,21 @@ export function initPanel(): void {
   );
   // What the file step learns: a link's path resolved (its tab keeps its place),
   // or a file that can't be shown (no tab).
-  onFileEvents({ resolved: renameFile, dropped: dropFile });
+  // A page on its way out (a reload) has its file requests cut off: that is no word on the
+  // file, and the card's tabs, kept for the page that comes next, stay as they were.
+  let leaving = false;
+  addEventListener('pagehide', () => {
+    leaving = true;
+  });
+  addEventListener('pageshow', () => {
+    leaving = false;
+  });
+  onFileEvents({
+    resolved: renameFile,
+    dropped: (card, path) => {
+      if (!leaving) dropFile(card, path);
+    },
+  });
   // `/` on the tab strip (a tab has focus, say after a click) is Search files, as it is in the tree.
   document.addEventListener('keydown', (e) => {
     if (!opensSearch(e, false) || !(e.target instanceof Element) || !e.target.closest('[aria-label="Panel tabs"]'))
