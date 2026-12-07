@@ -33,6 +33,8 @@ export type SelectKind = 'model' | 'mode';
 type PickerProps = {
   sessionId: string;
   busy: boolean;
+  /** The card is on screen. A hidden panel never wakes its agent. */
+  active: boolean;
   onError: (message: string | null) => void;
 };
 
@@ -54,11 +56,12 @@ function chatSelect(kind: SelectKind, props: PickerProps) {
 
   // The list only exists after the ACP agent is live. Wake it (no prompt),
   // then poll until the list appears. Both pickers do this; start answers 204
-  // once one is up.
+  // once one is up. Only the card on screen does: every UI card keeps a hidden
+  // panel, and waking them all on load spawns an agent per card.
   createEffect(
-    () => props.sessionId,
-    (id) => {
-      setSelect(null);
+    () => ({ id: props.sessionId, active: props.active }),
+    ({ id, active }) => {
+      if (!active || select()) return;
       let tries = 0;
       let done = false;
       let cancelled = false;

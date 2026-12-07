@@ -206,6 +206,15 @@ async fn start(State(st): State<AppState>, Path(id): Path<String>) -> Result<Sta
     if st.chats.is_live_or_starting(&id) {
         return Ok(StatusCode::NO_CONTENT);
     }
+    // An archived card's agent wakes on a real message, never just to fill
+    // the composer's pickers.
+    if card.status == "archived" {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"message": "Send a message to wake this archived card's agent."})),
+        )
+            .into_response());
+    }
     ensure_ui_agent(&st, &card, &id).await?;
     Ok(StatusCode::ACCEPTED)
 }
@@ -658,6 +667,47 @@ mod tests {
         assert_eq!(code, StatusCode::OK, "{body}");
         assert_eq!(body["current"], "fast");
         assert!(body["options"].as_array().is_some_and(|a| !a.is_empty()));
+        st.chats.forget(&id);
+    }
+
+    #[tokio::test]
+    async fn chat_start_leaves_an_archived_card_asleep_but_a_message_wakes_it() {
+        let st = test_state();
+        let id = create_ui_card(&st, "").await;
+        let (code, body) = req(
+            &st,
+            Method::PATCH,
+            &format!("/api/sessions/{id}/status"),
+            serde_json::json!({"status": "archived", "source": "user"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "archive: {body}");
+
+        let (code, body) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/start"),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "start on archived");
+        assert!(
+            body["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("archived")),
+            "{body}"
+        );
+        assert!(!st.chats.is_live_or_starting(&id));
+
+        let (code, body) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/message"),
+            serde_json::json!({"text": "wake up"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::ACCEPTED, "message: {body}");
+        wait_for_text(&st, &id, "fake reply: wake up").await;
         st.chats.forget(&id);
     }
 
