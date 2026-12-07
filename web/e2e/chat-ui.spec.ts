@@ -150,8 +150,13 @@ test('the mode Select and the Model Selector list the agent choices and change t
   const modes = page.getByRole('listbox');
   await expectInViewport(page, modes);
   await expect(modes.getByRole('option')).toHaveText(['Ask', 'Code']);
+  // Each mode wears its icon (#280): shield to ask, bot to act; the trigger wears the current one's.
+  await expect(mode.locator('svg[data-icon]')).toHaveAttribute('data-icon', 'shield');
+  await expect(modes.getByRole('option', { name: 'Ask' }).locator('svg[data-icon]')).toHaveAttribute('data-icon', 'shield');
+  await expect(modes.getByRole('option', { name: 'Code' }).locator('svg[data-icon]')).toHaveAttribute('data-icon', 'bot');
   await modes.getByRole('option', { name: 'Code' }).click();
   await expect(mode).toContainText('Code');
+  await expect(mode.locator('svg[data-icon]')).toHaveAttribute('data-icon', 'bot');
   await expect(modes).toBeHidden();
 
   const model = chat(page).getByRole('button', { name: 'Model' });

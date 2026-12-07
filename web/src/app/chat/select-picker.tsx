@@ -1,7 +1,7 @@
 // The Prompt Input's pickers for a UI card: the Model Selector (a menu of the
 // agent's models, each wearing its vendor's mark) and the agent's session
-// modes (how it asks permission) as a Select. Each is hidden while the agent
-// advertises none, and disabled while a turn runs.
+// modes (how it asks permission) as a Select, each with its icon. Each is
+// hidden while the agent advertises none, and disabled while a turn runs.
 
 import type { JSX } from '@solidjs/web';
 import { createEffect, For, Show } from 'solid-js';
@@ -26,6 +26,7 @@ import {
   postMode,
   postModel,
 } from './client.ts';
+import { modeIcon } from './mode-icon.ts';
 import { modelBrand } from './model-brand.ts';
 
 export type SelectKind = 'model' | 'mode';
@@ -183,7 +184,15 @@ export function ModelSelector(props: PickerProps & { agentCommand?: string | nul
   );
 }
 
-/** The agent's session modes, as a Select. */
+/** A mode's icon, named in `data-icon`; no current mode wears the shield. */
+function modeMark(choice: ChatSelectChoice | null): SVGSVGElement {
+  const name = choice ? modeIcon(choice.id, choice.name) : 'shield';
+  const svg = icons[name]();
+  svg.dataset.icon = name;
+  return svg;
+}
+
+/** The agent's session modes, as a Select, each wearing its icon. */
 export function ModeSelect(props: PickerProps): JSX.Element {
   const modes = chatSelect('mode', props);
   return (
@@ -203,11 +212,17 @@ export function ModeSelect(props: PickerProps): JSX.Element {
             title={props.busy ? 'Wait for the current turn to finish' : 'Agent mode'}
             class="border-transparent bg-transparent shadow-none hover:bg-muted dark:bg-transparent"
           >
-            {icons.bot()}
+            {modeMark(modes.current())}
             <SelectValue />
           </SelectTrigger>
           <SelectContent align="start" class="w-auto min-w-36">
-            <For each={m().options}>{(opt) => <SelectItem value={opt.id}>{opt.name}</SelectItem>}</For>
+            <For each={m().options}>
+              {(opt) => (
+                <SelectItem value={opt.id} icon={modeMark(opt)}>
+                  {opt.name}
+                </SelectItem>
+              )}
+            </For>
           </SelectContent>
         </Select>
       )}

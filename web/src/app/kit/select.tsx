@@ -93,9 +93,11 @@ const SelectItem = (
   props: Omit<ComponentProps<typeof SdkSelectItem>, 'class' | 'children'> & {
     class?: string;
     children?: JSX.Element;
+    /** Shown before the text; the item text keeps only plain-string children. */
+    icon?: JSX.Element;
   },
 ) => {
-  const rest = omit(props, 'class', 'children');
+  const rest = omit(props, 'class', 'children', 'icon');
   return (
     <SdkSelectItem
       {...rest}
@@ -104,6 +106,7 @@ const SelectItem = (
         props.class,
       )}
     >
+      {props.icon}
       <SdkSelectItemText class="flex flex-1 gap-2 shrink-0 whitespace-nowrap">{props.children}</SdkSelectItemText>
       <SdkSelectItemIndicator class="pointer-events-none absolute right-2 flex size-4 items-center justify-center">
         <svg
