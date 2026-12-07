@@ -9,6 +9,7 @@ import { Button } from '../kit/button.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import type { Place } from '../nav/place.ts';
 import { go, onPlace } from '../nav/router.ts';
+import { narrow } from '../ui/dom.ts';
 import type { Host } from './pane.tsx';
 
 type Pane = typeof import('./pane.tsx');
@@ -111,11 +112,12 @@ async function reopen(tab: string, file: string, line: number | null): Promise<v
   }
 }
 
-// A clicked path: a move to it, in its tab.
+// A clicked path: a move to it, in its tab. Under 800px the explorer covers the
+// workspace, so it steps aside for the file, which has the screen.
 export function openInPane(s: { id: string; closed: boolean }, f: { text: string; line?: number }): void {
   if (s.closed) return;
   clicked = { tab: s.id, file: f.text };
-  go({ tab: s.id, file: f.text, line: f.line ?? null });
+  go({ tab: s.id, file: f.text, line: f.line ?? null, ...(narrow.matches ? { explorer: false } : {}) });
 }
 
 // The bundle couldn't be fetched (offline, or a daemon that doesn't serve it yet).
