@@ -173,14 +173,16 @@ const MOVES: { layout: Layout; name: string; from: string; to: string }[] = [
 
 for (const m of MOVES) {
   test(`a hook move slides a ghost: ${m.layout}, ${m.name}`, async ({ page, daemon, project }) => {
-    // Focus's top list puts the newest first: Mover is made last, so it is
-    // first there, and moves to a place it isn't in.
-    const ids = await seed(page, daemon, project, [
+    // Focus's top list puts the newest first: there Mover is made last, so it
+    // is first, and moves to a place it isn't in. Elsewhere it is made first,
+    // so the tab order has it before the cards it moves behind.
+    const topMove = m.layout === 'focus' && m.from === 'needs_input' && m.to === 'completed';
+    const stay: [string, string][] = [
       ['Stay A', m.to],
       ['Stay B', m.to],
       ['Stay C', m.from],
-      ['Mover', m.from],
-    ]);
+    ];
+    const ids = await seed(page, daemon, project, topMove ? [...stay, ['Mover', m.from]] : [['Mover', m.from], ...stay]);
     await openBoard(page, daemon, m.layout);
     const old = await boxOf(at(page, m.layout, m.from, 'Mover'));
     await expect(ghosts(page)).toHaveCount(0);
