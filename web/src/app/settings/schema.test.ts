@@ -5,7 +5,6 @@ import {
   cleanSettings,
   DEFAULT_PROVIDERS,
   defaults,
-  EXPLORER_WIDTH,
   nextLayout,
   providerNameProblem,
 } from './schema.ts';
@@ -51,19 +50,8 @@ test('a recorded keybinding is kept if it is still allowed and free', () => {
   assert.equal(s.keyPalette, 'ctrl+shift+BracketRight');
   assert.equal(s.keyNextTab, 'ctrl+shift+ArrowRight');
 });
-test('the explorer is closed at a default width, and a stored state is kept if valid', () => {
-  const d = defaults(true);
-  assert.equal(d.explorerOpen, false);
-  assert.equal(d.explorerWidth, EXPLORER_WIDTH.default);
-  assert.equal(cleanSettings({ explorerOpen: true }, true).explorerOpen, true);
-  assert.equal(cleanSettings({ explorerOpen: 'yes' }, true).explorerOpen, false);
-  assert.equal(cleanSettings({ explorerWidth: 300 }, true).explorerWidth, 300);
-  assert.equal(cleanSettings({ explorerWidth: EXPLORER_WIDTH.min }, true).explorerWidth, EXPLORER_WIDTH.min);
-  assert.equal(cleanSettings({ explorerWidth: EXPLORER_WIDTH.max }, true).explorerWidth, EXPLORER_WIDTH.max);
-  assert.equal(cleanSettings({ explorerWidth: EXPLORER_WIDTH.min - 1 }, true).explorerWidth, d.explorerWidth);
-  assert.equal(cleanSettings({ explorerWidth: EXPLORER_WIDTH.max + 1 }, true).explorerWidth, d.explorerWidth);
-  assert.equal(cleanSettings({ explorerWidth: '300' }, true).explorerWidth, d.explorerWidth);
-});
+// The explorer's width and open settings are retired with the sidebar: the Explorer is a panel tab, its
+// width the panel's (`panelWidth`) and its being open a per-card state of the page.
 test('toggling the explorer defaults to its own combo', () => {
   assert.equal(defaults(true).keyToggleExplorer, 'meta+shift+KeyE');
   assert.equal(cleanSettings({ keyToggleExplorer: 'ctrl+shift+KeyE' }, false).keyToggleExplorer, 'ctrl+shift+KeyE');

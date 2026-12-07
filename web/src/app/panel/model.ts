@@ -6,9 +6,17 @@
 import type { PanelKind, Place } from '../nav/place.ts';
 
 // One tab. A kind is added here with the slice that builds its body.
-export type PanelItem = { kind: 'term'; id: string } | { kind: 'file'; path: string };
+export type PanelItem = { kind: 'explorer' } | { kind: 'term'; id: string } | { kind: 'file'; path: string };
 
-export const itemKey = (item: PanelItem): string => (item.kind === 'term' ? `term:${item.id}` : `file:${item.path}`);
+export function itemKey(item: PanelItem): string {
+  if (item.kind === 'explorer') return 'explorer';
+  return item.kind === 'term' ? `term:${item.id}` : `file:${item.path}`;
+}
+
+// The Explorer tab: one for the card, when it is open.
+export function explorerItems(open: boolean): PanelItem[] {
+  return open ? [{ kind: 'explorer' }] : [];
+}
 
 // The card's terminal tabs, in the order of its side terminals.
 export function termItems(sideIds: readonly string[]): PanelItem[] {
@@ -20,10 +28,18 @@ export function fileItems(paths: readonly string[]): PanelItem[] {
   return paths.map((path) => ({ kind: 'file', path }));
 }
 
+// A card's tabs in the strip's order: the Explorer, its terminals, then its files.
+export function panelItems(explorer: boolean, sideIds: readonly string[], paths: readonly string[]): PanelItem[] {
+  return [...explorerItems(explorer), ...termItems(sideIds), ...fileItems(paths)];
+}
+
 // An entry of the Panel menu: picking it opens a tab of `kind`.
 export type PanelEntry = { kind: PanelKind; label: string };
 
-const ENTRIES: readonly PanelEntry[] = [{ kind: 'term', label: 'Terminal' }];
+const ENTRIES: readonly PanelEntry[] = [
+  { kind: 'explorer', label: 'Explorer' },
+  { kind: 'term', label: 'Terminal' },
+];
 
 export function menuEntries(): readonly PanelEntry[] {
   return ENTRIES;
@@ -139,20 +155,23 @@ const sameItem = (a: PanelItem, b: PanelItem): boolean => itemKey(a) === itemKey
 
 // The patch that selects `item`.
 function select(item: PanelItem): Partial<Sel> {
+  if (item.kind === 'explorer') return { panel: 'explorer' };
   return item.kind === 'term' ? { panel: 'term', term: item.id } : { panel: 'file', file: item.path };
 }
 
 // The patch that makes `place` name an open tab, or undefined when it already
 // does: tabs open and none selected selects `last` (the card's previous
 // selection, when still open) or the first; a terminal or file that is not
-// open (closed, or never was) gives way the same; `panel=file` without a file
-// selects the card's last file; no tabs closes the panel.
+// open (closed, or never was) gives way the same, the Explorer included;
+// `panel=file` without a file selects the card's last file; no tabs closes the
+// panel. A selected Pull request tab is left to its own slice.
 export function reconcile(items: readonly PanelItem[], place: Sel, last?: PanelItem | null): Partial<Sel> | undefined {
   if (place.panel === 'term' && items.some((i) => i.kind === 'term' && i.id === place.term)) return undefined;
   if (place.panel === 'file' && place.file !== null && items.some((i) => i.kind === 'file' && i.path === place.file)) {
     return undefined;
   }
-  if (place.panel !== null && place.panel !== 'term' && place.panel !== 'file') return undefined;
+  if (place.panel === 'explorer' && items.some((i) => i.kind === 'explorer')) return undefined;
+  if (place.panel === 'pr') return undefined;
   if (place.panel === 'file' && place.file === null) {
     const files = items.filter((i) => i.kind === 'file');
     const lastFile = files[files.length - 1];

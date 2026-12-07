@@ -7,7 +7,7 @@
 // skips them (the tree sits in a shadow root the scan never enters).
 import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
-import { cdInTerminal, dropSessions, expect, openApp, setOnboarded, TEST_PROVIDERS, test } from './fixture.ts';
+import { cdInTerminal, dropSessions, expect, openApp, openExplorer, setOnboarded, TEST_PROVIDERS, test } from './fixture.ts';
 
 const BASECOAT = ['btn', 'badge', 'input', 'select', 'card', 'kbd', 'dropdown-menu', 'command', 'popover', 'tabs'];
 const BOARD_KEY = process.platform === 'darwin' ? 'Meta+KeyB' : 'Control+Shift+KeyB';
@@ -119,7 +119,7 @@ test('the terminals, explorer, pane and palette are all kit controls, with no Ba
 
   await test.step('the explorer', async () => {
     await cdInTerminal(page, project, 'in-project');
-    await page.locator('#explorer-btn').click();
+    await openExplorer(page);
     await expect(page.locator('#explorer')).toBeVisible();
     await expectOnKit(page);
   });

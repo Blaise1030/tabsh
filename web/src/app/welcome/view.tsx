@@ -794,7 +794,7 @@ function AppPreview(props: {
               <div class="flex min-w-0 flex-1 flex-col border-l border-border">
                 <header class="flex h-[2.625rem] items-center gap-1.5 bg-background px-2">
                   <Ghost icon={icons.arrowRightToLine} />
-                  <Ghost icon={icons.explorer} />
+                  <Ghost icon={icons.panel} />
                   <span class="min-w-0 flex-1 truncate text-base font-medium">api: cargo test</span>
                   <span class="inline-flex items-center gap-1.5 [&>svg]:size-3.5 [&>svg]:text-muted-foreground">
                     <StatusGlyph status="completed" />

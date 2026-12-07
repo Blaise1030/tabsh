@@ -1,5 +1,5 @@
-// The one place the app moves: every switch of tab, view, panel tab, file, explorer or
-// palette is a same-document navigation whose query string is the place, so
+// The one place the app moves: every switch of tab, view, panel tab (the Explorer, a
+// terminal or a file), file or palette is a same-document navigation whose query string is the place, so
 // Back, Forward and reload walk through the app. Features register a step
 // for their part of the place; everything else calls `go()`.
 import { flush } from 'solid-js';
