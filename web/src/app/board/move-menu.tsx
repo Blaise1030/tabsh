@@ -35,7 +35,7 @@ import { glyph, icons } from '../ui/icons.tsx';
 import { editCard, STATUS_GLYPH } from './card-menu.ts';
 import { STATUS_NAMES } from './glyph.ts';
 import { COLUMNS, type Status } from './model.ts';
-import { applyCard, cardOf, setStatus } from './status.ts';
+import { applyCard, cardOf, markMove, setStatus, unmarkMove } from './status.ts';
 import { TagsSubmenu } from './tags-submenu.tsx';
 
 const StatusGlyph = (props: { status: Status }): JSX.Element => (
@@ -96,12 +96,16 @@ function CardMenuRows(props: { session: Session; refocus?: boolean }): JSX.Eleme
   const moveTo = (status: Status) => {
     if (now() === status) return;
     const prev = s.card();
+    // This move animates: marked first, whichever of the optimistic write,
+    // the response and its echo reaches the card first takes the mark.
+    markMove(s.id, status);
     // Archive stops the shell; mark archived before Exit so the card stays.
     if (status === 'archived') applyCard(s, { ...prev, status: 'archived' });
     void setStatus(s, status)
       .then(() => props.refocus && refocus(s.id))
       .catch((err) => {
         console.error(err);
+        unmarkMove(s.id);
         if (status === 'archived') applyCard(s, prev);
       });
   };

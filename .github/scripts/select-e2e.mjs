@@ -9,7 +9,7 @@ const smoke = 'e2e/smoke.spec.ts';
 const featureRules = [
   {
     paths: [/^web\/src\/app\/board\//, /^src\/board\//],
-    specs: ['board', 'dialogs', 'kit', 'navigation', 'providers', 'tabs'],
+    specs: ['board', 'board-motion', 'dialogs', 'kit', 'navigation', 'providers', 'tabs'],
   },
   {
     paths: [/^web\/src\/app\/explorer\//, /^src\/files\//],
