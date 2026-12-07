@@ -8,7 +8,7 @@ import { missingEmbeddedAssets, selectE2e } from './select-e2e.mjs';
 test('selects the changed feature and always includes smoke', () => {
   assert.deepEqual(selectE2e(['web/src/app/board/model.ts']), {
     mode: 'selected',
-    specs: ['e2e/board.spec.ts', 'e2e/dialogs.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts', 'e2e/providers.spec.ts', 'e2e/smoke.spec.ts', 'e2e/tabs.spec.ts'],
+    specs: ['e2e/board-motion.spec.ts', 'e2e/board.spec.ts', 'e2e/dialogs.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts', 'e2e/providers.spec.ts', 'e2e/smoke.spec.ts', 'e2e/tabs.spec.ts'],
   });
 });
 
@@ -16,7 +16,7 @@ test('combines feature selections without duplicates', () => {
   assert.deepEqual(selectE2e(['web/src/app/board/model.ts', 'web/src/app/palette/pages.ts']), {
     mode: 'selected',
     specs: [
-      'e2e/board.spec.ts', 'e2e/dialogs.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts',
+      'e2e/board-motion.spec.ts', 'e2e/board.spec.ts', 'e2e/dialogs.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts',
       'e2e/palette.spec.ts', 'e2e/providers.spec.ts', 'e2e/smoke.spec.ts',
       'e2e/tab-groups.spec.ts', 'e2e/tabs.spec.ts', 'e2e/tooltips.spec.ts',
       'e2e/typing-sound.spec.ts', 'e2e/welcome.spec.ts',
@@ -116,7 +116,7 @@ test('every mapped spec exists', () => {
 test('generated app assets do not broaden a mapped source change', () => {
   assert.deepEqual(selectE2e(['web/src/app/board/model.ts', 'src/app.html', 'src/app-assets/main.hash.js']), {
     mode: 'selected',
-    specs: ['e2e/board.spec.ts', 'e2e/dialogs.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts', 'e2e/providers.spec.ts', 'e2e/smoke.spec.ts', 'e2e/tabs.spec.ts'],
+    specs: ['e2e/board-motion.spec.ts', 'e2e/board.spec.ts', 'e2e/dialogs.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts', 'e2e/providers.spec.ts', 'e2e/smoke.spec.ts', 'e2e/tabs.spec.ts'],
   });
   assert.deepEqual(selectE2e(['src/app.html']), { mode: 'full', specs: [] });
   assert.deepEqual(selectE2e(['README.md', 'src/app.html']), { mode: 'full', specs: [] });
