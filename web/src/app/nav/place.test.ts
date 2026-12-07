@@ -14,7 +14,6 @@ test('round-trips a full place', () => {
     line: 42,
     term: null,
     panel: 'file',
-    explorer: true,
     palette: 'root',
   };
   assert.deepEqual({ ...HOME, ...fromQuery(new URLSearchParams(toQuery(p, new URLSearchParams()))) }, p);
@@ -172,4 +171,31 @@ test('the drawer is only on the board', () => {
   assert.equal(q('drawer=1').drawer, undefined);
   assert.equal(q('view=board&drawer=1').drawer, true);
   assert.deepEqual(changed({ ...HOME, view: 'board' }, { ...HOME, view: 'board', drawer: true }), ['drawer']);
+});
+
+// Regression guard: `Place.explorer` is gone, but its link still selects the Explorer tab.
+test('explorer=1 still selects the Explorer tab, as panel=explorer does', () => {
+  assert.deepEqual(q('tab=a&explorer=1'), { tab: 'a', panel: 'explorer' });
+  assert.deepEqual(q('tab=a&panel=explorer'), { tab: 'a', panel: 'explorer' });
+  assert.equal(q('explorer=0').panel, undefined);
+});
+
+test('the Explorer is written as panel=explorer, and a file or a terminal named with it wins', () => {
+  assert.equal(
+    toQuery({ ...HOME, tab: 'a', panel: 'explorer' }, new URLSearchParams('explorer=1')),
+    '?tab=a&panel=explorer',
+  );
+  assert.equal(q('file=/r/x&explorer=1').panel, 'file');
+  assert.equal(q('term=side&explorer=1').panel, 'term');
+  assert.deepEqual({ ...HOME, ...q('tab=a&panel=explorer') }, { ...HOME, tab: 'a', panel: 'explorer' });
+});
+
+test('selecting the Explorer is the panel step, and it replaces a terminal or file selection', () => {
+  assert.deepEqual(changed(HOME, { ...HOME, tab: 'a', panel: 'explorer' }), ['tab', 'panel']);
+  const on = { ...HOME, tab: 'a', panel: 'file' as const, file: '/r/x', line: 3 };
+  const explorer = merge(on, { panel: 'explorer' }, 'push');
+  assert.deepEqual([explorer.panel, explorer.term, explorer.file, explorer.line], ['explorer', null, null, null]);
+  assert.deepEqual(changed(on, explorer), ['panel', 'file']);
+  const term = merge({ ...HOME, tab: 'a', panel: 'term' as const, term: 's' }, { panel: 'explorer' }, 'push');
+  assert.deepEqual([term.panel, term.term], ['explorer', null]);
 });

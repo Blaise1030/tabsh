@@ -1,8 +1,10 @@
-// The panel's open File tabs, per card, and the tab each card last had
-// selected. The files are kept in this browser (`tabsh.panel`) and read back
-// on a reload; the terminals are the daemon's, so they are not here. Written
-// by the panel step (a file opened), by the files' own events (a path the
-// daemon resolved, a file that could not be read) and by a tab's close.
+// The panel's open File tabs and Explorer tabs, per card, and the tab each card
+// last had selected. The files are kept in this browser (`tabsh.panel`) and read
+// back on a reload; the terminals are the daemon's, so they are not here. Whether
+// a card's Explorer is open is kept in memory for now (a reload brings back the
+// one the place selects). Written by the panel step (a file or the Explorer
+// opened), by the files' own events (a path the daemon resolved, a file that
+// could not be read) and by a tab's close.
 
 import { readRemembered, writeRemembered } from '../files/remember.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
@@ -56,8 +58,22 @@ export function lastFileOf(card: string | null): string | null {
   return files[files.length - 1] ?? null;
 }
 
-// Cards that are gone take their files with them.
+// The cards whose Explorer tab is open: one per card, and the tree is the
+// active card's.
+const [explorers, setExplorers] = syncSignal<ReadonlySet<string>>(new Set());
+export const explorerOf = (card: string | null): boolean => !!card && explorers().has(card);
+export function setExplorerOf(card: string, open: boolean): void {
+  const now = explorers();
+  if (now.has(card) === open) return;
+  const next = new Set(now);
+  if (open) next.add(card);
+  else next.delete(card);
+  setExplorers(next);
+}
+
+// Cards that are gone take their files and their Explorer with them.
 export function pruneFiles(cardIds: readonly string[]): void {
+  for (const card of explorers()) if (!cardIds.includes(card)) setExplorerOf(card, false);
   const now = lists();
   const gone = Object.keys(now).filter((id) => !cardIds.includes(id));
   if (!gone.length) return;

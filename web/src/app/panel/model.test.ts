@@ -4,10 +4,12 @@ import {
   addPath,
   createRegistry,
   dropPath,
+  explorerItems,
   fileItems,
   isResolved,
   itemKey,
   menuEntries,
+  panelItems,
   readStoredFiles,
   reconcile,
   renamePath,
@@ -26,8 +28,23 @@ test('the side terminals of a card are its terminal tabs, in order, keyed by id'
   assert.deepEqual(termItems([]), []);
 });
 
-test('the Panel menu lists Terminal, which makes a terminal tab', () => {
-  assert.deepEqual(menuEntries(), [{ kind: 'term', label: 'Terminal' }]);
+test('the Panel menu lists Explorer, then Terminal', () => {
+  assert.deepEqual(menuEntries(), [
+    { kind: 'explorer', label: 'Explorer' },
+    { kind: 'term', label: 'Terminal' },
+  ]);
+});
+
+test('the Explorer is one tab when it is open, and none when it is not', () => {
+  assert.deepEqual(explorerItems(true), [{ kind: 'explorer' }]);
+  assert.deepEqual(explorerItems(false), []);
+  assert.equal(itemKey({ kind: 'explorer' }), 'explorer');
+});
+
+test("a card's tabs run Explorer, then terminals, then files", () => {
+  assert.deepEqual(panelItems(true, ['t'], ['/r/a.ts']).map(itemKey), ['explorer', 'term:t', 'file:/r/a.ts']);
+  assert.deepEqual(panelItems(false, ['t'], ['/r/a.ts']).map(itemKey), ['term:t', 'file:/r/a.ts']);
+  assert.deepEqual(panelItems(false, [], []), []);
 });
 
 test('a tab body is found by the kind of its tab, and an unregistered kind has none', () => {
@@ -171,5 +188,35 @@ test("with tabs open and none selected, the card's last selection comes back", (
   assert.deepEqual(reconcile(mixed, { panel: null, term: null, file: null }, { kind: 'file', path: '/r/a.ts' }), {
     panel: 'file',
     file: '/r/a.ts',
+  });
+});
+
+// F2.7, F4.1, F4.2: the Explorer is a tab the place can name.
+
+const withExplorer = panelItems(true, ['t'], ['/r/a.ts']);
+
+test('a selected Explorer that is open needs no correction', () => {
+  assert.equal(reconcile(withExplorer, { panel: 'explorer', term: null, file: null }), undefined);
+});
+
+test('F4.2: the Explorer stays open when a file is selected, and the file needs no correction', () => {
+  assert.equal(reconcile(withExplorer, { panel: 'file', term: null, file: '/r/a.ts' }), undefined);
+});
+
+test('an Explorer that is not open gives way to the first tab, or closes the panel when there is none', () => {
+  const closed = { panel: 'explorer' as const, term: null, file: null };
+  assert.deepEqual(reconcile(termItems(['t']), closed), { panel: 'term', term: 't' });
+  assert.deepEqual(reconcile(termItems(['t']), closed, { kind: 'term', id: 't' }), { panel: 'term', term: 't' });
+  assert.deepEqual(reconcile([], closed), { panel: null, term: null });
+});
+
+test('with tabs open and none selected, the Explorer, first in the strip, is selected', () => {
+  assert.deepEqual(reconcile(withExplorer, { panel: null, term: null, file: null }), { panel: 'explorer' });
+  assert.deepEqual(reconcile(withExplorer, { panel: null, term: null, file: null }, { kind: 'explorer' }), {
+    panel: 'explorer',
+  });
+  assert.deepEqual(reconcile(withExplorer, { panel: null, term: null, file: null }, { kind: 'term', id: 't' }), {
+    panel: 'term',
+    term: 't',
   });
 });

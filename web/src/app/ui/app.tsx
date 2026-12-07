@@ -15,8 +15,7 @@ import {
   layout,
   toggleDrawerExpanded,
 } from '../board/view.tsx';
-import { open as explorerOpen, toggleExplorer } from '../explorer/explorer.ts';
-import { DIVIDER, Sidebar } from '../explorer/sidebar.tsx';
+import { DIVIDER } from '../explorer/sidebar.tsx';
 import { Button } from '../kit/button.tsx';
 import { later } from '../kit/later.tsx';
 import { cn } from '../kit/utils.ts';
@@ -78,13 +77,11 @@ const ChatPanel = later(() => import('../chat/panel.tsx').then((m) => m.ChatPane
 const BAR =
   'box-border flex h-[2.625rem] items-center gap-1.5 border-0 bg-background px-2 shadow-none pointer-coarse:[&_[data-size^=icon]]:size-11';
 
-// The tab bar spans the page: a tab owns the sidebar, terminal and file pane
-// under it. On the board it keeps the Board button, Filter (once onboarded)
+// The tab bar spans the page: a tab owns the agent and the panel under it. On the board it keeps the Board button, Filter (once onboarded)
 // and Settings.
 function TabBar(): JSX.Element {
   const shown = boardShown;
   const groups = grouping;
-  const explorer = explorerOpen;
   return (
     <div
       class={cn(
@@ -122,26 +119,17 @@ function TabBar(): JSX.Element {
       />
       <FilterButton />
       <PanelButton />
-      <BarButton
-        icon={icons.explorer}
-        label="Toggle file explorer"
-        title="Toggle file explorer"
-        id="explorer-btn"
-        pressed={explorer()}
-      />
       <BarButton icon={icons.settings} class="settings-btn" label="Settings" id="settings-btn" />
     </div>
   );
 }
 
 // The drawer's own bar, standing in for the tab bar's: close, the card's name
-// and status, the file explorer (over the sidebar, on the right) and the full
-// terminal view.
+// and status, the Panel menu (Explorer, Terminal) and the full terminal view.
 function DrawerBar(): JSX.Element {
   const drawer = boardDrawer;
   const expanded = drawerExpanded;
   const tab = active;
-  const explorer = explorerOpen;
   const title = () => {
     const s = tab();
     return s ? s.name() : '';
@@ -162,13 +150,6 @@ function DrawerBar(): JSX.Element {
       </Show>
       <PanelButton />
       <BarButton
-        icon={icons.explorer}
-        label="Toggle file explorer"
-        title="Toggle file explorer"
-        pressed={explorer()}
-        onClick={toggleExplorer}
-      />
-      <BarButton
         icon={expanded() ? icons.collapse : icons.expand}
         label={expanded() ? 'Collapse terminal' : 'Expand terminal'}
         title={expanded() ? 'Collapse terminal' : 'Expand terminal'}
@@ -182,8 +163,8 @@ function DrawerBar(): JSX.Element {
   );
 }
 
-// The terminal layout: the agent, the panel beside it (terminals and files),
-// then (until the panel holds it) the file sidebar.
+// The terminal layout: the agent, then the panel beside it (the Explorer,
+// terminals and files).
 function Workspace(): JSX.Element {
   const empty = noTab;
   const covers = coversAgent;
@@ -228,7 +209,6 @@ function Workspace(): JSX.Element {
         <KeyBar under="agent" />
       </div>
       <Panel />
-      <Sidebar />
     </div>
   );
 }

@@ -173,7 +173,6 @@ createRoot(() => {
       // place, which doesn't take the keyboard. A URL naming another tab
       // drops it.
       file: lastFileOf(tab),
-      explorer: current.saved.explorerOpen,
     });
     openTerminalOnPhone();
     // The router has picked the active tab: attach its socket (sessions opened

@@ -25,7 +25,10 @@ const featureRules = [
   },
   {
     paths: [/^web\/src\/app\/panel\//],
-    specs: ['editor-comments', 'kit', 'navigation', 'pane', 'panel', 'side-terminals', 'tabs', 'touch'],
+    specs: [
+      'editor-comments', 'explorer', 'explorer-actions', 'explorer-chrome', 'explorer-follow', 'explorer-live',
+      'explorer-search', 'kit', 'navigation', 'pane', 'panel', 'side-terminals', 'tabs', 'touch',
+    ],
   },
   {
     paths: [/^web\/src\/app\/palette\//],

@@ -6,7 +6,6 @@ import { comboProblem, type KeyId, keybindings } from './keys.ts';
 export const PANEL_WIDTH = { min: 0.2, max: 0.8, default: 0.45 };
 
 // The explorer sidebar's width, in px.
-export const EXPLORER_WIDTH = { min: 200, max: 640, default: 260 };
 
 // How the tab strip groups tabs: not at all, by repo, or by tag.
 export const TAB_GROUPINGS = ['none', 'repo', 'tag'] as const;
@@ -144,8 +143,6 @@ export interface Settings {
   completedSound: string; // played when a card completes
   panelWidth: number; // the panel beside the agent, as a share of the drawer's content width
   drawerWidth: number; // the board's drawer, as a share of the page's width
-  explorerOpen: boolean;
-  explorerWidth: number; // px
   tabGrouping: TabGrouping;
   keyPalette: string;
   keyNextTab: string;
@@ -176,8 +173,6 @@ export function defaults(isMac: boolean): Settings {
     completedSound: 'arpeggio',
     panelWidth: PANEL_WIDTH.default,
     drawerWidth: 0.5,
-    explorerOpen: false,
-    explorerWidth: EXPLORER_WIDTH.default,
     tabGrouping: 'none',
     keyPalette: keys.keyPalette.presets[0],
     keyNextTab: keys.keyNextTab.presets[0],
@@ -240,13 +235,6 @@ export function cleanSettings(stored: Record<string, unknown>, isMac: boolean): 
       typeof stored.drawerWidth === 'number' && stored.drawerWidth >= 0.25 && stored.drawerWidth <= 0.85
         ? stored.drawerWidth
         : d.drawerWidth,
-    explorerOpen: typeof stored.explorerOpen === 'boolean' ? stored.explorerOpen : d.explorerOpen,
-    explorerWidth:
-      typeof stored.explorerWidth === 'number' &&
-      stored.explorerWidth >= EXPLORER_WIDTH.min &&
-      stored.explorerWidth <= EXPLORER_WIDTH.max
-        ? stored.explorerWidth
-        : d.explorerWidth,
     tabGrouping: TAB_GROUPINGS.find((g) => g === stored.tabGrouping) ?? d.tabGrouping,
     keyPalette: key('keyPalette'),
     keyNextTab: key('keyNextTab'),

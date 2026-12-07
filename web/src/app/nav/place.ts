@@ -1,7 +1,6 @@
 export type View = 'terms' | 'board';
-export type Step = 'tab' | 'view' | 'drawer' | 'panel' | 'file' | 'explorer' | 'palette';
-// What the panel's selected tab shows. `term` and `file` are read from a link so
-// far; the rest arrive with their tabs.
+export type Step = 'tab' | 'view' | 'drawer' | 'panel' | 'file' | 'palette';
+// What the panel's selected tab shows. The Pull request tab arrives with its slice.
 export type PanelKind = 'explorer' | 'pr' | 'term' | 'file';
 export type Place = {
   tab: string | null;
@@ -15,7 +14,6 @@ export type Place = {
   // With `panel` `file`, the File tab it shows, and the line it scrolls to.
   file: string | null;
   line: number | null;
-  explorer: boolean;
   palette: string | null;
 };
 
@@ -27,11 +25,11 @@ export const HOME: Place = {
   drawer: false,
   file: null,
   line: null,
-  explorer: false,
   palette: null,
 };
-export const STEPS: readonly Step[] = ['tab', 'view', 'drawer', 'panel', 'file', 'explorer', 'palette'];
+export const STEPS: readonly Step[] = ['tab', 'view', 'drawer', 'panel', 'file', 'palette'];
 
+// `explorer` is the old link for `panel=explorer`: read, never written (and dropped from a URL).
 const KEYS = ['tab', 'panel', 'term', 'view', 'drawer', 'file', 'line', 'explorer', 'palette'];
 const MAX_FILE = 4096;
 const MAX_VALUE = 128;
@@ -42,14 +40,15 @@ export function fromQuery(q: URLSearchParams): Partial<Place> {
   const tab = q.get('tab');
   if (tab && tab.length <= MAX_VALUE) out.tab = tab;
   // `term=<id>` alone selects a side terminal, as `panel=term&term=<id>` does,
-  // and `file=<path>` alone a File tab (which wins over a terminal).
+  // and `file=<path>` alone a File tab (which wins over a terminal, and both over
+  // `explorer=1`, the old link for `panel=explorer`).
   const term = q.get('term');
   if (term && term.length <= MAX_VALUE) {
     out.term = term;
     out.panel = 'term';
   }
   const panel = q.get('panel');
-  if (panel === 'term' || panel === 'file') out.panel = panel;
+  if (panel === 'term' || panel === 'file' || panel === 'explorer') out.panel = panel;
   const view = q.get('view');
   if (view === 'terms' || view === 'board') out.view = view;
   if (view === 'board' && q.get('drawer') === '1') out.drawer = true;
@@ -60,7 +59,7 @@ export function fromQuery(q: URLSearchParams): Partial<Place> {
     const raw = q.get('line');
     if (raw && raw.length <= MAX_VALUE && /^\d+$/.test(raw) && Number(raw) > 0) out.line = Number(raw);
   }
-  if (q.get('explorer') === '1') out.explorer = true;
+  if (q.get('explorer') === '1' && out.panel === undefined) out.panel = 'explorer';
   const palette = q.get('palette');
   if (palette && /^[A-Za-z]{1,64}$/.test(palette)) out.palette = palette;
   return out;
@@ -79,7 +78,6 @@ export function toQuery(p: Place, keep: URLSearchParams): string {
     q.set('file', p.file);
     if (p.line) q.set('line', String(p.line));
   }
-  if (p.explorer) q.set('explorer', '1');
   if (p.palette) q.set('palette', p.palette);
   const s = q.toString();
   return s ? `?${s}` : '';
@@ -112,7 +110,6 @@ export function changed(from: Place, to: Place): Step[] {
   if (from.drawer !== to.drawer) out.push('drawer');
   if (from.panel !== to.panel || from.term !== to.term || from.file !== to.file) out.push('panel');
   if (from.file !== to.file || from.line !== to.line) out.push('file');
-  if (from.explorer !== to.explorer) out.push('explorer');
   if (from.palette !== to.palette) out.push('palette');
   return out;
 }
