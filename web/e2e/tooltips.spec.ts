@@ -15,7 +15,6 @@ test("hovering a toggle button shows its keybinding in the tooltip", async ({ pa
 
   for (const [selector, label] of [
     ['#board-btn', `Board (${preset('keyToggleBoard')})`],
-    ['#explorer-btn', `Toggle file explorer (${preset('keyToggleExplorer')})`],
     ['#tab-group-btn', `Group tabs (${preset('keyGroupTabs')})`],
     ['#settings-btn', `Settings (${preset('keyPalette')})`],
   ] as const) {

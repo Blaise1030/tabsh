@@ -388,7 +388,10 @@ test('a File tab has the screen on a phone, and Back returns to the agent', asyn
   await expect(page.locator('#panel')).toBeHidden();
 
   // Opening a file from the explorer puts its tab on screen in the agent's place.
-  await page.getByRole('button', { name: 'Toggle file explorer' }).locator('visible=true').tap();
+  await panelMenuButton(page).tap();
+  await page.getByRole('menuitem', { name: 'Explorer', exact: true }).tap();
+  await expect(page.locator('#explorer')).toBeVisible();
+  await expect(agentTerm(page)).toBeHidden();
   await row('README.md').tap();
   const back = page.getByRole('button', { name: 'Back to agent' });
   await expect(page.locator('#panel .pane-view:not([hidden])')).toBeVisible();
@@ -405,8 +408,12 @@ test('a File tab has the screen on a phone, and Back returns to the agent', asyn
   await expect(page.locator('#panel .pane-view:not([hidden])')).toBeVisible();
   await expect(agentTerm(page)).toBeHidden();
 
-  // Closing the last tab gives the screen back to the agent.
+  // Closing a tab leaves the panel on the screen with the other (the Explorer); closing the
+  // last one gives the screen back to the agent.
   await page.locator('#panel').getByRole('button', { name: 'Close README.md' }).tap();
+  await expect(page.locator('#explorer')).toBeVisible();
+  await expect(agentTerm(page)).toBeHidden();
+  await page.locator('#panel').getByRole('button', { name: 'Close Explorer' }).tap();
   await expect(page.locator('#panel')).toBeHidden();
   await expect(agentTerm(page)).toBeVisible();
 });

@@ -3,7 +3,7 @@
 // of the panel; one list holds the comments of all of a card's files.
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { cdInTerminal, expect, openApp, test } from './fixture.ts';
+import { cdInTerminal, expect, openApp, openExplorer, showExplorer, test } from './fixture.ts';
 
 test('a comment on a source selection pastes into the terminal', async ({ page, daemon, project }) => {
   const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
@@ -11,7 +11,7 @@ test('a comment on a source selection pastes into the terminal', async ({ page, 
 
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
-  await page.locator('#explorer-btn').click();
+  await openExplorer(page);
   await row('src').click();
   await row('main.rs').click();
   await expect(pane.locator('.pane-head')).toContainText('main.rs');
@@ -54,7 +54,7 @@ test('a comment shows its quote in the list and in the markdown preview', async 
   writeFileSync(path.join(project, 'README.md'), '# project\n\n1. **GATHER**: `ctx_batch` runs it.\n');
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
-  await page.locator('#explorer-btn').click();
+  await openExplorer(page);
   await row('README.md').click();
   await expect(pane.locator('.pane-head')).toContainText('README.md');
   await toggle().click();
@@ -122,7 +122,7 @@ test('comments on two files stay in one list', async ({ page, daemon, project })
 
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
-  await page.locator('#explorer-btn').click();
+  await openExplorer(page);
   await row('src').click();
   await row('main.rs').click();
   await expect(pane.locator('.cm-content')).toBeVisible();
@@ -133,6 +133,7 @@ test('comments on two files stay in one list', async ({ page, daemon, project })
   await page.keyboard.press('Shift+Enter');
   await expect(pane.locator('.pane-send-badge')).toHaveText('1');
 
+  await showExplorer(page);
   await row('README.md').click();
   await expect(pane.locator('.pane-head')).toContainText('README.md');
   await expect(pane.locator('.pane-send-badge')).toHaveText('1');
@@ -145,7 +146,7 @@ test('comments on two files stay in one list', async ({ page, daemon, project })
   await page.keyboard.press('Shift+Enter');
 
   await expect(pane.locator('.pane-send-badge')).toHaveText('2');
-  const fileTabs = page.locator('#panel').getByRole('tab');
+  const fileTabs = page.locator('#panel').getByRole('tab').filter({ hasNotText: 'Explorer' });
   await expect(fileTabs).toHaveCount(2);
 
   // Closing a File tab keeps its comments on the list: closing README leaves both.
@@ -182,7 +183,7 @@ test('Send pastes the comments of a file whose tab is closed', async ({ page, da
 
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
-  await page.locator('#explorer-btn').click();
+  await openExplorer(page);
   await row('README.md').click();
   await expect(pane.locator('.pane-path')).toContainText('README.md');
   await pane.locator('.pane-head button[title^="Edit"]').click();
@@ -194,11 +195,13 @@ test('Send pastes the comments of a file whose tab is closed', async ({ page, da
   await page.keyboard.press('Shift+Enter');
   await expect(pane.locator('.pane-send-badge')).toHaveText('1');
 
+  await showExplorer(page);
   await row('src').click();
   await row('main.rs').click();
   await expect(pane.locator('.pane-path')).toContainText('main.rs');
   await page.locator('#panel').getByRole('button', { name: 'Close README.md' }).click();
-  await expect(page.locator('#panel').getByRole('tab')).toHaveCount(1);
+  await expect(page.locator('#panel').getByRole('tab')).toHaveCount(2); // the Explorer and main.rs
+  await expect(page.locator('#panel').getByRole('tab', { name: 'README.md' })).toHaveCount(0);
 
   // The README tab is gone, its comment is still on the list, and Send pastes it.
   await expect(pane.locator('.pane-send-badge')).toHaveText('1');
@@ -222,15 +225,16 @@ test('a comment made after its file\'s tab was closed and reopened is a comment 
 
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
-  await page.locator('#explorer-btn').click();
+  await openExplorer(page);
   await row('src').click();
   await row('main.rs').click();
   await expect(pane.locator('.pane-path')).toContainText('main.rs');
   await comment('First note.');
   await expect(pane.locator('.pane-send-badge')).toHaveText('1');
 
+  // The Explorer, still open, takes the selection from the closed File tab.
   await page.locator('#panel').getByRole('button', { name: 'Close main.rs' }).click();
-  await expect(page.locator('#panel')).toBeHidden();
+  await expect(page.locator('#explorer')).toBeVisible();
   await row('main.rs').click();
   await expect(pane.locator('.pane-path')).toContainText('main.rs');
   await expect(pane.locator('.pane-send-badge')).toHaveText('1');

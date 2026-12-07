@@ -7,7 +7,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
-import { cdInTerminal, expect, newTab, openApp, setOnboarded, termCellPoint, test, typeInTerminal } from './fixture.ts';
+import { cdInTerminal, expect, newTab, openApp, openExplorer, setOnboarded, termCellPoint, test, typeInTerminal } from './fixture.ts';
 
 const tabs = (page: Page) => page.locator('#tabs .tab:not(.mirror)');
 const urlTab = (page: Page) => new URL(page.url()).searchParams.get('tab');
@@ -425,31 +425,42 @@ test('a tab switch overtaken mid-load is still undone', async ({ page, daemon, p
   await expect(fileTab(page, shownFile)).toHaveAttribute('aria-selected', 'true');
 });
 
-test('Back closes the explorer and saves it', async ({ page, daemon }) => {
+// The Explorer is a panel tab: selecting it is a step of history, so Back from a
+// File tab returns to it and Forward goes on to the file again.
+test('Back from a file returns to the Explorer tab, Forward to the file', async ({ page, daemon, project }) => {
+  const explorerTab = page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true });
+  const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
   await openApp(page, daemon);
-  await page.locator('#explorer-btn').click();
-  await expect(page.locator('#explorer')).toBeVisible();
-  await expect.poll(() => new URL(page.url()).searchParams.get('explorer')).toBe('1');
+  await cdInTerminal(page, project, 'in-project');
+  await openExplorer(page);
+  await expect.poll(() => new URL(page.url()).searchParams.get('panel')).toBe('explorer');
+  await row('README.md').click();
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => new URL(page.url()).searchParams.get('panel')).toBe('file');
+
   await page.goBack();
+  await expect(explorerTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#explorer')).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get('panel')).toBe('explorer');
+  // Going back past a selection never closes a tab.
+  await expect(fileTab(page, 'README.md')).toHaveCount(1);
+
+  await page.goForward();
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#explorer')).toBeHidden();
-  const headers = { Authorization: `Bearer ${daemon.token}` };
-  await expect
-    .poll(async () => ((await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json()) as { explorerOpen: boolean }).explorerOpen)
-    .toBe(false);
 });
 
 test("settings from the daemon don't move you", async ({ page, daemon }) => {
   await openApp(page, daemon);
-  await page.locator('#explorer-btn').click();
-  await expect(page.locator('#explorer')).toBeVisible();
+  await openExplorer(page);
   const headers = { Authorization: `Bearer ${daemon.token}` };
   const got = await page.request.get(`${daemon.baseUrl}/api/settings`, { headers });
   const settings = (await got.json()) as Record<string, unknown>;
-  await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...settings, explorerOpen: false } });
+  await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...settings, fontSize: 15 } });
   await page.evaluate(() => dispatchEvent(new Event('focus')));
   await page.waitForTimeout(300);
   await expect(page.locator('#explorer')).toBeVisible();
-  expect(new URL(page.url()).searchParams.get('explorer')).toBe('1');
+  expect(new URL(page.url()).searchParams.get('panel')).toBe('explorer');
 });
 
 // The palette: opening it is a push, its pages replace, and closing it never
@@ -599,9 +610,14 @@ test("Back after a palette action goes to the place before it, not past it", asy
   await expect.poll(() => paletteOpen(page)).toBe(false);
   await expect(page.locator('#explorer')).toBeVisible();
   await page.locator('.term.active').click();
+  const entry = () => page.evaluate(() => navigation.currentEntry?.index ?? -1);
+  const at = await entry();
   await page.keyboard.press(backKey);
-  await expect(page.locator('#explorer')).toBeHidden();
+  // Back moved one entry, to the one before the action: this tab's, not the one before it. The
+  // panel still holds its Explorer tab, which a place without a selection falls back to.
+  await expect.poll(entry).toBe(at - 1);
   expect(urlTab(page)).toBe(b);
+  await expect(page.locator('#explorer')).toBeVisible();
 });
 
 test('a fresh launch reopens the remembered file and keeps the keyboard in the terminal', async ({ page, daemon, project }) => {
@@ -627,24 +643,33 @@ const inActiveTerm = (page: Page) => page.evaluate(() => !!document.activeElemen
 const explorerKey = process.platform === 'darwin' ? 'Meta+Shift+KeyE' : 'Control+Shift+KeyE';
 const forwardKey = process.platform === 'darwin' ? 'Control+Shift+Equal' : 'Alt+Shift+ArrowRight';
 
-test('Back and Forward in the same tab keep the keyboard in the terminal', async ({ page, daemon }) => {
+test('Back and Forward in the same tab keep the keyboard in the terminal', async ({ page, daemon, project }) => {
+  const explorerTab = page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true });
   await openApp(page, daemon);
   await onTab(page, 0);
+  await cdInTerminal(page, project, 'in-project');
   await page.locator('.term.active').click();
   await page.keyboard.press(explorerKey);
   await expect(page.locator('#explorer')).toBeVisible();
   await expect.poll(() => inActiveTerm(page)).toBe(true);
-
-  await page.keyboard.press(backKey);
-  await expect(page.locator('#explorer')).toBeHidden();
+  await openLink(page, 'src/main.rs', 'src/main.rs');
+  await expect(explorerTab).toHaveAttribute('aria-selected', 'false');
+  // A clicked link takes the keyboard into its file; the moves below are the ones that must not.
+  await page.locator('.term.active').click();
   await expect.poll(() => inActiveTerm(page)).toBe(true);
 
-  await page.keyboard.press(forwardKey);
+  await page.keyboard.press(backKey);
+  await expect(explorerTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#explorer')).toBeVisible();
   await expect.poll(() => inActiveTerm(page)).toBe(true);
 
-  await page.goBack();
+  await page.keyboard.press(forwardKey);
+  await expect(explorerTab).toHaveAttribute('aria-selected', 'false');
   await expect(page.locator('#explorer')).toBeHidden();
+  await expect.poll(() => inActiveTerm(page)).toBe(true);
+
+  await page.goBack();
+  await expect(explorerTab).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => inActiveTerm(page)).toBe(true);
 });
 
@@ -659,20 +684,22 @@ test('closing the palette gives the keyboard back to the terminal', async ({ pag
   await expect.poll(() => urlPalette(page)).toBeNull();
   await expect.poll(() => inActiveTerm(page)).toBe(true);
 
-  // "Go back" from the palette, staying on the tab: the explorer closes.
+  // "Go back" from the palette, staying on the tab: the place before the explorer
+  // names no selection, so the panel's Explorer tab is selected again.
   await page.keyboard.press(explorerKey);
   await expect(page.locator('#explorer')).toBeVisible();
   await page.locator('#settings-btn').click();
   await expect.poll(() => paletteOpen(page)).toBe(true);
   await page.locator('#palette-input').fill('go back');
   await page.keyboard.press('Enter');
-  await expect(page.locator('#explorer')).toBeHidden();
   await expect.poll(() => paletteOpen(page)).toBe(false);
+  await expect(page.locator('#explorer')).toBeVisible();
   await expect.poll(() => inActiveTerm(page)).toBe(true);
 });
 
-// Closing the explorer while the keyboard is inside it must not strand focus
-// on <body>: the router resets nothing, so the explorer's step hands it back.
+// Hiding the explorer while the keyboard is inside it must not strand focus
+// on <body>: the router resets nothing, so the explorer hands it back. The
+// shortcut closes its tab.
 test('closing the explorer from the tree gives the keyboard back to the terminal', async ({ page, daemon, project }) => {
   const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
   const settled = () => page.evaluate(() => navigation.transition === null);
@@ -680,17 +707,28 @@ test('closing the explorer from the tree gives the keyboard back to the terminal
   await cdInTerminal(page, project, 'in-project');
   await page.locator('.term.active').click();
 
-  for (const close of ['key', 'back'] as const) {
-    await page.keyboard.press(explorerKey);
-    await expect(page.locator('#explorer')).toBeVisible();
-    await row('src').click();
-    await expect(row('src')).toBeFocused();
-    if (close === 'key') await page.keyboard.press(explorerKey);
-    else await page.goBack();
-    await expect(page.locator('#explorer')).toBeHidden();
-    await expect.poll(settled).toBe(true);
-    await expect.poll(() => inActiveTerm(page), { message: close }).toBe(true);
-  }
+  await page.keyboard.press(explorerKey);
+  await expect(page.locator('#explorer')).toBeVisible();
+  await row('src').click();
+  await expect(row('src')).toBeFocused();
+  await page.keyboard.press(explorerKey);
+  await expect(page.locator('#explorer')).toBeHidden();
+  await expect.poll(settled).toBe(true);
+  await expect.poll(() => inActiveTerm(page)).toBe(true);
+
+  // Back can hide it too: from the Explorer, with the keyboard in its tree, to the File tab it came from.
+  await page.keyboard.press(explorerKey);
+  await expect(page.locator('#explorer')).toBeVisible();
+  await row('README.md').click();
+  await expect(page.locator('#explorer')).toBeHidden();
+  await page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true }).click();
+  await row('src').click();
+  await expect(row('src')).toBeFocused();
+  await page.goBack();
+  await expect(page.locator('#explorer')).toBeHidden();
+  await expect.poll(settled).toBe(true);
+  // The File tab it returns to was opened by a click, so its editor takes the keyboard: not <body>.
+  await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
 });
 
 // A sync (here the window's `focus`) that lists a new session before the

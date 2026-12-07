@@ -13,10 +13,12 @@ import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
 import {
   cdInTerminal,
+  closeExplorer,
   expect,
   leaveBoard,
   newTab,
   openApp,
+  openExplorer,
   setOnboarded,
   TEST_PROVIDERS,
   test,
@@ -894,7 +896,7 @@ test('the board hides the tabs, and the drawer expands over it', async ({ page, 
   const tab = await page.locator('#tabs .tab[aria-selected="true"]').textContent();
   await page.locator('#board-btn').click();
   await expect(page.locator('#board')).toBeVisible();
-  for (const id of ['#tabs', '#explorer-btn', '#tab-group-btn']) await expect(page.locator(id)).toBeHidden();
+  for (const id of ['#tabs', '#tab-group-btn']) await expect(page.locator(id)).toBeHidden();
   await expect(page.locator('#settings-btn')).toBeVisible();
   // The tab that was open stays in view, in the drawer.
   await expect(page.locator('#frame')).toContainClass('in-drawer');
@@ -936,9 +938,9 @@ test('a card opens its terminal in a drawer beside the board', async ({ page, da
   await expect(page.locator('#terms')).toBeVisible();
   expect(new URL(page.url()).searchParams.get('drawer')).toBe('1');
 
-  // The file explorer opens inside the drawer.
-  await page.locator('.drawer-bar').getByRole('button', { name: 'Toggle file explorer' }).click();
-  await expect(page.locator('#explorer')).toBeVisible();
+  // The file explorer opens inside the drawer, as a panel tab.
+  await openExplorer(page);
+  await expect(page.locator('#frame #panel #explorer')).toBeVisible();
 
   // Dragging the divider resizes it.
   const before = (await page.locator('#frame').boundingBox())?.width ?? 0;
@@ -949,8 +951,8 @@ test('a card opens its terminal in a drawer beside the board', async ({ page, da
   await page.mouse.up();
   expect((await page.locator('#frame').boundingBox())?.width ?? 0).toBeGreaterThan(before + 100);
 
-  // Back closes it; closing leaves the board alone.
-  await page.goBack();
+  // Closing the Explorer tab hides the panel; closing the drawer leaves the board alone.
+  await closeExplorer(page);
   await expect(page.locator('#explorer')).toBeHidden();
   await page.locator('#drawer-close').click();
   await expect(page.locator('#frame')).toBeHidden();

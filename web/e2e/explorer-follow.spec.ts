@@ -1,7 +1,7 @@
 // The explorer follows the shell: `cd` into another project re-roots the
 // tree, `cd` inside the project changes nothing, and switching to a tab in
 // another project shows that project's tree.
-import { cdInTerminal, expect, newTab, openApp, test, typeInTerminal } from './fixture.ts';
+import { cdInTerminal, expect, newTab, openApp, openExplorer, test, typeInTerminal } from './fixture.ts';
 
 test('the tree follows the shell between projects and tabs', async ({ page, daemon, twins }) => {
   const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
@@ -13,7 +13,7 @@ test('the tree follows the shell between projects and tabs', async ({ page, daem
 
   await openApp(page, daemon);
   await cdInTerminal(page, twins.alpha, 'in-alpha');
-  await page.locator('#explorer-btn').click();
+  await openExplorer(page);
   await expect(row('alpha.md')).toBeVisible();
   await expect(page.locator('#explorer-root')).toHaveText('alpha');
 
@@ -39,6 +39,7 @@ test('the tree follows the shell between projects and tabs', async ({ page, daem
   await test.step('another tab in another project shows its own tree', async () => {
     await newTab(page);
     await cdInTerminal(page, twins.alpha, 'in-alpha-b');
+    await openExplorer(page);
     await expect(row('alpha.md')).toBeVisible(within);
     await expect(row('beta.md')).toHaveCount(0);
     await page.locator('#tabs .tab').first().click();
@@ -51,7 +52,4 @@ test('the tree follows the shell between projects and tabs', async ({ page, daem
     await expect(row('beta-2.md')).toBeVisible(within);
   });
 
-  // The sidebar's state is a saved setting, shared with the next spec.
-  await page.locator('#explorer-btn').click();
-  await expect(page.locator('#explorer')).toBeHidden();
 });

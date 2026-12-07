@@ -3,7 +3,7 @@
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { cdInTerminal, expect, openApp, test } from './fixture.ts';
+import { cdInTerminal, expect, openApp, openExplorer, showExplorer, test } from './fixture.ts';
 
 const shown = (page: Page) => page.locator('#panel .pane-view:not([hidden])');
 
@@ -33,7 +33,7 @@ test('a theme change keeps the edit and the dirty dot', async ({ page, daemon, p
 
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
-  await page.locator('#explorer-btn').click();
+  await openExplorer(page);
   await row('README.md').click();
   await expect(shown(page).locator('.pane-head')).toContainText('README.md');
   await expect(shown(page).locator('.pane-frame')).toHaveCount(1);
@@ -72,8 +72,9 @@ test('save in a File tab writes that tab\'s file and clears its dot', async ({ p
   const tab = (name: string) => page.locator('#panel').getByRole('tab', { name, exact: true });
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
-  await page.locator('#explorer-btn').click();
+  await openExplorer(page);
   await row('README.md').click();
+  await showExplorer(page);
   await row('src').click();
   await row('main.rs').click();
   await expect(tab('main.rs')).toHaveAttribute('aria-selected', 'true');
