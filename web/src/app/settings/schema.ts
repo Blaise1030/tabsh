@@ -2,6 +2,9 @@
 import { CARD_SOUNDS, FONT_SIZES, FONTS, THEMES, TYPING_SOUNDS } from './catalog.ts';
 import { comboProblem, type KeyId, keybindings } from './keys.ts';
 
+// The panel's width, as a share of the drawer's content width.
+export const PANEL_WIDTH = { min: 0.2, max: 0.8, default: 0.45 };
+
 // The explorer sidebar's width, in px.
 export const EXPLORER_WIDTH = { min: 200, max: 640, default: 260 };
 
@@ -140,6 +143,7 @@ export interface Settings {
   needsInputSound: string; // played when a card starts needing input
   completedSound: string; // played when a card completes
   paneWidth: number;
+  panelWidth: number; // the panel beside the agent, as a share of the drawer's content width
   drawerWidth: number; // the board's drawer, as a share of the page's width
   explorerOpen: boolean;
   explorerWidth: number; // px
@@ -172,6 +176,7 @@ export function defaults(isMac: boolean): Settings {
     needsInputSound: 'ping',
     completedSound: 'arpeggio',
     paneWidth: 0.5,
+    panelWidth: PANEL_WIDTH.default,
     drawerWidth: 0.5,
     explorerOpen: false,
     explorerWidth: EXPLORER_WIDTH.default,
@@ -233,6 +238,10 @@ export function cleanSettings(stored: Record<string, unknown>, isMac: boolean): 
       typeof stored.paneWidth === 'number' && stored.paneWidth >= 0.2 && stored.paneWidth <= 0.8
         ? stored.paneWidth
         : d.paneWidth,
+    panelWidth:
+      typeof stored.panelWidth === 'number' && Number.isFinite(stored.panelWidth)
+        ? Math.min(PANEL_WIDTH.max, Math.max(PANEL_WIDTH.min, stored.panelWidth))
+        : d.panelWidth,
     drawerWidth:
       typeof stored.drawerWidth === 'number' && stored.drawerWidth >= 0.25 && stored.drawerWidth <= 0.85
         ? stored.drawerWidth

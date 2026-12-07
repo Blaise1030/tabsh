@@ -108,6 +108,30 @@ test('selecting a panel tab, or closing the panel, is the panel step', () => {
   assert.deepEqual(changed(on, { ...on, panel: null, term: null }), ['panel']);
 });
 
+test('selecting a panel tab is a step; closing the selected one is a correction, not a step', () => {
+  // go() navigates, so Back has an entry, exactly when the query differs.
+  const url = (p: Place) => toQuery(p, new URLSearchParams());
+  let at: Place = { ...HOME, tab: 'a' };
+  const seen = [url(at)];
+  for (const term of ['t1', 't2', 't3']) {
+    const next = merge(at, { term }, 'push');
+    assert.deepEqual(changed(at, next), ['panel']);
+    assert.notEqual(url(next), url(at));
+    at = next;
+    seen.push(url(at));
+  }
+  // Every selection is its own entry, so Back can walk all three.
+  assert.equal(new Set(seen).size, 4);
+  // Picking the tab that is already selected moves nowhere.
+  assert.equal(url(merge(at, { term: 't3' }, 'push')), url(at));
+  // The selected tab closes: the panel corrects the place to an open tab (model.test.ts) and
+  // applies it as a replace, so no entry is added (e2e/panel.spec.ts counts the entries). Here:
+  // the corrected place no longer names the closed tab.
+  const fixed = merge(at, { panel: 'term', term: 't1' }, 'replace');
+  assert.equal(url(fixed).includes('t3'), false);
+  assert.equal(merge(at, { panel: null, term: null }, 'replace').term, null);
+});
+
 test('fileAction', () => {
   const a = { ...HOME, tab: 'a', file: '/x', line: 3 };
   assert.equal(fileAction(a, { ...a }), 'keep');

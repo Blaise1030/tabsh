@@ -24,6 +24,20 @@ test('cleanSettings keeps valid values and drops unknown ones', () => {
   assert.equal(cleanSettings({ completedSound: 'off' }, true).completedSound, 'off');
   assert.equal(cleanSettings({ completedSound: 'gone' }, true).completedSound, d.completedSound);
 });
+test('the panel is 0.45 of the drawer wide, and a stored width is clamped to 0.2 to 0.8', () => {
+  assert.equal(defaults(true).panelWidth, 0.45);
+  assert.equal(cleanSettings({}, true).panelWidth, 0.45);
+  assert.equal(cleanSettings({ panelWidth: 0.6 }, true).panelWidth, 0.6);
+  assert.equal(cleanSettings({ panelWidth: 0.2 }, true).panelWidth, 0.2);
+  assert.equal(cleanSettings({ panelWidth: 0.8 }, true).panelWidth, 0.8);
+  assert.equal(cleanSettings({ panelWidth: 0.95 }, true).panelWidth, 0.8);
+  assert.equal(cleanSettings({ panelWidth: 0.05 }, true).panelWidth, 0.2);
+  assert.equal(cleanSettings({ panelWidth: -1 }, true).panelWidth, 0.2);
+  // Not a width at all: the default.
+  assert.equal(cleanSettings({ panelWidth: '0.6' }, true).panelWidth, 0.45);
+  assert.equal(cleanSettings({ panelWidth: Number.NaN }, true).panelWidth, 0.45);
+  assert.equal(cleanSettings({ panelWidth: null }, true).panelWidth, 0.45);
+});
 test('a keybinding saved on another OS falls back to this OS default', () => {
   assert.equal(cleanSettings({ keyPalette: 'meta+KeyK' }, false).keyPalette, 'ctrl+shift+KeyK');
   assert.equal(cleanSettings({ keyPalette: 'meta+shift+KeyK' }, true).keyPalette, 'meta+shift+KeyK');
