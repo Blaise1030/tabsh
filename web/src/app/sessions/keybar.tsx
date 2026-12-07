@@ -41,7 +41,9 @@ const keep = (e: Event) => e.preventDefault();
 
 // The bar, and its paste sheet (outside it: the bar is display: none off
 // touch screens, and a hidden ancestor would hide the open sheet too).
-export function KeyBar(): JSX.Element {
+// One sits under the agent and one under the panel, and only the one under the
+// terminal with the keyboard shows (`under`).
+export function KeyBar(props: { under: 'agent' | 'panel' }): JSX.Element {
   const [esc, ...rest] = KEYS;
   const ctrl = ctrlHeld;
   const [pasteButton, sheet] = Paste();
@@ -50,7 +52,7 @@ export function KeyBar(): JSX.Element {
   // The keys type into the terminal with the keyboard, the agent's or the panel's.
   const pty = () => {
     const s = focusedTerm();
-    return s !== null && !isChatCard(s);
+    return s !== null && !isChatCard(s) && (s.parent !== null) === (props.under === 'panel');
   };
   const view = (
     <>
