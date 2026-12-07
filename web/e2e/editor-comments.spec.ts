@@ -175,3 +175,36 @@ test('comments on two files stay in one list', async ({ page, daemon, project })
   await expect(page.locator('.xterm-screen')).toContainText('README.md');
   await expect(page.locator('.xterm-screen')).toContainText('Explain the title.');
 });
+
+test('Send pastes the comments of a file whose tab is closed', async ({ page, daemon, project }) => {
+  const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
+  const pane = page.locator('#panel .pane-view:not([hidden])');
+
+  await openApp(page, daemon);
+  await cdInTerminal(page, project, 'in-project');
+  await page.locator('#explorer-btn').click();
+  await row('README.md').click();
+  await expect(pane.locator('.pane-path')).toContainText('README.md');
+  await pane.locator('.pane-head button[title^="Edit"]').click();
+  await expect(pane.locator('.cm-content')).toBeVisible();
+  await pane.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await pane.locator('.comment-menu').getByRole('menuitem', { name: 'Comment' }).click();
+  await pane.locator('textarea[aria-label="Comment"]').fill('Closed tab note.');
+  await page.keyboard.press('Shift+Enter');
+  await expect(pane.locator('.pane-send-badge')).toHaveText('1');
+
+  await row('src').click();
+  await row('main.rs').click();
+  await expect(pane.locator('.pane-path')).toContainText('main.rs');
+  await page.locator('#panel').getByRole('button', { name: 'Close README.md' }).click();
+  await expect(page.locator('#panel').getByRole('tab')).toHaveCount(1);
+
+  // The README tab is gone, its comment is still on the list, and Send pastes it.
+  await expect(pane.locator('.pane-send-badge')).toHaveText('1');
+  await pane.locator('.pane-send').click();
+  await pane.locator('.pane-comments-send').click();
+  await expect(page.locator('.xterm-screen')).toContainText('Make these changes to');
+  await expect(page.locator('.xterm-screen')).toContainText('Closed tab note.');
+  await expect(pane.locator('.pane-send')).toBeHidden();
+});

@@ -13,7 +13,10 @@ const NONE: readonly string[] = [];
 const [lists, setLists] = syncSignal<Readonly<Record<string, readonly string[]>>>(
   (() => {
     const { panel, legacy } = readRemembered();
-    return readStoredFiles(panel, legacy);
+    const read = readStoredFiles(panel, legacy);
+    // An earlier version's `tabsh.files` is read once: from here the files are `tabsh.panel`'s.
+    if (legacy !== null) writeRemembered(writeStoredFiles(read));
+    return read;
   })(),
 );
 

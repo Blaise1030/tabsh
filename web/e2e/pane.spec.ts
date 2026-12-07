@@ -1,6 +1,8 @@
 // The file pane, in a File tab of the panel, end to end: a theme change re-themes the open file in
 // place, keeping its one frame or editor, the unsaved dot and the edit.
 import type { Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { cdInTerminal, expect, openApp, test } from './fixture.ts';
 
 const shown = (page: Page) => page.locator('#panel .pane-view:not([hidden])');
@@ -63,4 +65,27 @@ test('a theme change keeps the edit and the dirty dot', async ({ page, daemon, p
   await oneBody(page);
   await expect(shown(page).locator('.cm-content')).toContainText('typed here');
   await expect(shown(page).locator('.pane-dot')).toBeVisible();
+});
+
+test('save in a File tab writes that tab\'s file and clears its dot', async ({ page, daemon, project }) => {
+  const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
+  const tab = (name: string) => page.locator('#panel').getByRole('tab', { name, exact: true });
+  await openApp(page, daemon);
+  await cdInTerminal(page, project, 'in-project');
+  await page.locator('#explorer-btn').click();
+  await row('README.md').click();
+  await row('src').click();
+  await row('main.rs').click();
+  await expect(tab('main.rs')).toHaveAttribute('aria-selected', 'true');
+  await expect(tab('README.md')).toBeVisible();
+
+  await shown(page).locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+E');
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.type('// saved from a tab');
+  await expect(shown(page).locator('.pane-dot')).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect(shown(page).locator('.pane-dot')).toBeHidden();
+  await expect.poll(() => readFileSync(path.join(project, 'src/main.rs'), 'utf8')).toContain('// saved from a tab');
+  expect(readFileSync(path.join(project, 'README.md'), 'utf8')).toBe('# project\n');
 });

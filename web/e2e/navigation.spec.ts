@@ -174,6 +174,27 @@ test('a reload reopens the card\'s files, with the same one selected', async ({ 
   await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('README.md');
 });
 
+test('a card\'s file kept by an earlier version (tabsh.files) reopens once, and moves to tabsh.panel', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  const tab = await onTab(page, 0);
+  await page.evaluate(
+    ([id, file]) => {
+      localStorage.removeItem('tabsh.panel');
+      localStorage.setItem('tabsh.files', JSON.stringify({ [id]: file }));
+    },
+    [tab, `${project}/README.md`],
+  );
+  await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${tab}`);
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('README.md');
+  const kept = await page.evaluate(() => ({
+    panel: localStorage.getItem('tabsh.panel'),
+    legacy: localStorage.getItem('tabsh.files'),
+  }));
+  expect(JSON.parse(kept.panel as string)[tab]).toEqual({ files: [`${project}/README.md`] });
+  expect(kept.legacy).toBeNull();
+});
+
 test('a path link opens a File tab and the panel; a second file opens a second tab beside it', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
@@ -212,7 +233,14 @@ test('opening a file that is open selects its tab and scrolls to the line', asyn
   await expect(fileTab(page, 'long.txt')).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => urlLine(page)).toBe('240');
   await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content')).toContainText('row 240');
-  await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content')).not.toContainText('row 3\n');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content')).not.toContainText(/\brow 3\b/);
+
+  // The tab that is selected already: another line moves it, with no new tab.
+  await openLink(page, "long.txt':10'", 'long.txt:10');
+  await expect(fileTabs(page)).toHaveCount(2);
+  await expect.poll(() => urlLine(page)).toBe('10');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content')).toContainText('row 10');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content')).not.toContainText(/\brow 240\b/);
 });
 
 test('Back returns to the previous File tab, Forward to the next', async ({ page, daemon, project }) => {
@@ -256,6 +284,17 @@ test('closing a File tab with unsaved edits asks; declining keeps the tab and th
   expect(asked[0]).toContain('main.rs');
   await expect(fileTabs(page)).toHaveCount(2);
   await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content')).toContainText('// edited');
+
+  // The edit is main.rs's, not the selected tab's: closing it from another tab asks too.
+  await fileTab(page, 'README.md').click();
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  page.once('dialog', (d) => {
+    asked.push(d.message());
+    void d.dismiss();
+  });
+  await pane(page).getByRole('button', { name: 'Close main.rs' }).click();
+  await expect.poll(() => asked.length).toBe(2);
+  await expect(fileTabs(page)).toHaveCount(2);
 
   // Another tab's close asks nothing: only edits are at stake, and they are in main.rs.
   await pane(page).getByRole('button', { name: 'Close README.md' }).click();
@@ -365,6 +404,8 @@ test('a tab switch overtaken mid-load is still undone', async ({ page, daemon, p
   await tabs(page).nth(1).click();
   await expect(fileTab(page, 'README.md')).toBeVisible();
   await expect.poll(() => urlFile(page)).not.toBeNull();
+  const shownFile = path.basename(urlFile(page) as string);
+  await expect(fileTab(page, shownFile)).toHaveAttribute('aria-selected', 'true');
 });
 
 test('Back closes the explorer and saves it', async ({ page, daemon }) => {
