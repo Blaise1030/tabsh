@@ -364,6 +364,28 @@ test('a deleted file is dropped quietly', async ({ page, daemon, project }) => {
   await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('main.rs');
 });
 
+test('a file deleted while its tab is open is dropped quietly when the tab is picked', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await cdInTerminal(page, project, 'in-project');
+  await openLink(page, 'README.md', 'README.md');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/README.md`);
+  await openLink(page, 'src/main.rs', 'src/main.rs');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
+  await expect(fileTabs(page)).toHaveCount(2);
+  // README is a tab that is not loaded; it goes missing while the page is open.
+  await page.reload();
+  await expect(fileTabs(page)).toHaveCount(2);
+  rmSync(path.join(project, 'README.md'));
+  await fileTab(page, 'README.md').click();
+  await expect(fileTab(page, 'README.md')).toHaveCount(0);
+  await expect(fileTabs(page)).toHaveCount(1);
+  await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
+});
+
 test('a deleted file that is selected is dropped quietly too, and the other tab takes the selection', async ({
   page,
   daemon,
