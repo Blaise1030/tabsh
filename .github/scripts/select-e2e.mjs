@@ -16,7 +16,7 @@ const featureRules = [
     specs: [
       'board', 'editor-comments', 'explorer', 'explorer-actions',
       'explorer-chrome', 'explorer-follow', 'explorer-live',
-      'explorer-search', 'kit', 'navigation', 'pane',
+      'explorer-search', 'kit', 'navigation', 'pane', 'panel', 'touch',
     ],
   },
   {

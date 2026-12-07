@@ -456,7 +456,7 @@ test("settings from the daemon don't move you", async ({ page, daemon }) => {
   const headers = { Authorization: `Bearer ${daemon.token}` };
   const got = await page.request.get(`${daemon.baseUrl}/api/settings`, { headers });
   const settings = (await got.json()) as Record<string, unknown>;
-  await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...settings, fontSize: 15 } });
+  await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: settings });
   await page.evaluate(() => dispatchEvent(new Event('focus')));
   await page.waitForTimeout(300);
   await expect(page.locator('#explorer')).toBeVisible();

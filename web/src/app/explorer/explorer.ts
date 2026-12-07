@@ -77,9 +77,10 @@ export function showExplorer(on: boolean): void {
   // Hiding the tree under the keyboard would leave focus on <body>.
   const heldFocus = was && !!document.getElementById('explorer')?.contains(document.activeElement);
   setOpen(on);
+  // The search a Search files asked for opens once the fresh listing is drawn (drawTree), not on
+  // the tree an earlier card left, which the new root's listing would close again.
   if (on) void refresh();
   watch();
-  if (on && wantSearch && treeShown()) openSearchSoon();
   const agent = store.active;
   if (heldFocus && agent) focusAgentSurface(isChatCard(agent), agent.id, agent.term);
 }

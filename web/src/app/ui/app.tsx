@@ -77,8 +77,8 @@ const ChatPanel = later(() => import('../chat/panel.tsx').then((m) => m.ChatPane
 const BAR =
   'box-border flex h-[2.625rem] items-center gap-1.5 border-0 bg-background px-2 shadow-none pointer-coarse:[&_[data-size^=icon]]:size-11';
 
-// The tab bar spans the page: a tab owns the agent and the panel under it. On the board it keeps the Board button, Filter (once onboarded)
-// and Settings.
+// The tab bar spans the page: a tab owns the agent and the panel under it. On
+// the board it keeps the Board button, Filter (once onboarded) and Settings.
 function TabBar(): JSX.Element {
   const shown = boardShown;
   const groups = grouping;

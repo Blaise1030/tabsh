@@ -51,7 +51,7 @@ test('a recorded keybinding is kept if it is still allowed and free', () => {
   assert.equal(s.keyNextTab, 'ctrl+shift+ArrowRight');
 });
 // The explorer's width and open settings are retired with the sidebar: the Explorer is a panel tab, its
-// width the panel's (`panelWidth`) and its being open a per-card view preference.
+// width the panel's (`panelWidth`) and its being open a per-card state of the page.
 test('toggling the explorer defaults to its own combo', () => {
   assert.equal(defaults(true).keyToggleExplorer, 'meta+shift+KeyE');
   assert.equal(cleanSettings({ keyToggleExplorer: 'ctrl+shift+KeyE' }, false).keyToggleExplorer, 'ctrl+shift+KeyE');

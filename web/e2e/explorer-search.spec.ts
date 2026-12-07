@@ -2,8 +2,8 @@
 // a focused row, typing filters to matches and their folders, Enter opens the
 // focused match in the pane, Escape restores the tree with its open folders,
 // live updates still reach a filtered tree, and the palette's "Search files"
-// opens the sidebar and the field.
-import { cdInTerminal, expect, openApp, openExplorer, test, typeInTerminal } from './fixture.ts';
+// opens the Explorer tab and the field.
+import { cdInTerminal, expect, newTab, openApp, openExplorer, test, typeInTerminal } from './fixture.ts';
 
 test('search filters the tree by name, opens a match and restores the tree', async ({ page, daemon, project }) => {
   const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
@@ -156,4 +156,27 @@ test('the search shortcut focuses the field, opening the Explorer tab first if n
     await page.keyboard.press('Enter');
     await expect(tab).toHaveText('kept');
   });
+});
+
+// F2.7 on a card that has no Explorer tab yet, while the page still holds the tree another
+// card's Explorer drew: the field opens on the new card's own listing, and stays open.
+test("the search shortcut on another card opens the field on that card's tree", async ({ page, daemon, twins }) => {
+  const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
+  const field = page.locator('#explorer').getByPlaceholder('Search…');
+
+  await openApp(page, daemon);
+  await cdInTerminal(page, twins.alpha, 'in-alpha');
+  await openExplorer(page);
+  await row('alpha.md').click(); // a File tab is selected; the first card's tree is out of sight
+  await expect(page.locator('#explorer')).toBeHidden();
+
+  await newTab(page);
+  await cdInTerminal(page, twins.beta, 'in-beta');
+  await page.locator('.term.active').click();
+  await page.keyboard.press('ControlOrMeta+Shift+KeyF');
+  await expect(row('beta.md')).toBeVisible();
+  await expect(row('alpha.md')).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await page.waitForTimeout(500); // a late close of the field would show by now
+  await expect(field).toBeFocused();
 });

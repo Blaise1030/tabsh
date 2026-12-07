@@ -5,8 +5,6 @@ import { comboProblem, type KeyId, keybindings } from './keys.ts';
 // The panel's width, as a share of the drawer's content width.
 export const PANEL_WIDTH = { min: 0.2, max: 0.8, default: 0.45 };
 
-// The explorer sidebar's width, in px.
-
 // How the tab strip groups tabs: not at all, by repo, or by tag.
 export const TAB_GROUPINGS = ['none', 'repo', 'tag'] as const;
 export type TabGrouping = (typeof TAB_GROUPINGS)[number];

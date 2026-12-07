@@ -185,7 +185,13 @@ function showFile(path: string): void {
 // Selects the Explorer tab, opening it if it is not. Under 800px it has the
 // screen, even when it was already the selected tab and the agent had it back.
 function openExplorer(): void {
+  const was = panelExplorer();
   if (narrow.matches) setPanelCovers(true);
+  // Already the selected tab, the place does not move: the terminals follow the screen here.
+  if (narrow.matches && was) {
+    syncTerminalVisibility();
+    lookAtScreen();
+  }
   go({ panel: 'explorer' });
 }
 
@@ -450,8 +456,7 @@ export function Panel(): JSX.Element {
       />
       {/* The share the divider sets (panelWidth) of the workspace; past what leaves the
           agent 20rem (and the divider's pixel) it gives way, so the agent never goes under.
-          It also shrinks, for when the explorer sits beside it too:
-          the agent's min width (ui/app.tsx) holds, and the panel is what yields. */}
+          It also shrinks: the agent's min width (ui/app.tsx) holds, and the panel is what yields. */}
       <aside
         id="panel"
         aria-label="Panel"

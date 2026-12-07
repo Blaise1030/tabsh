@@ -42,6 +42,9 @@ test('explorer changes include file-opening flows', () => {
   assert.equal(result.mode, 'selected');
   assert.ok(result.specs.includes('e2e/editor-comments.spec.ts'));
   assert.ok(result.specs.includes('e2e/pane.spec.ts'));
+  // The explorer is a panel tab: its on and off screen, and its phone layout, run through the panel.
+  assert.ok(result.specs.includes('e2e/panel.spec.ts'));
+  assert.ok(result.specs.includes('e2e/touch.spec.ts'));
 });
 
 test('panel changes run the panel, the terminals, the files and the explorer it holds and its phone layout', () => {
