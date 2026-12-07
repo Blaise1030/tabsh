@@ -69,6 +69,41 @@ export function panelItems(
   return [...explorerItems(explorer), ...termItems(sideIds), ...fileItems(paths), ...prItems(pr)];
 }
 
+// The files a worktree card's branch changed, as `GET /api/sessions/{id}/changes`
+// answers: relative to `root`, the worktree.
+export type ChangeStatus = 'A' | 'M' | 'D' | 'R';
+export interface ChangedFile {
+  path: string;
+  status: ChangeStatus;
+  from?: string;
+}
+export interface Changes {
+  root: string;
+  base: string;
+  branch: string;
+  files: ChangedFile[];
+  // How many more changed files there were than the daemon lists.
+  truncated: number;
+}
+
+const STATUS_LABELS: Record<ChangeStatus, string> = { A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed' };
+export const statusLabel = (status: ChangeStatus): string => STATUS_LABELS[status];
+
+// What a rename adds to its row: where the file was.
+export const changeNote = (f: ChangedFile): string | null => (f.status === 'R' && f.from ? `from ${f.from}` : null);
+
+// The absolute path a row opens as a File tab; null for a deleted file, which is
+// no longer on disk.
+export function changeFile(root: string, f: ChangedFile): string | null {
+  return f.status === 'D' ? null : `${root}/${f.path}`;
+}
+
+// The line saying how many changed files the list leaves out; null when it has them all.
+export function unlisted(truncated: number): string | null {
+  if (truncated <= 0) return null;
+  return `${truncated} more ${truncated === 1 ? 'file' : 'files'} not shown`;
+}
+
 // An entry of the Panel menu: picking it opens a tab of `kind`.
 export type PanelEntry = { kind: PanelKind; label: string };
 
