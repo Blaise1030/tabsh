@@ -1,0 +1,1 @@
+function e(e,t,n){return r=>r.addEventListener(e,t,n)}export{e as t};

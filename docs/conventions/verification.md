@@ -20,4 +20,8 @@ Any change under `web/src` that should show in the running daemon needs that emb
 
 While iterating, check types with `cargo check` (or `cargo clippy`) rather than a full build or test run: it skips codegen and linking, so it answers in seconds. Run the commands above once the change compiles.
 
-Known-flaky tests: none recorded.
+## Known-flaky tests
+
+A slice may treat a failure listed here as unrelated when the same spec also fails on `main` (run it there, or cite the issue). Don't retry it to green and don't skip it. When a spec is fixed, delete its row. When a new one turns up on `main`, file an issue and add a row.
+
+None recorded. #265, #266 and #268 stopped reproducing (40–75 runs each, plus 6 full suites) once the `crowd` fixture stopped flooding macOS file events (#263); reopen the issue and add a row if one comes back.

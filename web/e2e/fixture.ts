@@ -3,10 +3,8 @@
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
-  closeSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -115,11 +113,12 @@ const test = base.extend<
     rmSync(dir, { recursive: true, force: true });
   },
   // A directory outside any repo with more files than the explorer lists.
+  // Read only, so global-setup.ts makes it once per run: making it here,
+  // while the other worker runs, delayed that worker's file events.
   crowd: async ({}, use) => {
-    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-crowd-')));
-    for (let i = 0; i <= 20_000; i++) closeSync(openSync(path.join(dir, `f${i}`), 'w'));
+    const dir = process.env.TABSH_E2E_CROWD;
+    if (!dir) throw new Error('no crowd directory: run through playwright.config.ts, whose global setup makes it');
     await use(dir);
-    rmSync(dir, { recursive: true, force: true });
   },
   daemon: [
     async ({}, use) => {

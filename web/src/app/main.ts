@@ -15,7 +15,7 @@ import { initExplorer } from './explorer/explorer.ts';
 import { initFilePane, loadedPane, restoreFiles } from './files/open.tsx';
 import { rememberedFiles } from './files/remember.ts';
 import { go, startRouter } from './nav/router.ts';
-import { initPalette } from './palette/palette.tsx';
+import { initPalette } from './palette/init.ts';
 import { initPwa } from './pwa/register.ts';
 import { initBell } from './sessions/bell.ts';
 import { initTabGroups } from './sessions/groups.tsx';
@@ -43,7 +43,7 @@ import { App } from './ui/app.tsx';
 import { initDivider, initDrawerDivider } from './ui/divider.ts';
 import { initDrop } from './ui/drop.ts';
 import { initKeyboardInset } from './ui/keyboard.ts';
-import { initWelcome } from './welcome/view.tsx';
+import { initWelcome } from './welcome/welcome.ts';
 
 render(App, document.getElementById('app')!);
 

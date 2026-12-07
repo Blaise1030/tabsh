@@ -172,12 +172,15 @@ test('unsaved edits ask before Back', async ({ page, daemon, project }) => {
   await cdInTerminal(page, project, 'in-project');
   await openLink(page, 'src/main.rs', 'src/main.rs');
   await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
-  const url = page.url();
   await page.locator('#pane .cm-content').click();
   await page.keyboard.press('ControlOrMeta+E');
   await page.keyboard.press('End');
   await page.keyboard.type('// edited');
   await expect(page.locator('#pane .pane-dot')).toBeVisible();
+  // The cursor's line joins the place by a replace, up to 300 ms after the
+  // click: the place Back must keep is the one with it.
+  await expect.poll(() => new URL(page.url()).searchParams.get('line')).not.toBeNull();
+  const url = page.url();
 
   const asked: string[] = [];
   page.once('dialog', (d) => {
@@ -314,7 +317,9 @@ test("settings from the daemon don't move you", async ({ page, daemon }) => {
 
 // The palette: opening it is a push, its pages replace, and closing it never
 // leaves a step that reopens it.
-const paletteOpen = (page: Page) => page.locator('#palette').evaluate((d) => d.checkVisibility());
+// Not on the page before it first opens: closed.
+const paletteOpen = (page: Page) =>
+  page.locator('#palette').evaluateAll((ds) => ds.some((d) => (d as HTMLElement).checkVisibility()));
 const urlPalette = (page: Page) => new URL(page.url()).searchParams.get('palette');
 
 test('Back closes the palette', async ({ page, daemon }) => {

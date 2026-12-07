@@ -17,9 +17,8 @@ import { icons } from '../ui/icons.tsx';
 
 export type PendingImage = { file: File; url: string };
 
-export function isImageFile(f: File): boolean {
-  return f.type.startsWith('image/');
-}
+// In deliver.ts, so the page's drop handler needn't load the chat.
+export { isImageFile } from './deliver.ts';
 
 export function revokeImages(list: PendingImage[]): void {
   for (const x of list) URL.revokeObjectURL(x.url);

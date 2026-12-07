@@ -87,7 +87,9 @@ Two more fixtures give a spec a directory on disk, deleted afterwards:
   an ignored `target/`, an empty `docs/`, `.env.example`, and a file named
   `<img src=x onerror=alert(1)>.txt`;
 - `crowd` — a directory outside any repo holding 20,001 files, one more than
-  the explorer lists.
+  the explorer lists. `global-setup.ts` makes it once per run, before the
+  workers start: making that many files mid-run delays the other worker's
+  file events.
 
 ## Selector rules
 

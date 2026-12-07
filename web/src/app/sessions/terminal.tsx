@@ -461,29 +461,23 @@ function connect(s: Session): Promise<boolean> {
     // bells inside it are left to the daemon's live Bell events. The text
     // frame before it says whether it is the whole scrollback, for a clean
     // screen, or only what this screen missed (`resumed`).
-    // Only a daemon that has answered a ping can be found dead by a missing
-    // pong: an older one never answers.
-    let answers = false;
+    // The heartbeat starts once the replay is in: the daemon sends the whole
+    // history before it reads a ping, so a slow link must not count that as
+    // dead. From then on a missing pong means dead, even before the first
+    // pong (the daemon that served this page always answers), so a socket
+    // that stalls right after its replay is replaced (#267).
     let resumed = false;
     ws.onopen = () => {
       s.stream = null;
       s.replaying = true;
       s.parsingReplay = false;
       sendSize(s);
-      const hb = heartbeat(
-        (n) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ ping: n })),
-        () => answers && dropped(),
-        timers,
-      );
-      beats.set(ws, hb);
-      hb.probe();
     };
     ws.onmessage = (e) => {
       if (s.ws !== ws) return; // a parked or replaced socket's late message
       if (typeof e.data === 'string') {
         const msg = JSON.parse(e.data);
         if (typeof msg.pong === 'number') {
-          answers = true;
           beats.get(ws)?.pong(msg.pong);
         } else if (msg.stream) {
           s.stream = { epoch: msg.stream.epoch, at: msg.stream.at };
@@ -510,6 +504,13 @@ function connect(s: Session): Promise<boolean> {
       if (s.replaying) {
         s.replaying = false;
         s.parsingReplay = true;
+        const hb = heartbeat(
+          (n) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ ping: n })),
+          () => dropped(),
+          timers,
+        );
+        beats.set(ws, hb);
+        hb.probe();
         if (resumed) {
           s.out.flush(); // an older socket's unpainted bytes come before these
         } else {

@@ -1,0 +1,1 @@
+var e=/Mac|iPhone|iPad/.test(navigator.platform),t=matchMedia(`(max-width: 799px) and (pointer: coarse)`);export{t as n,e as t};

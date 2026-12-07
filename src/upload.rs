@@ -74,6 +74,10 @@ async fn upload(
 /// when `TABSH_DB` is relative, since the path is used from other folders
 /// (a terminal's, or a new card's agent's).
 fn uploads_dir(db_path: &str) -> std::io::Result<std::path::PathBuf> {
+    // An in-memory database (tests) has no folder: never write into the cwd (#270).
+    if db_path == ":memory:" {
+        return Ok(std::env::temp_dir().join("tabsh-memory-uploads"));
+    }
     let dir = std::path::Path::new(db_path)
         .parent()
         .unwrap_or(std::path::Path::new("."))
@@ -94,5 +98,13 @@ mod tests {
             uploads_dir("/home/me/.tabsh/state.db").unwrap(),
             std::path::Path::new("/home/me/.tabsh/uploads")
         );
+    }
+
+    /// #270 break: tests use `:memory:`; uploads must not go into the cwd.
+    #[test]
+    fn in_memory_uploads_stay_out_of_the_cwd() {
+        let dir = uploads_dir(":memory:").unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        assert!(!dir.starts_with(&cwd), "{dir:?} is under {cwd:?}");
     }
 }

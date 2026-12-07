@@ -155,6 +155,10 @@ test('a rename mid-drag keeps the drag', async ({ page, daemon }) => {
   await expect.poll(() => urlTab(page)).not.toBeNull();
   const id = urlTab(page) as string; // the new tab, second on the strip
   const [first, second] = [tabs(page).nth(0), tabs(page).nth(1)];
+  // The new tab grows in from zero width: its box is only where the pointer
+  // should press once that transition has ended.
+  await expect(second).not.toContainClass('entering');
+  await expect.poll(() => second.evaluate((t) => t.getAnimations().length)).toBe(0);
   const node = await second.elementHandle();
   const from = await second.boundingBox();
   if (!from) throw new Error('not on screen');

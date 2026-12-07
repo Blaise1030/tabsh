@@ -14,6 +14,10 @@ const pending = new Map<string, string>();
 const pendingImages = new Map<string, File[]>();
 const wantFocus = new Set<string>();
 
+export function isImageFile(f: File): boolean {
+  return f.type.startsWith('image/');
+}
+
 export function insertIntoComposer(current: string, incoming: string): string {
   if (!incoming) return current;
   if (!current) return incoming;

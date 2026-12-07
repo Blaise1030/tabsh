@@ -38,7 +38,9 @@ test('arrow keys work after changing page', async ({ page, daemon }) => {
 
 const sessionRows = (page: Page) => items(page).and(page.locator('[data-session]'));
 // The dialog stays on the page while closed: a missing one fails, not passes.
-const paletteOpen = (page: Page) => page.locator('#palette').evaluate((d) => d.checkVisibility());
+// Not on the page before it first opens: closed.
+const paletteOpen = (page: Page) =>
+  page.locator('#palette').evaluateAll((ds) => ds.some((d) => (d as HTMLElement).checkVisibility()));
 const urlTab = (page: Page) => new URL(page.url()).searchParams.get('tab');
 
 // A named card, made on the daemon; the app picks it up from the board events.
@@ -226,5 +228,22 @@ test('a saved board view is picked and cleared from the palette', async ({ page,
   await expect(active(page)).toHaveAttribute('data-filter', 'Clear view');
   await page.keyboard.press('Enter');
   await expect(chip).toBeHidden();
+});
+});
+
+// A page left open across a daemon update asks for chunks the new binary no
+// longer serves: the palette can't load, and a banner offers a reload
+// instead of the button doing nothing.
+test.describe('a chunk that fails to load', () => {
+  // Routes don't see what a service worker serves.
+  test.use({ serviceWorkers: 'block' });
+  test('the palette shows a reload banner', async ({ page, daemon }) => {
+  await page.route(/\/_astro\/palette\./, (route) => route.abort());
+  await openApp(page, daemon);
+  await page.locator('#settings-btn').click();
+  const banner = page.getByRole('alert').filter({ hasText: "Couldn't load part of tabsh" });
+  await expect(banner).toBeVisible();
+  await expect(banner.getByRole('button', { name: 'Reload' })).toBeVisible();
+  await expect(palette(page)).toBeHidden();
 });
 });
