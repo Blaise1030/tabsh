@@ -275,17 +275,19 @@ export function ChatPanel(props: {
       <MessageScroller controller={scroller} class="min-h-0 flex-1">
         <MessageScrollerViewport class="scroll-fade-y">
           <MessageScrollerContent class="mx-auto w-full max-w-5xl gap-4 px-4 pt-6 pb-4">
-            <For each={blockList()}>
+            {/* Matched by position: the streaming block grows in place, so what
+                the user opened in it (a tool group, a tool) stays open. */}
+            <For each={blockList()} keyed={false}>
               {(block, i) => {
-                const last = () => i() === blockList().length - 1;
+                const last = () => i === blockList().length - 1;
                 return (
                   <MessageScrollerItem>
                     <Block
-                      block={block}
+                      block={block()}
                       sessionId={props.sessionId}
                       agentCommand={props.agentCommand}
-                      thinking={waiting() && block.role === 'agent' && last()}
-                      reasoning={block.role === 'agent' ? thoughts()[turnOf(i())] : undefined}
+                      thinking={waiting() && block().role === 'agent' && last()}
+                      reasoning={block().role === 'agent' ? thoughts()[turnOf(i)] : undefined}
                       running={busy() && last()}
                       onError={setNotice}
                     />
