@@ -219,6 +219,23 @@ test('a path link opens a File tab and the panel; a second file opens a second t
   await expect(fileTabs(page)).toHaveCount(2);
 });
 
+test('a relative link after a cd opens the file of the new folder, not the open one of the same name', async ({ page, daemon, twins }) => {
+  writeFileSync(path.join(twins.alpha, 'README.md'), '# in alpha\n');
+  writeFileSync(path.join(twins.beta, 'README.md'), '# in beta\n');
+  await openApp(page, daemon);
+  await cdInTerminal(page, twins.alpha, 'in-alpha');
+  await openLink(page, 'README.md', 'README.md');
+  await expect.poll(() => urlFile(page)).toBe(`${twins.alpha}/README.md`);
+  await expect(fileTabs(page)).toHaveCount(1);
+
+  await cdInTerminal(page, twins.beta, 'in-beta');
+  await openLink(page, 'README.md', 'README.md');
+  await expect.poll(() => urlFile(page)).toBe(`${twins.beta}/README.md`);
+  await expect(fileTabs(page)).toHaveCount(2);
+  await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content, #panel .pane-view:not([hidden]) .pane-frame')).toHaveCount(1);
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-path')).toHaveAttribute('title', `${twins.beta}/README.md`);
+});
+
 test('opening a file that is open selects its tab and scrolls to the line', async ({ page, daemon, project }) => {
   writeFileSync(path.join(project, 'long.txt'), Array.from({ length: 300 }, (_, i) => `row ${i + 1}`).join('\n') + '\n');
   await openApp(page, daemon);

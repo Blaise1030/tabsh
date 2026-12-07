@@ -208,3 +208,38 @@ test('Send pastes the comments of a file whose tab is closed', async ({ page, da
   await expect(page.locator('.xterm-screen')).toContainText('Closed tab note.');
   await expect(pane.locator('.pane-send')).toBeHidden();
 });
+
+test('a comment made after its file\'s tab was closed and reopened is a comment of its own', async ({ page, daemon, project }) => {
+  const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
+  const pane = page.locator('#panel .pane-view:not([hidden])');
+  const comment = async (note: string) => {
+    await pane.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await pane.locator('.comment-menu').getByRole('menuitem', { name: 'Comment' }).click();
+    await pane.locator('textarea[aria-label="Comment"]').fill(note);
+    await page.keyboard.press('Shift+Enter');
+  };
+
+  await openApp(page, daemon);
+  await cdInTerminal(page, project, 'in-project');
+  await page.locator('#explorer-btn').click();
+  await row('src').click();
+  await row('main.rs').click();
+  await expect(pane.locator('.pane-path')).toContainText('main.rs');
+  await comment('First note.');
+  await expect(pane.locator('.pane-send-badge')).toHaveText('1');
+
+  await page.locator('#panel').getByRole('button', { name: 'Close main.rs' }).click();
+  await expect(page.locator('#panel')).toBeHidden();
+  await row('main.rs').click();
+  await expect(pane.locator('.pane-path')).toContainText('main.rs');
+  await expect(pane.locator('.pane-send-badge')).toHaveText('1');
+  await comment('Second note.');
+  await expect(pane.locator('.pane-send-badge')).toHaveText('2');
+
+  await pane.locator('.pane-send').click();
+  const rows = pane.locator('.comment-row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: 'First note.' })).toHaveCount(1);
+  await expect(rows.filter({ hasText: 'Second note.' })).toHaveCount(1);
+});

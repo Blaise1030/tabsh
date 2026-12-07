@@ -19,6 +19,7 @@ export interface NotesHost {
   file(): { path: string; label: string }; // the open file: absolute path, and the path as shown
   files: Accessor<readonly FileBucket[]>; // the card's comments by file, shared by its views
   setFiles(next: readonly FileBucket[]): void;
+  nextId(): number; // a comment id no other comment of the card has: views come and go, the list stays
   paste(text: string): PasteResult; // into this tab's terminal
   status(text: string): void; // the pane header's status line
   shownStatus(): string; // what the status line shows now
@@ -98,7 +99,6 @@ export function createNotes(host: NotesHost): Notes {
   let fileLabel = '';
   let jumpId: number | null = null;
   let didJump = false;
-  let nextId = 1;
   let hideTimer = 0;
 
   // Hosts the Solid roots fill; they are the floating pieces in the pane view,
@@ -212,7 +212,7 @@ export function createNotes(host: NotesHost): Notes {
       const id = editing.id;
       setComments(comments().map((c) => (c.id === id ? { ...c, note: text } : c)));
     } else if (picked) {
-      const id = nextId++;
+      const id = host.nextId();
       setComments([...comments(), { id, ...picked, note: text, lost: pickedLost }]);
       picked = null;
       pickedLost = false;

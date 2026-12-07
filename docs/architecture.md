@@ -118,7 +118,7 @@ into it first, so the markup comes from components.
   - `settings` tells others about changes through `onApply` and `onSaved`;
   - `files/open.ts` gets a `Host` from `main.ts`;
   - `nav` imports no feature: features register their steps with it;
-  - `panel` sits beside `palette` and `ui`, above `explorer` and `files`, and `ui/app.tsx` mounts it; like them it may import `board`;
+  - `panel` sits beside `palette` and `ui`, above `explorer` and `files`, and `ui/app.tsx` mounts it; like them it may import `board`, and `palette` may import `panel` (its Close file);
   - `palette` and `ui` may import `welcome` and `remote`, and `welcome` may import `settings` and the board helper.
 
   Inside one folder, modules may import each other, as long as their top

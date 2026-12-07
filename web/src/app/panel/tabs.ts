@@ -23,6 +23,15 @@ const [lists, setLists] = syncSignal<Readonly<Record<string, readonly string[]>>
 // The card's open files, in the order they were opened; follows changes.
 export const filesOf = (card: string | null): readonly string[] => (card ? (lists()[card] ?? NONE) : NONE);
 
+// Writes over what is stored now, not over what this page read at load: another
+// window of the app keeps its own cards' files there too.
+function persist(change: (stored: Record<string, readonly string[]>) => void): void {
+  const { panel, legacy } = readRemembered();
+  const stored: Record<string, readonly string[]> = readStoredFiles(panel, legacy);
+  change(stored);
+  writeRemembered(writeStoredFiles(stored));
+}
+
 function set(card: string, paths: readonly string[]): void {
   const now = lists();
   if ((now[card] ?? NONE) === paths) return;
@@ -30,7 +39,10 @@ function set(card: string, paths: readonly string[]): void {
   if (paths.length) next[card] = paths;
   else delete next[card];
   setLists(next);
-  writeRemembered(writeStoredFiles(next));
+  persist((stored) => {
+    if (paths.length) stored[card] = paths;
+    else delete stored[card];
+  });
 }
 
 export const addFile = (card: string, path: string): void => set(card, addPath(filesOf(card), path));
@@ -52,7 +64,9 @@ export function pruneFiles(cardIds: readonly string[]): void {
   const next = { ...now };
   for (const id of gone) delete next[id];
   setLists(next);
-  writeRemembered(writeStoredFiles(next));
+  persist((stored) => {
+    for (const id of Object.keys(stored)) if (!cardIds.includes(id)) delete stored[id];
+  });
 }
 
 // The tab each card had selected last, in memory: a switch back to the card

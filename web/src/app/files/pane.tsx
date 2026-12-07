@@ -133,6 +133,8 @@ function bucketOf(card: string): [Accessor<readonly FileBucket[]>, Setter<readon
   }
   return b;
 }
+// The last comment id made for each card: unique across its views, which come and go.
+const lastId = new Map<string, number>();
 // A comment picked in the list for a file that is not shown yet: revealed once its view is.
 const armed = new Map<string, number>();
 const toReveal = new Map<string, Comment>();
@@ -149,13 +151,10 @@ const currentState = (): PaneState | undefined => {
   return key === null ? undefined : states.get(key);
 };
 
-// The view for `path` in the card: by the absolute path it resolved to, or by
-// the path it was last asked for.
+// The view for the absolute `path` in the card. A relative path names no view
+// until the daemon has resolved it (the card may have moved folder since).
 function findState(card: string, path: string): PaneState | undefined {
-  const direct = states.get(keyOf(card, path));
-  if (direct) return direct;
-  for (const st of states.values()) if (st.id === card && st.requested === path) return st;
-  return undefined;
+  return states.get(keyOf(card, path));
 }
 
 export function init(h: Host): void {
@@ -557,6 +556,7 @@ export function forgetFile(card: string, path: string): void {
 export function forget(card: string): void {
   for (const st of [...states.values()]) if (st.id === card) dropView(st);
   buckets.delete(card);
+  lastId.delete(card);
 }
 
 const unsent = (card: string) => bucketOf(card)[0]().reduce((n, f) => n + f.comments.length, 0);
@@ -1064,6 +1064,7 @@ export async function showFile(
 // A file that is open, selected again: at `line`, and the comment the list
 // asked for, if any.
 function reveal(st: PaneState, line: number | null, focus: boolean): string | null {
+  const selected = current() === st.key;
   setCurrent(st.key);
   if (line !== null) {
     st.line = line;
@@ -1073,11 +1074,12 @@ function reveal(st: PaneState, line: number | null, focus: boolean): string | nu
   const c = toReveal.get(st.key);
   toReveal.delete(st.key);
   if (c) revealComment(st, st.path().abs, c);
-  else if (focus) {
+  // The cursor's own line reports come back here: they keep the keyboard where it is.
+  else if (focus && !selected) {
     if (st.editor) st.editor.view.focus();
     else filesEl.focus();
   }
-  void poll();
+  if (!selected) void poll();
   return st.info?.path ?? null;
 }
 
@@ -1103,6 +1105,11 @@ function newState(id: string, key: string, requested: string): PaneState {
     file: () => ({ path: st.path().abs, label: st.path().text }),
     files,
     setFiles,
+    nextId: () => {
+      const n = (lastId.get(id) ?? 0) + 1;
+      lastId.set(id, n);
+      return n;
+    },
     paste: (text) => host.paste(id, text),
     status: (text) => setStatus(st, text),
     shownStatus: () => st.status(),
