@@ -1,6 +1,6 @@
 # Card move animation: a card slides to its new status
 
-- Status: draft
+- Status: approved (2026-12-07)
 - Tracker: [#272](https://github.com/Blaise1030/tabsh/issues/272)
 - Areas: `web/src/app/board/` (`motion.ts` new and pure, `motion-layer.tsx` new, `status.ts`, `events.ts`, `move-menu.tsx`, `view.tsx`), `web/playwright.config.ts`, `web/e2e/board.spec.ts`, `docs/architecture.md`, and the rebuilt `src/app.html` and `src/app-assets/` (verification.md)
 - Conventions read: [docs/architecture.md](../../architecture.md) (the `board/` row, Timing, the pure-files list), [ai-sdlc.md](../../conventions/ai-sdlc.md), [testing.md](../../conventions/testing.md)
