@@ -247,3 +247,46 @@ test.describe('a chunk that fails to load', () => {
   await expect(palette(page)).toBeHidden();
 });
 });
+
+// The Board layout row is three: one per layout, the shown one hinted Active.
+test('the palette has a row per board layout', async ({ page, daemon }) => {
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click(); // columns, the board showing
+  await expect(page.locator('#board')).toBeVisible();
+  const settings = async () =>
+    (await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers: { Authorization: `Bearer ${daemon.token}` } })).json())
+      .boardLayout;
+  const open = async () => {
+    await page.locator('#settings-btn').click();
+    await expect.poll(() => paletteOpen(page)).toBe(true);
+    await page.locator('#palette-input').fill('Board layout');
+  };
+
+  await open();
+  await expect(items(page)).toHaveCount(3);
+  await expect(items(page).nth(0)).toHaveAttribute('data-filter', 'Board layout: Columns');
+  await expect(items(page).nth(1)).toHaveAttribute('data-filter', 'Board layout: List');
+  await expect(items(page).nth(2)).toHaveAttribute('data-filter', 'Board layout: Focus');
+  // Only the shown one says Active.
+  await expect(items(page).filter({ hasText: 'Active' })).toHaveCount(1);
+  await expect(items(page).nth(0)).toContainText('Active');
+  await expect(palette(page).getByText('Board layout', { exact: true })).toHaveCount(0);
+
+  await items(page).nth(2).click();
+  await expect.poll(() => paletteOpen(page)).toBe(false);
+  await expect(page.locator('#board')).toContainClass('focus');
+  expect(await settings()).toBe('focus');
+  await open();
+  await expect(items(page).filter({ hasText: 'Active' })).toHaveCount(1);
+  await expect(items(page).nth(2)).toContainText('Active');
+
+  await items(page).nth(1).click();
+  await expect(page.locator('#board')).toContainClass('list');
+  await expect(page.locator('#board')).not.toContainClass('focus');
+  expect(await settings()).toBe('list');
+  await open();
+  await items(page).nth(0).click();
+  await expect(page.locator('#board')).not.toContainClass('list');
+  await expect(page.locator('#board')).not.toContainClass('focus');
+  expect(await settings()).toBe('columns');
+});

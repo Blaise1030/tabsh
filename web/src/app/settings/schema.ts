@@ -8,10 +8,15 @@ export const EXPLORER_WIDTH = { min: 200, max: 640, default: 260 };
 // How the tab strip groups tabs: not at all, by repo, or by tag.
 export const TAB_GROUPINGS = ['none', 'repo', 'tag'] as const;
 export type TabGrouping = (typeof TAB_GROUPINGS)[number];
-// The board as status columns side by side, or as one list of rows grouped
-// under its statuses (as Linear's list view).
-export const BOARD_LAYOUTS = ['columns', 'list'] as const;
+// The board as status columns side by side, as one list of rows grouped
+// under its statuses (as Linear's list view), or as Focus: the cards that
+// need you on top, the rest in groups at the bottom.
+export const BOARD_LAYOUTS = ['columns', 'list', 'focus'] as const;
 export type BoardLayout = (typeof BOARD_LAYOUTS)[number];
+// The layout after `layout`, in BOARD_LAYOUTS order, wrapping.
+export function nextLayout(layout: BoardLayout): BoardLayout {
+  return BOARD_LAYOUTS[(BOARD_LAYOUTS.indexOf(layout) + 1) % BOARD_LAYOUTS.length];
+}
 // A coding agent the New card dialog starts: `command` with `{prompt}` for
 // the card's first prompt, and `resume`, typed after tabsh restarts, with
 // `{session}` for the conversation ('' for none). `{session}` in `command`

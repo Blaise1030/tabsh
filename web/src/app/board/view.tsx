@@ -31,7 +31,7 @@ import { orderTabs } from '../sessions/tabs.ts';
 import { tagBadge } from '../sessions/tags.tsx';
 import { syncTerminalVisibility } from '../sessions/terminal.tsx';
 import { matchesKey } from '../settings/keys.ts';
-import type { BoardLayout } from '../settings/schema.ts';
+import { type BoardLayout, nextLayout } from '../settings/schema.ts';
 import { current, keyHint, onSaved, saveSetting } from '../settings/settings.ts';
 import { phone } from '../ui/dom.ts';
 import { glyph, icons, providerIcon } from '../ui/icons.tsx';
@@ -39,11 +39,13 @@ import { openCardMenu, STATUS_GLYPH } from './card-menu.ts';
 import { closeFilterMenu, FilterControls, filterNode, initFilter } from './filter-menu.tsx';
 import {
   asStatus,
+  type Card as BoardCard,
   COLUMNS,
   clippedTooltip,
   DEFAULT_COMMAND,
   dropOrder,
   fittingCount,
+  focusRegions,
   folderName,
   group,
   SETUP_PROMPT,
@@ -78,10 +80,11 @@ const [viewTurn, setViewTurn] = syncSignal({});
 const [now, setNow] = syncSignal(Math.floor(Date.now() / 1000));
 // Until the board is onboarded it shows its setup screen.
 const [onboarded, setOnboarded] = syncSignal(current.saved.boardOnboarded);
-// Columns side by side, or one list of rows under each status's heading.
+// Columns side by side, one list of rows under each status's heading, or
+// Focus: the cards that need you on top, the rest in groups at the bottom.
 export const [layout, setLayout] = syncSignal<BoardLayout>(current.saved.boardLayout);
-// The folded statuses, kept in this browser: any heading in the list layout,
-// and Archived in the columns layout too. Archived starts folded, so done
+// The folded statuses, kept in this browser: any heading in the list layout
+// or Focus, and Archived in the columns layout too. Archived starts folded, so done
 // work stays out of the way until it's opened.
 const COLLAPSED_KEY = 'tabsh.boardCollapsed';
 function loadCollapsed(): Status[] {
@@ -122,9 +125,9 @@ export function FilterButton(): JSX.Element {
   return <FilterControls visible={board() && ready()} />;
 }
 
-// The board's other layout: columns or list.
-export function toggleBoardLayout(): void {
-  saveSetting('boardLayout', layout() === 'list' ? 'columns' : 'list');
+// The palette's Board layout rows: show this layout.
+export function setBoardLayout(next: BoardLayout): void {
+  saveSetting('boardLayout', next);
 }
 
 // The Board button and its shortcut switch the board's layout. From an
@@ -136,7 +139,7 @@ export function cycleBoard(): void {
   } else if (!boardOpen()) {
     go({ view: 'board', drawer: !!store.active });
   } else {
-    saveSetting('boardLayout', layout() === 'list' ? 'columns' : 'list');
+    setBoardLayout(nextLayout(layout()));
   }
 }
 
@@ -177,7 +180,8 @@ const StatusGlyph = (props: { status: Status; class?: string }): JSX.Element => 
 const measures = new WeakMap<Element, () => void>();
 
 // Fade whichever edge has columns hidden beyond it, as the tab strip does;
-// in the list layout, the top or bottom with rows hidden beyond it.
+// in the list layout, the top or bottom with rows hidden beyond it. (Focus's
+// two lists fade on their own.)
 function updateBoardFades(): void {
   const el = board();
   if (!el) return;
@@ -234,6 +238,8 @@ function CardFrame(props: {
   class: string;
   // A list row: the kit's Item, as an article.
   item?: boolean;
+  // No drag and drop (Focus): the card is moved through its menu.
+  still?: boolean;
   ref: (el: HTMLElement) => void;
   children: JSX.Element;
 }): JSX.Element {
@@ -258,7 +264,7 @@ function CardFrame(props: {
         },
       ]}
       class={cn(FRAME, props.class)}
-      draggable="true"
+      draggable={props.still ? undefined : 'true'}
       tabindex="0"
       aria-haspopup="menu"
       aria-keyshortcuts="Shift+F10 ContextMenu"
@@ -356,7 +362,7 @@ function tagBox(tags: string[], pill: boolean): JSX.Element {
 // right. On a narrow one they wrap to the next line: the note under the name,
 // the rest at the bottom right. Tags and the folder still collapse when they
 // themselves clip.
-function Row(props: { session: Session }): JSX.Element {
+function Row(props: { session: Session; still?: boolean }): JSX.Element {
   const s = props.session;
   const card = s.card;
   const name = s.name;
@@ -376,6 +382,7 @@ function Row(props: { session: Session }): JSX.Element {
     <CardFrame
       session={s}
       item
+      still={props.still}
       class="board-card board-row min-h-10 flex-row flex-wrap content-center items-center gap-x-2.5 gap-y-0.5 rounded-md border-0 bg-transparent py-1 pr-2 pl-[calc(.75rem+14px+.375rem)] text-[.8125rem] hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] [&.drop-before]:before:inset-x-0 [&.drop-before]:before:-top-px"
       ref={(el) => {
         row = el;
@@ -744,6 +751,75 @@ function NewCardButton(props: { status: Status; name: string }): JSX.Element {
   );
 }
 
+// A status's glyph, name and count: what a heading shows.
+function GroupName(props: { status: Status; name: string; count: string; strip?: boolean }): JSX.Element {
+  return (
+    <>
+      <StatusGlyph status={props.status} />
+      <span class={cn('col-name', props.strip && '[writing-mode:vertical-rl]')}>{props.name}</span>
+      <span class="col-count font-normal text-muted-foreground">{props.count}</span>
+    </>
+  );
+}
+
+// A foldable group's heading, in the list and in Focus: the kit's
+// Collapsible trigger (click, Enter or Space; `aria-expanded`) holding the
+// glyph, name and count, then the + of Backlog and In progress. It sits in a
+// Collapsible, whose panel its click folds.
+function GroupHeading(props: {
+  status: Status;
+  name: string;
+  count: string;
+  // The header's and the trigger's own classes, which each layout sets.
+  class: string;
+  toggleClass?: string;
+  strip?: boolean;
+}): JSX.Element {
+  return (
+    <header class={props.class}>
+      <CollapsibleTrigger
+        render={(trigger) => (
+          <Button
+            {...trigger}
+            variant="ghost"
+            class={cn(
+              'col-toggle h-auto min-w-0 flex-1 cursor-pointer justify-start gap-2 self-stretch rounded-[inherit] py-0 pr-0 pl-2 text-[.8125rem] font-medium hover:bg-transparent focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid aria-expanded:bg-transparent dark:hover:bg-transparent [&>svg:first-child]:size-3.5! [&>svg:first-child]:text-muted-foreground [&>svg:first-child]:transition-transform aria-[expanded=false]:[&>svg:first-child]:-rotate-90',
+              props.toggleClass,
+            )}
+          >
+            {icons.chevronDown()}
+            <GroupName status={props.status} name={props.name} count={props.count} strip={props.strip} />
+          </Button>
+        )}
+      />
+      {ADDABLE.includes(props.status) && <NewCardButton status={props.status} name={props.name} />}
+    </header>
+  );
+}
+
+// A scrolling list of cards (a column, Focus's top or its stack of groups):
+// fades its edges as cards scroll out, and follows rows coming, going and
+// resizing. Returns what undoes it.
+function bindScroller(list: HTMLElement): () => void {
+  list.addEventListener('scroll', () => updateListFades(list), { passive: true });
+  listSized.observe(list);
+  // Cards coming and going change the list's height without resizing it.
+  const cardsMoved = new MutationObserver((changes) => {
+    for (const c of changes) {
+      for (const n of c.addedNodes) if (n instanceof Element) listSized.observe(n);
+      for (const n of c.removedNodes) if (n instanceof Element) listSized.unobserve(n);
+    }
+    updateListFades(list);
+  });
+  cardsMoved.observe(list, { childList: true });
+  for (const c of list.children) listSized.observe(c);
+  return () => {
+    cardsMoved.disconnect();
+    listSized.unobserve(list);
+    for (const c of list.children) listSized.unobserve(c);
+  };
+}
+
 // A status's cards: a column of cards, or in the list layout a heading over
 // its rows, which the heading folds away.
 function Column(props: { status: Status; name: string; columns: () => Columns; asList: boolean }): JSX.Element {
@@ -760,23 +836,7 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
   // panel, kept mounted while folded so a drop still finds it).
   const bindList = (el: HTMLDivElement) => {
     list = el;
-    list.addEventListener('scroll', () => updateListFades(list), { passive: true });
-    listSized.observe(list);
-    // Cards coming and going change the list's height without resizing it.
-    const cardsMoved = new MutationObserver((changes) => {
-      for (const c of changes) {
-        for (const n of c.addedNodes) if (n instanceof Element) listSized.observe(n);
-        for (const n of c.removedNodes) if (n instanceof Element) listSized.unobserve(n);
-      }
-      updateListFades(list);
-    });
-    cardsMoved.observe(list, { childList: true });
-    for (const c of list.children) listSized.observe(c);
-    unbindList = () => {
-      cardsMoved.disconnect();
-      listSized.unobserve(list);
-      for (const c of list.children) listSized.unobserve(c);
-    };
+    unbindList = bindScroller(el);
   };
   // A ref can't register a cleanup; the column's body does, for both.
   let unbindList = () => {};
@@ -796,13 +856,6 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
   // Folded in the columns layout, Archived is a narrow strip, its name
   // running down it, docked at the board's right edge.
   const strip = () => !asList && folded();
-  const name_ = () => (
-    <>
-      <StatusGlyph status={status} />
-      <span class={cn('col-name', strip() && '[writing-mode:vertical-rl]')}>{name}</span>
-      <span class="col-count font-normal text-muted-foreground">{count()}</span>
-    </>
-  );
   const headerClass = () =>
     cn(
       'flex min-h-9 items-center gap-2 text-[.8125rem] font-medium',
@@ -812,29 +865,21 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
           ? 'flex-1 p-0 in-[.drop-into]:rounded-lg in-[.drop-into]:shadow-[inset_0_0_0_2px_var(--muted-foreground)]'
           : 'px-1 pt-1 pb-2',
     );
-  // A foldable status is the kit's Collapsible: its heading is the trigger
-  // (click, Enter or Space; `aria-expanded`), its cards the panel.
+  // A foldable status is the kit's Collapsible: its heading is the trigger,
+  // its cards the panel.
   const Foldable = () => (
     <Collapsible class="contents" open={!folded()} onOpenChange={() => toggleCollapsed(status)}>
-      <header class={headerClass()}>
-        <CollapsibleTrigger
-          render={(trigger) => (
-            <Button
-              {...trigger}
-              variant="ghost"
-              class={cn(
-                'col-toggle h-auto min-w-0 flex-1 cursor-pointer justify-start gap-2 self-stretch rounded-[inherit] py-0 pr-0 pl-2 text-[.8125rem] font-medium hover:bg-transparent focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid aria-expanded:bg-transparent dark:hover:bg-transparent [&>svg:first-child]:size-3.5! [&>svg:first-child]:text-muted-foreground [&>svg:first-child]:transition-transform aria-[expanded=false]:[&>svg:first-child]:-rotate-90',
-                !asList && !strip() && 'pl-1',
-                strip() && 'flex-col justify-start gap-2.5 px-0 py-2 hover:bg-muted dark:hover:bg-muted',
-              )}
-            >
-              {icons.chevronDown()}
-              {name_()}
-            </Button>
-          )}
-        />
-        {ADDABLE.includes(status) && <NewCardButton status={status} name={name} />}
-      </header>
+      <GroupHeading
+        status={status}
+        name={name}
+        count={count()}
+        strip={strip()}
+        class={headerClass()}
+        toggleClass={cn(
+          !asList && !strip() && 'pl-1',
+          strip() && 'flex-col justify-start gap-2.5 px-0 py-2 hover:bg-muted dark:hover:bg-muted',
+        )}
+      />
       <CollapsibleContent keepMounted ref={bindList} class={cardsClass}>
         {items()}
       </CollapsibleContent>
@@ -872,7 +917,7 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
       ) : (
         <>
           <header class={headerClass()}>
-            {name_()}
+            <GroupName status={status} name={name} count={count()} strip={strip()} />
             {/* New cards start in Backlog or In progress; the others are reached by moving a card. */}
             {ADDABLE.includes(status) && <NewCardButton status={status} name={name} />}
           </header>
@@ -886,6 +931,101 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
   // In the list layout, rows coming, going or folding move the board's own
   // scroll end.
   if (asList) resized.observe(col);
+  return node;
+}
+
+// Focus's bottom groups, in order, and the places `focusRegions` gives them.
+// Working and Settled are Focus's own names for In progress and Archived.
+const FOCUS_GROUPS = [
+  { status: 'in_progress', name: 'Working', place: 'working' },
+  { status: 'backlog', name: 'Backlog', place: 'backlog' },
+  { status: 'archived', name: 'Settled', place: 'settled' },
+] as const;
+type FocusPlaces = ReturnType<typeof focusRegions<{ card: BoardCard; s: Session }>>;
+
+// One of Focus's bottom groups: the list's heading (the fold is the list's,
+// one per status) over its rows, which never drag.
+function FocusGroup(props: { status: Status; name: string; rows: () => Session[] }): JSX.Element {
+  const { status, name, rows } = props;
+  const folded = () => collapsed().includes(status);
+  let section!: HTMLElement;
+  let unbindList = () => {};
+  onCleanup(() => {
+    unbindList();
+    resized.unobserve(section);
+  });
+  // Opening or closing the group resizes it: its rows are measured then.
+  const node = (
+    <section ref={section} class={cn('board-col flex flex-none flex-col', folded() && 'folded')} data-status={status}>
+      <Collapsible class="contents" open={!folded()} onOpenChange={() => toggleCollapsed(status)}>
+        <GroupHeading
+          status={status}
+          name={name}
+          count={String(rows().length)}
+          class="flex min-h-9 items-center gap-2 mb-0.5 rounded-md bg-muted pr-1 text-[.8125rem] font-medium"
+        />
+        <CollapsibleContent
+          keepMounted
+          ref={(el: HTMLDivElement) => {
+            unbindList = bindScroller(el);
+          }}
+          class="board-cards flex min-h-0 flex-none flex-col gap-0 p-0"
+        >
+          <For each={rows()}>{(s) => <Row session={s} still />}</For>
+        </CollapsibleContent>
+      </Collapsible>
+    </section>
+  );
+  resized.observe(section);
+  return node;
+}
+
+// The Focus layout: the cards that need you (Needs input, then Completed) as
+// rows with no heading, scrolling above the groups pinned to the bottom. Each
+// is a scroller carrying `.board-cards`, so a card's menu pins to it.
+function FocusBoard(props: { places: () => FocusPlaces }): JSX.Element {
+  const { places } = props;
+  let top!: HTMLDivElement;
+  let bottom!: HTMLDivElement;
+  const unbind: (() => void)[] = [];
+  onCleanup(() => {
+    for (const u of unbind) u();
+    resized.unobserve(top);
+    resized.unobserve(bottom);
+  });
+  const node = (
+    <>
+      <div
+        ref={(el: HTMLDivElement) => {
+          top = el;
+          unbind.push(bindScroller(el));
+        }}
+        class="focus-top board-cards fade-y flex min-h-0 flex-1 flex-col gap-0 overflow-y-auto [&.fade-bottom]:[--fade-b:4rem] [&.fade-top]:[--fade-t:2.5rem]"
+      >
+        <For
+          each={places().top.map((x) => x.s)}
+          fallback={
+            <p class="focus-empty m-0 px-3 py-6 text-center text-[.8125rem] text-muted-foreground">Nothing needs you</p>
+          }
+        >
+          {(s) => <Row session={s} still />}
+        </For>
+      </div>
+      <div
+        ref={(el: HTMLDivElement) => {
+          bottom = el;
+          unbind.push(bindScroller(el));
+        }}
+        class="focus-bottom board-cards fade-y flex max-h-1/2 min-h-0 flex-none flex-col gap-1 overflow-y-auto [&.fade-bottom]:[--fade-b:3rem] [&.fade-top]:[--fade-t:2rem]"
+      >
+        <For each={FOCUS_GROUPS}>
+          {(g) => <FocusGroup status={g.status} name={g.name} rows={() => places()[g.place].map((x) => x.s)} />}
+        </For>
+      </div>
+    </>
+  );
+  resized.observe(top);
+  resized.observe(bottom);
   return node;
 }
 
@@ -978,15 +1118,22 @@ export function Board(): JSX.Element {
   const shape = layout;
   const filter = filterNode;
   const list = sessionList;
-  const sessions = createMemo((): Columns => {
+  // The cards the filter keeps, each with its card.
+  const kept = createMemo(() => {
     const node = filter();
-    const kept = list().filter((s) => matches(node, { status: s.card().status, cwd: s.card().cwd, tags: s.tags() }));
-    const g = group(kept.map((s) => ({ s, card: s.card() })));
+    return list()
+      .filter((s) => matches(node, { status: s.card().status, cwd: s.card().cwd, tags: s.tags() }))
+      .map((s) => ({ s, card: s.card() }));
+  });
+  const sessions = createMemo((): Columns => {
+    const g = group(kept());
     return Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map((x) => x.s)])) as Columns;
   });
-  // Its parts: the setup screen, or its columns (keyed by layout too, so
-  // switching layouts redraws them).
-  const parts = () => (ready() ? BOARD_COLUMNS.map((c) => `${shape()}:${c.status}`) : ['onboarding']);
+  const places = createMemo(() => focusRegions(kept()));
+  // Its parts: the setup screen, Focus, or its columns (keyed by layout too,
+  // so switching layouts redraws them).
+  const parts = () =>
+    ready() ? (shape() === 'focus' ? ['focus'] : BOARD_COLUMNS.map((c) => `${shape()}:${c.status}`)) : ['onboarding'];
   let el!: HTMLElement;
   // Columns replacing the setup screen change the scroll width without resizing the board.
   createEffect(
@@ -1028,7 +1175,10 @@ export function Board(): JSX.Element {
         shape() === 'list'
           ? // Only the board scrolls, vertically; rows fade into the pinned heading.
             'list fade-y flex-col gap-1 overflow-x-hidden overflow-y-auto [--fade-head:3rem] [&.fade-bottom]:[--fade-b:4rem] [&.fade-top]:[--fade-t:2.5rem]'
-          : 'fade-x overflow-x-auto [&.fade-left]:[--fade-l:3rem] [&.fade-right]:[--fade-r:3rem]',
+          : shape() === 'focus'
+            ? // The board holds still: its top list and bottom stack scroll.
+              'focus flex-col gap-2 overflow-hidden'
+            : 'fade-x overflow-x-auto [&.fade-left]:[--fade-l:3rem] [&.fade-right]:[--fade-r:3rem]',
       )}
       // A click on the board's empty space closes the drawer; one on a card
       // opens that card in it instead, and controls keep their own clicks.
@@ -1041,6 +1191,7 @@ export function Board(): JSX.Element {
       <For each={parts()}>
         {(part) => {
           if (part === 'onboarding') return <Onboarding />;
+          if (part === 'focus') return <FocusBoard places={places} />;
           const [kind, status] = part.split(':');
           const c = BOARD_COLUMNS.find((x) => x.status === status) as (typeof COLUMNS)[number];
           return <Column status={c.status} name={c.name} columns={sessions} asList={kind === 'list'} />;
@@ -1095,7 +1246,7 @@ export function initBoard(): void {
   });
   const boardButton = document.getElementById('board-btn') as HTMLButtonElement;
   keyHint(boardButton, 'Board', 'keyToggleBoard');
-  boardButton.onclick = () => cycleBoard(); // as its shortcut: list, columns, back from expanded
+  boardButton.onclick = () => cycleBoard(); // as its shortcut: columns, list, focus, back from expanded
   initFilter();
   window.addEventListener(
     'keydown',

@@ -60,7 +60,7 @@ export function viewSettings(choice: 'kanban' | 'list'): { boardLayout: BoardLay
 // The view screen's choice, as the saved layout names it — the inverse of
 // viewSettings.
 export function viewChoice(boardLayout: BoardLayout): 'kanban' | 'list' {
-  return boardLayout === 'list' ? 'list' : 'kanban';
+  return boardLayout === 'columns' ? 'kanban' : 'list';
 }
 
 // The settings written when the agents screen sets up a provider: the tour

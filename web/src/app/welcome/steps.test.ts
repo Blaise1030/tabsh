@@ -64,6 +64,11 @@ test('viewChoice names the chosen button from the saved layout, inverting viewSe
   assert.equal(viewChoice('list'), 'list');
 });
 
+test('a saved Focus layout reads as the List choice, and picking a choice replaces it', () => {
+  assert.equal(viewChoice('focus'), 'list');
+  assert.deepEqual(viewSettings(viewChoice('focus')), { boardLayout: 'list' });
+});
+
 test('finishing on the agents screen marks the tour seen and sets the provider', () => {
   assert.deepEqual(agentSetupPatch('Codex'), { welcomeSeen: true, boardOnboarded: true, agentProvider: 'Codex' });
 });

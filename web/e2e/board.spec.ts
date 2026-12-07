@@ -138,22 +138,31 @@ test('cards move through the board', async ({ page, daemon, project }) => {
   await expect(col(page, 'archived').locator('.board-card').filter({ hasText: 'Fix login' })).toBeVisible();
 });
 
-// The board shortcut switches between the columns and the list. The list has
-// the same statuses as headings over one-line rows, as Linear's list view:
+// The board shortcut steps through the columns, the list and Focus. The list
+// has the same statuses as headings over one-line rows, as Linear's list view:
 // dragging a row moves it on, a heading folds its rows away, and the layout is
 // saved. The terminal is the board's drawer now, never a third workspace.
 const BOARD_KEY = process.platform === 'darwin' ? 'Meta+KeyB' : 'Control+Shift+KeyB';
 
-test('the board shortcut steps through columns and a list', async ({ page, daemon, project }) => {
+const savedLayout = async (page: Page, daemon: Daemon): Promise<string> => {
+  const res = await page.request.get(`${daemon.baseUrl}/api/settings`, {
+    headers: { Authorization: `Bearer ${daemon.token}` },
+  });
+  return (await res.json()).boardLayout;
+};
+
+test('the board shortcut steps through columns, a list and focus', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await boardAlone(page);
   await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
   await newCard(page, 'List me', project);
 
   await expect(page.locator('#board')).not.toContainClass('list');
+  await expect(page.locator('#board')).not.toContainClass('focus');
   await expect(page.locator('#new-card')).toBeHidden(); // the shortcut does nothing while a dialog is open
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toContainClass('list');
+  await expect(page.locator('#board')).not.toContainClass('focus');
   await expect(col(page, 'backlog').locator('.board-row').filter({ hasText: 'List me' })).toBeVisible();
   // The status heading keeps its band; a hovered row is lighter than it.
   const header = col(page, 'backlog').locator('header');
@@ -178,10 +187,7 @@ test('the board shortcut steps through columns and a list', async ({ page, daemo
     .toBe(true);
   await page.keyboard.press('Escape');
   await expect(visibleMenu(page)).toHaveCount(0);
-  const settings = await page.request.get(`${daemon.baseUrl}/api/settings`, {
-    headers: { Authorization: `Bearer ${daemon.token}` },
-  });
-  expect((await settings.json()).boardLayout).toBe('list');
+  expect(await savedLayout(page, daemon)).toBe('list');
 
   // The headings stack: In progress sits under Backlog, not beside it.
   const backlog = await col(page, 'backlog').boundingBox();
@@ -203,13 +209,492 @@ test('the board shortcut steps through columns and a list', async ({ page, daemo
   await expect(page.locator('#frame .drawer-title')).toHaveText('List me');
   await page.locator('#drawer-close').click();
 
-  // Then the columns again, still on the board.
+  // The list's next step is Focus: not the list, not the columns. The Board
+  // button wears the list's icon, and the drawer's seam fade is off, as in the
+  // list (`#stage:has(#board.list)` hid it).
+  const boardIcon = page.locator('#board-btn svg').first();
+  const listIcon = await boardIcon.evaluate((el) => el.outerHTML);
+  const seam = () => page.locator('#frame').evaluate((el) => getComputedStyle(el, '::before').display);
+  await card(page, 'List me').click();
+  await expect(page.locator('#frame')).toContainClass('in-drawer');
+  expect(await seam()).toBe('none'); // the list: no fade
+  await page.locator('#drawer-close').click();
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toBeVisible();
+  await expect(page.locator('#board')).toContainClass('focus');
+  await expect(page.locator('#board')).not.toContainClass('list');
+  expect(await boardIcon.evaluate((el) => el.outerHTML)).toBe(listIcon);
+  expect(await savedLayout(page, daemon)).toBe('focus');
+  await expect(page.locator('#board.focus .board-row').filter({ hasText: 'List me' })).toBeVisible();
+  await card(page, 'List me').click();
+  await expect(page.locator('#frame')).toContainClass('in-drawer');
+  expect(await seam()).toBe('none');
+  await page.locator('#drawer-close').click();
+
+  // It is still Focus after a reload.
+  await page.reload();
+  await expect(page.locator('#board')).toContainClass('focus');
+
+  // Then the columns again, still on the board, and the list after them.
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toBeVisible();
   await expect(page.locator('#board')).not.toContainClass('list');
+  await expect(page.locator('#board')).not.toContainClass('focus');
   await expect(col(page, 'needs_input').locator('.board-card:not(.board-row)')).toHaveCount(1);
+  // The columns wear another icon than the list and Focus, and keep the fade
+  // on the drawer's seam.
+  expect(await boardIcon.evaluate((el) => el.outerHTML)).not.toBe(listIcon);
+  await card(page, 'List me').click();
+  await expect(page.locator('#frame')).toContainClass('in-drawer');
+  expect(await seam()).not.toBe('none');
+  await page.locator('#drawer-close').click();
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toContainClass('list');
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toContainClass('focus');
+
+  // The Board button steps the same way, from Focus back to the columns.
+  await page.locator('#board-btn').click();
+  await expect(page.locator('#board')).not.toContainClass('focus');
+  await expect(page.locator('#board')).not.toContainClass('list');
+  await page.locator('#board-btn').click();
+  await expect(page.locator('#board')).toContainClass('list');
+  await page.locator('#board-btn').click();
+  await expect(page.locator('#board')).toContainClass('focus');
+
+  // A hidden board shows again as it was left, Focus included, by the button
+  // and by the shortcut: neither steps the layout.
+  await leaveBoard(page);
+  await page.locator('#board-btn').click();
+  await expect(page.locator('#board')).toBeVisible();
+  await expect(page.locator('#board')).toContainClass('focus');
+  await leaveBoard(page);
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toBeVisible();
+  await expect(page.locator('#board')).toContainClass('focus');
+  // An expanded drawer returns the same way.
+  await card(page, 'List me').click();
+  await page.locator('#drawer-expand').click(); // the drawer takes the page
+  await expect(page.locator('#board')).toBeHidden();
+  await page.keyboard.press(BOARD_KEY); // back from the expanded drawer, same layout
+  await expect(page.locator('#board')).toBeVisible();
+  await expect(page.locator('#board')).toContainClass('focus');
+});
+
+test('a stored layout that is none of the three opens as the list', async ({ page, daemon }) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+  const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+    headers,
+    data: { ...now, welcomeSeen: true, boardOnboarded: true, boardLayout: 'grid' },
+  });
+  expect(put.status()).toBe(204);
+  await page.goto(`${daemon.baseUrl}/app/#token=${daemon.token}`);
+  await expect(page.locator('#board')).toContainClass('list');
+  await expect(page.locator('#board')).not.toContainClass('focus');
+});
+
+test('before onboarding, Focus shows the setup screen too', async ({ page, daemon }) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+  await page.request.put(`${daemon.baseUrl}/api/settings`, {
+    headers,
+    data: { ...now, welcomeSeen: true, boardOnboarded: false, boardLayout: 'focus' },
+  });
+  await page.goto(`${daemon.baseUrl}/app/#token=${daemon.token}`);
+  await expect(page.locator('#board')).toContainClass('focus');
+  await expect(page.locator('.board-onboarding')).toBeVisible();
+  await expect(page.locator('#board .board-col')).toHaveCount(0);
+  await expect(page.locator('#board .focus-top')).toHaveCount(0);
+});
+
+// Focus: the cards that need you (Needs input, then Completed) fill the top as
+// rows with no heading; Backlog, Working (In progress) and Settled (Archived)
+// are folding groups pinned to the bottom. Cards are made on the daemon, in
+// the status they should start in, before the page opens, in a short window.
+type Seed = [name: string, status: string, note?: string];
+
+async function seed(page: Page, daemon: Daemon, project: string, cards: Seed[]): Promise<Record<string, string>> {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const ids: Record<string, string> = {};
+  for (const [name, status, note] of cards) {
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers,
+      data: { prompt: name, command: 'true', cwd: project },
+    });
+    expect(made.status()).toBe(200);
+    const { id } = (await made.json()) as { id: string };
+    ids[name] = id;
+    await hook(page, daemon, id, status, note);
+  }
+  return ids;
+}
+
+async function hook(page: Page, daemon: Daemon, id: string, status: string, note?: string): Promise<void> {
+  const res = await page.request.patch(`${daemon.baseUrl}/api/sessions/${id}/status`, {
+    headers: { Authorization: `Bearer ${daemon.token}` },
+    data: { status, ...(note ? { note } : {}) },
+  });
+  expect(res.status()).toBe(200);
+}
+
+// Tags and saved views are kept in this browser: set before the page loads.
+async function seedBrowser(page: Page, tags: Record<string, string[]>, views: object[] = []): Promise<void> {
+  await page.addInitScript(
+    ([t, v]) => {
+      localStorage.setItem('tabsh.tags', t);
+      localStorage.setItem('tabsh.boardViews', v);
+    },
+    [JSON.stringify(tags), JSON.stringify(views)],
+  );
+}
+
+// Opens the board alone, in Focus (the columns, then the list, then Focus).
+async function focusBoard(page: Page, daemon: Daemon): Promise<void> {
+  await openApp(page, daemon);
+  await boardAlone(page);
+  await page.keyboard.press(BOARD_KEY);
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board.focus')).toBeVisible();
+}
+
+const focusBoardEl = (page: Page) => page.locator('#board.focus');
+const topList = (page: Page) => focusBoardEl(page).locator('.focus-top');
+const bottomStack = (page: Page) => focusBoardEl(page).locator('.focus-bottom');
+const group = (page: Page, status: string) => bottomStack(page).locator(`.board-col[data-status="${status}"]`);
+const topTitles = (page: Page) => topList(page).locator('.board-row .card-title').allTextContents();
+const counts = (page: Page) => bottomStack(page).locator('.col-count').allTextContents();
+
+test('Focus lists Needs input then Completed on top, newest first', async ({ page, daemon, project }) => {
+  await page.setViewportSize({ width: 1100, height: 700 });
+  const ids = await seed(page, daemon, project, [
+    ['Wait A', 'needs_input', 'Pick a branch'],
+    ['Done B', 'completed'],
+    ['Wait C', 'needs_input'],
+    ['Idle', 'backlog'],
+    ['Busy', 'in_progress'],
+    ['Old', 'archived'],
+  ]);
+  await seedBrowser(page, { [ids['Wait A']]: ['ship'] });
+  await focusBoard(page, daemon);
+
+  // Exactly the Needs input and Completed cards, the Needs input ones first.
+  await expect.poll(async () => (await topTitles(page)).length).toBe(3);
+  const titles = await topTitles(page);
+  expect(titles.slice(0, 2).sort()).toEqual(['Wait A', 'Wait C']);
+  expect(titles[2]).toBe('Done B');
+  // The top has no heading of its own.
+  await expect(topList(page).locator('header')).toHaveCount(0);
+  await expect(topList(page).getByText('Nothing needs you')).toHaveCount(0);
+
+  // A row is the list's row: glyph, name, note, tags, folder, agent, time.
+  const row = topList(page).locator('.board-row').filter({ hasText: 'Wait A' });
+  await expect(row.locator('i[data-status="needs_input"]')).toBeVisible();
+  await expect(row.locator('.card-title')).toHaveText('Wait A');
+  await expect(row.locator('.row-note')).toHaveText('Pick a branch');
+  await expect(row.locator('.card-tags')).toContainText('ship');
+  await expect(row.locator('.row-folder')).toHaveText(project.split('/').pop() as string);
+  await expect(row.locator('.card-agent')).toHaveAttribute('title', 'true');
+  await expect(row.locator('.row-since')).toHaveText(/^(now|\d+[smhd])$/);
+  await row.click();
+  await expect(page.locator('#frame .drawer-title')).toHaveText('Wait A');
+  await page.locator('#drawer-close').click();
+
+  // A hook moving a card into Needs input adds its row, first of its group,
+  // with no reload.
+  await hook(page, daemon, ids.Idle, 'needs_input');
+  await expect.poll(async () => (await topTitles(page))[0]).toBe('Idle');
+  expect(await topTitles(page)).toHaveLength(4);
+  await expect(group(page, 'backlog').locator('.board-row')).toHaveCount(0);
+  // And out of it: the row leaves the top and shows in its new group.
+  await hook(page, daemon, ids.Idle, 'in_progress');
+  await expect.poll(async () => (await topTitles(page)).length).toBe(3);
+  await expect(group(page, 'in_progress').locator('.board-row').filter({ hasText: 'Idle' })).toBeVisible();
+
+  // With more rows than fit, the top scrolls on its own and the groups stay.
+  await page.setViewportSize({ width: 1100, height: 440 });
+  for (let i = 1; i <= 7; i++) await seed(page, daemon, project, [[`Extra ${i}`, 'needs_input']]);
+  await expect.poll(async () => (await topTitles(page)).length).toBe(10);
+  const fits = await topList(page).evaluate((el) => ({
+    over: el.scrollHeight > el.clientHeight + 1,
+    scrolls: getComputedStyle(el).overflowY,
+  }));
+  expect(fits).toEqual({ over: true, scrolls: 'auto' });
+  expect(await focusBoardEl(page).evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  // The groups sit in the stack, above the window's bottom edge (the stack
+  // scrolls when its groups are taller than the half it may take).
+  const stackBottom = (await bottomStack(page).evaluate((el) => el.getBoundingClientRect().bottom)) as number;
+  expect(stackBottom).toBeLessThanOrEqual(440);
+  for (const status of ['backlog', 'in_progress', 'archived']) {
+    const head = group(page, status).locator('header');
+    await expect(head).toBeVisible();
+    const box = (await head.boundingBox())!;
+    expect(box.y).toBeLessThan(stackBottom);
+  }
+
+  // With none, the top says so.
+  for (const id of Object.values(ids)) await hook(page, daemon, id, 'backlog');
+  const extras = await page.locator('#board.focus .board-row').evaluateAll((rs) => rs.map((r) => r.getAttribute('data-id')));
+  for (const id of extras) await hook(page, daemon, id as string, 'backlog');
+  await expect(topList(page).getByText('Nothing needs you')).toBeVisible();
+  await expect(topList(page).locator('.board-row')).toHaveCount(0);
+});
+
+test('Focus parks Working, Backlog and Settled in folding groups', async ({ page, daemon, project }) => {
+  await page.setViewportSize({ width: 1100, height: 640 });
+  const ids = await seed(page, daemon, project, [
+    ['Idle one', 'backlog'],
+    ['Idle two', 'backlog'],
+    ['Old one', 'archived'],
+  ]);
+  await seedBrowser(page, { [ids['Old one']]: ['ship', 'docs', 'release', 'review'] });
+  await focusBoard(page, daemon);
+
+  // In order, with counts (0 for the empty Working), Settled folded, none sticky.
+  await expect(bottomStack(page).locator('.board-col')).toHaveCount(3);
+  expect(
+    await bottomStack(page).locator('.board-col').evaluateAll((cs) => cs.map((c) => (c as HTMLElement).dataset.status)),
+  ).toEqual(['in_progress', 'backlog', 'archived']);
+  await expect(bottomStack(page).locator('.col-name')).toHaveText(['Working', 'Backlog', 'Settled']);
+  await expect(bottomStack(page).locator('.col-count')).toHaveText(['0', '2', '1']);
+  await expect(group(page, 'backlog').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'true');
+  await expect(group(page, 'in_progress').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'true');
+  await expect(group(page, 'archived').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await expect(group(page, 'archived').locator('.board-row')).toBeHidden();
+  for (const status of ['backlog', 'in_progress', 'archived']) {
+    expect(await group(page, status).locator('header').evaluate((h) => getComputedStyle(h).position)).not.toBe('sticky');
+  }
+  // Backlog's rows, in the group.
+  await expect(group(page, 'backlog').locator('.board-row .card-title')).toHaveCount(2);
+
+  // The + of Backlog and Working, by name; Settled has none.
+  await expect(bottomStack(page).getByRole('button', { name: 'New card in Backlog' })).toBeVisible();
+  await expect(bottomStack(page).getByRole('button', { name: 'New card in Working' })).toBeVisible();
+  await expect(group(page, 'archived').getByRole('button', { name: /New card/ })).toHaveCount(0);
+  // Each + makes a card in its own group; Working's starts its agent at once.
+  await bottomStack(page).getByRole('button', { name: 'New card in Backlog' }).click();
+  await newCard(page, 'From Backlog plus', project);
+  await expect(group(page, 'backlog').locator('.board-row').filter({ hasText: 'From Backlog plus' })).toBeVisible();
+  await expect(group(page, 'backlog').locator('.col-count')).toHaveText('3');
+  await bottomStack(page).getByRole('button', { name: 'New card in Working' }).click();
+  await newCard(page, 'From Working plus', project, 'touch launched');
+  await expect(group(page, 'in_progress').locator('.board-row').filter({ hasText: 'From Working plus' })).toBeVisible();
+  await expect.poll(() => existsSync(join(project, 'launched')), { timeout: 10_000 }).toBe(true);
+  await expect(group(page, 'in_progress').locator('.col-count')).toHaveText('1');
+
+  // Fold Working, open Settled; a reload keeps both.
+  await group(page, 'in_progress').locator('.col-toggle').click();
+  await expect(group(page, 'in_progress').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await group(page, 'archived').locator('.col-toggle').click();
+  await expect(group(page, 'archived').locator('.board-row')).toBeVisible();
+  // Its rows were measured on first open: the folder shows and the tags fit.
+  const old = group(page, 'archived').locator('.board-row').filter({ hasText: 'Old one' });
+  await expect(old.locator('.row-folder')).toBeVisible();
+  await expect(old.locator('.row-folder span')).toHaveText(project.split('/').pop() as string);
+  const tagBox = old.locator('.row-end .card-tags');
+  await expect(tagBox).toBeVisible();
+  await expect
+    .poll(async () => tagBox.evaluate((b) => b.scrollWidth <= b.clientWidth + 1 && b.querySelectorAll('.tag-badge:not([hidden])').length > 0))
+    .toBe(true);
+  await page.reload();
+  await expect(focusBoardEl(page)).toBeVisible();
+  await expect(group(page, 'in_progress').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await expect(group(page, 'archived').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'true');
+  expect(await page.evaluate(() => localStorage.getItem('tabsh.boardCollapsed'))).toContain('in_progress');
+
+  // The fold is the list's, one per status: Working folded is In progress
+  // folded in the list, and folding it there folds Working here.
+  await page.keyboard.press(BOARD_KEY); // columns
+  await page.keyboard.press(BOARD_KEY); // list
+  await expect(page.locator('#board.list')).toBeVisible();
+  const inProgress = col(page, 'in_progress').locator('.col-toggle');
+  await expect(inProgress).toHaveAttribute('aria-expanded', 'false');
+  await inProgress.click();
+  await expect(inProgress).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press(BOARD_KEY); // focus
+  await expect(group(page, 'in_progress').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press(BOARD_KEY);
+  await page.keyboard.press(BOARD_KEY);
+  await col(page, 'in_progress').locator('.col-toggle').click(); // fold it in the list
+  await page.keyboard.press(BOARD_KEY);
+  await expect(focusBoardEl(page)).toBeVisible();
+  await expect(group(page, 'in_progress').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'false');
+
+  // From the keyboard: Enter or Space on a heading folds it.
+  const working = group(page, 'in_progress').locator('.col-toggle');
+  await working.focus();
+  await page.keyboard.press('Enter');
+  await expect(working).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Space');
+  await expect(working).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Space');
+  await expect(working).toHaveAttribute('aria-expanded', 'true');
+
+  // With enough In progress cards, the stack stays within half the board and
+  // scrolls on its own.
+  for (let i = 1; i <= 8; i++) await seed(page, daemon, project, [[`Busy ${i}`, 'in_progress']]);
+  await expect(group(page, 'in_progress').locator('.col-count')).toHaveText('9');
+  const sizes = await page.evaluate(() => {
+    const board = document.getElementById('board') as HTMLElement;
+    const stack = board.querySelector('.focus-bottom') as HTMLElement;
+    return {
+      board: board.getBoundingClientRect().height,
+      stack: stack.getBoundingClientRect().height,
+      over: stack.scrollHeight > stack.clientHeight + 1,
+      overflowY: getComputedStyle(stack).overflowY,
+    };
+  });
+  expect(sizes.stack).toBeLessThanOrEqual(sizes.board / 2 + 1);
+  expect(sizes.over).toBe(true);
+  expect(sizes.overflowY).toBe('auto');
+});
+
+test('Focus moves cards through the menu, never by drag', async ({ page, daemon, project }) => {
+  await page.setViewportSize({ width: 1100, height: 520 });
+  const ids = await seed(page, daemon, project, [
+    ['Needs me', 'needs_input'],
+    ['Busy one', 'in_progress'],
+    ['Idle one', 'backlog'],
+  ]);
+  await focusBoard(page, daemon);
+  const settled = group(page, 'archived');
+  await expect(settled.locator('.col-count')).toHaveText('0');
+
+  // Right-click a Needs input card: In progress puts it under Working.
+  await topList(page).locator('.board-row').filter({ hasText: 'Needs me' }).click({ button: 'right' });
+  await expect(visibleMenu(page).getByRole('menuitemradio')).toHaveText(['Backlog', 'In progress', 'Needs input', 'Completed']);
+  await visibleMenu(page).getByRole('menuitemradio', { name: 'In progress' }).click();
+  await expect(group(page, 'in_progress').locator('.board-row').filter({ hasText: 'Needs me' })).toBeVisible();
+  await expect(topList(page).locator('.board-row')).toHaveCount(0);
+
+  // Archive a Working card: Settled's count rises and Settled stays folded.
+  await group(page, 'in_progress').locator('.board-row').filter({ hasText: 'Busy one' }).click({ button: 'right' });
+  await visibleMenu(page).getByRole('menuitem', { name: 'Archive' }).click();
+  await expect(settled.locator('.col-count')).toHaveText('1');
+  await expect(settled.locator('.col-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await expect(settled.locator('.board-row')).toBeHidden();
+  await expect(group(page, 'in_progress').locator('.col-count')).toHaveText('1');
+
+  // From a group, by the keyboard: Completed puts a card on top, Backlog
+  // puts it in Backlog's group.
+  const needsMe = group(page, 'in_progress').locator('.board-row').filter({ hasText: 'Needs me' });
+  await needsMe.focus();
+  await page.keyboard.press('Shift+F10');
+  await visibleMenu(page).getByRole('menuitemradio', { name: 'Completed' }).click();
+  await expect(topList(page).locator('.board-row').filter({ hasText: 'Needs me' })).toBeVisible();
+  await expect(topList(page).locator('.board-row').filter({ hasText: 'Needs me' }).locator('i[data-status="completed"]')).toBeVisible();
+  await expect(group(page, 'in_progress').locator('.col-count')).toHaveText('0');
+  await topList(page).locator('.board-row').filter({ hasText: 'Needs me' }).focus();
+  await page.keyboard.press('Shift+F10');
+  await visibleMenu(page).getByRole('menuitemradio', { name: 'Needs input' }).click();
+  await expect(topList(page).locator('.board-row').filter({ hasText: 'Needs me' }).locator('i[data-status="needs_input"]')).toBeVisible();
+  await group(page, 'backlog').locator('.board-row').filter({ hasText: 'Idle one' }).click({ button: 'right' });
+  await visibleMenu(page).getByRole('menuitemradio', { name: 'Completed' }).click();
+  await expect(topList(page).locator('.board-row').filter({ hasText: 'Idle one' })).toBeVisible();
+  await expect(group(page, 'backlog').locator('.col-count')).toHaveText('0');
+  await hook(page, daemon, ids['Idle one'], 'in_progress');
+  await group(page, 'in_progress').locator('.board-row').filter({ hasText: 'Idle one' }).click({ button: 'right' });
+  await visibleMenu(page).getByRole('menuitemradio', { name: 'Backlog' }).click();
+  await expect(group(page, 'backlog').locator('.board-row').filter({ hasText: 'Idle one' })).toBeVisible();
+
+  // Nothing drags: no top row or group row is draggable, and dragging one
+  // moves nothing.
+  await hook(page, daemon, ids['Idle one'], 'needs_input');
+  await expect(topList(page).locator('.board-row')).toHaveCount(2);
+  const draggable = await focusBoardEl(page).locator('.board-card').evaluateAll((cs) => cs.map((c) => (c as HTMLElement).draggable));
+  expect(draggable.length).toBeGreaterThan(1);
+  expect(draggable.every((d) => d === false)).toBe(true);
+  await topList(page).locator('.board-row').filter({ hasText: 'Idle one' }).dragTo(group(page, 'backlog').locator('header'));
+  await expect(topList(page).locator('.board-row').filter({ hasText: 'Idle one' })).toBeVisible();
+  await expect(group(page, 'backlog').locator('.col-count')).toHaveText('0');
+
+  // The menu stays pinned to its row as the top scrolls, and closes when the
+  // row scrolls out of the top list.
+  for (let i = 1; i <= 8; i++) await seed(page, daemon, project, [[`Pile ${i}`, 'needs_input']]);
+  await expect.poll(async () => (await topTitles(page)).length).toBe(10);
+  const first = topList(page).locator('.board-row').first();
+  await first.click({ button: 'right', position: { x: 40, y: 30 } });
+  await expect(visibleMenu(page)).toHaveCount(1);
+  const gap = async () => {
+    const m = await visibleMenu(page).boundingBox();
+    const c = await first.boundingBox();
+    if (!m || !c) throw new Error('no box for the menu or the row');
+    return `${Math.round(m.x - c.x)},${Math.round(m.y - c.y)}`;
+  };
+  // Read once its opening animation has finished, as the other menu tests do.
+  await visibleMenu(page).evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const before = await gap();
+  const rowY = (await first.boundingBox())?.y ?? 0;
+  await topList(page).evaluate((el) => {
+    el.scrollTop = 12;
+  });
+  await expect.poll(async () => (await first.boundingBox())?.y).not.toBe(rowY);
+  await expect.poll(gap).toBe(before);
+  await topList(page).evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(visibleMenu(page)).toHaveCount(0);
+
+  // The same in the bottom stack: pinned, then closed once its row is out.
+  for (let i = 1; i <= 6; i++) await seed(page, daemon, project, [[`Busy ${i}`, 'in_progress']]);
+  await expect(group(page, 'in_progress').locator('.col-count')).toHaveText('6');
+  await bottomStack(page).evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  const wRow = group(page, 'in_progress').locator('.board-row').first();
+  await wRow.scrollIntoViewIfNeeded();
+  await wRow.click({ button: 'right', position: { x: 40, y: 10 } });
+  await expect(visibleMenu(page)).toHaveCount(1);
+  await bottomStack(page).evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(visibleMenu(page)).toHaveCount(0);
+});
+
+test("Focus applies a view's filter to the top and the groups", async ({ page, daemon, project }) => {
+  await page.setViewportSize({ width: 1100, height: 640 });
+  const ids = await seed(page, daemon, project, [
+    ['Ship wait', 'needs_input'],
+    ['Other wait', 'needs_input'],
+    ['Ship done', 'completed'],
+    ['Ship busy', 'in_progress'],
+    ['Other busy', 'in_progress'],
+    ['Ship idle', 'backlog'],
+    ['Other idle', 'backlog'],
+    ['Ship old', 'archived'],
+  ]);
+  await seedBrowser(
+    page,
+    Object.fromEntries(Object.entries(ids).filter(([n]) => n.startsWith('Ship')).map(([, id]) => [id, ['ship']])),
+    [
+      { id: 'v1', name: 'Shipping', query: 'tag:ship' },
+      { id: 'v2', name: 'Ghosts', query: 'tag:ghost' },
+    ],
+  );
+  await focusBoard(page, daemon);
+  await expect.poll(async () => (await topTitles(page)).length).toBe(3);
+  await expect(bottomStack(page).locator('.col-count')).toHaveText(['2', '2', '1']);
+
+  const pick = async (name: string) => {
+    await page.locator('#settings-btn').click();
+    await page.locator('#palette-input').fill(`View: ${name}`);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#board-view-chip')).toHaveText(name);
+  };
+  await pick('Shipping');
+  await expect.poll(async () => (await topTitles(page)).length).toBe(2);
+  expect((await topTitles(page)).sort()).toEqual(['Ship done', 'Ship wait']);
+  await expect(bottomStack(page).locator('.col-count')).toHaveText(['1', '1', '1']);
+  await expect(group(page, 'backlog').locator('.board-row .card-title')).toHaveText(['Ship idle']);
+  await expect(group(page, 'in_progress').locator('.board-row .card-title')).toHaveText(['Ship busy']);
+
+  // A view that keeps nothing: "Nothing needs you", every count 0, the chip says why.
+  await pick('Ghosts');
+  await expect(topList(page).getByText('Nothing needs you')).toBeVisible();
+  await expect(topList(page).locator('.board-row')).toHaveCount(0);
+  await expect(bottomStack(page).locator('.col-count')).toHaveText(['0', '0', '0']);
+  await expect(bottomStack(page).locator('.col-name')).toHaveText(['Working', 'Backlog', 'Settled']);
+  await expect(page.locator('#board-view-chip')).toHaveText('Ghosts');
 });
 
 // The list layout's stage groups are the kit's Collapsible: a heading is its
