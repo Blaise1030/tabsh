@@ -24,6 +24,8 @@ test('seen needs at least half the width and half the height inside the clip', (
   assert.equal(seen(box(10, 90, 40, 20), CLIP), true); // exactly half the height in
   assert.equal(seen(box(10, 91, 40, 20), CLIP), false); // a hair under half the height
   assert.equal(seen(box(-20, -10, 40, 20), CLIP), true); // out at the top left, half in
+  assert.equal(seen(box(-21, 10, 40, 20), CLIP), false); // a hair under half the width, out at the left
+  assert.equal(seen(box(10, -11, 40, 20), CLIP), false); // a hair under half the height, out at the top
   assert.equal(seen(box(200, 200, 40, 20), CLIP), false); // elsewhere
 });
 

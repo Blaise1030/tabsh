@@ -22,7 +22,7 @@ const visibleMenu = (page: Page) => page.getByRole('menu', { name: 'Card' });
 // Where a status's cards are drawn in a layout.
 const place = (page: Page, layout: Layout, status: string): Locator =>
   layout === 'focus' ? (['needs_input', 'completed'].includes(status) ? topList(page) : group(page, status)) : col(page, status);
-const at = (page: Page, layout: Layout, status: string, name: string) =>
+const at = (page: Page, layout: Layout, status: string, name: string | RegExp) =>
   place(page, layout, status).locator('.board-card').filter({ hasText: name });
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -123,7 +123,8 @@ async function openBoard(page: Page, daemon: Daemon, layout: Layout, size = { wi
 async function ghostAt(page: Page, fraction: number): Promise<Box> {
   await page.evaluate((f) => {
     const a = document.getAnimations().find((x) => (x.effect as KeyframeEffect).target?.matches('[data-board-ghost]'));
-    if (a) a.currentTime = f * 250;
+    if (!a) throw new Error('no ghost animation');
+    a.currentTime = f * 250;
   }, fraction);
   return boxOf(ghosts(page));
 }
@@ -157,6 +158,13 @@ const ghostMotion = (page: Page) =>
     const props = new Set(effect.getKeyframes().flatMap((k) => Object.keys(k)));
     for (const k of ['offset', 'easing', 'composite', 'computedOffset']) props.delete(k);
     return { props: [...props].sort(), duration: effect.getTiming().duration, easing: effect.getTiming().easing };
+  });
+
+// A fade's opacity at its start and end.
+const fadeOf = (l: Locator) =>
+  l.evaluate((el) => {
+    const frames = (el.getAnimations()[0].effect as KeyframeEffect).getKeyframes();
+    return [Number(frames[0].opacity), Number(frames[frames.length - 1].opacity)];
   });
 
 const opacity = (l: Locator) => l.evaluate((el) => getComputedStyle(el).opacity);
@@ -339,6 +347,7 @@ test('a ghost is cancelled', async ({ page, daemon, project, twins }) => {
   await visibleMenu(page).getByRole('menuitem', { name: 'Archive' }).click();
   await expect(col(page, 'archived').locator('.col-count')).toHaveText('1');
   await expect(ghosts(page)).toHaveCount(1); // the optimistic Archive: a fade where it was
+  expect(await ghostMotion(page)).toEqual({ props: ['opacity'], duration: 150, easing: 'ease-out' });
   release();
   await expect(real('in_progress')).toBeVisible();
   await cancelled('in_progress');
@@ -402,6 +411,7 @@ test('seen and unseen', async ({ page, daemon, project, twins }) => {
   await expect(page.locator('#board .board-col[data-status="archived"] .col-count')).toHaveText('2');
   await expect(ghosts(page)).toHaveCount(1);
   expect(await ghostMotion(page)).toEqual({ props: ['opacity'], duration: 150, easing: 'ease-out' });
+  expect(await fadeOf(ghosts(page))).toEqual([1, 0]);
   near(await ghostAt(page, 0), old);
   near(await ghostAt(page, 0.99), old);
   await finish(page);
@@ -422,6 +432,7 @@ test('seen and unseen', async ({ page, daemon, project, twins }) => {
   });
   expect(fadeIn.duration).toBe(150);
   expect(fadeIn.props).toContain('opacity');
+  expect(await fadeOf(real)).toEqual([0, 1]);
   await finish(page);
 
   // The drawer shut again, the columns have the whole width.
@@ -607,7 +618,7 @@ test('at most 8 animations run at once', async ({ page, daemon, project }) => {
   for (let i = 1; i <= 10; i++) names.push([`Card ${i}`, 'in_progress']);
   const ids = await seed(page, daemon, project, names);
   await openBoard(page, daemon, 'list', { width: 1400, height: 1300 });
-  await Promise.all(Object.values(ids).map((id) => hook(page, daemon, id, 'needs_input')));
+  for (const id of Object.values(ids)) await hook(page, daemon, id, 'needs_input');
   await expect(col(page, 'needs_input').locator('.board-card')).toHaveCount(10);
   await expect(ghosts(page)).toHaveCount(8);
   await frames(page);
@@ -617,6 +628,10 @@ test('at most 8 animations run at once', async ({ page, daemon, project }) => {
     () => [...document.querySelectorAll('#board .board-card')].filter((c) => getComputedStyle(c).opacity === '0').length,
   );
   expect(hidden).toBe(8);
+  // The first 8 started are the ones that keep running.
+  const flying = await ghosts(page).evaluateAll((g) => g.map((x) => x.textContent ?? ''));
+  for (let i = 1; i <= 8; i++) expect(flying.some((t) => t.includes(`Card ${i}tabsh`))).toBe(true);
+  for (const i of [9, 10]) expect(flying.some((t) => t.includes(`Card ${i}tabsh`))).toBe(false);
   await finish(page);
   await expect(ghosts(page)).toHaveCount(0);
 });
@@ -630,4 +645,38 @@ test('the setup screen starting its card does not animate', async ({ page, daemo
   await frames(page);
   await expect(ghosts(page)).toHaveCount(0);
   expect(await motions(page)).toBe(0);
+});
+
+// F2: a card scrolled out of its own list is unseen even where it lies inside the board: Focus's
+// bottom stack scrolls on its own, and a row scrolled up out of it sits over the top list.
+test('a row scrolled out of its stack is unseen though it is inside the board', async ({ page, daemon, project }) => {
+  const names: [string, string][] = [['Waiting', 'needs_input']];
+  for (let i = 1; i <= 12; i++) names.push([`Idle ${i}`, 'backlog']);
+  const ids = await seed(page, daemon, project, names);
+  await openBoard(page, daemon, 'focus', { width: 1200, height: 700 });
+  const stack = page.locator('#board.focus .focus-bottom');
+  await stack.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  const row = at(page, 'focus', 'backlog', /Idle 1(?!\d)/);
+  const where = await boxOf(row);
+  const board = await boxOf(page.locator('#board'));
+  const gap = await boxOf(stack);
+  // Inside the board, above the stack that scrolled it out.
+  expect(where.y).toBeGreaterThan(board.y);
+  expect(where.y + where.height).toBeLessThanOrEqual(gap.y + 1);
+  await hook(page, daemon, ids['Idle 1'], 'completed');
+  const real = at(page, 'focus', 'completed', /Idle 1(?!\d)/);
+  await expect(real).toBeVisible();
+  await expect(ghosts(page)).toHaveCount(0); // not a slide from a seen box
+  expect(await fadeOf(real)).toEqual([0, 1]); // the real card fades in
+  await finish(page);
+
+  // Control: a row in view of the stack slides.
+  await stack.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await hook(page, daemon, ids['Idle 2'], 'completed');
+  await expect(at(page, 'focus', 'completed', /Idle 2(?!\d)/)).toBeVisible();
+  await expect(ghosts(page)).toHaveCount(1);
 });
