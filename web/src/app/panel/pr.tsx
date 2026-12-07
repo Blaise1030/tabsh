@@ -8,7 +8,7 @@
 // the Pull request is no longer offered for it, and has no files to list.
 
 import type { JSX } from '@solidjs/web';
-import { createEffect, For, Show } from 'solid-js';
+import { createEffect, createMemo, For, Show } from 'solid-js';
 import { createPr, creatingPr } from '../board/create-pr.ts';
 import { PR_BADGE, prBadge } from '../board/worktree.ts';
 import { ApiError, api } from '../daemon/client.ts';
@@ -206,17 +206,19 @@ function PrCard(props: { session: Session }): JSX.Element {
 
 export function PrBody(): JSX.Element {
   // The list is asked for as the tab is selected (and again for another card, or a
-  // branch that comes back), never while it is out of sight.
-  createEffect(
-    () => ({ on: shown(), id: active()?.id ?? null, branch: active()?.card().branch ?? null }),
-    ({ on, id, branch }) => {
-      if (on && id && branch) void load(id);
-      else {
-        ticket++;
-        setView(null);
-      }
-    },
-  );
+  // branch that comes back), never while it is out of sight, and not again when only
+  // the card's note, status or PR changes: the memo passes on a changed card id alone.
+  const listed = createMemo(() => {
+    const s = active();
+    return shown() && s?.card().branch ? s.id : null;
+  });
+  createEffect(listed, (id) => {
+    if (id) void load(id);
+    else {
+      ticket++;
+      setView(null);
+    }
+  });
   return (
     <section id="pr" aria-label="Pull request" hidden={!shown()} class="absolute inset-0 overflow-auto bg-background">
       <Show when={active()} keyed>

@@ -39,13 +39,14 @@ function freePort(): Promise<number> {
 
 // `env` is merged over the daemon's environment, e.g. TABSH_REMOTE_ADDRESS for
 // the specs that need the second listener. Pass `dir` to reuse a state dir
-// after `stop()` (merge-cleanup restart).
+// after `stop()` (merge-cleanup restart), and `port` to listen where the stopped
+// one did, so a page that stays open reconnects to it.
 export async function startDaemon(
-  opts: { env?: Record<string, string>; dir?: string } = {},
+  opts: { env?: Record<string, string>; dir?: string; port?: number } = {},
 ): Promise<Daemon> {
   const bin = process.env.TABSH_BIN ?? defaultBin;
   const dir = opts.dir ?? (await mkdtemp(path.join(tmpdir(), 'tabsh-e2e-')));
-  const port = await freePort();
+  const port = opts.port ?? (await freePort());
   const child = spawn(bin, [String(port)], {
     env: {
       ...process.env,

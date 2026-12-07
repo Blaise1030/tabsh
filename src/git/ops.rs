@@ -867,32 +867,34 @@ mod tests {
         let (all, none) = cap_changes(vec![cf("a", "A", None)]);
         assert_eq!((all.len(), none), (1, 0));
     }
-    /// A repo with `origin/main` at main, and a worktree on `tabsh/x` off it.
-    fn branch_worktree() -> (PathBuf, PathBuf) {
-        let repo = make_repo();
-        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
-        let wt = crate::test_support::scratch().join("wt");
-        create_worktree(&repo, &wt, "tabsh/x", "main").unwrap();
-        (repo, wt)
-    }
     #[test]
     fn changed_files_lists_committed_edited_deleted_renamed_and_untracked() {
-        let (repo, wt) = branch_worktree();
-        // Both on main already: the base has them.
-        std::fs::write(repo.join("kept.txt"), "k\n").unwrap();
+        let repo = make_repo();
+        // On main when the branch leaves it: the base has them.
+        std::fs::write(repo.join("staged-gone.txt"), "s\n").unwrap();
+        std::fs::write(repo.join("plain-gone.txt"), "p\n").unwrap();
         std::fs::write(repo.join("old.txt"), "a long enough body\nto be a rename\n").unwrap();
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-qm", "more"]);
         git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
-        git(&wt, &["merge", "-q", "main"]);
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/x", "main").unwrap();
+        // Then main moves on without the branch: its new file is not the branch's change.
+        std::fs::write(repo.join("main-only.txt"), "m\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-qm", "main moves"]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
         // Committed on the branch, so it differs from the base.
         std::fs::write(wt.join("committed.txt"), "c\n").unwrap();
         git(&wt, &["add", "committed.txt"]);
         git(&wt, &["commit", "-qm", "c"]);
-        // Uncommitted: an edit, a delete, a rename, and untracked files.
+        // Uncommitted: an edit, a staged delete, a plain delete, a rename, an edit of a
+        // file the branch added, and untracked files.
         std::fs::write(wt.join("f.txt"), "hi\nedited\n").unwrap();
-        git(&wt, &["rm", "-q", "kept.txt"]);
+        git(&wt, &["rm", "-q", "staged-gone.txt"]);
+        std::fs::remove_file(wt.join("plain-gone.txt")).unwrap();
         git(&wt, &["mv", "old.txt", "new.txt"]);
+        std::fs::write(wt.join("committed.txt"), "c\nmore\n").unwrap();
         std::fs::write(wt.join("loose.txt"), "u\n").unwrap();
         std::fs::write(wt.join(".gitignore"), "ignored.txt\n").unwrap();
         std::fs::write(wt.join("ignored.txt"), "x\n").unwrap();
@@ -905,9 +907,10 @@ mod tests {
                 cf(".gitignore", "A", None),
                 cf("committed.txt", "A", None),
                 cf("f.txt", "M", None),
-                cf("kept.txt", "D", None),
                 cf("loose.txt", "A", None),
                 cf("new.txt", "R", Some("old.txt")),
+                cf("plain-gone.txt", "D", None),
+                cf("staged-gone.txt", "D", None),
             ]
         );
     }

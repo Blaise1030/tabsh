@@ -556,8 +556,16 @@ mod tests {
         }
         let (code, body) = get_changes(&st, &id).await;
         assert_eq!(code, StatusCode::OK, "{body}");
-        assert_eq!(body["files"].as_array().unwrap().len(), ops::CHANGES_LIMIT);
+        assert_eq!(body["files"].as_array().unwrap().len(), 500);
         assert_eq!(body["truncated"], 7);
+        // Exactly the limit leaves nothing out.
+        for i in 0..ops::CHANGES_LIMIT + 7 - 500 {
+            std::fs::remove_file(wt.join(format!("n{:04}.txt", ops::CHANGES_LIMIT + 6 - i)))
+                .unwrap();
+        }
+        let (_, body) = get_changes(&st, &id).await;
+        assert_eq!(body["files"].as_array().unwrap().len(), 500);
+        assert_eq!(body["truncated"], 0);
     }
     #[tokio::test]
     async fn changes_route_refuses_what_has_no_worktree_and_reports_a_missing_one() {
@@ -590,6 +598,21 @@ mod tests {
                 "{body}"
             );
         }
+        // A card merge cleanup has cleared: the repo root stays, the worktree and branch go.
+        let (cleared, _) = worktree_card(&st);
+        {
+            let db = st.db.lock().unwrap();
+            let root: String = db
+                .query_row(
+                    "SELECT repo_root FROM sessions WHERE id=?1",
+                    [&cleared],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            store::clear_merged_worktree(&db, &cleared, &root).unwrap();
+        }
+        let (code, body) = get_changes(&st, &cleared).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
         // The worktree folder is gone: git's own message, as a 400.
         let (id, wt) = worktree_card(&st);
         std::fs::remove_dir_all(&wt).unwrap();
