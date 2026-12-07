@@ -1,8 +1,8 @@
-// A BEL from a shell, unless you're looking at that terminal, marks its tab
-// and badges the favicon and title until you visit it.
+// A BEL from a shell, unless you're looking at that terminal (the agent, or
+// the panel's selected terminal, in a focused window), marks its tab and badges
+// the favicon and title until you visit it.
 
-import { bellsWhen } from './bells.ts';
-import { onScreen, type Session, store } from './store.ts';
+import { looked, onScreen, type Session, store } from './store.ts';
 
 const faviconSvg = (badge: boolean) =>
   'data:image/svg+xml,' +
@@ -20,15 +20,7 @@ const favicon = () => document.getElementById('favicon') as HTMLLinkElement;
 const rings = new WeakMap<Session, number>(); // a session → its latest ring or clear
 
 export function ring(s: Session): void {
-  if (
-    !bellsWhen({
-      onScreen: onScreen() === s,
-      windowFocused: document.hasFocus(),
-      documentHidden: document.hidden,
-    })
-  ) {
-    return;
-  }
+  if (looked(s)) return;
   markBell(s);
   // A side terminal's bell also marks its card: the strip tab and the badge.
   if (s.parent) {
@@ -73,8 +65,14 @@ export function updateBadge(): void {
 }
 
 export function initBell(): void {
-  // Coming back to the browser tab counts as seeing the active terminal.
-  const seen = () => !document.hidden && clearBell(onScreen());
+  // Coming back to the browser tab counts as seeing the terminals on screen.
+  const seen = () => {
+    if (document.hidden) return;
+    for (const s of onScreen()) {
+      s.setUnread(false);
+      clearBell(s);
+    }
+  };
   document.addEventListener('visibilitychange', seen);
   addEventListener('focus', seen);
   favicon().href = FAVICON;

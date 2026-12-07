@@ -47,6 +47,8 @@ const brand =
 export const icons: Record<
   | 'board'
   | 'explorer'
+  | 'panel'
+  | 'terminal'
   | 'plus'
   | 'group'
   | 'listFilter'
@@ -116,6 +118,19 @@ export const icons: Record<
     <>
       <rect width="18" height="18" x="3" y="3" rx="2" />
       <path d="M9 3v18" />
+    </>
+  )),
+  // Lucide's panel-right: the panel beside the agent.
+  panel: lucide(() => (
+    <>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M15 3v18" />
+    </>
+  )),
+  terminal: lucide(() => (
+    <>
+      <path d="M12 19h8" />
+      <path d="m4 17 6-6-6-6" />
     </>
   )),
   arrowRightToLine: lucide(() => (

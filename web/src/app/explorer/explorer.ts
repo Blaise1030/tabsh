@@ -11,7 +11,7 @@ import { openInPane } from '../files/open.tsx';
 import { modalOpen } from '../kit/modal.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { go, here, onPlace } from '../nav/router.ts';
-import { isChatCard, newTabAt, onActivate, onScreen, store } from '../sessions/store.ts';
+import { isChatCard, newTabAt, onActivate, store } from '../sessions/store.ts';
 import { matchesKey } from '../settings/keys.ts';
 import { EXPLORER_WIDTH } from '../settings/schema.ts';
 import { applySettings, current, keyHint, onApply, saveSetting } from '../settings/settings.ts';
@@ -128,8 +128,8 @@ export function initExplorer(): void {
     flush(); // refresh and watch read it
     if (to.explorer && !wasOpen) void refresh();
     watch();
-    const shownTerm = onScreen();
-    if (heldFocus && shownTerm) focusAgentSurface(isChatCard(shownTerm), shownTerm.id, shownTerm.term);
+    const agent = store.active;
+    if (heldFocus && agent) focusAgentSurface(isChatCard(agent), agent.id, agent.term);
     if (to.explorer !== current.saved.explorerOpen) saveSetting('explorerOpen', to.explorer);
     return undefined;
   });
@@ -269,7 +269,6 @@ function act(action: RowAction, path: string): void {
   }
   const text = action === 'cd' ? cdCommand(listing.root, path) : pastedPath(listing.root, path);
   deliverAgentText(isChatCard(t), t.id, text, t.term);
-  if (isChatCard(t) && onScreen() !== t) go({ term: null });
 }
 
 // A message in place of the tree (the tree keeps its place, hidden).

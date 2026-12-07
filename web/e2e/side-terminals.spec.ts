@@ -1,5 +1,8 @@
-// A card's side terminals: another shell in the card, not another card.
-import { dropSessions, expect, leaveBoard, openApp, setOnboarded, test, typeInTerminal } from './fixture.ts';
+// A card's side terminals: another shell in the card, not another card. They
+// open as tabs in the panel beside the agent (panel.spec.ts has the panel's
+// own criteria); this spec follows one through the page: its output, a reload,
+// the board, and the card's close.
+import { dropSessions, expect, leaveBoard, openApp, setOnboarded, termText, test } from './fixture.ts';
 
 test.beforeEach(async ({ page, daemon }) => {
   await dropSessions(page, daemon);
@@ -8,27 +11,30 @@ test.beforeEach(async ({ page, daemon }) => {
 
 test('a side terminal stays with its card', async ({ page, daemon }) => {
   await openApp(page, daemon);
-  const bar = page.locator('#session-bar');
-  await expect(bar.getByRole('tab', { name: 'Agent' })).toBeVisible();
-  await bar.getByRole('button', { name: 'New terminal' }).click();
-  const side = bar.getByRole('tab', { name: 'Terminal 1' });
+  const panel = page.locator('#panel');
+  await expect(panel).toBeHidden();
+  // The agent has no session bar over it.
+  await expect(page.locator('#session-bar')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Panel', exact: true }).locator('visible=true').click();
+  await page.getByRole('menuitem', { name: 'Terminal', exact: true }).click();
+  const side = panel.getByRole('tab', { name: 'Terminal 1', exact: true });
   await expect(side).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => new URL(page.url()).searchParams.get('term')).not.toBeNull();
 
-  await expect(page.locator('.term.active .xterm-rows')).not.toHaveText(/^\s*$/, { timeout: 10_000 });
-  await typeInTerminal(page, 'echo side-marker');
+  const sideRows = page.locator('#panel .term.active .xterm-rows');
+  await expect(sideRows).not.toHaveText(/^\s*$/, { timeout: 10_000 });
+  await page.locator('#panel .term.active').click();
+  await page.keyboard.type('echo side-marker');
   await page.keyboard.press('Enter');
-  await expect(page.locator('.term.active .xterm-rows')).toContainText('side-marker');
+  await expect(sideRows).toContainText('side-marker');
+  // The agent beside it did not get it.
+  expect(await termText(page, 'agent')).not.toContain('side-marker');
 
-  await bar.getByRole('tab', { name: 'Agent' }).click();
-  await expect(page.locator('.term.active .xterm-rows')).not.toContainText('side-marker');
-
-  await side.click();
-  await expect(page.locator('.term.active .xterm-rows')).toContainText('side-marker');
   await page.reload();
-  await expect(bar.getByRole('tab', { name: 'Terminal 1' })).toBeVisible();
-  await bar.getByRole('tab', { name: 'Terminal 1' }).click();
-  await expect(page.locator('.term.active .xterm-rows')).toContainText('side-marker');
+  await expect(side).toBeVisible();
+  await expect(side).toHaveAttribute('aria-selected', 'true');
+  await expect(sideRows).toContainText('side-marker');
 
   await page.locator('#board-btn').click();
   await expect(page.locator('#board .board-card')).toHaveCount(1);
@@ -36,23 +42,13 @@ test('a side terminal stays with its card', async ({ page, daemon }) => {
   await leaveBoard(page);
   await page.locator('#tabs .tab:not(.mirror)').first().hover();
   await page.locator('#tabs .tab:not(.mirror)').first().getByRole('button', { name: 'Close terminal' }).click();
-  await expect.poll(async () => {
-    const res = await page.request.get(`${daemon.baseUrl}/api/sessions`, {
-      headers: { Authorization: `Bearer ${daemon.token}` },
-    });
-    const rows = (await res.json()) as { parent: string | null }[];
-    return rows.length;
-  }).toBe(0);
-});
-
-test('a side terminal bell marks its tab and the card', async ({ page, daemon }) => {
-  await openApp(page, daemon);
-  const bar = page.locator('#session-bar');
-  await bar.getByRole('button', { name: 'New terminal' }).click();
-  await expect(page.locator('.term.active .xterm-rows')).not.toHaveText(/^\s*$/, { timeout: 10_000 });
-  await typeInTerminal(page, "sleep 1; printf '\\a'");
-  await page.keyboard.press('Enter');
-  await bar.getByRole('tab', { name: 'Agent' }).click();
-  await expect(bar.getByRole('tab', { name: 'Terminal 1' })).toContainClass('bell');
-  await expect(page.locator('#tabs .tab:not(.mirror)').first()).toContainClass('bell');
+  await expect
+    .poll(async () => {
+      const res = await page.request.get(`${daemon.baseUrl}/api/sessions`, {
+        headers: { Authorization: `Bearer ${daemon.token}` },
+      });
+      const rows = (await res.json()) as { parent: string | null }[];
+      return rows.length;
+    })
+    .toBe(0);
 });

@@ -10,7 +10,9 @@ import { focusAgentSurface } from '../chat/deliver.ts';
 import { api } from '../daemon/client.ts';
 import { loadedPane } from '../files/open.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
-import { go, here, onPlace } from '../nav/router.ts';
+import { go, onPlace } from '../nav/router.ts';
+import { narrow } from '../ui/dom.ts';
+import { lookedAt } from './activity.ts';
 import { clearBell, updateBadge } from './bell.ts';
 import type { Coalescer } from './coalesce.ts';
 import { newTabGroup, shownSessions, stepTab } from './groups.tsx';
@@ -18,7 +20,7 @@ import { coalesceAsync } from './reconnect.ts';
 import { splitSessions } from './split.ts';
 import { orderTabs, setName } from './tabs.ts';
 import { adoptTag } from './tags.tsx';
-import { openSession, syncTerminalVisibility } from './terminal.tsx';
+import { openSession } from './terminal.tsx';
 
 // A tab's session holds live resources (xterm, the socket) and is never
 // replaced; what its tab shows is in signals, each assigned whole.
@@ -101,15 +103,51 @@ export function onActivate(fn: () => void): void {
 // active one, which only the router's tab step sets (through activate).
 export const [sessionList, setSessionList] = syncSignal<Session[]>([]);
 export const [active, setActive] = syncSignal<Session | null>(null);
-// The terminal on screen: a side terminal named by the place, else the active card.
-export const [screen, setScreen] = syncSignal<Session | null>(null);
-// A new value each time the tab or term step puts a terminal on screen, even
-// the one already there: TermHost then fits and focuses it, and after the
-// tab step brings its tab into view. Written after `screen`, so the
-// terminal shows before this is heard.
-export const [shownTurn, setShownTurn] = syncSignal<{ tab: boolean }>({ tab: false });
-export function onScreen(): Session | null {
-  return screen();
+// The panel's selected terminal: a side terminal of the active card, set only
+// by the panel step. Its tab is selected whether or not the panel shows.
+export const [panelTerm, setPanelTerm] = syncSignal<Session | null>(null);
+// Whether the keyboard is in the panel: the terminal the touch key bar, a
+// drop and a paste go to, rather than the agent.
+export const [panelFocused, setPanelFocused] = syncSignal(false);
+// A new value each time the tab step puts the agent on screen, even the one
+// already there: TermHost then fits and focuses it, and brings its tab into
+// view. Written after `active`, so the card shows before this is heard.
+export const [shownTurn, setShownTurn] = syncSignal<object>({});
+// A new value each time the user picks a panel terminal (a new tab, or a
+// click on one): TermHost then fits and focuses it. A selection the panel
+// made for itself (the first tab, once another closed) takes no focus.
+export const [panelTurn, setPanelTurn] = syncSignal<object>({});
+
+// The two terminals that can be on screen at once: the agent of the active
+// card, and the panel's selected terminal while the panel shows. Each holds a
+// socket (terminal.tsx), so at most two are live. Under 800px the panel is
+// hidden, and so is its terminal.
+export function onScreen(): Session[] {
+  const out: Session[] = [];
+  const agent = active();
+  if (agent) out.push(agent);
+  const side = panelTerm();
+  if (side && !narrow.matches) out.push(side);
+  return out;
+}
+export function isOnScreen(s: Session): boolean {
+  return onScreen().includes(s);
+}
+// The terminal with the keyboard: the panel's when it has the focus, else the
+// agent. Focus that left the panel without a focusin (a closed tab's button
+// leaving the page) no longer counts.
+export function focusedTerm(): Session | null {
+  const side = panelTerm();
+  const inPanel = !!document.activeElement?.closest('#panel');
+  return panelFocused() && inPanel && side && !narrow.matches ? side : active();
+}
+// Whether the user is looking at `s`: no unread mark, bell mark or notification for it.
+export function looked(s: Session): boolean {
+  return lookedAt(
+    s.id,
+    onScreen().map((t) => t.id),
+    { windowFocused: document.hasFocus(), documentHidden: document.hidden },
+  );
 }
 // The card's agent is the chat panel: UI mode, and not a side terminal.
 export function isChatCard(s: Session): boolean {
@@ -233,7 +271,7 @@ export const sync = coalesceAsync(async () => {
 const sentSize = new WeakMap<WebSocket, string>();
 
 export function sendSize(s: Session): void {
-  if (s !== onScreen()) return;
+  if (!isOnScreen(s)) return;
   s.fit.fit();
   const ws = s.ws;
   if (ws?.readyState !== WebSocket.OPEN) return;
@@ -245,34 +283,28 @@ export function sendSize(s: Session): void {
 
 // Only the router's tab step calls this; everything else calls go().
 export function activate(s: Session | null): void {
-  const termId = here().term;
-  const side = s && termId ? s.sides().find((x) => x.id === termId) : undefined;
   setActive(s);
   setNoTab(!s);
-  setScreen(side ?? s);
+  // The panel step, next, picks this card's selected terminal.
+  setPanelTerm(null);
   if (s) {
-    (side ?? s).setUnread(false);
-    setShownTurn({ tab: true });
+    s.setUnread(false);
+    setShownTurn({});
   }
   // What follows, and the listeners, read the new tab.
   flush();
   loadedPane()?.show(s?.id ?? null);
   updateBadge();
-  if (s) {
-    const shown = screen() ?? s;
-    if (!document.hidden) clearBell(shown);
-  }
+  if (s && !document.hidden) clearBell(s);
   rememberActive();
   for (const fn of activateListeners) fn();
 }
 
-// A click on a tab: a move to it, or back to its terminal when it's already
+// A click on a tab: a move to it, or back to its agent when it's already
 // the active one (the URL doesn't change, so there's no navigation).
 export function pick(s: Session): void {
-  if (s === store.active) {
-    if (onScreen() !== s) go({ term: null });
-    else focusAgentSurface(isChatCard(s), s.id, s.term);
-  } else go({ tab: s.id });
+  if (s === store.active) focusAgentSurface(isChatCard(s), s.id, s.term);
+  else go({ tab: s.id });
 }
 
 // The next/previous tab keybindings walk the shown tabs along the strip,
@@ -312,10 +344,8 @@ export function removeSession(s: Session): void {
     dropTerm(s);
     const card = store.sessions.find((c) => c.id === s.parent);
     if (card) card.setSides(card.sides().filter((t) => t !== s));
-    if (screen() === s) {
-      setScreen(card ?? null);
-      go({ term: null }, 'replace');
-    }
+    // The panel picks another tab, or closes, as the tabs it holds change.
+    if (panelTerm() === s) setPanelTerm(null);
     return;
   }
   for (const side of [...s.sides()]) {
@@ -330,7 +360,7 @@ export function removeSession(s: Session): void {
   setSessions(sessions); // its copies, and a group it was alone in, go too
   if (store.active === s) {
     setActive(null);
-    setScreen(null);
+    setPanelTerm(null);
     // The next shown tab after it, else the last shown one before it.
     const rest = shownSessions();
     const next = rest.find((t) => sessions.indexOf(t) >= i) ?? rest.at(-1);
@@ -350,33 +380,5 @@ export function initTabRouting(): void {
     const first = shownSessions()[0] ?? store.sessions[0] ?? null;
     activate(first);
     if ((first?.id ?? null) !== to.tab) return { tab: first?.id ?? null };
-  });
-}
-
-function reveal(s: Session): void {
-  s.setUnread(false);
-  if (!document.hidden) clearBell(s);
-  // The socket follows the terminal on screen, including a side terminal.
-  syncTerminalVisibility();
-  setShownTurn({ tab: false });
-}
-
-// After the tab step: `term` names a side terminal of that card, or the agent.
-export function initTermRouting(): void {
-  onPlace('term', (to) => {
-    const card = store.sessions.find((s) => s.id === to.tab) ?? null;
-    if (!card) {
-      setScreen(null);
-      return;
-    }
-    const side = to.term ? card.sides().find((s) => s.id === to.term) : undefined;
-    if (to.term && !side) {
-      setScreen(card);
-      reveal(card);
-      return { term: null };
-    }
-    const shown = side ?? card;
-    setScreen(shown);
-    reveal(shown);
   });
 }

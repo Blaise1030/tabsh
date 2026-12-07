@@ -123,6 +123,8 @@ interface Info {
   pending_command?: string | null;
   mode: 'tui' | 'ui';
   acp_command?: string | null;
+  // Set on a side terminal: the card it belongs to.
+  parent?: string | null;
 }
 interface Shell {
   info: Info;
@@ -708,6 +710,18 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
     const b = (body ?? {}) as Record<string, unknown>;
     if (!id && method === 'GET') return json(shells.map((s) => s.info));
     if (!id && method === 'POST') {
+      // A side terminal: a shell in its card's folder, named the lowest free Terminal N.
+      const card =
+        typeof b.parent === 'string' ? shells.find((s) => s.info.id === b.parent && !s.info.parent) : undefined;
+      if (typeof b.parent === 'string') {
+        if (!card) return json({ error: 'No such card' }, 404);
+        const taken = new Set(shells.filter((s) => s.info.parent === card.info.id).map((s) => s.info.name));
+        let n = 1;
+        while (taken.has(`Terminal ${n}`)) n++;
+        const side = addShell(`Terminal ${n}`, card.info.cwd ?? HOME, 'backlog', '');
+        side.info.parent = card.info.id;
+        return json(side.info);
+      }
       const cwd = typeof b.cwd === 'string' ? b.cwd : HOME;
       const prompt = typeof b.prompt === 'string' ? b.prompt.trim() : '';
       const n = shells.filter((s) => s.info.name.startsWith('zsh')).length;
@@ -756,6 +770,11 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
       return empty(404);
     }
     if (method === 'DELETE') {
+      // A card takes its side terminals with it.
+      for (const child of shells.filter((s) => s.info.parent === sh.info.id)) {
+        shells.splice(shells.indexOf(child), 1);
+        child.socket?.deliver(JSON.stringify({ exit: 0 }));
+      }
       shells.splice(shells.indexOf(sh), 1);
       sh.socket?.deliver(JSON.stringify({ exit: 0 }));
       return json({ cleanup_note: null });

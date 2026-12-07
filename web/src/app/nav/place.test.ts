@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { changed, fileAction, fromQuery, HOME, merge, type Place, toQuery } from './place.ts';
 
 const q = (s: string) => fromQuery(new URLSearchParams(s));
+const pick = (p: Place) => ({ panel: p.panel, term: p.term });
 
 test('round-trips a full place', () => {
   const p: Place = {
@@ -12,6 +13,7 @@ test('round-trips a full place', () => {
     file: '/r/src/main.rs',
     line: 42,
     term: 'side',
+    panel: 'term',
     explorer: true,
     palette: 'root',
   };
@@ -62,20 +64,48 @@ test('merge: a new tab drops the file', () => {
   assert.equal(merge(from, { tab: 'a' }, 'push').file, '/x');
 });
 
-test('term is read and written, and a new tab clears it', () => {
-  assert.equal(q('tab=a&term=side').term, 'side');
-  assert.equal(toQuery({ ...HOME, tab: 'a', term: 'side' }, new URLSearchParams()), '?tab=a&term=side');
+test('term is read as the panel terminal, written with it, and a new tab clears both', () => {
+  // `term=<id>` alone keeps selecting a side terminal, as `panel=term&term=<id>` does.
+  assert.deepEqual(
+    { panel: q('tab=a&term=side').panel, term: q('tab=a&term=side').term },
+    { panel: 'term', term: 'side' },
+  );
+  assert.deepEqual(q('tab=a&panel=term&term=side'), { tab: 'a', panel: 'term', term: 'side' });
+  assert.equal(
+    toQuery({ ...HOME, tab: 'a', panel: 'term', term: 'side' }, new URLSearchParams()),
+    '?tab=a&panel=term&term=side',
+  );
   assert.equal(q(`term=${'a'.repeat(129)}`).term, undefined);
-  const from = { ...HOME, tab: 'a', term: 'side' };
-  assert.equal(merge(from, { tab: 'b' }, 'push').term, null);
-  assert.equal(merge(from, { tab: 'a' }, 'push').term, 'side');
-  assert.equal(merge(from, { tab: 'b', term: 'other' }, 'push').term, 'other');
+  assert.equal(q('panel=sideways').panel, undefined);
+  // `panel=term` alone opens the panel on its first tab (the panel step picks it).
+  assert.deepEqual(q('tab=a&panel=term'), { tab: 'a', panel: 'term' });
+  const from = { ...HOME, tab: 'a', panel: 'term' as const, term: 'side' };
+  assert.deepEqual(pick(merge(from, { tab: 'b' }, 'push')), { panel: null, term: null });
+  assert.deepEqual(pick(merge(from, { tab: 'a' }, 'push')), { panel: 'term', term: 'side' });
+  assert.deepEqual(pick(merge(from, { tab: 'b', panel: 'term', term: 'other' }, 'push')), {
+    panel: 'term',
+    term: 'other',
+  });
+});
+
+test('merge: naming a terminal selects the panel terminal; closing the panel clears it', () => {
+  assert.deepEqual(pick(merge({ ...HOME, tab: 'a' }, { term: 'side' }, 'push')), { panel: 'term', term: 'side' });
+  const open = { ...HOME, tab: 'a', panel: 'term' as const, term: 'side' };
+  assert.deepEqual(pick(merge(open, { panel: null, term: null }, 'replace')), { panel: null, term: null });
+  assert.equal(merge(open, { panel: null }, 'replace').term, null);
 });
 
 test('changed lists steps in order', () => {
   assert.deepEqual(changed(HOME, { ...HOME, palette: 'root', tab: 'a' }), ['tab', 'palette']);
   assert.deepEqual(changed({ ...HOME, file: '/x', line: 1 }, { ...HOME, file: '/x', line: 2 }), ['file']);
   assert.deepEqual(changed(HOME, HOME), []);
+});
+
+test('selecting a panel tab, or closing the panel, is the panel step', () => {
+  const on = { ...HOME, tab: 'a', panel: 'term' as const, term: 'x' };
+  assert.deepEqual(changed(HOME, { ...HOME, panel: 'term', term: 'x' }), ['panel']);
+  assert.deepEqual(changed(on, { ...on, term: 'y' }), ['panel']);
+  assert.deepEqual(changed(on, { ...on, panel: null, term: null }), ['panel']);
 });
 
 test('fileAction', () => {

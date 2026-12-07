@@ -141,7 +141,7 @@ const test = base.extend<
 });
 
 export { test, expect };
-export { termCellPoint, termCols, termLines, termText } from './term.ts';
+export { termCellPoint, termCols, termLines, termScroll, termText } from './term.ts';
 
 // Pair the page with the daemon and wait for the app: the token rides in the
 // URL fragment, exactly as in the link the daemon prints, and the page clears
@@ -170,7 +170,7 @@ export async function openApp(page: Page, daemon: Daemon, { phone = false } = {}
   const url = phone ? `${daemon.baseUrl}/app/` : `${daemon.baseUrl}/app/?view=terms`;
   await page.goto(`${url}#token=${daemon.token}`);
   if (phone) {
-    await expect(page.locator('#frame.in-drawer .term.active .xterm-screen')).toBeVisible();
+    await expect(page.locator('#frame.in-drawer #terms .term.active .xterm-screen')).toBeVisible();
     return;
   }
   await expect(page.locator('#tabs')).toBeVisible();
@@ -201,14 +201,15 @@ export async function newTab(page: Page): Promise<void> {
   // Scoped to the tabbar: the empty state has a second new-terminal button.
   await page.locator('.tabbar [data-new-session]').click();
   await expect(tabs).toHaveCount(before + 1);
-  await expect(page.locator('.term.active')).toBeVisible();
+  await expect(page.locator('#terms .term.active')).toBeVisible();
 }
 
 // Focus a terminal and type. Clicking the terminal focuses xterm's hidden
 // textarea; page.keyboard then sends real key events through the page, the
 // socket and the PTY.
-export async function typeInTerminal(page: Page, text: string): Promise<void> {
-  await page.locator('.term.active').click();
+// The agent's terminal, or with `'panel'` the selected one in the panel.
+export async function typeInTerminal(page: Page, text: string, where: 'agent' | 'panel' = 'agent'): Promise<void> {
+  await page.locator(where === 'panel' ? '#panel .term.active' : '#terms .term.active').click();
   await page.keyboard.type(text);
 }
 

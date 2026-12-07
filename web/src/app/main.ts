@@ -14,15 +14,15 @@ import { adoptToken } from './daemon/token.ts';
 import { initExplorer } from './explorer/explorer.ts';
 import { initFilePane, loadedPane, restoreFiles } from './files/open.tsx';
 import { rememberedFiles } from './files/remember.ts';
-import { go, startRouter } from './nav/router.ts';
+import { startRouter } from './nav/router.ts';
 import { initPalette } from './palette/init.ts';
+import { initPanel } from './panel/panel.tsx';
 import { initPwa } from './pwa/register.ts';
 import { initBell } from './sessions/bell.ts';
 import { initTabGroups } from './sessions/groups.tsx';
 import {
   allTerms,
   initTabRouting,
-  initTermRouting,
   isChatCard,
   newSession,
   newTabAt,
@@ -75,10 +75,12 @@ initFilePane(
         fontSize: current.applied.fontSize,
       };
     },
-    layout: () => onScreen() && sendSize(onScreen()!),
+    layout: () => {
+      for (const s of onScreen()) sendSize(s);
+    },
     newTabAt,
     focusTerminal: () => {
-      const s = onScreen();
+      const s = store.active;
       if (s) focusAgentSurface(isChatCard(s), s.id, s.term);
     },
     paste(sessionId, text) {
@@ -87,7 +89,6 @@ initFilePane(
       // A UI card has no shell. The comment goes in the composer.
       if (isChatCard(s)) {
         deliverAgentText(true, s.id, text, s.term);
-        if (onScreen() !== s) go({ term: null });
         return 'pasted';
       }
       // Without bracketed paste a shell runs each pasted line as a command,
@@ -109,7 +110,7 @@ addEventListener('beforeunload', (e) => {
 // The features' wiring runs under one owner, so their effects have a root.
 createRoot(() => {
   initTabRouting();
-  initTermRouting();
+  initPanel();
   initBell();
   initTabStrip();
   initTabLabels();
@@ -130,8 +131,7 @@ createRoot(() => {
     const opts = terminalOptions(s);
     for (const { term } of allTerms()) Object.assign(term.options, opts);
     loadedPane()?.applyTheme();
-    const shown = onScreen();
-    if (shown) sendSize(shown);
+    for (const shown of onScreen()) sendSize(shown);
   });
   // Follow the system's light/dark switch live while the tabsh theme is on.
   prefersLight?.addEventListener('change', () => current.applied.theme === 'tabsh' && applySettings(current.applied));
@@ -140,13 +140,14 @@ createRoot(() => {
   // A phone resizes in bursts (the keyboard sliding in, the address bar
   // collapsing, a turn): the terminal is fitted once it settles.
   let resizeTimer = 0;
-  new ResizeObserver(() => {
+  const resized = new ResizeObserver(() => {
     window.clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(() => {
-      const s = onScreen();
-      if (s) requestAnimationFrame(() => sendSize(s));
+      for (const s of onScreen()) requestAnimationFrame(() => sendSize(s));
     }, 150);
-  }).observe(document.getElementById('terms') as HTMLElement);
+  });
+  resized.observe(document.getElementById('terms') as HTMLElement);
+  resized.observe(document.getElementById('panel-body') as HTMLElement);
   window.addEventListener('focus', () => {
     sync().catch(() => {});
     loadSettings().catch(() => {});

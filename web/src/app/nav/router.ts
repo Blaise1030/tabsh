@@ -1,4 +1,4 @@
-// The one place the app moves: every switch of tab, view, file, explorer or
+// The one place the app moves: every switch of tab, view, panel tab, file, explorer or
 // palette is a same-document navigation whose query string is the place, so
 // Back, Forward and reload walk through the app. Features register a step
 // for their part of the place; everything else calls `go()`.
@@ -124,6 +124,7 @@ function placeOf(q: URLSearchParams): Place {
 // `applied` with `step`'s part taken from `to`.
 function withStep(p: Place, to: Place, step: Step): Place {
   if (step === 'file') return { ...p, file: to.file, line: to.line };
+  if (step === 'panel') return { ...p, panel: to.panel, term: to.term };
   return { ...p, [step]: to[step] };
 }
 
@@ -170,15 +171,17 @@ function onNavigate(e: NavigateEvent): void {
         paletteEntryKey = navigation.currentEntry?.key ?? null;
       }
       // The tab and view steps always run at startup (the board is home, but
-      // its signal starts hidden); after the tab step, the file step always
-      // does (the file is the tab's), as it does after one left unfinished.
+      // its signal starts hidden); after the tab step, the file and panel steps
+      // always do (the file and the panel's tabs are the tab's), as the file step
+      // does after one left unfinished.
       const due = changed(applied, to);
       const run = STEPS.filter(
         (s) =>
           due.includes(s) ||
           (s === 'tab' && initial) ||
           (s === 'view' && initial) ||
-          (s === 'file' && (fileStale || initial || due.includes('tab'))),
+          (s === 'file' && (fileStale || initial || due.includes('tab'))) ||
+          (s === 'panel' && (initial || due.includes('tab'))),
       );
       const patch: Partial<Place> = {};
       for (const step of run) {

@@ -32,7 +32,7 @@ import {
   revokeRemoteDevice,
   toggleSharing,
 } from '../remote/share.ts';
-import { isChatCard, onScreen, store } from '../sessions/store.ts';
+import { isChatCard, store } from '../sessions/store.ts';
 import { comboFromEvent, comboProblem, type KeyId } from '../settings/keys.ts';
 import type { Settings } from '../settings/schema.ts';
 import { applySettings, current, saveSetting, setPreviewing } from '../settings/settings.ts';
@@ -452,7 +452,7 @@ export function closePalette(): void {
   editing = null;
   setPreviewing(false);
   applySettings(current.saved);
-  const shown = onScreen();
+  const shown = store.active;
   if (shown) focusAgentSurface(isChatCard(shown), shown.id, shown.term);
   if (!here().palette || isLeavingPalette()) return;
   if (isPaletteEntry()) back();

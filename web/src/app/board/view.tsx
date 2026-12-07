@@ -1151,9 +1151,9 @@ export function Board(): JSX.Element {
     turn,
     () =>
       untrack(() => {
-        const term = onScreen();
+        const term = store.active;
         if (!term || (isShown() && !inDrawer())) return;
-        sendSize(term);
+        for (const shown of onScreen()) sendSize(shown);
         focusAgentSurface(isChatCard(term), term.id, term.term);
       }),
     { defer: true },

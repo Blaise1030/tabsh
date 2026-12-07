@@ -23,10 +23,10 @@ import { later } from '../kit/later.tsx';
 import { cn } from '../kit/utils.ts';
 import { go } from '../nav/router.ts';
 import { Palette } from '../palette/init.ts';
+import { Panel, PanelButton } from '../panel/panel.tsx';
 import { grouping, TabStrip } from '../sessions/groups.tsx';
 import { KeyBar } from '../sessions/keybar.tsx';
-import { SessionBar } from '../sessions/session-bar.tsx';
-import { active, isChatCard, noTab, type Session, screen, sessionList } from '../sessions/store.ts';
+import { active, isChatCard, noTab, type Session, sessionList } from '../sessions/store.ts';
 import { TagMenuHost } from '../sessions/tags.tsx';
 import { TermHost, termSessions } from '../sessions/terminal.tsx';
 import { Welcome } from '../welcome/welcome.ts';
@@ -122,6 +122,7 @@ function TabBar(): JSX.Element {
         pressed={groups() !== 'none'}
       />
       <FilterButton />
+      <PanelButton />
       <BarButton
         icon={icons.explorer}
         label="Toggle file explorer"
@@ -160,6 +161,7 @@ function DrawerBar(): JSX.Element {
       <Show when={drawer()}>
         <DrawerMoveButton session={tab} />
       </Show>
+      <PanelButton />
       <BarButton
         icon={icons.explorer}
         label="Toggle file explorer"
@@ -181,12 +183,12 @@ function DrawerBar(): JSX.Element {
   );
 }
 
-// The terminal layout: terminals, file pane and file sidebar.
+// The terminal layout: the agent, the panel beside it, then (until the panel
+// holds them) the file pane and file sidebar.
 function Workspace(): JSX.Element {
   const empty = noTab;
   const pane = paneShown;
   const terms = createMemo<Session[]>((prev) => termSessions(prev ?? []));
-  const shown = screen;
   // One chat panel per UI card (like TermHost): keep transcript state while
   // browsing other tabs so a switch never paints another card's messages.
   const chatCards = createMemo(() => sessionList().filter(isChatCard));
@@ -203,20 +205,16 @@ function Workspace(): JSX.Element {
         id="main"
         class="flex min-w-0 flex-1 flex-col pointer-coarse:[body:has(.chat_textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))] pointer-coarse:[body:has(.term_.xterm-helper-textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))]"
       >
-        <SessionBar />
         <div id="terms" class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <div class={EMPTY} id="empty" hidden={!empty()}>
             <p>No terminals open.</p>
             <Button data-new-session="">New terminal</Button>
           </div>
           <Gate />
-          <For each={terms()}>{(s) => (isChatCard(s) ? null : <TermHost session={s} />)}</For>
+          <For each={terms()}>{(s) => (isChatCard(s) || s.parent ? null : <TermHost session={s} />)}</For>
           <For each={chatCards()}>
             {(s) => {
-              const visible = () => {
-                const on = shown();
-                return !!on && on.id === s.id;
-              };
+              const visible = () => active()?.id === s.id;
               return (
                 <div class="chat-host absolute inset-0 min-h-0 min-w-0" hidden={!visible()}>
                   <ChatPanel sessionId={s.id} agentCommand={s.card().agent} active={visible()} />
@@ -227,6 +225,7 @@ function Workspace(): JSX.Element {
         </div>
         <KeyBar />
       </div>
+      <Panel />
       <div id="pane-divider" class={cn(DIVIDER, 'max-[799px]:hidden')} hidden={!pane()} />
       <aside
         id="pane"
