@@ -67,6 +67,44 @@ test('a UI card in progress shows the chat composer', async ({ page, daemon, pro
   await expect(model.locator('svg').first()).toBeVisible();
 });
 
+// Every UI card keeps a hidden chat panel. Loading the app must not wake an
+// agent for each one: only the card on screen starts its agent.
+test('loading the app wakes no agent for a UI card off screen; opening it does', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers,
+    data: { cwd: project, mode: 'ui', prompt: 'Sleeping card', acp_command: 'fake-agent' },
+  });
+  expect(made.status()).toBe(200);
+  const { id } = (await made.json()) as { id: string };
+  const moved = await page.request.patch(`${daemon.baseUrl}/api/sessions/${id}/status`, {
+    headers,
+    data: { status: 'completed', source: 'user' },
+  });
+  expect(moved.status()).toBe(200);
+
+  const starts: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes(`/api/sessions/${id}/chat/start`)) starts.push(r.url());
+  });
+  await page.reload();
+  await expect(page.locator('#tabs .tab').first()).toBeVisible();
+  await expect(card(page, 'Sleeping card')).toHaveCount(1);
+  // The bug fired on mount; give a stray wake time to show.
+  await page.waitForTimeout(1500);
+  expect(starts).toEqual([]);
+
+  await boardAlone(page);
+  await card(page, 'Sleeping card').click();
+  await expect(chat(page).getByRole('button', { name: 'Model' })).toContainText('Fast');
+  expect(starts.length).toBeGreaterThan(0);
+});
+
 async function openUiCard(page: Page, project: string, name: string): Promise<void> {
   await boardAlone(page);
   await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
