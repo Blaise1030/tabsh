@@ -1,19 +1,15 @@
-// The Prompt Input's pickers for a UI card: the Model Selector (a menu of the
-// agent's models, each wearing its vendor's mark) and the agent's session
+// The Prompt Input's pickers for a UI card: the Model Selector (a search over
+// the agent's models, each wearing its vendor's mark) and the agent's session
 // modes (how it asks permission) as a Select. Each is hidden while the agent
 // advertises none, and disabled while a turn runs.
 
 import type { JSX } from '@solidjs/web';
 import { createEffect, For, Show } from 'solid-js';
 import { ApiError } from '../daemon/client.ts';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from '../kit/dropdown-menu.tsx';
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '../kit/command.tsx';
 import { InputGroupButton } from '../kit/input-group.tsx';
+import { listen } from '../kit/listen.ts';
+import { Popover, PopoverContent, PopoverTrigger } from '../kit/popover.tsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../kit/select.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { icons, providerIcon } from '../ui/icons.tsx';
@@ -27,6 +23,7 @@ import {
   postModel,
 } from './client.ts';
 import { modelBrand } from './model-brand.ts';
+import { searchChoices } from './model-search.ts';
 
 export type SelectKind = 'model' | 'mode';
 
@@ -122,9 +119,14 @@ function chatSelect(kind: SelectKind, props: PickerProps) {
   return { select, pending, choose, current };
 }
 
-/** The Model Selector: a menu of the agent's models, the current one checked. */
+/**
+ * The Model Selector: the kit's Command in a popover. It opens on its search,
+ * which narrows the models by name or id; arrows and Enter pick, Esc closes.
+ */
 export function ModelSelector(props: PickerProps & { agentCommand?: string | null }): JSX.Element {
   const models = chatSelect('model', props);
+  const [open, setOpen] = syncSignal(false);
+  const [query, setQuery] = syncSignal('');
   const agentMark = () => providerIcon(props.agentCommand?.trim() || 'agent');
   const mark = (choice: ChatSelectChoice | null) => {
     switch (choice && modelBrand(choice.id, choice.name)) {
@@ -140,11 +142,21 @@ export function ModelSelector(props: PickerProps & { agentCommand?: string | nul
         return agentMark()();
     }
   };
+  const pick = (id: string) => {
+    setOpen(false);
+    void models.choose(id);
+  };
   return (
     <Show when={models.select()}>
       {(m) => (
-        <DropdownMenu>
-          <DropdownMenuTrigger
+        <Popover
+          open={open()}
+          onOpenChange={(next: boolean) => {
+            if (next) setQuery('');
+            setOpen(next);
+          }}
+        >
+          <PopoverTrigger
             disabled={props.busy || models.pending()}
             render={(trigger) => (
               <InputGroupButton
@@ -160,24 +172,51 @@ export function ModelSelector(props: PickerProps & { agentCommand?: string | nul
               </InputGroupButton>
             )}
           />
-          <DropdownMenuContent align="start" class="w-56">
-            <DropdownMenuRadioGroup value={m().current} onValueChange={(id: string) => void models.choose(id)}>
-              <For each={m().options}>
-                {(opt) => (
-                  <DropdownMenuRadioItem value={opt.id}>
-                    {mark(opt)}
-                    <span class="flex min-w-0 flex-col">
-                      <span class="truncate">{opt.name}</span>
-                      <Show when={opt.description}>
-                        <span class="truncate text-xs text-muted-foreground">{opt.description}</span>
-                      </Show>
-                    </span>
-                  </DropdownMenuRadioItem>
-                )}
-              </For>
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+          <PopoverContent aria-label="Model" side="top" align="start" initialFocus="input" class="w-64 gap-0 p-0">
+            <Command
+              filter={false}
+              query={query()}
+              onQueryChange={(next: string) => setQuery(next)}
+              defaultValue={m().current}
+              onAction={(id: string) => pick(id)}
+              // Esc closes the picker at once, rather than first clearing the search.
+              ref={listen(
+                'keydown',
+                (e) => {
+                  if (e.key !== 'Escape' || e.isComposing) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setOpen(false);
+                },
+                { capture: true },
+              )}
+            >
+              <CommandInput
+                aria-label="Search models"
+                placeholder="Search models"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <CommandEmpty class="py-4">No matches</CommandEmpty>
+              <CommandList class="max-h-64 p-1">
+                <For each={searchChoices(m().options, query())}>
+                  {(opt) => (
+                    <CommandItem value={opt.id} label={opt.name} data-current={opt.id === m().current ? '' : undefined}>
+                      {mark(opt)}
+                      <span class="flex min-w-0 flex-1 flex-col">
+                        <span class="truncate">{opt.name}</span>
+                        <Show when={opt.description}>
+                          <span class="truncate text-xs text-muted-foreground">{opt.description}</span>
+                        </Show>
+                      </span>
+                      <Show when={opt.id === m().current}>{icons.check()}</Show>
+                    </CommandItem>
+                  )}
+                </For>
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
       )}
     </Show>
   );
