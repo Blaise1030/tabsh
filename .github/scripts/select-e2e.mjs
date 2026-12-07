@@ -25,7 +25,7 @@ const featureRules = [
   },
   {
     paths: [/^web\/src\/app\/panel\//],
-    specs: ['kit', 'navigation', 'panel', 'side-terminals', 'tabs'],
+    specs: ['kit', 'navigation', 'panel', 'side-terminals', 'tabs', 'touch'],
   },
   {
     paths: [/^web\/src\/app\/palette\//],

@@ -1,4 +1,6 @@
-// The panel: a column of tabs beside the agent, which it never replaces. A
+// The panel: a column of tabs beside the agent, which it never replaces on a
+// wide screen. Under 800px there is room for one: the agent, until a panel tab
+// is opened, then the panel in its place, with a Back control to the agent. A
 // card's side terminals are its terminal tabs (the daemon's `sides`, so another
 // browser's show too). The tab bodies live in a registry by kind, so the files,
 // explorer and pull request tabs add an entry rather than edit this one.
@@ -8,10 +10,16 @@
 // terminal on the daemon, then selects it.
 
 import type { JSX } from '@solidjs/web';
-import { createEffect, createMemo, For, untrack } from 'solid-js';
+import { createEffect, createMemo, For, Show, untrack } from 'solid-js';
 import { api } from '../daemon/client.ts';
 import { Button } from '../kit/button.tsx';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../kit/dropdown-menu.tsx';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '../kit/dropdown-menu.tsx';
 import { listen } from '../kit/listen.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { Tabs, TabsList, TabsTrigger } from '../kit/tabs.tsx';
@@ -19,17 +27,22 @@ import { cn } from '../kit/utils.ts';
 import type { PanelKind } from '../nav/place.ts';
 import { go, here, onPlace } from '../nav/router.ts';
 import { clearBell } from '../sessions/bell.ts';
+import { KeyBar } from '../sessions/keybar.tsx';
 import {
   active,
   closeSession,
   findTerm,
   looked,
+  onScreen,
+  panelCovers,
   panelTerm,
   type Session,
   type SessionInfo,
+  setPanelCovers,
   setPanelFocused,
   setPanelTerm,
   setPanelTurn,
+  setShownTurn,
   store,
 } from '../sessions/store.ts';
 import { openSession, sideSessions, syncTerminalVisibility, TermHost } from '../sessions/terminal.tsx';
@@ -46,11 +59,34 @@ function TerminalBody(props: { item: PanelItem }): JSX.Element {
   return s ? <TermHost session={s} /> : null;
 }
 
-// Under 800px the panel is hidden (until phones get a layout of their own).
 const [isNarrow, setIsNarrow] = syncSignal(narrow.matches);
 
-// The panel shows while the active card has tabs, and the window is wide.
-const shown = () => !isNarrow() && (active()?.sides().length ?? 0) > 0;
+// The panel shows while the active card has tabs and, under 800px, while it
+// has the screen: a phone shows the agent until a tab is opened.
+const shown = () => (active()?.sides().length ?? 0) > 0 && (!isNarrow() || panelCovers());
+
+// Under 800px, whether the panel is on screen in the agent's place.
+export const coversAgent = () => isNarrow() && shown();
+
+// What was off screen and is now in view, a terminal swapped in, is looked at:
+// its unread and bell marks clear, as a selection's do.
+function lookAtScreen(): void {
+  for (const s of onScreen()) {
+    if (!looked(s)) continue;
+    s.setUnread(false);
+    clearBell(s);
+  }
+}
+
+// Gives the screen back to the agent (under 800px). Terminals attach where they
+// are on screen, and the agent fits its view again and takes the keyboard.
+function showAgent(): void {
+  if (!panelCovers()) return;
+  setPanelCovers(false);
+  syncTerminalVisibility();
+  lookAtScreen();
+  setShownTurn({});
+}
 
 // A bell or unread output on a terminal tab of the active card, for the Panel
 // button to wear while the panel is out of sight.
@@ -63,13 +99,28 @@ function mark(): 'bell' | 'unread' | null {
 // A new terminal in the active card's folder, then its tab, selected.
 async function addTerminal(): Promise<void> {
   const card = store.active;
-  // Under 800px the panel is hidden: a shell nobody can see is not started.
-  if (!card || narrow.matches) return;
+  if (!card) return;
   const info = (await api<SessionInfo>('POST', '', { parent: card.id })) as SessionInfo | null;
   if (!info) return;
   openSession(info);
   // Another card came to the front while the shell started: it stays a tab of its own card.
-  if (store.active === card) go({ panel: 'term', term: info.id });
+  if (store.active !== card) return;
+  // Under 800px the new tab has the screen, as it does beside the agent on a wide one.
+  if (narrow.matches) setPanelCovers(true);
+  go({ panel: 'term', term: info.id });
+}
+
+// A tab that is already open, from the Panel menu under 800px: it has the screen.
+function show(side: Session): void {
+  const was = panelTerm() === side;
+  setPanelCovers(true);
+  if (was) {
+    syncTerminalVisibility();
+    lookAtScreen();
+    setPanelTurn({});
+  } else {
+    go({ panel: 'term', term: side.id });
+  }
 }
 
 function open(kind: PanelKind): void {
@@ -83,16 +134,32 @@ const DOT =
 const DOT_ON_BUTTON =
   "after:absolute after:top-1 after:right-1 after:size-1.5 after:rounded-full after:bg-muted-foreground after:content-[''] [&.bell]:after:bg-bell";
 
-function Entries(): JSX.Element {
+// `tabs`: under 800px the strip is behind the agent, so the Panel button's menu
+// lists the open tabs too.
+function Entries(props: { tabs?: boolean }): JSX.Element {
+  const sides = () => active()?.sides() ?? [];
   return (
-    <For each={menuEntries()}>
-      {(entry) => (
-        <DropdownMenuItem onSelect={() => open(entry.kind)}>
-          {icons.terminal()}
-          <span>{entry.label}</span>
-        </DropdownMenuItem>
-      )}
-    </For>
+    <>
+      <Show when={props.tabs && isNarrow() && sides().length > 0}>
+        <For each={sides()}>
+          {(side) => (
+            <DropdownMenuItem onSelect={() => show(side)}>
+              {icons.terminal()}
+              <span>{side.name()}</span>
+            </DropdownMenuItem>
+          )}
+        </For>
+        <DropdownMenuSeparator />
+      </Show>
+      <For each={menuEntries()}>
+        {(entry) => (
+          <DropdownMenuItem onSelect={() => open(entry.kind)}>
+            {icons.terminal()}
+            <span>{entry.label}</span>
+          </DropdownMenuItem>
+        )}
+      </For>
+    </>
   );
 }
 
@@ -117,7 +184,7 @@ export function PanelButton(): JSX.Element {
         )}
       />
       <DropdownMenuContent aria-label="Panel" side="bottom" align="end" class="min-w-40">
-        <Entries />
+        <Entries tabs />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -167,9 +234,20 @@ export function Panel(): JSX.Element {
       id="panel"
       aria-label="Panel"
       hidden={!shown()}
-      class="flex min-w-0 flex-[0_0_calc(var(--panel-width,.45)*100%)] flex-col border-l border-foreground/10 bg-background max-[799px]:hidden"
+      class="flex min-w-0 flex-[0_0_calc(var(--panel-width,.45)*100%)] flex-col border-l border-foreground/10 bg-background max-[799px]:flex-[1_1_100%] max-[799px]:border-l-0 pointer-coarse:[body:has(.term_.xterm-helper-textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))]"
     >
-      <div class="panel-bar flex h-9 flex-none items-center gap-1 px-1.5">
+      <div class="panel-bar flex h-9 flex-none items-center gap-1 px-1.5 pointer-coarse:h-11">
+        {/* Under 800px the panel has the screen: this returns to the agent. */}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          class="flex-none min-[800px]:hidden pointer-coarse:size-11"
+          aria-label="Back to agent"
+          title="Back to agent"
+          onClick={showAgent}
+        >
+          {icons.back()}
+        </Button>
         <Tabs
           value={selected()}
           // An arrow moves focus along the strip; Enter or Space picks. Picking a
@@ -215,6 +293,7 @@ export function Panel(): JSX.Element {
           }}
         </For>
       </div>
+      <KeyBar under="panel" />
     </aside>
   );
 }
@@ -239,6 +318,9 @@ export function initPanel(): void {
     const want = fix ?? to;
     const side = want.panel === 'term' ? (sides.find((s) => s.id === want.term) ?? null) : null;
     const picked = side !== null && side !== panelTerm() && !fix && !initial && from.tab === to.tab;
+    // Under 800px the panel gives the screen back to the agent when it has no
+    // tab to show, and when another card comes forward.
+    if (want.panel === null || from.tab !== to.tab) showAgent();
     setPanelTerm(side);
     if (side && looked(side)) {
       side.setUnread(false);
