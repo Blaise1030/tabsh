@@ -60,9 +60,11 @@ test.beforeEach(async ({ page, daemon }) => {
         sockets.push(this);
       }
     } as typeof WebSocket;
+    const events = () => sockets.filter((s) => s.url.includes('/api/board/events') && s.readyState === WebSocket.OPEN);
     (window as unknown as { dropEvents: () => void }).dropEvents = () => {
-      for (const s of sockets) if (s.url.includes('/api/board/events')) s.close();
+      for (const s of events()) s.close();
     };
+    (window as unknown as { eventsOpen: () => number }).eventsOpen = () => events().length;
   });
   await setOnboarded(page, daemon, true);
 });
@@ -135,6 +137,28 @@ const finish = (page: Page) =>
     }
   });
 
+// Two frames on: what a move draws after measuring in a frame would be there by now.
+const frames = (page: Page) =>
+  page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+
+// How many animations cards and ghosts have.
+const motions = (page: Page) =>
+  page.evaluate(
+    () =>
+      document.getAnimations().filter((a) => (a.effect as KeyframeEffect).target?.closest('[data-board-ghost], .board-card'))
+        .length,
+  );
+
+// What the ghost's animation changes, and for how long, and how.
+const ghostMotion = (page: Page) =>
+  ghosts(page).evaluate((el) => {
+    const a = el.getAnimations()[0];
+    const effect = a.effect as KeyframeEffect;
+    const props = new Set(effect.getKeyframes().flatMap((k) => Object.keys(k)));
+    for (const k of ['offset', 'easing', 'composite', 'computedOffset']) props.delete(k);
+    return { props: [...props].sort(), duration: effect.getTiming().duration, easing: effect.getTiming().easing };
+  });
+
 const opacity = (l: Locator) => l.evaluate((el) => getComputedStyle(el).opacity);
 
 // F1.1, F1.2, F1.3: a hook's move draws a ghost from the old box to the new,
@@ -149,8 +173,8 @@ const MOVES: { layout: Layout; name: string; from: string; to: string }[] = [
 
 for (const m of MOVES) {
   test(`a hook move slides a ghost: ${m.layout}, ${m.name}`, async ({ page, daemon, project }) => {
-    // Focus's top list puts the newest first; a card made after Mover keeps it
-    // from being the one that stays where it is.
+    // Focus's top list puts the newest first: Mover is made last, so it is
+    // first there, and moves to a place it isn't in.
     const ids = await seed(page, daemon, project, [
       ['Stay A', m.to],
       ['Stay B', m.to],
@@ -184,16 +208,35 @@ for (const m of MOVES) {
       await expect(place(page, m.layout, m.to).locator('.board-card').last()).toContainText('Mover');
     expect(await opacity(real)).toBe('0');
 
-    // It starts at the old box, ends at the new, and stays in the board's box.
-    const board = await boxOf(page.locator('#board'));
-    const start = await ghostAt(page, 0);
-    near(start, old);
+    // It travels for 250 ms, easing out, in a layer the size of the board that
+    // clips to it, above the scrollers (on the page, not in one).
+    expect(await ghostMotion(page)).toMatchObject({ duration: 250, easing: 'ease-out' });
+    expect((await ghostMotion(page)).props).toContain('transform');
+    const layer = await ghost.evaluate((el) => {
+      const l = el.parentElement as HTMLElement;
+      const r = l.getBoundingClientRect();
+      const b = (document.getElementById('board') as HTMLElement).getBoundingClientRect();
+      return {
+        parent: l.parentElement === document.body,
+        overflow: getComputedStyle(l).overflow,
+        position: getComputedStyle(l).position,
+        same: [r.x - b.x, r.y - b.y, r.width - b.width, r.height - b.height].every((d) => Math.abs(d) < 1),
+        events: getComputedStyle(l).pointerEvents,
+      };
+    });
+    expect(layer).toEqual({ parent: true, overflow: 'hidden', position: 'fixed', same: true, events: 'none' });
+
+    // It starts at the old box and ends at the new, a way apart, and between
+    // the two on the way.
+    const target = await boxOf(real);
+    expect(Math.hypot(target.x - old.x, target.y - old.y)).toBeGreaterThan(20);
+    near(await ghostAt(page, 0), old);
     const middle = await ghostAt(page, 0.5);
-    expect(middle.x >= board.x - 1 && middle.y >= board.y - 1).toBe(true);
-    expect(middle.x + middle.width <= board.x + board.width + 1).toBe(true);
-    expect(middle.y + middle.height <= board.y + board.height + 1).toBe(true);
-    const end = await ghostAt(page, 0.9999);
-    near(end, await boxOf(real));
+    expect(middle.x).toBeGreaterThanOrEqual(Math.min(old.x, target.x) - 1);
+    expect(middle.x).toBeLessThanOrEqual(Math.max(old.x, target.x) + 1);
+    expect(middle.y).toBeGreaterThanOrEqual(Math.min(old.y, target.y) - 1);
+    expect(middle.y).toBeLessThanOrEqual(Math.max(old.y, target.y) + 1);
+    near(await ghostAt(page, 0.9999), target);
 
     await finish(page);
     await expect(ghosts(page)).toHaveCount(0);
@@ -217,6 +260,7 @@ test('the real card works while its ghost flies', async ({ page, daemon, project
 
   await real.focus();
   await expect(real).toBeFocused();
+  await expect(ghosts(page)).toHaveCount(1);
   await page.keyboard.press('Enter');
   await expect(page.locator('#frame .drawer-title')).toHaveText('Mover');
   await page.locator('#drawer-close').click();
@@ -224,6 +268,7 @@ test('the real card works while its ghost flies', async ({ page, daemon, project
 
   await hook(page, daemon, ids.Mover, 'completed');
   await expect(at(page, 'columns', 'completed', 'Mover')).toBeVisible();
+  await expect(ghosts(page)).toHaveCount(1);
   await at(page, 'columns', 'completed', 'Mover').click();
   await expect(page.locator('#frame .drawer-title')).toHaveText('Mover');
 });
@@ -302,6 +347,7 @@ test('a ghost is cancelled', async ({ page, daemon, project, twins }) => {
   await real('needs_input').click({ button: 'right' });
   await visibleMenu(page).getByRole('menuitem', { name: 'Delete session' }).click();
   await expect(card(page, 'Mover')).toHaveCount(0);
+  await frames(page);
   await expect(ghosts(page)).toHaveCount(0);
 
   // A filter change.
@@ -353,13 +399,7 @@ test('seen and unseen', async ({ page, daemon, project, twins }) => {
   await hook(page, daemon, ids['Fold in'], 'archived');
   await expect(page.locator('#board .board-col[data-status="archived"] .col-count')).toHaveText('2');
   await expect(ghosts(page)).toHaveCount(1);
-  const fade = await ghosts(page).evaluate((el) => {
-    const a = el.getAnimations()[0];
-    const frames = (a.effect as KeyframeEffect).getKeyframes();
-    return { duration: a.effect?.getTiming().duration, props: Object.keys(frames[0]).filter((k) => !['offset', 'easing', 'composite', 'computedOffset'].includes(k)) };
-  });
-  expect(fade.duration).toBe(150);
-  expect(fade.props).toEqual(['opacity']);
+  expect(await ghostMotion(page)).toEqual({ props: ['opacity'], duration: 150, easing: 'ease-out' });
   near(await ghostAt(page, 0), old);
   near(await ghostAt(page, 0.99), old);
   await finish(page);
@@ -372,6 +412,7 @@ test('seen and unseen', async ({ page, daemon, project, twins }) => {
   await visibleMenu(page).getByRole('menuitemradio', { name: 'In progress' }).click();
   const real = at(page, 'list', 'in_progress', 'Fold out');
   await expect(real).toBeVisible();
+  await frames(page);
   await expect(ghosts(page)).toHaveCount(0);
   const fadeIn = await real.evaluate((el) => {
     const a = el.getAnimations()[0];
@@ -398,12 +439,14 @@ test('seen and unseen', async ({ page, daemon, project, twins }) => {
   expect(await below('Work 12', 'in_progress')).toBe(true);
   await hook(page, daemon, more['Back 12'], 'in_progress');
   await expect(at(page, 'columns', 'in_progress', 'Back 12')).toBeAttached();
+  await frames(page);
   await expect(ghosts(page)).toHaveCount(0);
-  expect(await page.evaluate(() => document.getAnimations().filter((a) => (a.effect as KeyframeEffect).target?.closest('.board-card')).length)).toBe(0);
+  expect(await motions(page)).toBe(0);
   // A card in view moving to the end of that column, out of view: a fade where it was.
   await hook(page, daemon, more['Back 2'], 'in_progress');
   await expect(at(page, 'columns', 'in_progress', 'Back 2')).toBeAttached();
   await expect(ghosts(page)).toHaveCount(1);
+  expect(await ghostMotion(page)).toEqual({ props: ['opacity'], duration: 150, easing: 'ease-out' });
   await finish(page);
 
   // A card the filter removes, moving: nothing either.
@@ -415,6 +458,7 @@ test('seen and unseen', async ({ page, daemon, project, twins }) => {
   await expect(card(page, 'Hide me')).toHaveCount(0);
   await hook(page, daemon, beta['Hide me'], 'needs_input');
   await expect(card(page, 'Hide me')).toHaveCount(0);
+  await frames(page);
   await expect(ghosts(page)).toHaveCount(0);
 
   // A page the browser has hidden starts none.
@@ -424,7 +468,9 @@ test('seen and unseen', async ({ page, daemon, project, twins }) => {
   await page.evaluate(() => (window as unknown as { hideTab: (on: boolean) => void }).hideTab(true));
   await hook(page, daemon, beta['Hide me'], 'completed');
   await expect(at(page, 'columns', 'completed', 'Hide me')).toBeVisible();
+  await frames(page);
   await expect(ghosts(page)).toHaveCount(0);
+  expect(await motions(page)).toBe(0);
   await page.evaluate(() => (window as unknown as { hideTab: (on: boolean) => void }).hideTab(false));
 });
 
@@ -436,9 +482,9 @@ test('what does not animate, and what does', async ({ page, daemon, project }) =
   ]);
   await openBoard(page, daemon, 'columns');
   const none = async () => {
-    await page.waitForTimeout(150);
+    await frames(page);
     await expect(ghosts(page)).toHaveCount(0);
-    expect(await page.evaluate(() => document.getAnimations().filter((a) => (a.effect as KeyframeEffect).target?.closest('.board-card')).length)).toBe(0);
+    expect(await motions(page)).toBe(0);
   };
 
   // A drop.
@@ -457,10 +503,27 @@ test('what does not animate, and what does', async ({ page, daemon, project }) =
   await seed(page, daemon, project, [['Newcomer', 'backlog']]);
   await expect(card(page, 'Newcomer')).toBeVisible();
   await none();
-  // A reconnect's re-read: the socket drops, a change is missed, the list is read again.
+  // A reconnect's re-read: the socket drops, a hook's change is missed (no
+  // page hears it), the socket opens again and the list is read.
+  const open = () => page.evaluate(() => (window as unknown as { eventsOpen: () => number }).eventsOpen());
   await page.evaluate(() => (window as unknown as { dropEvents: () => void }).dropEvents());
-  await patch(page, daemon, ids.Subject, { status: 'in_progress', source: 'user' });
+  await expect.poll(open).toBe(0);
+  await hook(page, daemon, ids.Subject, 'in_progress');
+  await expect.poll(open, { timeout: 10_000 }).toBe(1);
   await expect(at(page, 'columns', 'in_progress', 'Subject')).toBeVisible({ timeout: 10_000 });
+  await none();
+  // Only reordered within its status: a drop onto its neighbour. Shown
+  // again: the board hidden and back.
+  await seed(page, daemon, project, [['Neighbour', 'backlog']]);
+  await card(page, 'Neighbour').dragTo(col(page, 'in_progress').locator('.board-cards'));
+  await expect(at(page, 'columns', 'in_progress', 'Neighbour')).toBeVisible();
+  await none();
+  await card(page, 'Neighbour').dragTo(card(page, 'Subject'), { targetPosition: { x: 10, y: 2 } });
+  await none();
+  await page.evaluate(() => navigation.navigate('?view=terms').finished);
+  await expect(page.locator('#board')).toBeHidden();
+  await page.evaluate(() => navigation.navigate('?view=board').finished);
+  await expect(card(page, 'Subject')).toBeVisible();
   await none();
   // A reload draws the board first.
   await page.reload();
@@ -469,15 +532,28 @@ test('what does not animate, and what does', async ({ page, daemon, project }) =
 
   // What does: the menu's stage pick, Archive and Restore.
   const subject = () => card(page, 'Subject');
+  const settled = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/status'));
   await subject().click({ button: 'right' });
   await visibleMenu(page).getByRole('menuitemradio', { name: 'Completed' }).click();
   await expect(at(page, 'columns', 'completed', 'Subject')).toBeVisible();
   await expect(ghosts(page)).toHaveCount(1);
+  expect((await ghostMotion(page)).props).toContain('transform');
+  // Its response and its echo on the socket find the mark spent: the ghost
+  // goes on, not drawn again from the start.
+  await ghostAt(page, 0.4);
+  await settled;
+  await frames(page);
+  expect(
+    await page.evaluate(
+      () => document.getAnimations().find((a) => (a.effect as KeyframeEffect).target?.matches('[data-board-ghost]'))?.currentTime,
+    ),
+  ).toBe(100);
   await finish(page);
   await subject().click({ button: 'right' });
   await visibleMenu(page).getByRole('menuitem', { name: 'Archive' }).click();
   await expect(col(page, 'archived').locator('.col-count')).toHaveText('1');
   await expect(ghosts(page)).toHaveCount(1); // fades where it was
+  expect((await ghostMotion(page)).props).toEqual(['opacity']);
   await finish(page);
   await expect(ghosts(page)).toHaveCount(0);
   await col(page, 'archived').locator('.col-toggle').click();
@@ -485,6 +561,7 @@ test('what does not animate, and what does', async ({ page, daemon, project }) =
   await visibleMenu(page).getByRole('menuitem', { name: 'Restore' }).click();
   await expect(at(page, 'columns', 'backlog', 'Subject')).toBeVisible();
   await expect(ghosts(page)).toHaveCount(1); // Archived was open: a slide out of it
+  expect((await ghostMotion(page)).props).toContain('transform');
   await finish(page);
 });
 
@@ -496,7 +573,9 @@ test.describe('reduced motion', () => {
     await openBoard(page, daemon, 'columns');
     await hook(page, daemon, ids.Subject, 'needs_input');
     await expect(at(page, 'columns', 'needs_input', 'Subject')).toBeVisible();
+    await frames(page);
     await expect(ghosts(page)).toHaveCount(0);
+    expect(await motions(page)).toBe(0);
     expect(await opacity(at(page, 'columns', 'needs_input', 'Subject'))).toBe('1');
 
     await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -509,6 +588,7 @@ test.describe('reduced motion', () => {
     await expect(ghosts(page)).toHaveCount(0);
     await hook(page, daemon, ids.Subject, 'needs_input');
     await expect(at(page, 'columns', 'needs_input', 'Subject')).toBeVisible();
+    await frames(page);
     await expect(ghosts(page)).toHaveCount(0);
   });
 });
@@ -521,6 +601,24 @@ test('at most 8 animations run at once', async ({ page, daemon, project }) => {
   await Promise.all(Object.values(ids).map((id) => hook(page, daemon, id, 'needs_input')));
   await expect(col(page, 'needs_input').locator('.board-card')).toHaveCount(10);
   await expect(ghosts(page)).toHaveCount(8);
+  await frames(page);
+  await expect(ghosts(page)).toHaveCount(8);
+  // The first 8 hide their real cards until they land; the other 2 show at once.
+  const hidden = await page.evaluate(
+    () => [...document.querySelectorAll('#board .board-card')].filter((c) => getComputedStyle(c).opacity === '0').length,
+  );
+  expect(hidden).toBe(8);
   await finish(page);
   await expect(ghosts(page)).toHaveCount(0);
+});
+
+// F3.2: the setup screen's button makes a card and starts it; it is not a move to draw.
+test('the setup screen starting its card does not animate', async ({ page, daemon }) => {
+  await setOnboarded(page, daemon, false);
+  await openBoard(page, daemon, 'columns');
+  await page.locator('.board-onboarding').getByRole('button', { name: 'Set up with Claude Code' }).click();
+  await expect(col(page, 'in_progress').locator('.board-card')).toHaveCount(1, { timeout: 15_000 });
+  await frames(page);
+  await expect(ghosts(page)).toHaveCount(0);
+  expect(await motions(page)).toBe(0);
 });
