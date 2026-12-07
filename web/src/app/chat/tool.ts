@@ -22,6 +22,23 @@ export function mergeToolCall(base: unknown, patch: unknown): unknown {
   return out;
 }
 
+/** A call's status for its row, `in_progress` read as `in progress`; null when it has none. */
+export function toolStatus(tool: unknown): string | null {
+  const status = field(tool, 'status')?.trim();
+  return status ? status.replace('_', ' ') : null;
+}
+
+/**
+ * A folded run of calls: running while any call is pending or in progress,
+ * so a collapsed group still shows work happening; once none is, error if
+ * one failed.
+ */
+export function toolGroupStatus(tools: unknown[]): 'running' | 'error' | undefined {
+  const statuses = tools.map(toolStatus);
+  if (statuses.some((s) => s === 'pending' || s === 'in progress')) return 'running';
+  return statuses.includes('failed') ? 'error' : undefined;
+}
+
 // Collapsed label only: keep the long command/path out of the row; that
 // belongs in the expanded body.
 export function toolSummary(tool: unknown): string {
