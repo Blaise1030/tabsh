@@ -12,11 +12,11 @@ import { LOCAL_APP, MIXED_BLOCKED } from './daemon/config.ts';
 import { keepsTokenInAddress } from './daemon/parse.ts';
 import { adoptToken } from './daemon/token.ts';
 import { initExplorer } from './explorer/explorer.ts';
-import { initFilePane, loadedPane, restoreFiles } from './files/open.tsx';
-import { rememberedFiles } from './files/remember.ts';
+import { initFilePane, loadedPane } from './files/open.tsx';
 import { startRouter } from './nav/router.ts';
 import { initPalette } from './palette/init.ts';
-import { initPanel } from './panel/panel.tsx';
+import { initPanel, restorePanel } from './panel/panel.tsx';
+import { lastFileOf } from './panel/tabs.ts';
 import { initPwa } from './pwa/register.ts';
 import { initBell } from './sessions/bell.ts';
 import { initTabGroups } from './sessions/groups.tsx';
@@ -40,7 +40,7 @@ import { applySettings, current, loadSettings, onApply, terminalOptions } from '
 import { initChime } from './sound/chime.ts';
 import { initTypingSound } from './sound/typing.ts';
 import { App } from './ui/app.tsx';
-import { initDivider, initDrawerDivider } from './ui/divider.ts';
+import { initDrawerDivider } from './ui/divider.ts';
 import { initDrop } from './ui/drop.ts';
 import { initKeyboardInset } from './ui/keyboard.ts';
 import { initWelcome } from './welcome/welcome.ts';
@@ -74,9 +74,6 @@ initFilePane(
         fontFamily: fontStack(FONTS[current.applied.font]),
         fontSize: current.applied.fontSize,
       };
-    },
-    layout: () => {
-      for (const s of onScreen()) sendSize(s);
     },
     newTabAt,
     focusTerminal: () => {
@@ -121,7 +118,6 @@ createRoot(() => {
   initChime();
   initTypingSound();
   initPalette();
-  initDivider();
   initDrawerDivider();
   initDrop();
   initKeyboardInset();
@@ -172,16 +168,16 @@ createRoot(() => {
     await startRouter({
       tab,
       // The board is home; a `view` query still wins, as the URL merges over
-      // this fallback. The tab's remembered file opens as part of the startup
+      // this fallback. The tab's last file opens as part of the startup
       // place, which doesn't take the keyboard. A URL naming another tab
       // drops it.
-      file: (tab && rememberedFiles()[tab]) || null,
+      file: lastFileOf(tab),
       explorer: current.saved.explorerOpen,
     });
     openTerminalOnPhone();
     // The router has picked the active tab: attach its socket (sessions opened
     // during sync had no active tab yet, so they stayed parked).
     syncTerminalVisibility();
-    restoreFiles(store.sessions.map((s) => s.id));
+    restorePanel();
   })();
 });

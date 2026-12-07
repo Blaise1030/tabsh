@@ -1,9 +1,9 @@
-// The file pane, end to end: a theme change re-themes the open file in
+// The file pane, in a File tab of the panel, end to end: a theme change re-themes the open file in
 // place, keeping its one frame or editor, the unsaved dot and the edit.
 import type { Page } from '@playwright/test';
 import { cdInTerminal, expect, openApp, test } from './fixture.ts';
 
-const shown = (page: Page) => page.locator('#pane .pane-view:not([hidden])');
+const shown = (page: Page) => page.locator('#panel .pane-view:not([hidden])');
 
 // Picks `name` from the palette's theme page.
 async function pickTheme(page: Page, name: string): Promise<void> {

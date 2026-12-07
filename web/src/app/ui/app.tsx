@@ -17,7 +17,6 @@ import {
 } from '../board/view.tsx';
 import { open as explorerOpen, toggleExplorer } from '../explorer/explorer.ts';
 import { DIVIDER, Sidebar } from '../explorer/sidebar.tsx';
-import { paneShown } from '../files/open.tsx';
 import { Button } from '../kit/button.tsx';
 import { later } from '../kit/later.tsx';
 import { cn } from '../kit/utils.ts';
@@ -183,11 +182,10 @@ function DrawerBar(): JSX.Element {
   );
 }
 
-// The terminal layout: the agent, the panel beside it, then (until the panel
-// holds them) the file pane and file sidebar.
+// The terminal layout: the agent, the panel beside it (terminals and files),
+// then (until the panel holds it) the file sidebar.
 function Workspace(): JSX.Element {
   const empty = noTab;
-  const pane = paneShown;
   const terms = createMemo<Session[]>((prev) => termSessions(prev ?? []));
   // One chat panel per UI card (like TermHost): keep transcript state while
   // browsing other tabs so a switch never paints another card's messages.
@@ -226,14 +224,6 @@ function Workspace(): JSX.Element {
         <KeyBar />
       </div>
       <Panel />
-      <div id="pane-divider" class={cn(DIVIDER, 'max-[799px]:hidden')} hidden={!pane()} />
-      <aside
-        id="pane"
-        class="flex min-w-0 flex-[0_0_calc(var(--pane-width,.5)*100%)] flex-col bg-background focus:outline-none max-[799px]:absolute max-[799px]:inset-0 max-[799px]:z-5"
-        hidden={!pane()}
-        tabindex="-1"
-        aria-label="File"
-      />
       <Sidebar />
     </div>
   );

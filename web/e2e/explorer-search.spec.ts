@@ -37,8 +37,8 @@ test('search filters the tree by name, opens a match and restores the tree', asy
 
   await test.step('Enter opens the focused match in the pane', async () => {
     await page.keyboard.press('Enter');
-    await expect(page.locator('#pane')).toBeVisible();
-    await expect(page.locator('#pane .pane-head')).toContainText('main.rs');
+    await expect(page.locator('#panel')).toBeVisible();
+    await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('main.rs');
   });
 
   await test.step('Escape clears the search and keeps the open folders', async () => {

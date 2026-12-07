@@ -1,4 +1,6 @@
-// The file pane: one view per tab with a file, the current tab's shown. The
+// The file pane: one view per File tab (a card and a file), the selected tab's
+// shown. A card's comments are shared by its views: one list, whichever file is
+// open, kept when a tab closes. The
 // header and the conflict bar are components following each view's states;
 // the body is a host made once per view, filled with a sandboxed preview, an
 // image, a message or CodeMirror. Nothing from a file goes in as markup: paths
@@ -37,9 +39,8 @@ import {
   withSourceSpans,
 } from './comments.ts';
 import { createEditor, type Editor, type Rect } from './editor.ts';
-import { createNotes, type Notes, type PasteResult } from './notes.tsx';
-import { setPaneShown } from './open.tsx';
-import { rememberFile } from './remember.ts';
+import { createNotes, type FileBucket, type Notes, type PasteResult } from './notes.tsx';
+import { dirtyFiles, setDirtyFiles } from './open.tsx';
 
 export interface PaneTheme {
   background: string;
@@ -54,7 +55,6 @@ export interface PaneTheme {
 export interface Host {
   fetch: Fetcher;
   theme(): PaneTheme;
-  layout(): void; // refit the active terminal (sendSize(active))
   newTabAt(cwd: string): void; // POST /api/sessions {cwd} then activate
   focusTerminal(): void;
   // Pastes into a tab's terminal (bracketed, never pressing Enter).
@@ -70,12 +70,12 @@ interface MountReq {
 }
 
 interface PaneState {
-  id: string;
-  key: string; // the view's: the tab's id and which state this is, so a tab closed and reopened at once gets a new view
+  id: string; // the card's
+  key: string; // the view's: the card and the file's absolute path
   path: Accessor<{ abs: string; text: string }>;
   setPath: Setter<{ abs: string; text: string }>;
   dirty: Accessor<boolean>;
-  setDirty: Setter<boolean>;
+  setDirty: (v: boolean) => void; // also marks the file's tab
   status: Accessor<string>;
   setStatus: Setter<string>;
   conflict: Accessor<string | null>; // the version found on disk when a save was refused; the bar shows while set
@@ -110,15 +110,34 @@ interface PaneState {
 }
 
 let host: Host;
-let paneEl: HTMLElement;
+let filesEl: HTMLElement;
 let disposeRoot: (() => void) | undefined;
+// The views, by card and file path.
 const states = new Map<string, PaneState>();
+const keyOf = (card: string, path: string): string => `${card}\0${path}`;
 // The views, in the order they were opened.
 const [panes, setPanes] = syncSignal<PaneState[]>([]);
-// The tab whose view shows.
+// The view that shows: the selected File tab's (a key of `states`), or none.
 const [current, setCurrent] = syncSignal<string | null>(null);
-// Bumped by every open and forget, so a slow response to a superseded one is dropped.
+// Bumped by every forget, so a slow mount of a dropped view is dropped.
 const seqs = new Map<string, number>();
+// Bumped by every read of a path, so the answer to a superseded one is dropped.
+const reads = new Map<string, number>();
+// Each card's comments, by file: the list every one of its views shows.
+const buckets = new Map<string, [Accessor<readonly FileBucket[]>, Setter<readonly FileBucket[]>]>();
+function bucketOf(card: string): [Accessor<readonly FileBucket[]>, Setter<readonly FileBucket[]>] {
+  let b = buckets.get(card);
+  if (!b) {
+    b = syncSignal<readonly FileBucket[]>([]);
+    buckets.set(card, b);
+  }
+  return b;
+}
+// A comment picked in the list for a file that is not shown yet: revealed once its view is.
+const armed = new Map<string, number>();
+const toReveal = new Map<string, Comment>();
+// The list was open on the file the comment was picked from: it opens again on the file's view.
+const listOpen = new Set<string>();
 const EDITABLE = new Set(['text', 'html', 'markdown', 'svg']);
 // How often the shown file is checked for changes on disk (a stat, no content).
 const POLL_MS = 2000;
@@ -126,20 +145,29 @@ let polling = false;
 let wired = false;
 
 const currentState = (): PaneState | undefined => {
-  const id = current();
-  return id === null ? undefined : states.get(id);
+  const key = current();
+  return key === null ? undefined : states.get(key);
 };
+
+// The view for `path` in the card: by the absolute path it resolved to, or by
+// the path it was last asked for.
+function findState(card: string, path: string): PaneState | undefined {
+  const direct = states.get(keyOf(card, path));
+  if (direct) return direct;
+  for (const st of states.values()) if (st.id === card && st.requested === path) return st;
+  return undefined;
+}
 
 export function init(h: Host): void {
   host = h;
-  paneEl = document.getElementById('pane')!;
+  filesEl = document.getElementById('files')!;
   disposeRoot?.();
-  paneEl.replaceChildren(); // drop a "couldn't load" message from an earlier attempt
-  disposeRoot = render(() => <PaneChrome />, paneEl);
+  filesEl.replaceChildren(); // drop a "couldn't load" message from an earlier attempt
+  disposeRoot = render(() => <PaneChrome />, filesEl);
   if (wired) return;
   wired = true;
   // Esc goes back to the terminal, after CodeMirror's own Esc (closing search).
-  paneEl.addEventListener('keydown', (e) => {
+  filesEl.addEventListener('keydown', (e) => {
     const st = currentState();
     const key = e.key.toLowerCase();
     const mod = (isMac ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey;
@@ -176,16 +204,6 @@ export function init(h: Host): void {
 }
 
 function PaneChrome(): JSX.Element {
-  // paneShown stays VanJS until Task 11; drive it from the Solid view list.
-  createEffect(
-    () => {
-      const id = current();
-      return id !== null && panes().some((st) => st.id === id);
-    },
-    (shown) => {
-      setPaneShown(shown);
-    },
-  );
   return <For each={panes()}>{(st) => <PaneView st={st} />}</For>;
 }
 
@@ -239,9 +257,15 @@ function baseName(path: string): string {
   return i >= 0 ? path.slice(i + 1) : path;
 }
 
+// Shows a comment from the list. One of another file goes to that file's tab
+// (opened again if it was closed), and is revealed once its view shows.
 function revealComment(st: PaneState, path: string, c: Comment): void {
   if (path !== st.path().abs) {
-    st.notes.armJump(c.id);
+    const key = keyOf(st.id, path);
+    if (states.has(key)) toReveal.set(key, c);
+    else armed.set(key, c.id);
+    listOpen.add(key);
+    st.setCommentsOpen(false);
     go({ file: path, line: c.fromLine });
     return;
   }
@@ -366,7 +390,6 @@ function PaneHead(props: { st: PaneState }): JSX.Element {
         { 'scrolled after:opacity-100': st.scrolled() },
       ]}
     >
-      <IconButton icon={() => icons.collapse()} label="Close file" onClick={() => go({ file: null })} />
       <span class="pane-path min-w-0 flex-1 truncate font-mono text-muted-foreground" title={st.path().abs}>
         {st.path().text}
       </span>
@@ -426,7 +449,7 @@ function PaneView(props: { st: PaneState }): JSX.Element {
         view = el;
       }}
       class="pane-view relative flex min-h-0 flex-1 flex-col"
-      hidden={current() !== st.id}
+      hidden={current() !== st.key}
     >
       <PaneHead st={st} />
       {st.body}
@@ -491,67 +514,86 @@ function clear(st: PaneState): void {
   st.frame = null;
 }
 
-export function show(sessionId: string | null): void {
-  setCurrent(sessionId);
+// The file's tab shows an unsaved edit while its view is dirty.
+function markDirty(key: string, on: boolean): void {
+  const now = dirtyFiles();
+  if (now.has(key) === on) return;
+  const next = new Set(now);
+  if (on) next.add(key);
+  else next.delete(key);
+  setDirtyFiles(next);
+}
+
+// Shows the view of the card's file, or with no path (or card) none: the File
+// tab selected is the router's to say, and this follows it.
+export function select(card: string | null, path: string | null = null): void {
+  const st = card && path ? findState(card, path) : undefined;
+  setCurrent(st ? st.key : null);
   void poll();
 }
 
-export function forget(sessionId: string): void {
-  seqs.set(sessionId, (seqs.get(sessionId) ?? 0) + 1);
-  rememberFile(sessionId, null);
-  const st = states.get(sessionId);
-  if (!st) return;
+function dropView(st: PaneState): void {
+  seqs.set(st.key, (seqs.get(st.key) ?? 0) + 1);
+  reads.set(st.key, (reads.get(st.key) ?? 0) + 1);
+  if (current() === st.key) setCurrent(null);
   clear(st);
   st.notes.dispose();
   clearTimeout(st.timer);
-  states.delete(sessionId);
+  states.delete(st.key);
+  armed.delete(st.key);
+  toReveal.delete(st.key);
+  listOpen.delete(st.key);
+  markDirty(st.key, false);
   setPanes([...states.values()]);
 }
 
-const unsent = (st: PaneState) => st.notes.files().reduce((n, f) => n + f.comments.length, 0);
+// A File tab closed: its view goes, its comments stay on the card's list.
+export function forgetFile(card: string, path: string): void {
+  const st = findState(card, path);
+  if (st) dropView(st);
+}
+
+// A card closed: its views and its comments go.
+export function forget(card: string): void {
+  for (const st of [...states.values()]) if (st.id === card) dropView(st);
+  buckets.delete(card);
+}
+
+const unsent = (card: string) => bucketOf(card)[0]().reduce((n, f) => n + f.comments.length, 0);
 
 export function hasUnsaved(): boolean {
-  for (const st of states.values()) if (st.dirty() || unsent(st) > 0) return true;
+  for (const st of states.values()) if (st.dirty()) return true;
+  for (const card of buckets.keys()) if (unsent(card) > 0) return true;
   return false;
 }
 
-// Unsaved edits, unsent comments, or both. Null when there is nothing to drop.
-function discardQuestion(st: PaneState, scope: 'all' | 'edits'): string | null {
-  const n = unsent(st);
-  const name = (st.info?.path ?? st.requested).split('/').pop();
-  if (scope === 'edits') return st.dirty() ? `Discard unsaved changes to ${name}?` : null;
-  if (st.dirty() && n > 0) return `Discard unsaved changes to ${name} and ${n} unsent comment${n === 1 ? '' : 's'}?`;
-  if (st.dirty()) return `Discard unsaved changes to ${name}?`;
-  if (n === 1) return 'Discard 1 unsent comment?';
-  if (n > 1) return `Discard ${n} unsent comments?`;
+const nameOf = (st: PaneState) => (st.info?.path ?? st.requested).split('/').pop();
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+// What closing a card would lose: unsaved edits, unsent comments, or both.
+// Null when there is nothing to drop.
+function cardQuestion(card: string): string | null {
+  const dirty = [...states.values()].filter((st) => st.id === card && st.dirty());
+  const n = unsent(card);
+  const edits = dirty.length === 1 ? `changes to ${nameOf(dirty[0])}` : `changes to ${plural(dirty.length, 'file')}`;
+  if (dirty.length && n > 0) return `Discard unsaved ${edits} and ${plural(n, 'unsent comment')}?`;
+  if (dirty.length) return `Discard unsaved ${edits}?`;
+  if (n > 0) return `Discard ${plural(n, 'unsent comment')}?`;
   return null;
 }
 
-export function confirmDiscard(sessionId: string, scope: 'all' | 'edits' = 'all'): boolean {
-  const st = states.get(sessionId);
-  const question = st && discardQuestion(st, scope);
+// Closing a card asks about everything of the card's; closing one File tab
+// asks only about its unsaved edits: its comments stay on the list.
+export function confirmDiscard(card: string, path?: string): boolean {
+  let question: string | null;
+  if (path === undefined) {
+    question = cardQuestion(card);
+  } else {
+    const st = findState(card, path);
+    question = st?.dirty() ? `Discard unsaved changes to ${nameOf(st)}?` : null;
+  }
   if (!question) return true;
   return confirm(question);
-}
-
-// Unsaved edits in the open file. Comments are kept across files, so a file
-// switch asks about edits only.
-export function hasEdits(sessionId: string): boolean {
-  return !!states.get(sessionId)?.dirty();
-}
-
-export function hasFile(sessionId: string): boolean {
-  return states.has(sessionId);
-}
-
-// The absolute path the tab shows, once loaded.
-export function fileOf(sessionId: string): string | null {
-  return states.get(sessionId)?.info?.path ?? null;
-}
-
-export function isDirty(sessionId: string): boolean {
-  const st = states.get(sessionId);
-  return !!st && (st.dirty() || unsent(st) > 0);
 }
 
 // A relative path is shown relative to the directory it was resolved from.
@@ -604,7 +646,7 @@ async function save(st: PaneState, overwrite = false): Promise<void> {
   } catch (err) {
     error = err instanceof FileError ? err.message : "Couldn't reach tabsh";
   }
-  if (st.epoch !== epoch || states.get(st.id) !== st) return; // reloaded or closed meanwhile
+  if (st.epoch !== epoch || states.get(st.key) !== st) return; // reloaded or closed meanwhile
   st.saving = false;
   if (res && 'conflict' in res) {
     st.setConflict(res.conflict);
@@ -626,7 +668,7 @@ async function save(st: PaneState, overwrite = false): Promise<void> {
 
 // Re-reads the file, dropping the edits.
 async function reload(st: PaneState, focus = true): Promise<void> {
-  await load(st.id, st.info?.path ?? st.requested, { focus });
+  await load(st.id, st.info?.path ?? st.requested, { focus, reload: true });
 }
 
 // Checks whether the shown file changed on disk. Without edits it's reloaded
@@ -645,7 +687,7 @@ async function poll(): Promise<void> {
     polling = false;
   }
   // A save, reload or close since then has its own idea of the version.
-  if (st.epoch !== epoch || st.version !== version || st.saving || states.get(st.id) !== st) return;
+  if (st.epoch !== epoch || st.version !== version || st.saving || states.get(st.key) !== st) return;
   if (disk === null || disk === version || disk === st.conflict()) return;
   if (st.dirty()) st.setConflict(disk);
   else await pull(st);
@@ -661,7 +703,7 @@ async function pull(st: PaneState): Promise<void> {
   } catch {
     return;
   }
-  if (st.epoch !== epoch || states.get(st.id) !== st || st.dirty() || st.saving) return;
+  if (st.epoch !== epoch || states.get(st.key) !== st || st.dirty() || st.saving) return;
   const editable = info.content !== undefined && EDITABLE.has(info.kind);
   if (!editable || !st.editable() || info.kind !== st.info!.kind) return reload(st, false);
   Object.assign(st, {
@@ -730,7 +772,7 @@ function newEditor(st: PaneState, body: HTMLElement, readOnly: boolean): Editor 
 // place's; never in the middle of another move.
 function reportLine(st: PaneState, line: number): void {
   const p = here();
-  if (navigation.transition || current() !== st.id || p.tab !== st.id) return;
+  if (navigation.transition || current() !== st.key || p.tab !== st.id) return;
   if (!st.info || p.file !== st.info.path || p.line === line) return;
   go({ line }, 'replace');
 }
@@ -974,7 +1016,7 @@ async function renderBody(st: PaneState, info: FileInfo, body: HTMLElement, isCu
 // The view's effect runs this once the pane chrome has the body on the page.
 async function fulfillMount(st: PaneState, req: MountReq): Promise<void> {
   const { seq, info, error, focus } = req;
-  const isCurrent = () => states.get(st.id) === st && seqs.get(st.id) === seq && st.mount() === req;
+  const isCurrent = () => states.get(st.key) === st && seqs.get(st.key) === seq && st.mount() === req;
   if (!isCurrent()) return;
   const body = st.body;
   body.replaceChildren();
@@ -985,9 +1027,9 @@ async function fulfillMount(st: PaneState, req: MountReq): Promise<void> {
   try {
     await renderBody(st, info, body, isCurrent);
     // So the keyboard (Cmd/Ctrl-E, -S) works at once; Esc goes back to the terminal.
-    if (focus && isCurrent() && untrack(current) === st.id) {
+    if (focus && isCurrent() && untrack(current) === st.key) {
       if (st.editor) st.editor.view.focus();
-      else paneEl.focus();
+      else filesEl.focus();
     }
   } catch (err) {
     if (!isCurrent()) return;
@@ -1000,36 +1042,53 @@ async function fulfillMount(st: PaneState, req: MountReq): Promise<void> {
   }
 }
 
-// Shows `path` in the tab, or with null forgets its file, without asking
-// about unsaved edits (the router's guard has). A file the tab already shows
-// only moves to `line`. Resolves to the absolute path shown: null when the
-// file couldn't be read, which with `quiet` is dropped quietly (else shown). A directory opens a new tab
-// only with `dirTab` (a click, never a URL), and the tab keeps its file.
+// Shows the card's file `path` in its tab and selects the view: opened if it
+// is not open, else only scrolled to `line` (the tab is the one already there,
+// whatever the path was spelled as). Resolves to the absolute path shown: null
+// when the file couldn't be read, or is a directory, which opens a new card
+// only with `dirTab` (a click, never a URL).
 export async function showFile(
-  sessionId: string,
-  path: string | null,
+  card: string,
+  path: string,
   line: number | null,
-  opts: { focus: boolean; signal: AbortSignal; dirTab?: boolean; quiet?: boolean },
+  opts: { focus: boolean; signal: AbortSignal; dirTab?: boolean },
 ): Promise<string | null> {
-  if (path === null) {
-    forget(sessionId);
-    return null;
-  }
-  const st = states.get(sessionId);
-  if (st?.info?.path === path) {
-    if (line !== null && st.editor && st.editor.line() !== line) st.editor.goTo(line);
-    return path;
-  }
-  const res = await load(sessionId, path, { ...opts, line: line ?? undefined });
-  if (res === 'failed') forget(sessionId);
-  return fileOf(sessionId);
+  const known = findState(card, path);
+  if (known?.info) return reveal(known, line, opts.focus);
+  const res = await load(card, path, { ...opts, line: line ?? undefined });
+  if (!res) return null;
+  if (res.again) return reveal(res.st, line, opts.focus);
+  return res.st.info?.path ?? path;
 }
 
-let made = 0;
-function newState(id: string, requested: string): PaneState {
+// A file that is open, selected again: at `line`, and the comment the list
+// asked for, if any.
+function reveal(st: PaneState, line: number | null, focus: boolean): string | null {
+  setCurrent(st.key);
+  if (line !== null) {
+    st.line = line;
+    if (st.editor && st.editor.line() !== line) st.editor.goTo(line);
+  }
+  if (listOpen.delete(st.key)) st.setCommentsOpen(true);
+  const c = toReveal.get(st.key);
+  toReveal.delete(st.key);
+  if (c) revealComment(st, st.path().abs, c);
+  else if (focus) {
+    if (st.editor) st.editor.view.focus();
+    else filesEl.focus();
+  }
+  void poll();
+  return st.info?.path ?? null;
+}
+
+function newState(id: string, key: string, requested: string): PaneState {
   let st!: PaneState;
   const [path, setPath] = syncSignal({ abs: requested, text: requested });
-  const [dirty, setDirty] = syncSignal(false);
+  const [dirty, setDirtyRaw] = syncSignal(false);
+  const setDirty = (v: boolean) => {
+    setDirtyRaw(v);
+    markDirty(key, v);
+  };
   const [status, setStatusSig] = syncSignal('');
   const [conflict, setConflict] = syncSignal<string | null>(null);
   const [editing, setEditing] = syncSignal(false);
@@ -1039,15 +1098,21 @@ function newState(id: string, requested: string): PaneState {
   const [commentsOpen, setCommentsOpen] = syncSignal(false);
   const body = document.createElement('div');
   body.className = 'pane-body relative min-h-0 flex-1 overflow-auto';
+  const [files, setFiles] = bucketOf(id);
   const notes = createNotes({
     file: () => ({ path: st.path().abs, label: st.path().text }),
+    files,
+    setFiles,
     paste: (text) => host.paste(id, text),
     status: (text) => setStatus(st, text),
     shownStatus: () => st.status(),
   });
+  const jump = armed.get(key);
+  armed.delete(key);
+  if (jump !== undefined) notes.armJump(jump);
   st = {
     id,
-    key: `${id}#${++made}`,
+    key,
     path,
     setPath,
     dirty,
@@ -1086,38 +1151,44 @@ function newState(id: string, requested: string): PaneState {
   return st;
 }
 
-// `focus` is false for a load nobody asked for, which mustn't take the
-// keyboard. `quiet` drops a file that can't be read instead of showing why;
-// `signal` drops a load whose navigation was overtaken.
+// Reads the file and puts it in its view, made if need be. `focus` is false for a load nobody
+// asked for, which mustn't take the keyboard; `signal` drops a load whose navigation was
+// overtaken. `reload` re-reads a view that is open (its path is its own). Resolves to the
+// view, with `again` when the file turned out to be open already (under another spelling):
+// that one is only selected. Null when nothing was shown.
 async function load(
-  sessionId: string,
+  card: string,
   path: string,
-  opts: { line?: number; focus?: boolean; quiet?: boolean; signal?: AbortSignal; dirTab?: boolean } = {},
-): Promise<'shown' | 'failed' | 'dropped'> {
+  opts: { line?: number; focus?: boolean; signal?: AbortSignal; dirTab?: boolean; reload?: boolean } = {},
+): Promise<{ st: PaneState; again: boolean } | null> {
   const { line, focus = true, signal } = opts;
-  const seq = (seqs.get(sessionId) ?? 0) + 1;
-  seqs.set(sessionId, seq);
+  const asked = keyOf(card, path);
+  const read = (reads.get(asked) ?? 0) + 1;
+  reads.set(asked, read);
   let info: FileInfo | null = null;
   let error: string | null = null;
   try {
-    info = await readFile(host.fetch, sessionId, path);
+    info = await readFile(host.fetch, card, path);
   } catch (err) {
     error = err instanceof FileError ? `${err.message}: ${path}` : `Couldn't reach tabsh: ${path}`;
   }
-  if (seqs.get(sessionId) !== seq || signal?.aborted) return 'dropped';
+  if (reads.get(asked) !== read || signal?.aborted) return null;
   if (info?.kind === 'dir') {
     if (opts.dirTab) host.newTabAt(info.path);
-    return 'dropped';
+    return null;
   }
-  if (!info && opts.quiet) return 'failed';
-  rememberFile(sessionId, info?.path ?? null);
-
-  let st = states.get(sessionId);
+  const key = keyOf(card, info?.path ?? path);
+  let st = states.get(key);
+  // A file that can't be read is no tab, unless it was open: the view says why.
+  if (!info && !st) return null;
+  if (st?.info && !opts.reload) return { st, again: true };
   if (!st) {
-    st = newState(sessionId, path);
-    states.set(sessionId, st);
+    st = newState(card, key, path);
+    states.set(key, st);
     setPanes([...states.values()]);
   }
+  const seq = (seqs.get(key) ?? 0) + 1;
+  seqs.set(key, seq);
   clear(st);
   clearTimeout(st.timer);
   st.epoch++;
@@ -1141,9 +1212,12 @@ async function load(
   st.setConflict(null);
   st.setStatus('');
   st.setScrolled(false);
+  // The view that was asked for shows (so a focus request finds it current).
+  if (!opts.reload) setCurrent(key);
+  if (listOpen.delete(key)) st.setCommentsOpen(true);
   // The body host stays; the view effect mounts into it once the chrome shows.
   st.setMount({ seq, info, error, focus });
-  return 'shown';
+  return { st, again: false };
 }
 
 export function applyTheme(): void {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { changed, fileAction, fromQuery, HOME, merge, type Place, toQuery } from './place.ts';
+import { changed, fromQuery, HOME, merge, type Place, toQuery } from './place.ts';
 
 const q = (s: string) => fromQuery(new URLSearchParams(s));
 const pick = (p: Place) => ({ panel: p.panel, term: p.term });
@@ -12,8 +12,8 @@ test('round-trips a full place', () => {
     drawer: true,
     file: '/r/src/main.rs',
     line: 42,
-    term: 'side',
-    panel: 'term',
+    term: null,
+    panel: 'file',
     explorer: true,
     palette: 'root',
   };
@@ -46,7 +46,7 @@ test('drops bad values', () => {
   assert.deepEqual(q('line=4'), {});
   assert.deepEqual(q(`tab=${'a'.repeat(129)}`), {});
   assert.deepEqual(q(`file=${'a'.repeat(4097)}`), {});
-  assert.deepEqual(q('file=/x&line=4'), { file: '/x', line: 4 });
+  assert.deepEqual(q('file=/x&line=4'), { panel: 'file', file: '/x', line: 4 });
 });
 
 test('merge: a push closes the palette', () => {
@@ -57,7 +57,7 @@ test('merge: a push closes the palette', () => {
 });
 
 test('merge: a new tab drops the file', () => {
-  const from = { ...HOME, tab: 'a', file: '/x', line: 3 };
+  const from = { ...HOME, tab: 'a', panel: 'file' as const, file: '/x', line: 3 };
   const moved = merge(from, { tab: 'b' }, 'push');
   assert.equal(moved.file, null);
   assert.equal(moved.line, null);
@@ -108,14 +108,39 @@ test('selecting a panel tab, or closing the panel, is the panel step', () => {
   assert.deepEqual(changed(on, { ...on, panel: null, term: null }), ['panel']);
 });
 
-test('fileAction', () => {
-  const a = { ...HOME, tab: 'a', file: '/x', line: 3 };
-  assert.equal(fileAction(a, { ...a }), 'keep');
-  assert.equal(fileAction(a, { ...a, tab: 'b', file: null, line: null }), 'adopt');
-  assert.equal(fileAction(a, { ...a, file: null, line: null }), 'close');
-  assert.equal(fileAction({ ...a, file: null, line: null }, { ...a, file: null, line: null }), 'keep');
-  assert.equal(fileAction(a, { ...a, file: '/y' }), 'open');
-  assert.equal(fileAction(a, { ...a, line: 4 }), 'open');
+test('file is read as the panel file, written with it, and a terminal or a new tab clears it', () => {
+  // `file=<path>` alone keeps selecting a File tab, as `panel=file&file=<path>` does.
+  assert.deepEqual(q('tab=a&file=/r/x&line=4'), { tab: 'a', panel: 'file', file: '/r/x', line: 4 });
+  assert.deepEqual(q('tab=a&panel=file&file=/r/x'), { tab: 'a', panel: 'file', file: '/r/x' });
+  // `panel=file` alone selects the card's last file (the panel step picks it).
+  assert.deepEqual(q('tab=a&panel=file'), { tab: 'a', panel: 'file' });
+  assert.equal(
+    toQuery({ ...HOME, tab: 'a', panel: 'file', file: '/r/x', line: 4 }, new URLSearchParams()),
+    '?tab=a&panel=file&file=%2Fr%2Fx&line=4',
+  );
+  // A file and a terminal named together: the file wins.
+  assert.equal(q('term=side&file=/r/x').panel, 'file');
+  const from = { ...HOME, tab: 'a', panel: 'file' as const, file: '/r/x', line: 4 };
+  assert.deepEqual(merge(from, { tab: 'b' }, 'push'), { ...HOME, tab: 'b' });
+  const terminal = merge(from, { panel: 'term', term: 'side' }, 'push');
+  assert.deepEqual([terminal.panel, terminal.term, terminal.file, terminal.line], ['term', 'side', null, null]);
+});
+
+test('merge: naming a file selects its File tab, and a second file moves the selection', () => {
+  const a = merge({ ...HOME, tab: 'a' }, { file: '/r/a', line: 3 }, 'push');
+  assert.deepEqual([a.panel, a.file, a.line], ['file', '/r/a', 3]);
+  const b = merge(a, { file: '/r/b' }, 'push');
+  assert.deepEqual([b.panel, b.file, b.line], ['file', '/r/b', null]);
+  // Closing the panel clears the file; a line alone stays on the file.
+  assert.equal(merge(b, { panel: null }, 'replace').file, null);
+  assert.deepEqual([merge(b, { line: 9 }, 'replace').file, merge(b, { line: 9 }, 'replace').line], ['/r/b', 9]);
+});
+
+test('selecting a file, or another file, is the panel step as well as the file step', () => {
+  const on = { ...HOME, tab: 'a', panel: 'file' as const, file: '/r/a' };
+  assert.deepEqual(changed(HOME, { ...HOME, panel: 'file', file: '/r/a' }), ['panel', 'file']);
+  assert.deepEqual(changed(on, { ...on, file: '/r/b' }), ['panel', 'file']);
+  assert.deepEqual(changed(on, { ...on, line: 4 }), ['file']);
 });
 
 test('the drawer is only on the board', () => {

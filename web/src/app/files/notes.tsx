@@ -1,10 +1,10 @@
 // Comments on a CodeMirror selection: the Comment button, the box, the card a
 // highlight shows on hover, and Send. One `Notes` per pane view; the comments
-// live in the page. The editor draws the highlights. Comment text goes into
+// live in the page, in a list the card's views share. The editor draws the highlights. Comment text goes into
 // the DOM only as child strings and a textarea's value.
 import type { ChangeSet, Text } from '@codemirror/state';
 import { type JSX, render } from '@solidjs/web';
-import { type Accessor, createRoot } from 'solid-js';
+import { type Accessor, createEffect, createRoot, untrack } from 'solid-js';
 import { Button } from '../kit/button.tsx';
 import { Kbd } from '../kit/kbd.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
@@ -17,12 +17,14 @@ export type PasteResult = 'pasted' | 'closed' | 'unsafe';
 
 export interface NotesHost {
   file(): { path: string; label: string }; // the open file: absolute path, and the path as shown
+  files: Accessor<readonly FileBucket[]>; // the card's comments by file, shared by its views
+  setFiles(next: readonly FileBucket[]): void;
   paste(text: string): PasteResult; // into this tab's terminal
   status(text: string): void; // the pane header's status line
   shownStatus(): string; // what the status line shows now
 }
 
-// Comments on one file. The list keeps every file opened in this tab.
+// Comments on one file. The list keeps every file opened in this card, closed tabs too.
 export interface FileBucket {
   path: string;
   label: string;
@@ -31,7 +33,7 @@ export interface FileBucket {
 
 export interface Notes {
   comments: Accessor<readonly Comment[]>; // the open file, what the editor and preview draw
-  files: Accessor<readonly FileBucket[]>; // every file in this tab's project
+  files: Accessor<readonly FileBucket[]>; // every file of this card
   pieces: HTMLElement[]; // the floating parts, for the pane view
   attach(editor: Editor): void;
   detach(): void; // the editor is gone (preview, another file)
@@ -54,6 +56,7 @@ interface Spot {
 }
 
 const GAP = 6;
+const NO_COMMENTS: readonly Comment[] = [];
 const HIDE_MS = 250;
 
 // A key's hint inside a button, in the button's own colors.
@@ -78,7 +81,8 @@ function SmallButton(props: { icon: Icon; label: string; onClick: () => void }):
 
 export function createNotes(host: NotesHost): Notes {
   const [comments, setComments] = syncSignal<readonly Comment[]>([]);
-  const [files, setFiles] = syncSignal<readonly FileBucket[]>([]);
+  const files = host.files;
+  const setFiles = host.setFiles;
   const [hovered, setHovered] = syncSignal<Comment | null>(null);
   const [quoteLead, setQuoteLead] = syncSignal('');
   const [quoteRest, setQuoteRest] = syncSignal('');
@@ -312,7 +316,21 @@ export function createNotes(host: NotesHost): Notes {
   };
   document.addEventListener('mousedown', outside);
 
+  // Another view of the card sent or cleared the list, or changed this file's
+  // comments: this view shows what the list holds.
+  function followList(next: readonly Comment[]): void {
+    const now = comments();
+    if (next === now || (!next.length && !now.length)) return;
+    setComments(next);
+    push();
+    reportLost();
+  }
+
   const stop = createRoot((dispose) => {
+    createEffect(
+      () => host.files().find((f) => f.path === filePath)?.comments ?? NO_COMMENTS,
+      (next) => untrack(() => followList(next)),
+    );
     render(
       () => (
         <Button
