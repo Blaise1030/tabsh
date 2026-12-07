@@ -230,7 +230,7 @@ for (const m of MOVES) {
     // the two on the way.
     const target = await boxOf(real);
     expect(Math.hypot(target.x - old.x, target.y - old.y)).toBeGreaterThan(20);
-    near(await ghostAt(page, 0), old);
+    near(await ghostAt(page, 0), old, 8); // the board may settle a few pixels as it opens
     const middle = await ghostAt(page, 0.5);
     expect(middle.x).toBeGreaterThanOrEqual(Math.min(old.x, target.x) - 1);
     expect(middle.x).toBeLessThanOrEqual(Math.max(old.x, target.x) + 1);
@@ -422,6 +422,9 @@ test('seen and unseen', async ({ page, daemon, project, twins }) => {
   expect(fadeIn.props).toContain('opacity');
   await finish(page);
 
+  // The drawer shut again, the columns have the whole width.
+  await page.locator('#drawer-close').click();
+  await expect(page.locator('#frame')).toBeHidden();
   // A card scrolled out of its column, moving to the end of another that is
   // scrolled out too: nothing.
   const names: [string, string][] = [];
@@ -471,7 +474,11 @@ test('seen and unseen', async ({ page, daemon, project, twins }) => {
   await frames(page);
   await expect(ghosts(page)).toHaveCount(0);
   expect(await motions(page)).toBe(0);
+  // The same move, the page shown again, does animate: the state could.
   await page.evaluate(() => (window as unknown as { hideTab: (on: boolean) => void }).hideTab(false));
+  await hook(page, daemon, beta['Hide me'], 'needs_input');
+  await expect(at(page, 'columns', 'needs_input', 'Hide me')).toBeVisible();
+  await expect(ghosts(page)).toHaveCount(1);
 });
 
 // F3: only a hook's move and the card menu's animate.
