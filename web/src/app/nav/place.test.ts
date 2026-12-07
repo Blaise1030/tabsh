@@ -124,8 +124,9 @@ test('selecting a panel tab is a step; closing the selected one is a correction,
   assert.equal(new Set(seen).size, 4);
   // Picking the tab that is already selected moves nowhere.
   assert.equal(url(merge(at, { term: 't3' }, 'push')), url(at));
-  // The selected tab closes: the panel corrects the place to an open tab (model.test.ts)
-  // and applies it as a replace, so no entry is added; Back never lands on the closed tab.
+  // The selected tab closes: the panel corrects the place to an open tab (model.test.ts) and
+  // applies it as a replace, so no entry is added (e2e/panel.spec.ts counts the entries). Here:
+  // the corrected place no longer names the closed tab.
   const fixed = merge(at, { panel: 'term', term: 't1' }, 'replace');
   assert.equal(url(fixed).includes('t3'), false);
   assert.equal(merge(at, { panel: null, term: null }, 'replace').term, null);

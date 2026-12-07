@@ -513,6 +513,27 @@ test('the agent keeps 20rem, and the panel gives way', async ({ page, daemon, pr
   expect(p!.x + p!.width).toBeLessThanOrEqual(w!.x + w!.width + 1);
 });
 
+// F2.5: the panel is what gives way when the file pane and the explorer take room too.
+test('the agent keeps 20rem with the file pane and the explorer open beside the panel', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  const card = await cardIn(page, daemon, project);
+  await sideFor(page, daemon, card);
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await openApp(page, daemon);
+  const file = encodeURIComponent(`${project}/README.md`);
+  await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${card}&file=${file}&explorer=1#token=${daemon.token}`);
+  await expect(page.locator('#pane')).toBeVisible();
+  await expect(page.locator('#explorer')).toBeVisible();
+  await expect(panel(page)).toBeVisible();
+  const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+  expect(await width(agent(page))).toBeGreaterThanOrEqual(20 * rem - 1);
+  // The panel gave way: it is narrower than its share of the workspace.
+  expect(await panelShare(page)).toBeLessThan(0.44);
+});
+
 // F2.6: many tabs scroll the strip sideways; it is a tablist the arrows walk.
 test('many panel tabs scroll the strip, and the arrow keys move along it', async ({ page, daemon, project }) => {
   const card = await cardIn(page, daemon, project);

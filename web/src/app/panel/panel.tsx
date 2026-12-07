@@ -177,12 +177,14 @@ export function Panel(): JSX.Element {
         title="Drag to resize"
       />
       {/* The share the divider sets (panelWidth) of the workspace; past what leaves the
-          agent 20rem (and the divider's pixel) it gives way, so the agent never goes under. */}
+          agent 20rem (and the divider's pixel) it gives way, so the agent never goes under.
+          It also shrinks, for when the file pane or the explorer sit beside it too:
+          the agent's min width (ui/app.tsx) holds, and the panel is what yields. */}
       <aside
         id="panel"
         aria-label="Panel"
         hidden={!shown()}
-        class="flex min-w-0 flex-[0_0_min(calc(var(--panel-width,.45)*100%),max(0px,calc(100%_-_20rem_-_1px)))] flex-col bg-background max-[799px]:hidden"
+        class="flex min-w-0 flex-[0_1_min(calc(var(--panel-width,.45)*100%),max(0px,calc(100%_-_20rem_-_1px)))] flex-col bg-background max-[799px]:hidden"
       >
         <div class="panel-bar flex h-9 flex-none items-center gap-1 px-1.5">
           <Tabs
