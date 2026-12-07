@@ -53,6 +53,7 @@ import {
   shortPath,
   since,
 } from './model.ts';
+import { MotionLayer } from './motion-layer.tsx';
 import { matches } from './query.ts';
 import { setStatus } from './status.ts';
 import { prBadge } from './worktree.ts';
@@ -1188,6 +1189,7 @@ export function Board(): JSX.Element {
         }
       }}
     >
+      <MotionLayer visible={() => isShown() && !drawerExpanded()} layout={shape} filter={filter} list={list} />
       <For each={parts()}>
         {(part) => {
           if (part === 'onboarding') return <Onboarding />;
