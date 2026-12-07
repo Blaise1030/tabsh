@@ -1,14 +1,14 @@
-// The panel's open File tabs and Explorer tabs, per card, and the tab each card
+// The panel's open File tabs, Explorer tabs and Pull request tabs, per card, and the tab each card
 // last had selected. The files are kept in this browser (`tabsh.panel`) and read
 // back on a reload; the terminals are the daemon's, so they are not here. Whether
-// a card's Explorer is open is kept in memory for now (a reload brings back the
-// one the place selects). Written by the panel step (a file or the Explorer
+// a card's Explorer or Pull request is open is kept in memory for now (a reload
+// brings back the one the place selects). Written by the panel step (a file or the Explorer
 // opened), by the files' own events (a path the daemon resolved, a file that
 // could not be read) and by a tab's close.
 
 import { readRemembered, writeRemembered } from '../files/remember.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
-import { addPath, dropPath, type PanelItem, readStoredFiles, renamePath, writeStoredFiles } from './model.ts';
+import { addPath, dropPath, type PanelItem, readStoredFiles, renamePath, withOpen, writeStoredFiles } from './model.ts';
 
 const NONE: readonly string[] = [];
 
@@ -59,21 +59,30 @@ export function lastFileOf(card: string | null): string | null {
 }
 
 // The cards whose Explorer tab is open: one per card, and the tree is the
-// active card's.
-const [explorers, setExplorers] = syncSignal<ReadonlySet<string>>(new Set());
-export const explorerOf = (card: string | null): boolean => !!card && explorers().has(card);
-export function setExplorerOf(card: string, open: boolean): void {
-  const now = explorers();
-  if (now.has(card) === open) return;
-  const next = new Set(now);
-  if (open) next.add(card);
-  else next.delete(card);
-  setExplorers(next);
+// active card's. Likewise the cards whose Pull request tab is open.
+function openSet() {
+  const [cards, setCards] = syncSignal<ReadonlySet<string>>(new Set());
+  return {
+    has: (card: string | null): boolean => !!card && cards().has(card),
+    ids: (): ReadonlySet<string> => cards(),
+    set(card: string, open: boolean): void {
+      const now = cards();
+      const next = withOpen(now, card, open);
+      if (next !== now) setCards(next);
+    },
+  };
 }
+const explorers = openSet();
+const prs = openSet();
+export const explorerOf = explorers.has;
+export const setExplorerOf = explorers.set;
+export const prOf = prs.has;
+export const setPrOf = prs.set;
 
-// Cards that are gone take their files and their Explorer with them.
+// Cards that are gone take their files, their Explorer and their Pull request with them.
 export function pruneFiles(cardIds: readonly string[]): void {
-  for (const card of explorers()) if (!cardIds.includes(card)) setExplorerOf(card, false);
+  for (const card of explorers.ids()) if (!cardIds.includes(card)) explorers.set(card, false);
+  for (const card of prs.ids()) if (!cardIds.includes(card)) prs.set(card, false);
   const now = lists();
   const gone = Object.keys(now).filter((id) => !cardIds.includes(id));
   if (!gone.length) return;

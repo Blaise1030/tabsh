@@ -654,3 +654,182 @@ exit 1
     rmSync(ghDir, { recursive: true, force: true });
   }
 });
+
+// The Pull request tab (F2.3, F2.4, F6.1, F6.2): a worktree card's panel shows
+// its branch and PR, or Create PR; a plain card's Panel menu has no such entry.
+const panel = (page: Page) => page.locator('#panel');
+const panelTab = (page: Page, name: string) => panel(page).getByRole('tab', { name, exact: true });
+const panelMenuButton = (page: Page) =>
+  page.getByRole('button', { name: 'Panel', exact: true }).locator('visible=true');
+const prBody = (page: Page) => page.locator('#pr');
+
+async function pickPanelEntry(page: Page, name: string): Promise<void> {
+  await panelMenuButton(page).click();
+  await page.getByRole('menuitem', { name, exact: true }).click();
+}
+
+// A worktree (or plain) card made in In progress, then opened in the drawer.
+async function openNewCard(page: Page, repo: string, name: string, worktree: boolean): Promise<string> {
+  await boardAlone(page);
+  await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
+  await fillDialog(page, name, repo, worktree);
+  await page.locator('#new-card button[type="submit"]').click();
+  await expect(card(page, name)).toBeVisible();
+  const id = await card(page, name).getAttribute('data-id');
+  expect(id).toBeTruthy();
+  await card(page, name).click();
+  await expect(panelMenuButton(page)).toBeVisible();
+  return id!;
+}
+
+// A commit on the card's branch, so there is something to push.
+function commitIn(daemon: Daemon, id: string): void {
+  const wt = path.join(daemon.dir, 'worktrees', id);
+  writeFileSync(path.join(wt, 'work.txt'), 'work\n');
+  execFileSync('git', ['add', 'work.txt'], { cwd: wt });
+  execFileSync('git', ['commit', '-qm', 'work'], { cwd: wt });
+}
+
+async function withGhDaemon(
+  page: Page,
+  run: (daemon: Daemon, repo: string, log: string) => Promise<void>,
+): Promise<void> {
+  const { repo, bare } = makeRepoWithOrigin();
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-')));
+  const { gh, log } = fakeGh(ghDir);
+  const daemon = await startDaemon({ env: { TABSH_GH: gh } });
+  try {
+    await setOnboarded(page, daemon, true);
+    await setProviders(page, daemon);
+    await openApp(page, daemon);
+    await run(daemon, repo, log);
+  } finally {
+    await daemon.cleanup();
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(bare, { recursive: true, force: true });
+    rmSync(ghDir, { recursive: true, force: true });
+  }
+}
+
+test('F6.1: a worktree card with a PR shows the PR state, a link to it and the branch', async ({ page }) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    const id = await openNewCard(page, repo, 'Has a PR', true);
+    commitIn(daemon, id);
+    await boardAlone(page);
+    const popupPromise = page.waitForEvent('popup');
+    await openCreatePr(page, card(page, 'Has a PR'));
+    await (await popupPromise).close();
+    await expect(card(page, 'Has a PR').locator('a.pr-badge')).toHaveAttribute('data-state', 'open');
+
+    await card(page, 'Has a PR').click();
+    await pickPanelEntry(page, 'Pull request');
+    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    await expect(prBody(page)).toBeVisible();
+    await expect(prBody(page).getByText('Open', { exact: true })).toBeVisible();
+    const link = prBody(page).getByRole('link', { name: /pull request/i });
+    await expect(link).toHaveAttribute('href', PR_URL);
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(prBody(page)).toContainText(`tabsh/${id}`);
+    // A card with a PR has nothing left to create.
+    await expect(prBody(page).getByRole('button', { name: 'Create PR' })).toHaveCount(0);
+  });
+});
+
+test('F6.2: a worktree card with no PR shows the branch and Create PR, which behaves as the card menu does', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (daemon, repo, log) => {
+    const id = await openNewCard(page, repo, 'No PR yet', true);
+    commitIn(daemon, id);
+    await pickPanelEntry(page, 'Pull request');
+    await expect(prBody(page)).toContainText(`tabsh/${id}`);
+    await expect(prBody(page).getByRole('button', { name: 'Create PR', exact: true })).toBeVisible();
+    await expect(prBody(page).getByRole('button', { name: 'Create draft PR', exact: true })).toBeVisible();
+    // No PR yet: no state and no link.
+    await expect(prBody(page).getByText('Open', { exact: true })).toHaveCount(0);
+    await expect(prBody(page).getByRole('link')).toHaveCount(0);
+
+    const popupPromise = page.waitForEvent('popup');
+    await prBody(page).getByRole('button', { name: 'Create PR', exact: true }).click();
+    const popup = await popupPromise;
+    await expect.poll(() => popup.url()).toBe(PR_URL);
+    await popup.close();
+    expect(ghCalls(log)[0]).toEqual(['pr', 'create', '--title', 'No PR yet', '--body', '']);
+    expect(ghCalls(log).filter((c) => c[0] === 'pr' && c[1] === 'create')).toHaveLength(1);
+    // The tab now shows the PR it made, in place of the buttons.
+    await expect(prBody(page).getByText('Open', { exact: true })).toBeVisible();
+    await expect(prBody(page).getByRole('link', { name: /pull request/i })).toHaveAttribute('href', PR_URL);
+    await expect(prBody(page).getByRole('button', { name: 'Create PR' })).toHaveCount(0);
+  });
+});
+
+test('F6.2: Create draft PR from the tab asks gh for a draft', async ({ page }) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (daemon, repo, log) => {
+    const id = await openNewCard(page, repo, 'Draft PR', true);
+    commitIn(daemon, id);
+    await pickPanelEntry(page, 'Pull request');
+    const popupPromise = page.waitForEvent('popup');
+    await prBody(page).getByRole('button', { name: 'Create draft PR', exact: true }).click();
+    const popup = await popupPromise;
+    await expect.poll(() => popup.url()).toBe(PR_URL);
+    await popup.close();
+    expect(ghCalls(log)[0]).toEqual(['pr', 'create', '--title', 'Draft PR', '--body', '', '--draft']);
+    await expect(prBody(page).getByRole('link', { name: /pull request/i })).toHaveAttribute('href', PR_URL);
+  });
+});
+
+test('F2.4: the Panel menu of a worktree card has a Pull request entry, that of a plain card none', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (_daemon, repo) => {
+    await openNewCard(page, repo, 'Worktree one', true);
+    await panelMenuButton(page).click();
+    await expect(page.getByRole('menuitem', { name: 'Pull request', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await openNewCard(page, repo, 'Plain one', false);
+    await panelMenuButton(page).click();
+    await expect(page.getByRole('menuitem', { name: 'Terminal', exact: true })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Pull request', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+  });
+});
+
+test('F2.3: picking Explorer or Pull request again selects the open tab, and Back returns to the one before', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (_daemon, repo) => {
+    await openNewCard(page, repo, 'Twice', true);
+    const tabs = panel(page).getByRole('tab');
+    await pickPanelEntry(page, 'Explorer');
+    await pickPanelEntry(page, 'Pull request');
+    await expect(tabs).toHaveCount(2);
+    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+
+    // The selected tab, picked again, stays the one tab and adds no step of history.
+    await pickPanelEntry(page, 'Pull request');
+    await expect(tabs).toHaveCount(2);
+    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+
+    // An open tab that is not selected, picked again, is selected.
+    await pickPanelEntry(page, 'Explorer');
+    await expect(tabs).toHaveCount(2);
+    await expect(panelTab(page, 'Explorer')).toHaveAttribute('aria-selected', 'true');
+    await pickPanelEntry(page, 'Explorer');
+    await expect(tabs).toHaveCount(2);
+    await expect(panelTab(page, 'Explorer')).toHaveAttribute('aria-selected', 'true');
+
+    await pickPanelEntry(page, 'Pull request');
+    await expect(tabs).toHaveCount(2);
+    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+
+    await page.goBack();
+    await expect(panelTab(page, 'Explorer')).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs).toHaveCount(2);
+  });
+});

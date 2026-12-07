@@ -4,13 +4,13 @@
 // card's side terminals are its terminal tabs (the daemon's `sides`, so another
 // browser's show too); each file it has open is a File tab (kept in this
 // browser, tabs.ts); the Explorer is one tab per card, the file tree of
-// `explorer/`. The tab bodies live in a registry by kind, so the pull request
+// `explorer/`, and so is the Pull request (worktree cards only, pr.tsx). The tab bodies live in a registry by kind, so the pull request
 // tab adds an entry rather than edits this one.
 //
 // Which tab is selected is part of the place (`panel`, with `term` or `file`);
 // the panel step below applies it, and `go()` moves it. Opening a terminal makes
-// a side terminal on the daemon, then selects it; opening a file or the Explorer
-// (the router step) adds its tab to the card as it selects it.
+// a side terminal on the daemon, then selects it; opening a file, the Explorer or
+// the Pull request (the router step) adds its tab to the card as it selects it.
 
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, For, Show, untrack } from 'solid-js';
@@ -62,6 +62,8 @@ import { icons } from '../ui/icons.tsx';
 import {
   createRegistry,
   isResolved,
+  isSingleton,
+  isWorktree,
   itemKey,
   menuEntries,
   type PanelItem,
@@ -69,16 +71,19 @@ import {
   reconcile,
   tabLabels,
 } from './model.ts';
+import { PrBody, showPr } from './pr.tsx';
 import {
   addFile,
   dropFile,
   explorerOf,
   filesOf,
   lastPick,
+  prOf,
   pruneFiles,
   renameFile,
   setExplorerOf,
   setLastPick,
+  setPrOf,
 } from './tabs.ts';
 
 type Body = (props: { item: PanelItem }) => JSX.Element;
@@ -93,21 +98,27 @@ function TerminalBody(props: { item: PanelItem }): JSX.Element {
 // The Explorer's body is one element for every card, drawn once (its tree is the
 // active card's, explorer/explorer.ts), so its kind is registered with the module.
 bodies.register('explorer', ExplorerBody);
+// So is the Pull request's: it shows the active card's.
+bodies.register('pr', PrBody);
 
 const [isNarrow, setIsNarrow] = syncSignal(narrow.matches);
 
 // Whether the Explorer tab is the selected one, set by the panel step.
 const [panelExplorer, setPanelExplorer] = syncSignal(false);
 
+// Whether the Pull request tab is the selected one, set by the panel step.
+const [panelPr, setPanelPr] = syncSignal(false);
+
 // The File tab selected (its path), set by the panel step: the strip follows it.
 const [panelFile, setPanelFile] = syncSignal<string | null>(null);
 
-// The panel shows while the active card has tabs (the Explorer, terminals or
-// files) and, under 800px, while it has the screen: a phone shows the agent
+// The panel shows while the active card has tabs (the Explorer, terminals, files
+// or the Pull request) and, under 800px, while it has the screen: a phone shows the agent
 // until a tab is opened.
 const shown = () => {
   const card = active()?.id ?? null;
-  const tabs = (explorerOf(card) ? 1 : 0) + (active()?.sides().length ?? 0) + filesOf(card).length;
+  const tabs =
+    (explorerOf(card) ? 1 : 0) + (prOf(card) ? 1 : 0) + (active()?.sides().length ?? 0) + filesOf(card).length;
   return tabs > 0 && (!isNarrow() || panelCovers());
 };
 
@@ -182,22 +193,24 @@ function showFile(path: string): void {
   }
 }
 
-// Selects the Explorer tab, opening it if it is not. Under 800px it has the
+// Selects the Explorer or Pull request tab, opening it if it is not: one tab per
+// card, so picking it again selects the one that is open. Under 800px it has the
 // screen, even when it was already the selected tab and the agent had it back.
-function openExplorer(): void {
-  const was = panelExplorer();
+function openOne(kind: 'explorer' | 'pr'): void {
+  const was = kind === 'explorer' ? panelExplorer() : panelPr();
   if (narrow.matches) setPanelCovers(true);
   // Already the selected tab, the place does not move: the terminals follow the screen here.
   if (narrow.matches && was) {
     syncTerminalVisibility();
     lookAtScreen();
   }
-  go({ panel: 'explorer' });
+  go({ panel: kind });
 }
+const openExplorer = (): void => openOne('explorer');
 
 function open(kind: PanelKind): void {
   if (kind === 'term') void addTerminal();
-  else if (kind === 'explorer') openExplorer();
+  else if (isSingleton(kind)) openOne(kind);
 }
 
 // The palette's and the shortcut's Toggle file explorer: closes the Explorer tab
@@ -251,10 +264,14 @@ function Entries(props: { tabs?: boolean }): JSX.Element {
         </For>
         <DropdownMenuSeparator />
       </Show>
-      <For each={menuEntries()}>
+      <For each={menuEntries(isWorktree(active()?.card().branch))}>
         {(entry) => (
           <DropdownMenuItem onSelect={() => open(entry.kind)}>
-            {entry.kind === 'explorer' ? icons.explorer() : icons.terminal()}
+            {entry.kind === 'explorer'
+              ? icons.explorer()
+              : entry.kind === 'pr'
+                ? icons.gitPullRequest()
+                : icons.terminal()}
             <span>{entry.label}</span>
           </DropdownMenuItem>
         )}
@@ -327,27 +344,28 @@ function TerminalTab(props: { side: Session }): JSX.Element {
   );
 }
 
-// The Explorer's tab: one per card, closed without a question (it holds no edits).
-function ExplorerTab(props: { card: () => string | null }): JSX.Element {
-  const selected = () => panelExplorer();
-  const close = () => {
-    const card = props.card();
-    if (card) closeExplorerTab(card);
-  };
+// The Explorer's or the Pull request's tab: one per card, closed without a question (it
+// holds no edits).
+function OneTab(props: {
+  kind: 'explorer' | 'pr';
+  label: string;
+  selected: () => boolean;
+  close: () => void;
+}): JSX.Element {
   return (
     <div
-      class={cn('panel-tab group/panel-tab relative flex flex-none items-center', { selected: selected() })}
-      onAuxClick={(e) => e.button === 1 && close()}
+      class={cn('panel-tab group/panel-tab relative flex flex-none items-center', { selected: props.selected() })}
+      onAuxClick={(e) => e.button === 1 && props.close()}
     >
-      <TabsTrigger value={itemKey({ kind: 'explorer' })} class="h-7 max-w-48 flex-none pr-6">
-        <span class="overflow-hidden text-ellipsis">Explorer</span>
+      <TabsTrigger value={itemKey({ kind: props.kind })} class="h-7 max-w-48 flex-none pr-6">
+        <span class="overflow-hidden text-ellipsis">{props.label}</span>
       </TabsTrigger>
       <Button
         variant="ghost"
         size="icon-xs"
         class="absolute right-0.5 size-5 p-0 opacity-0 group-hover/panel-tab:opacity-100 focus-visible:opacity-100 group-[.selected]/panel-tab:opacity-100"
-        aria-label="Close Explorer"
-        onClick={close}
+        aria-label={`Close ${props.label}`}
+        onClick={props.close}
       >
         {icons.close()}
       </Button>
@@ -399,7 +417,7 @@ const sideIdsOf = (card: string): string[] =>
 // The tab to select when the tab keyed `key` closes, if it is the selected one:
 // its neighbour, to the right first.
 function neighbour(card: string, key: string): PanelItem | null {
-  const items = panelItems(explorerOf(card), sideIdsOf(card), filesOf(card));
+  const items = panelItems(explorerOf(card), sideIdsOf(card), filesOf(card), prOf(card));
   const at = items.findIndex((i) => itemKey(i) === key);
   return items[at + 1] ?? items[at - 1] ?? null;
 }
@@ -412,6 +430,13 @@ export function closeExplorerTab(card: string): void {
     setLastPick(card, neighbour(card, itemKey({ kind: 'explorer' })));
   }
   setExplorerOf(card, false);
+}
+
+// Closes the Pull request tab, as the Explorer's: no question, and a neighbour takes the selection.
+export function closePrTab(card: string): void {
+  const place = here();
+  if (place.tab === card && place.panel === 'pr') setLastPick(card, neighbour(card, itemKey({ kind: 'pr' })));
+  setPrOf(card, false);
 }
 
 // Closes a File tab: asks about its unsaved edits (declining keeps it), drops
@@ -441,6 +466,7 @@ export function Panel(): JSX.Element {
   const card = () => active()?.id ?? null;
   const selected = () => {
     if (panelExplorer()) return itemKey({ kind: 'explorer' });
+    if (panelPr()) return itemKey({ kind: 'pr' });
     const s = panelTerm();
     if (s) return itemKey({ kind: 'term', id: s.id });
     const f = panelFile();
@@ -482,6 +508,7 @@ export function Panel(): JSX.Element {
             activation="manual"
             onValueChange={(value) => {
               if (value === itemKey({ kind: 'explorer' })) return go({ panel: 'explorer' });
+              if (value === itemKey({ kind: 'pr' })) return go({ panel: 'pr' });
               const id = sides().find((s) => itemKey({ kind: 'term', id: s.id }) === value)?.id;
               if (id) return go({ panel: 'term', term: id });
               const path = files().find((p) => itemKey({ kind: 'file', path: p }) === value);
@@ -504,10 +531,29 @@ export function Panel(): JSX.Element {
               class="h-8 w-full justify-start gap-0.5 overflow-x-auto overflow-y-hidden p-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               <Show when={explorerOf(card())}>
-                <ExplorerTab card={card} />
+                <OneTab
+                  kind="explorer"
+                  label="Explorer"
+                  selected={panelExplorer}
+                  close={() => {
+                    const id = card();
+                    if (id) closeExplorerTab(id);
+                  }}
+                />
               </Show>
               <For each={sides()}>{(side) => <TerminalTab side={side} />}</For>
               <For each={files()}>{(path, i) => <FileTab card={card} path={path} label={labels()[i()] ?? path} />}</For>
+              <Show when={prOf(card())}>
+                <OneTab
+                  kind="pr"
+                  label="Pull request"
+                  selected={panelPr}
+                  close={() => {
+                    const id = card();
+                    if (id) closePrTab(id);
+                  }}
+                />
+              </Show>
             </TabsList>
           </Tabs>
           <DropdownMenu>
@@ -539,6 +585,10 @@ export function Panel(): JSX.Element {
             const Explorer = bodies.get('explorer');
             return Explorer ? <Explorer item={{ kind: 'explorer' }} /> : null;
           })()}
+          {(() => {
+            const Pr = bodies.get('pr');
+            return Pr ? <Pr item={{ kind: 'pr' }} /> : null;
+          })()}
           <For each={all()}>
             {(s) => {
               const Tab = bodies.get('term');
@@ -568,8 +618,9 @@ export function restorePanel(): void {
 // The panel step: the place's selected tab becomes the panel's. A place that
 // names no open tab is corrected (an unknown terminal or file, or tabs open and
 // none selected, gives way to the card's last selection, else the first tab; no
-// tabs closes the panel). A file, or the Explorer, the place names is opened for
-// the card first: opening it and selecting it are one step. A terminal the user picked,
+// tabs closes the panel). A file, the Explorer, or the Pull request (a worktree
+// card's only) the place names is opened for the card first: opening it and
+// selecting it are one step. A terminal the user picked,
 // a new tab or a click, takes the keyboard; one the panel chose for itself, or
 // one a switch of card brings, does not.
 export function initPanel(): void {
@@ -611,12 +662,15 @@ export function initPanel(): void {
     const pending = to.panel === 'file' && to.file && !isResolved(to.file) ? to.file : null;
     if (card && to.panel === 'file' && to.file && !pending) addFile(card.id, to.file);
     if (card && to.panel === 'explorer') setExplorerOf(card.id, true);
+    // A link to the Pull request of a card with no branch selects nothing.
+    if (card && to.panel === 'pr' && isWorktree(card.card().branch)) setPrOf(card.id, true);
     const files = card ? [...filesOf(card.id)] : [];
     if (pending && !files.includes(pending)) files.push(pending);
     const items = panelItems(
       card ? explorerOf(card.id) : false,
       sides.map((s) => s.id),
       files,
+      card ? prOf(card.id) : false,
     );
     const fix = reconcile(items, to, card ? lastPick(card.id) : null);
     const want = { ...to, ...fix };
@@ -629,28 +683,30 @@ export function initPanel(): void {
     // A file opened under 800px (a clicked path, the explorer) has the screen, as
     // a new terminal does.
     if (file && narrow.matches && !initial && !fix && from.tab === to.tab && from.file !== file) setPanelCovers(true);
-    // The Explorer opened under 800px (the palette, the shortcut) has the screen too.
+    // The Explorer or the Pull request opened under 800px (the palette, the shortcut) has the screen too.
     if (
-      want.panel === 'explorer' &&
+      (want.panel === 'explorer' || want.panel === 'pr') &&
       narrow.matches &&
       !initial &&
       !fix &&
       from.tab === to.tab &&
-      from.panel !== 'explorer'
+      from.panel !== want.panel
     ) {
       setPanelCovers(true);
     }
     setPanelTerm(side);
     setPanelFile(file);
     setPanelExplorer(want.panel === 'explorer');
+    setPanelPr(want.panel === 'pr');
     showExplorer(want.panel === 'explorer' && shown());
+    showPr(want.panel === 'pr' && shown());
     if (card) {
       const pick: PanelItem | null = side
         ? { kind: 'term', id: side.id }
         : file
           ? { kind: 'file', path: file }
-          : want.panel === 'explorer'
-            ? { kind: 'explorer' }
+          : want.panel === 'explorer' || want.panel === 'pr'
+            ? { kind: want.panel }
             : null;
       setLastPick(card.id, pick);
     }
@@ -673,8 +729,9 @@ export function initPanel(): void {
       ids: (active()?.sides() ?? []).map((s) => s.id),
       files: filesOf(active()?.id ?? null),
       explorer: explorerOf(active()?.id ?? null),
+      pr: prOf(active()?.id ?? null),
     }),
-    ({ card, ids, files, explorer }) =>
+    ({ card, ids, files, explorer, pr }) =>
       untrack(() => {
         const sameCard = card !== null && card === lastCard;
         lastCard = card;
@@ -682,7 +739,7 @@ export function initPanel(): void {
         if (!sameCard || place.tab !== card) return;
         // A link's path the daemon has not resolved yet is the step's to settle.
         if (place.panel === 'file' && place.file && !isResolved(place.file)) return;
-        const fix = reconcile(panelItems(explorer, ids, files), place, lastPick(card));
+        const fix = reconcile(panelItems(explorer, ids, files, pr), place, lastPick(card));
         if (fix) go(fix, 'replace');
       }),
   );
@@ -692,6 +749,12 @@ export function initPanel(): void {
   createEffect(
     () => panelExplorer() && shown(),
     (on) => showExplorer(on),
+  );
+
+  // The Pull request's body is on screen while its tab is selected in a panel that shows.
+  createEffect(
+    () => panelPr() && shown(),
+    (on) => showPr(on),
   );
 
   // Cards that are closed take their files with them, once the sessions are known.

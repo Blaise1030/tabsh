@@ -7,14 +7,17 @@ import {
   explorerItems,
   fileItems,
   isResolved,
+  isWorktree,
   itemKey,
   menuEntries,
   panelItems,
+  prItems,
   readStoredFiles,
   reconcile,
   renamePath,
   tabLabels,
   termItems,
+  withOpen,
   writeStoredFiles,
 } from './model.ts';
 
@@ -28,11 +31,45 @@ test('the side terminals of a card are its terminal tabs, in order, keyed by id'
   assert.deepEqual(termItems([]), []);
 });
 
-test('the Panel menu lists Explorer, then Terminal', () => {
-  assert.deepEqual(menuEntries(), [
+test('F2.4: the Panel menu of a card with no branch lists Explorer, then Terminal, and no Pull request', () => {
+  const plain = [
     { kind: 'explorer', label: 'Explorer' },
     { kind: 'term', label: 'Terminal' },
+  ];
+  assert.deepEqual(menuEntries(false), plain);
+  assert.deepEqual(menuEntries(), plain);
+});
+
+test('F2.4: the Panel menu of a worktree card (one with a branch) ends with Pull request', () => {
+  assert.deepEqual(menuEntries(true), [
+    { kind: 'explorer', label: 'Explorer' },
+    { kind: 'term', label: 'Terminal' },
+    { kind: 'pr', label: 'Pull request' },
   ]);
+});
+
+test('F2.4: a card is a worktree card when it has a branch, and the menu follows', () => {
+  assert.equal(isWorktree('tabsh/abc'), true);
+  assert.equal(isWorktree(''), false);
+  assert.equal(isWorktree(null), false);
+  assert.equal(isWorktree(undefined), false);
+});
+
+test('the Pull request is one tab when it is open, and none when it is not', () => {
+  assert.deepEqual(prItems(true), [{ kind: 'pr' }]);
+  assert.deepEqual(prItems(false), []);
+  assert.equal(itemKey({ kind: 'pr' }), 'pr');
+});
+
+test("a card's tabs end with the Pull request, after the files", () => {
+  assert.deepEqual(panelItems(true, ['t'], ['/r/a.ts'], true).map(itemKey), [
+    'explorer',
+    'term:t',
+    'file:/r/a.ts',
+    'pr',
+  ]);
+  assert.deepEqual(panelItems(false, [], [], true).map(itemKey), ['pr']);
+  assert.deepEqual(panelItems(true, [], [], false).map(itemKey), ['explorer']);
 });
 
 test('the Explorer is one tab when it is open, and none when it is not', () => {
@@ -219,4 +256,42 @@ test('with tabs open and none selected, the Explorer, first in the strip, is sel
     panel: 'term',
     term: 't',
   });
+});
+
+const withBoth = panelItems(true, ['t'], [], true);
+const sel = (panel: 'explorer' | 'pr') => ({ panel, term: null, file: null });
+
+test('F2.3: picking the Explorer or the Pull request while it is open selects that tab; the place needs no correction', () => {
+  assert.equal(reconcile(withBoth, sel('explorer')), undefined);
+  assert.equal(reconcile(withBoth, sel('pr')), undefined);
+});
+
+test('F2.3: opening a singleton tab that is open leaves the very same set, so no second tab can appear', () => {
+  const open = new Set(['a']);
+  assert.equal(withOpen(open, 'a', true), open);
+  assert.deepEqual([...withOpen(open, 'b', true)], ['a', 'b']);
+  // The set that was read is never changed: each write is a new value.
+  assert.deepEqual([...open], ['a']);
+});
+
+test('F2.3: closing a singleton tab that is not open leaves the same set, and closing one that is open drops only it', () => {
+  const open = new Set(['a', 'b']);
+  assert.equal(withOpen(open, 'c', false), open);
+  assert.deepEqual([...withOpen(open, 'a', false)], ['b']);
+});
+
+test('a Pull request that is not open (a link on a card with no branch) gives way to the first tab, or closes the panel', () => {
+  assert.deepEqual(reconcile(withExplorer, sel('pr')), { panel: 'explorer' });
+  assert.deepEqual(reconcile([], sel('pr')), { panel: null, term: null });
+});
+
+test("with tabs open and none selected, the card's last selection, the Pull request, comes back", () => {
+  const none = { panel: null, term: null, file: null };
+  assert.deepEqual(reconcile(withBoth, none, { kind: 'pr' }), { panel: 'pr' });
+  assert.deepEqual(reconcile(prItems(true), none), { panel: 'pr' });
+});
+
+test('the Pull request stays open when a file is selected, and the file needs no correction', () => {
+  const items = panelItems(false, [], ['/r/a.ts'], true);
+  assert.equal(reconcile(items, { panel: 'file', term: null, file: '/r/a.ts' }), undefined);
 });

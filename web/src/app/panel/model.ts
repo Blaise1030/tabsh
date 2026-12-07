@@ -6,16 +6,47 @@
 import type { PanelKind, Place } from '../nav/place.ts';
 
 // One tab. A kind is added here with the slice that builds its body.
-export type PanelItem = { kind: 'explorer' } | { kind: 'term'; id: string } | { kind: 'file'; path: string };
+export type PanelItem =
+  | { kind: 'explorer' }
+  | { kind: 'pr' }
+  | { kind: 'term'; id: string }
+  | { kind: 'file'; path: string };
 
 export function itemKey(item: PanelItem): string {
-  if (item.kind === 'explorer') return 'explorer';
+  if (item.kind === 'explorer' || item.kind === 'pr') return item.kind;
   return item.kind === 'term' ? `term:${item.id}` : `file:${item.path}`;
 }
 
 // The Explorer tab: one for the card, when it is open.
 export function explorerItems(open: boolean): PanelItem[] {
   return open ? [{ kind: 'explorer' }] : [];
+}
+
+// The Pull request tab: one for the card, when it is open.
+export function prItems(open: boolean): PanelItem[] {
+  return open ? [{ kind: 'pr' }] : [];
+}
+
+// A kind with one tab per card: picking it again selects that tab, never a second.
+export function isSingleton(kind: PanelKind): kind is 'explorer' | 'pr' {
+  return kind === 'explorer' || kind === 'pr';
+}
+
+// The cards whose singleton tab is open, once `card`'s is opened or closed: the very
+// same set when nothing changes (opening an open tab, closing a closed one), else a
+// new one; the read set is never changed.
+export function withOpen(cards: ReadonlySet<string>, card: string, open: boolean): ReadonlySet<string> {
+  if (cards.has(card) === open) return cards;
+  const next = new Set(cards);
+  if (open) next.add(card);
+  else next.delete(card);
+  return next;
+}
+
+// A worktree card is one with a branch (what the card menu's Create PR tests). Merge
+// cleanup clears the branch, and the Pull request is then no longer offered.
+export function isWorktree(branch: string | null | undefined): boolean {
+  return !!branch;
 }
 
 // The card's terminal tabs, in the order of its side terminals.
@@ -28,9 +59,14 @@ export function fileItems(paths: readonly string[]): PanelItem[] {
   return paths.map((path) => ({ kind: 'file', path }));
 }
 
-// A card's tabs in the strip's order: the Explorer, its terminals, then its files.
-export function panelItems(explorer: boolean, sideIds: readonly string[], paths: readonly string[]): PanelItem[] {
-  return [...explorerItems(explorer), ...termItems(sideIds), ...fileItems(paths)];
+// A card's tabs in the strip's order: the Explorer, its terminals, its files, then its Pull request.
+export function panelItems(
+  explorer: boolean,
+  sideIds: readonly string[],
+  paths: readonly string[],
+  pr = false,
+): PanelItem[] {
+  return [...explorerItems(explorer), ...termItems(sideIds), ...fileItems(paths), ...prItems(pr)];
 }
 
 // An entry of the Panel menu: picking it opens a tab of `kind`.
@@ -40,9 +76,11 @@ const ENTRIES: readonly PanelEntry[] = [
   { kind: 'explorer', label: 'Explorer' },
   { kind: 'term', label: 'Terminal' },
 ];
+const WORKTREE_ENTRIES: readonly PanelEntry[] = [...ENTRIES, { kind: 'pr', label: 'Pull request' }];
 
-export function menuEntries(): readonly PanelEntry[] {
-  return ENTRIES;
+// What the menu offers: the Pull request only on a worktree card.
+export function menuEntries(worktree = false): readonly PanelEntry[] {
+  return worktree ? WORKTREE_ENTRIES : ENTRIES;
 }
 
 // Tab bodies by the kind of their tab: each feature registers its own, so the
@@ -155,7 +193,7 @@ const sameItem = (a: PanelItem, b: PanelItem): boolean => itemKey(a) === itemKey
 
 // The patch that selects `item`.
 function select(item: PanelItem): Partial<Sel> {
-  if (item.kind === 'explorer') return { panel: 'explorer' };
+  if (item.kind === 'explorer' || item.kind === 'pr') return { panel: item.kind };
   return item.kind === 'term' ? { panel: 'term', term: item.id } : { panel: 'file', file: item.path };
 }
 
@@ -164,14 +202,14 @@ function select(item: PanelItem): Partial<Sel> {
 // selection, when still open) or the first; a terminal or file that is not
 // open (closed, or never was) gives way the same, the Explorer included;
 // `panel=file` without a file selects the card's last file; no tabs closes the
-// panel. A selected Pull request tab is left to its own slice.
+// panel.
 export function reconcile(items: readonly PanelItem[], place: Sel, last?: PanelItem | null): Partial<Sel> | undefined {
   if (place.panel === 'term' && items.some((i) => i.kind === 'term' && i.id === place.term)) return undefined;
   if (place.panel === 'file' && place.file !== null && items.some((i) => i.kind === 'file' && i.path === place.file)) {
     return undefined;
   }
   if (place.panel === 'explorer' && items.some((i) => i.kind === 'explorer')) return undefined;
-  if (place.panel === 'pr') return undefined;
+  if (place.panel === 'pr' && items.some((i) => i.kind === 'pr')) return undefined;
   if (place.panel === 'file' && place.file === null) {
     const files = items.filter((i) => i.kind === 'file');
     const lastFile = files[files.length - 1];
