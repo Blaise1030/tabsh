@@ -181,6 +181,12 @@ export function ChatPanel(props: {
               replayTimer = null;
             }
             if (gone || !batch.length) return;
+            // Dev build only: e2e divides main-thread time by flushes
+            // (chat-long-thread.spec.ts).
+            if (import.meta.env.DEV) {
+              const w = globalThis as { __tabshChatFlushes?: number };
+              w.__tabshChatFlushes = (w.__tabshChatFlushes ?? 0) + 1;
+            }
             const next = batch;
             batch = [];
             if (replacing) {
