@@ -13,7 +13,7 @@ import { dropSessions, expect, openApp, setOnboarded, test } from './fixture.ts'
 
 const FAKE_AGENT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agent.py');
 // About 200 deltas of Markdown sections, 10 ms apart.
-const PROMPT = 'long please count=200 delay=0.01 md';
+const PROMPT = 'long please count=200 delay=10 md';
 const RUNS = 3;
 
 const chat = (page: Page) => page.getByRole('region', { name: 'Chat' });

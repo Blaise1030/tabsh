@@ -1,6 +1,6 @@
 # Verification
 
-The checks a PR must pass, as CI runs them (`.github/workflows/ci.yml`).
+The checks a PR must pass, as CI runs them (`.github/workflows/ci.yml`), plus the end-to-end suite, which runs locally and again in full before a release.
 
 | Area | Command (from the repo root unless noted) |
 |---|---|
@@ -10,13 +10,12 @@ The checks a PR must pass, as CI runs them (`.github/workflows/ci.yml`).
 | Web types | `cd web && npm run check` |
 | Web lint | `cd web && npm run lint` |
 | Web unit tests | `cd web && npm test` |
-| E2E selection test | `cd web && node --test ../.github/scripts/select-e2e.test.mjs` |
-| End-to-end | `cd web && npm run build:dev && cd .. && cargo build --locked && cd web && npm run test:e2e`: the specs drive a development build, and fail on any Solid dev diagnostic (`e2e/fixture.ts`); rebuild with `npm run build` before committing `src/app.html` and `src/app-assets/` (CI runs the specs `select-e2e.mjs` picks for the diff) |
+| End-to-end | `cd web && npm run build:dev && cd .. && cargo build --locked && cd web && npm run test:e2e`: the specs drive a development build, and fail on any Solid dev diagnostic (`e2e/fixture.ts`); rebuild with `npm run build` before committing `src/app.html` and `src/app-assets/`. Not run on PRs — run it locally; the release workflow runs the full suite before publishing |
 | Embedded app | `cd web && npm run build` from a clean checkout, then commit `src/app.html` and `src/app-assets/`; the release build fails if they don't match |
 
 Any change under `web/src` that should show in the running daemon needs that embedded rebuild **in the same commit**, then a daemon restart (or a hard refresh against a freshly built binary). Editing `web/src` alone leaves `src/app.html` / `src/app-assets/` stale.
 
-**What to run locally:** CI runs every check above, so locally run only what the diff touches (see [REVIEW.md](../../REVIEW.md)). A web-only or docs-only change needs no `cargo` command at all; the end-to-end row (which builds the daemon) is for changes that need it to be proven, otherwise CI runs the specs `select-e2e.mjs` picks.
+**What to run locally:** PR CI runs every check above except end-to-end, so locally run only what the diff touches (see [REVIEW.md](../../REVIEW.md)). A web-only or docs-only change needs no `cargo` command at all except the daemon build an e2e run needs. End-to-end is run locally before pushing — the code minions run it distributed locally, and no CI job runs it on a PR, so an unrun spec is first caught by the release gate. Run the specs the diff touches, and state which ones and their result in the PR's Verification section.
 
 While iterating, check types with `cargo check` (or `cargo clippy`) rather than a full build or test run: it skips codegen and linking, so it answers in seconds. Run the commands above once the change compiles.
 

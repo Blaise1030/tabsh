@@ -88,15 +88,18 @@ def markdown_deltas(count):
 
 
 def long_options(text):
-    """`long please [count=N] [delay=S] [md]`: how many deltas, the seconds
-    between them, and whether the reply is Markdown sections rather than
-    numbered lines."""
-    opts = {"count": 150, "delay": 0.03, "md": False}
+    """`long please [count=N] [delay=MS] [unit=word] [md]`: how many deltas
+    (150), the milliseconds between them (30), and their shape: a numbered
+    line and a blank line, one word ("w<n> ") with `unit=word`, or Markdown
+    sections with `md`."""
+    opts = {"count": 150, "delay": 0.03, "unit": "line", "md": False}
     for word in text.split():
         if word.startswith("count="):
             opts["count"] = int(word[len("count="):])
         elif word.startswith("delay="):
-            opts["delay"] = float(word[len("delay="):])
+            opts["delay"] = int(word[len("delay="):]) / 1000
+        elif word.startswith("unit="):
+            opts["unit"] = word[len("unit="):]
         elif word == "md":
             opts["md"] = True
     return opts
@@ -264,13 +267,13 @@ while True:
             sys.stdout.flush()
             sys.exit(0)
         if "long please" in text:
-            # A long reply, streamed delta by delta over a few seconds:
-            # numbered lines, or Markdown sections with `md` (long_options).
+            # A long reply, streamed delta by delta (long_options).
             opts = long_options(text)
             if opts["md"]:
                 deltas = markdown_deltas(opts["count"])
             else:
-                deltas = ["long line %d\n\n" % n for n in range(1, opts["count"] + 1)]
+                piece = "w%d " if opts["unit"] == "word" else "long line %d\n\n"
+                deltas = [piece % n for n in range(1, opts["count"] + 1)]
             for delta in deltas:
                 update(sid, {"sessionUpdate": "agent_message_chunk",
                              "content": {"type": "text", "text": delta}})

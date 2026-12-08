@@ -1075,7 +1075,7 @@ mod tests {
             positions(&replay),
             (1..=st.chats.history(&id).len() as u64).collect::<Vec<_>>()
         );
-        assert!(texts(&replay).iter().any(|t| t == "fake reply: hi"));
+        assert!(texts(&replay).concat().contains("fake reply: hi"));
         let more = sse.next(std::time::Duration::from_millis(300)).await;
         assert!(more.is_none(), "the stream stays open and quiet: {more:?}");
         st.chats.forget(&id);
@@ -1096,7 +1096,7 @@ mod tests {
         // The chat only starts now; its chunks must reach this stream.
         move_in_progress(&st, &id).await;
         let mut live = Vec::new();
-        while !texts(&live).iter().any(|t| t == "fake reply: early-bird") {
+        while !texts(&live).concat().contains("fake reply: early-bird") {
             let frame = sse.expect().await;
             assert!(frame.event.is_none(), "no reset: {frame:?}");
             live.push(frame);
@@ -1520,7 +1520,7 @@ mod tests {
         .await;
         assert_eq!(code, StatusCode::ACCEPTED, "{body}");
         let mut live = Vec::new();
-        while !texts(&live).iter().any(|t| t == "fake reply: later") {
+        while !texts(&live).concat().contains("fake reply: later") {
             let frame = sse.expect().await;
             assert!(frame.event.is_none(), "no reset: {frame:?}");
             live.push(frame);
