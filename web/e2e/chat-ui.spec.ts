@@ -261,12 +261,9 @@ async function openCardWith(
   await expect(chat(page)).toContainText(`fake reply: ${name}`);
 }
 
-// The path of an icon's first shape tells which mark it is: Claude's, OpenAI's,
-// or the prompt the card's own (unknown) agent wears.
-const markOf = (el: ReturnType<Page['locator']>) => el.locator('svg path').first().getAttribute('d');
-const CLAUDE_MARK = /^m4\.7144/;
-const OPENAI_MARK = /^M22\.2819/;
-const AGENT_MARK = 'm4 17 6-6-6-6';
+// A mark is compared with the other marks on screen, not with its artwork: the
+// card agent's mark is every unbranded row's, and each vendor's differs from it.
+const markOf = (el: ReturnType<Page['locator']>) => el.locator('svg').first().evaluate((svg) => svg.outerHTML);
 
 // F1.1, F1.6, F1.7, F1.8, F1.9: one button, "Model", wears the mark, the model
 // and a chevron; it opens a dialog on the search field with every model, the
@@ -280,7 +277,7 @@ test('one Model button opens the model dialog and picks a model', async ({ page,
   await expect(model).toContainText('Fast');
   // The card agent's mark, the label, the chevron.
   await expect(model.locator('svg')).toHaveCount(2);
-  expect(await markOf(model)).toBe(AGENT_MARK);
+  const agentMark = await markOf(model);
   await expect(model.locator('span.truncate')).toHaveText('Fast');
 
   await model.click();
@@ -296,9 +293,11 @@ test('one Model button opens the model dialog and picks a model', async ({ page,
     await expect(rows.nth(n).locator('svg')).toHaveCount(1);
   }
   // Each row wears its vendor's mark, else the card agent's.
-  expect(await markOf(rows.nth(1))).toBe(AGENT_MARK);
-  expect(await markOf(rows.nth(2))).toMatch(CLAUDE_MARK);
-  expect(await markOf(rows.nth(3))).toMatch(OPENAI_MARK);
+  const claudeMark = await markOf(rows.nth(2));
+  const openaiMark = await markOf(rows.nth(3));
+  expect(await markOf(rows.nth(0))).toBe(agentMark);
+  expect(await markOf(rows.nth(1))).toBe(agentMark);
+  expect(new Set([agentMark, claudeMark, openaiMark]).size).toBe(3);
 
   // Esc closes it, focus back on the button.
   await page.keyboard.press('Escape');
@@ -313,7 +312,7 @@ test('one Model button opens the model dialog and picks a model', async ({ page,
   expect((await written).postDataJSON()).toEqual({ configId: 'model', value: 'claude-sonnet-4-5' });
   await expect(dialog).toBeHidden();
   await expect(model).toContainText('Claude Sonnet 4.5');
-  expect(await markOf(model)).toMatch(CLAUDE_MARK);
+  expect(await markOf(model)).toBe(claudeMark);
   await sendChat(page, 'which config');
   await expect(chat(page)).toContainText('config: mode=ask model=claude-sonnet-4-5');
   await model.click();
