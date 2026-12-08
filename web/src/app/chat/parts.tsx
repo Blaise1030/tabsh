@@ -13,7 +13,7 @@ import { rawBlobUrl } from '../files/api.ts';
 import { Bubble, BubbleContent } from '../kit/bubble.tsx';
 import { Button } from '../kit/button.tsx';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '../kit/item.tsx';
-import { Message, MessageAvatar, MessageContent } from '../kit/message.tsx';
+import { Message, MessageAvatar, MessageContent, MessageFooter } from '../kit/message.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import {
   Trace,
@@ -27,6 +27,8 @@ import {
 } from '../kit/trace.tsx';
 import { type Icon, icons, providerIcon } from '../ui/icons.tsx';
 import { errorNotice, postApprove } from './client.ts';
+import { replyText } from './copy.ts';
+import { CopyButton } from './copy-button.tsx';
 import { USER_IMAGE, ZoomableImage } from './image-lightbox.tsx';
 import { Markdown } from './markdown.tsx';
 import {
@@ -44,7 +46,7 @@ import {
   stabilizeSessionBlocks,
 } from './thread.ts';
 import { toolDetail, toolGroupStatus, toolStatus, toolSummary } from './tool.ts';
-import { permissionLabel } from './turn.ts';
+import { type PermissionChoice, permissionChoices, permissionLabel } from './turn.ts';
 import { splitAttachedImages } from './user-images.ts';
 
 export type { ChatBlock, ChatLine };
@@ -115,6 +117,7 @@ export function Part(props: {
           sessionId={props.sessionId ?? ''}
           requestId={chunk().request_id ?? ''}
           tool={chunk().tool_call}
+          options={chunk().options}
           onError={props.onError}
         />
       </Match>
@@ -172,6 +175,13 @@ export function Block(props: {
           </For>
           <Show when={props.thinking}>
             <LoadingLine />
+          </Show>
+          <Show when={replyText(props.block.lines)}>
+            {(text) => (
+              <MessageFooter class="px-0">
+                <CopyButton label="Copy message" text={text} class="-ml-1 text-muted-foreground" />
+              </MessageFooter>
+            )}
           </Show>
         </MessageContent>
       </Message>
@@ -333,19 +343,35 @@ function ChatImage(props: { path: string }): JSX.Element {
   );
 }
 
-/** Confirmation: the agent asks to run a tool; Allow or Deny answers it. */
+/** Allow and Deny, for a request that carries no options of its own. */
+const FALLBACK_CHOICES: PermissionChoice[] = [
+  { id: '', name: 'Allow', allow: true },
+  { id: '', name: 'Deny', allow: false },
+];
+
+/**
+ * Confirmation: the agent asks to run a tool; one of the agent's own options
+ * (Allow once, Allow always, Reject…) answers it, or Allow or Deny when it
+ * sent none. The first allowing option is the primary button.
+ */
 function Confirmation(props: {
   sessionId: string;
   requestId: string;
   tool: unknown;
+  options?: unknown;
   onError?: (message: string | null) => void;
 }): JSX.Element {
   const [done, setDone] = syncSignal(false);
-  const answer = async (allow: boolean) => {
+  const choices = () => {
+    const offered = permissionChoices(props.options);
+    return offered.length ? offered : FALLBACK_CHOICES;
+  };
+  const primary = () => choices().find((choice) => choice.allow);
+  const answer = async (choice: PermissionChoice) => {
     if (done() || !props.sessionId || !props.requestId) return;
     setDone(true);
     try {
-      await postApprove(props.sessionId, props.requestId, allow);
+      await postApprove(props.sessionId, props.requestId, choice.allow, choice.id || undefined);
       props.onError?.(null);
     } catch (e) {
       setDone(false);
@@ -362,13 +388,18 @@ function Confirmation(props: {
           <ItemDescription>Needs your approval.</ItemDescription>
         </ItemContent>
         <Show when={props.requestId}>
-          <ItemActions>
-            <Button size="sm" onClick={() => void answer(true)}>
-              Allow
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => void answer(false)}>
-              Deny
-            </Button>
+          <ItemActions class="flex-wrap">
+            <For each={choices()}>
+              {(choice) => (
+                <Button
+                  size="sm"
+                  variant={choice === primary() ? 'default' : 'outline'}
+                  onClick={() => void answer(choice)}
+                >
+                  {choice.name}
+                </Button>
+              )}
+            </For>
           </ItemActions>
         </Show>
       </Item>

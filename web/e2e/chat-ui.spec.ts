@@ -285,6 +285,78 @@ test('Deny in the Confirmation rejects a permission request', async ({ page, dae
   await expect(confirmation(page)).toHaveCount(0);
 });
 
+// #295: a permission request offers the agent's own options, and the one
+// clicked is the one the agent receives.
+test("a permission request offers the agent's options and answers with the one picked", async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await sendChat(page, 'choose permission');
+  const buttons = confirmation(page).getByRole('button');
+  await expect(buttons).toHaveText(['Allow once', 'Allow always', 'Reject']);
+  await confirmation(page).getByRole('button', { name: 'Allow always' }).click();
+  await expect(chat(page)).toContainText('permission outcome: selected:always');
+  await expect(confirmation(page)).toHaveCount(0);
+});
+
+// #295: a request that carries no options of its own still gets Allow and Deny.
+test('a permission request with no options offers Allow and Deny', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await sendChat(page, 'bare permission');
+  await expect(confirmation(page).getByRole('button')).toHaveText(['Allow', 'Deny']);
+  await confirmation(page).getByRole('button', { name: 'Allow' }).click();
+  // No option to select, so the daemon cancels the request.
+  await expect(chat(page)).toContainText('permission outcome: cancelled');
+  await expect(confirmation(page)).toHaveCount(0);
+});
+
+// #295: Enter that commits an IME composition (Chinese, Japanese, Korean…)
+// must not send the half-typed message.
+test('Enter during an IME composition does not send', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const field = composer(page);
+  await field.fill('ni hao');
+  for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+    await field.evaluate((el, extra) => {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...extra }));
+    }, init);
+  }
+  await expect(field).toHaveValue('ni hao');
+  await field.press('Enter');
+  await expect(chat(page)).toContainText('fake reply: ni hao');
+  await expect(field).toHaveValue('');
+  // Sent once, by the plain Enter only.
+  await expect(chat(page).getByText('fake reply: ni hao')).toHaveCount(1);
+});
+
+// #295: Copy on an agent reply and on a fenced code block.
+test('Copy puts an agent reply or a code block on the clipboard', async ({ page, daemon, project }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await sendChat(page, `markdown ${project}/README.md`);
+  const reply = chat(page).locator('[data-slot="message"][data-align="start"]').filter({ hasText: 'Heading two' });
+  const code = reply.locator('[data-slot="code-block"]');
+  await code.getByRole('button', { name: 'Copy code' }).click();
+  await expect.poll(clipboard).toBe('let code = 1;');
+  await expect(code.getByRole('button', { name: 'Copied' })).toBeVisible();
+
+  await sendChat(page, 'hello there');
+  const hello = chat(page).locator('[data-slot="message"][data-align="start"]').filter({ hasText: 'fake reply: hello there' });
+  await hello.getByRole('button', { name: 'Copy message' }).click();
+  await expect.poll(clipboard).toBe('fake reply: hello there');
+  // Each reply copies its own text, not the latest one.
+  await reply.getByRole('button', { name: 'Copy message' }).click();
+  await expect.poll(clipboard).toContain('## Heading two');
+  expect(await clipboard()).not.toContain('hello there');
+});
+
 test('Stop ends the running turn and the composer works again', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await openUiCard(page, project, 'Say hello');
@@ -441,6 +513,20 @@ test('a tool call shows as a collapsed Tool with name, status and output', async
   await tool.click();
   await expect(chat(page).getByText('tool output text')).toBeVisible();
   await expect(chat(page).getByText('cat notes.txt')).toBeVisible();
+});
+
+// #295: an update that resends a call's content replaces it, so the output
+// shows once (ACP: `content` on `tool_call_update` replaces the array).
+test("a tool call's resent content shows once", async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await sendChat(page, 'streamed tool please');
+  await expect(chat(page)).toContainText('streamed tool done');
+  await chat(page).getByRole('button', { name: '1 operation', exact: true }).click();
+  await chat(page).getByRole('button', { name: /Run/ }).click();
+  await expect(chat(page).getByText('stream line 2')).toBeVisible();
+  const text = await chat(page).innerText();
+  expect(text.split('stream line 1').length - 1).toBe(1);
 });
 
 // #279: consecutive tool calls fold into one "N operations" row, and text

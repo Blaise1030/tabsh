@@ -106,10 +106,16 @@ export async function postStop(sessionId: string): Promise<void> {
   await postChat(sessionId, 'stop');
 }
 
-// Answer a permission request. 204 is success even when that id is already
-// gone: the agent moved on, and the click must not surface an error.
-export async function postApprove(sessionId: string, requestId: string, allow: boolean): Promise<void> {
-  await postChat(sessionId, 'approve', { requestId, allow });
+// Answer a permission request: `optionId` is the agent's option the user
+// picked, `allow` which way it goes. 204 is success even when that id is
+// already gone: the agent moved on, and the click must not surface an error.
+export async function postApprove(
+  sessionId: string,
+  requestId: string,
+  allow: boolean,
+  optionId?: string,
+): Promise<void> {
+  await postChat(sessionId, 'approve', optionId ? { requestId, allow, optionId } : { requestId, allow });
 }
 
 export interface ChatSelectChoice {

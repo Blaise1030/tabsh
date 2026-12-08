@@ -1,5 +1,7 @@
 // Pure helpers for a tool call row: merge streamed updates, and pick a
-// short summary plus the expandable body (command and output).
+// short summary plus the expandable body (command and output). An update's
+// fields replace the call's, `content` included: ACP's `tool_call_update`
+// resends the whole content array rather than appending to it.
 
 export function toolCallId(tool: unknown): string | null {
   const id = field(tool, 'toolCallId') ?? field(tool, 'tool_call_id');
@@ -13,10 +15,6 @@ export function mergeToolCall(base: unknown, patch: unknown): unknown {
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined || value === null) continue;
     if (key === 'title' && typeof value === 'string' && !value.trim()) continue;
-    if (key === 'content' && Array.isArray(value) && Array.isArray(out.content)) {
-      out.content = [...out.content, ...value];
-      continue;
-    }
     out[key] = value;
   }
   return out;

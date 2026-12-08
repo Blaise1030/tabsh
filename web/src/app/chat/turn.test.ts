@@ -1,7 +1,7 @@
 // Stop is shown while a turn has no ending, and a permission row names the tool.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { permissionLabel, turnOpen, turnWaiting } from './turn.ts';
+import { permissionChoices, permissionLabel, turnOpen, turnWaiting } from './turn.ts';
 
 test('a turn is open from the user message until it ends or fails', () => {
   assert.equal(turnOpen([]), false);
@@ -32,4 +32,28 @@ test('a permission row names the tool', () => {
   assert.equal(permissionLabel({ name: 'Bash' }), 'Bash');
   assert.equal(permissionLabel({ title: '  ' }), 'Permission requested');
   assert.equal(permissionLabel(null), 'Permission requested');
+});
+
+test("a permission row offers the agent's own options, in its order", () => {
+  assert.deepEqual(
+    permissionChoices([
+      { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+      { optionId: 'always', name: 'Allow always', kind: 'allow_always' },
+      { optionId: 'no', name: 'Reject', kind: 'reject_once' },
+    ]),
+    [
+      { id: 'once', name: 'Allow once', allow: true },
+      { id: 'always', name: 'Allow always', allow: true },
+      { id: 'no', name: 'Reject', allow: false },
+    ],
+  );
+});
+
+test('a permission option without an id is skipped; one without a name shows its id', () => {
+  assert.deepEqual(
+    permissionChoices([{ name: 'No id', kind: 'allow_once' }, { optionId: 'x', kind: 'reject_always' }, 'junk']),
+    [{ id: 'x', name: 'x', allow: false }],
+  );
+  assert.deepEqual(permissionChoices(undefined), []);
+  assert.deepEqual(permissionChoices({}), []);
 });

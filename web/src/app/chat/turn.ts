@@ -1,4 +1,5 @@
-// Whether the latest turn is still running, and the label on a permission row.
+// Whether the latest turn is still running, and the label and options on a
+// permission row.
 // A turn opens on the user's message and closes on `turn_end` or `error`,
 // which is when Stop leaves and the composer accepts another message.
 
@@ -46,4 +47,32 @@ export function permissionLabel(tool: unknown): string {
     if (typeof title === 'string' && title.trim()) return title;
   }
   return 'Permission requested';
+}
+
+export interface PermissionChoice {
+  id: string;
+  name: string;
+  /** An `allow_*` kind; the rest reject. */
+  allow: boolean;
+}
+
+/**
+ * The agent's own options for a permission request, in its order: each one's
+ * `optionId`, its `name` (the id when it has none), and whether it allows.
+ * Options with no id can't be answered, so they are left out.
+ */
+export function permissionChoices(options: unknown): PermissionChoice[] {
+  if (!Array.isArray(options)) return [];
+  const choices: PermissionChoice[] = [];
+  for (const option of options) {
+    if (!option || typeof option !== 'object') continue;
+    const { optionId, name, kind } = option as { optionId?: unknown; name?: unknown; kind?: unknown };
+    if (typeof optionId !== 'string' || !optionId) continue;
+    choices.push({
+      id: optionId,
+      name: typeof name === 'string' && name.trim() ? name : optionId,
+      allow: typeof kind === 'string' && kind.startsWith('allow'),
+    });
+  }
+  return choices;
 }
