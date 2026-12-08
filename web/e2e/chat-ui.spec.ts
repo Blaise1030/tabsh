@@ -1037,6 +1037,7 @@ test('the model dialog with a Reasoning column fits a phone screen', async ({ pa
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(390);
   await expect(dialog.getByRole('radio').last()).toBeInViewport();
+  await expect(dialog.getByRole('switch', { name: 'Ultracode' })).toBeInViewport({ ratio: 1 });
 });
 
 // F3.4: an agent that advertises no effort option gets no Reasoning column.
@@ -1047,4 +1048,97 @@ test('an agent with no effort option shows no Reasoning column', async ({ page, 
   await expect(dialog.getByRole('option').first()).toBeVisible();
   await expect(dialog.getByRole('radiogroup')).toHaveCount(0);
   await expect(dialog.getByText('Reasoning')).toHaveCount(0);
+});
+
+// F4.1 to F4.4, F4.6, F4.7: the bottom bar of the model dialog. A speed option
+// is a Standard | Fast radio group (`off` | `on`), an ultracode option a switch
+// named after it; each write names the option's own id, and each control's
+// `title` is the description the agent sent. "Smart" has no `fast` option.
+test('the bottom bar picks Standard or Fast and turns Ultracode on and off', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const model = chat(page).getByRole('button', { name: 'Model', exact: true });
+  await model.click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  const speed = dialog.getByRole('radiogroup', { name: 'Speed' });
+  const ultracode = dialog.getByRole('switch', { name: 'Ultracode' });
+  const write = () => page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/chat/config'));
+
+  // F4.1: Standard | Fast, the agent's value (`off`) checked. F4.3: the switch, off.
+  await expect(speed.getByRole('radio')).toHaveText(['Standard', 'Fast']);
+  await expect(speed.getByRole('radio', { name: 'Standard', exact: true })).toBeChecked();
+  await expect(speed.getByRole('radio', { name: 'Fast', exact: true })).not.toBeChecked();
+  await expect(ultracode).not.toBeChecked();
+  // F4.7: the agent's descriptions are the controls' titles.
+  await expect(speed).toHaveAttribute('title', 'About 2.5x faster output at a higher price');
+  await expect(ultracode).toHaveAttribute('title', 'Spends extra effort on hard problems');
+
+  // F4.2: Fast writes `on` to the speed option's id; the dialog stays open on it.
+  let written = write();
+  await speed.getByRole('radio', { name: 'Fast', exact: true }).click();
+  expect((await written).postDataJSON()).toEqual({ configId: 'fast', value: 'on' });
+  await expect(speed.getByRole('radio', { name: 'Fast', exact: true })).toBeChecked();
+  await expect(dialog).toBeVisible();
+  // F4.4: flipping the switch writes `on` to the ultracode option's id.
+  written = write();
+  await ultracode.click();
+  expect((await written).postDataJSON()).toEqual({ configId: 'ultracode', value: 'on' });
+  await expect(ultracode).toBeChecked();
+
+  // The agent holds both, and the dialog shows the agent's values on reopening.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('fast=on ultracode=on');
+  await model.click();
+  await expect(speed.getByRole('radio', { name: 'Fast', exact: true })).toBeChecked();
+  await expect(ultracode).toBeChecked();
+
+  // F4.2: Standard writes `off`. F4.4: flipping back writes `off`.
+  written = write();
+  await speed.getByRole('radio', { name: 'Standard', exact: true }).click();
+  expect((await written).postDataJSON()).toEqual({ configId: 'fast', value: 'off' });
+  await expect(speed.getByRole('radio', { name: 'Standard', exact: true })).toBeChecked();
+  written = write();
+  await ultracode.click();
+  expect((await written).postDataJSON()).toEqual({ configId: 'ultracode', value: 'off' });
+  await expect(ultracode).not.toBeChecked();
+  // The agent holds both `off`s too, not only the page.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await sendChat(page, 'which config again');
+  await expect(chat(page)).toContainText('fast=off ultracode=off');
+  await model.click();
+
+  // The bar sits under the model list and the Reasoning column.
+  const list = (await dialog.getByRole('listbox').boundingBox())!;
+  const bar = (await speed.boundingBox())!;
+  expect(bar.y).toBeGreaterThanOrEqual(list.y + list.height);
+
+  // F4.6: "Smart" has no `fast`: the Standard | Fast group is gone, Ultracode stays.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await model.click();
+  await dialog.getByRole('option', { name: 'Smart' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(model).toContainText('Smart');
+  await model.click();
+  await expect(ultracode).toBeVisible();
+  await expect(dialog.getByRole('radiogroup', { name: 'Speed' })).toHaveCount(0);
+  await expect(dialog.getByRole('radio', { name: 'Fast', exact: true })).toHaveCount(0);
+});
+
+// F4.5: an agent that advertises neither option gets neither control.
+test('an agent with no speed or ultracode option shows neither in the bottom bar', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openCardWith(page, daemon, project, 'Models only', 'fake-agent --profile models-only');
+  await chat(page).getByRole('button', { name: 'Model' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  await expect(dialog.getByRole('option').first()).toBeVisible();
+  await expect(dialog.getByRole('radiogroup', { name: 'Speed' })).toHaveCount(0);
+  await expect(dialog.getByRole('radio', { name: 'Fast', exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole('switch')).toHaveCount(0);
 });
