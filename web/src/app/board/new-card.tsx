@@ -578,31 +578,31 @@ export function NewCard(): JSX.Element {
           {editing() ? 'compose' : step()}
         </span>
         <div class={cn('flex flex-col gap-2', (step() !== 'pick' || editing()) && 'hidden')}>
-            <header class="flex items-center justify-between gap-2">
-              <h2 class="m-0 text-sm font-medium">New card</h2>
-              <Button variant="ghost" size="icon-sm" value="cancel" aria-label="Close" ref={listen('click', close)}>
-                {icons.close()}
-              </Button>
-            </header>
-            <ProjectPicker
-              projects={projects()}
-              query={projectQuery()}
-              onQueryChange={setProjectQuery}
-              highlight={projectHighlight()}
-              onHighlightChange={setProjectHighlight}
-              onPickProject={pickProject}
-              onUseFolder={() => openFolderStep('use')}
-              onAddProject={() => openFolderStep('add')}
-              searchRef={(el) => {
-                searchEl = el;
-              }}
-              onRemove={(path) => {
-                const next = removeProject(projects(), path);
-                setProjects(next);
-                saveSettings({ projects: next });
-                if (projectHighlight() === `project:${path}`) setProjectHighlight(highlightFor(next));
-              }}
-            />
+          <header class="flex items-center justify-between gap-2">
+            <h2 class="m-0 text-sm font-medium">New card</h2>
+            <Button variant="ghost" size="icon-sm" value="cancel" aria-label="Close" ref={listen('click', close)}>
+              {icons.close()}
+            </Button>
+          </header>
+          <ProjectPicker
+            projects={projects()}
+            query={projectQuery()}
+            onQueryChange={setProjectQuery}
+            highlight={projectHighlight()}
+            onHighlightChange={setProjectHighlight}
+            onPickProject={pickProject}
+            onUseFolder={() => openFolderStep('use')}
+            onAddProject={() => openFolderStep('add')}
+            searchRef={(el) => {
+              searchEl = el;
+            }}
+            onRemove={(path) => {
+              const next = removeProject(projects(), path);
+              setProjects(next);
+              saveSettings({ projects: next });
+              if (projectHighlight() === `project:${path}`) setProjectHighlight(highlightFor(next));
+            }}
+          />
         </div>
         <div class={cn('flex flex-col gap-2', (step() !== 'folder' || editing()) && 'hidden')}>
           <header class="flex items-center gap-1">

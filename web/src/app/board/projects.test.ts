@@ -5,9 +5,9 @@ import {
   filterProjects,
   initialProject,
   nextLastProject,
+  type Project,
   removeProject,
   seedProjects,
-  type Project,
 } from './projects.ts';
 
 const p = (name: string, path: string): Project => ({ name, path });
