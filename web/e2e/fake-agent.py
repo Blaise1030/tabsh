@@ -181,11 +181,18 @@ while True:
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
         if "long please" in text:
-            # A long reply, streamed line by line over a few seconds.
-            for n in range(1, 151):
+            # A long reply, streamed delta by delta. `key=value` words in the
+            # prompt change it: `count` deltas (150), `delay` ms between them
+            # (30), and `unit=word` for one word per delta ("w<n> ") instead
+            # of a line ("long line <n>" and a blank line).
+            opts = dict(w.split("=", 1) for w in text.split() if "=" in w)
+            count = int(opts.get("count", 150))
+            delay = int(opts.get("delay", 30)) / 1000
+            piece = "w%d " if opts.get("unit") == "word" else "long line %d\n\n"
+            for n in range(1, count + 1):
                 update(sid, {"sessionUpdate": "agent_message_chunk",
-                             "content": {"type": "text", "text": "long line %d\n\n" % n}})
-                time.sleep(0.03)
+                             "content": {"type": "text", "text": piece % n}})
+                time.sleep(delay)
             update(sid, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "long reply end"}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
