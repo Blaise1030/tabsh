@@ -98,6 +98,7 @@ mod tests {
             (Method::PATCH, "/api/sessions/x/prompt"),
             (Method::GET, "/api/sessions/x/chat"),
             (Method::GET, "/api/sessions/x/chat/stream"),
+            (Method::GET, "/api/sessions/x/chat/output?at=e-0:1"),
             (Method::POST, "/api/sessions/x/chat/message"),
             (Method::POST, "/api/sessions/x/chat/stop"),
             (Method::POST, "/api/sessions/x/chat/approve"),

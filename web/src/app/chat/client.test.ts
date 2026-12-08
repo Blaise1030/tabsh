@@ -4,7 +4,15 @@
 // is lost, or an error stays silent.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type ChatChunk, errorNotice, failureText, feedSse, postFailure } from './client.ts';
+import {
+  type ChatChunk,
+  errorNotice,
+  failureText,
+  feedSse,
+  postFailure,
+  toolOutputFields,
+  toolOutputPath,
+} from './client.ts';
 
 const chunks = (fed: ReturnType<typeof feedSse>): ChatChunk[] =>
   fed.events.flatMap((e) => (e.kind === 'chunk' ? [e.chunk] : []));
@@ -87,4 +95,21 @@ test('failureText keeps the daemon spawn string and the 409 copy', () => {
   assert.match(errorNotice(failureText(502, JSON.stringify({ message: raw }))).hint ?? '', /TUI/);
   assert.match(failureText(409, JSON.stringify({ message: 'a PTY is live for session x' })), /terminal/i);
   assert.match(failureText(502, ''), /TUI/);
+});
+
+// X2.1: one request per `at`, for the card in the path; the id and `at` are encoded.
+test('toolOutputPath asks the card for one position', () => {
+  assert.equal(toolOutputPath('card-1', '7f3a-2:1042'), '/api/sessions/card-1/chat/output?at=7f3a-2%3A1042');
+  assert.equal(toolOutputPath('a/b', 'x&y=1'), '/api/sessions/a%2Fb/chat/output?at=x%26y%3D1');
+});
+
+// X2.6: the answer holds only `content` and `rawOutput`, whichever were recorded.
+test('toolOutputFields keeps only the output fields of an answer', () => {
+  assert.deepEqual(toolOutputFields({ content: [1], rawOutput: 'r', extra: 'x' }), { content: [1], rawOutput: 'r' });
+  assert.deepEqual(toolOutputFields({ rawOutput: 'r' }), { rawOutput: 'r' });
+  assert.deepEqual(toolOutputFields({}), {});
+  assert.deepEqual(toolOutputFields({ content: null }), {});
+  assert.throws(() => toolOutputFields(null));
+  assert.throws(() => toolOutputFields([]));
+  assert.throws(() => toolOutputFields('text'));
 });

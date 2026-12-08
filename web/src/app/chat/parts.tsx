@@ -26,7 +26,7 @@ import {
   TraceTitle,
 } from '../kit/trace.tsx';
 import { icons } from '../ui/icons.tsx';
-import { errorNotice, postApprove } from './client.ts';
+import { errorNotice, fetchToolOutput, postApprove } from './client.ts';
 import { replyText } from './copy.ts';
 import { CopyButton } from './copy-button.tsx';
 import { USER_IMAGE, ZoomableImage } from './image-lightbox.tsx';
@@ -43,7 +43,16 @@ import {
   operationsLabel,
   replaceTranscript,
 } from './thread.ts';
-import { toolDetail, toolGroupStatus, toolStatus, toolSummary } from './tool.ts';
+import {
+  fillStandIns,
+  outputText,
+  standInAts,
+  toolDetail,
+  toolGroupStatus,
+  toolOpenable,
+  toolStatus,
+  toolSummary,
+} from './tool.ts';
 import { type PermissionChoice, permissionChoices, permissionLabel, primaryChoice } from './turn.ts';
 import { splitAttachedImages } from './user-images.ts';
 
@@ -95,7 +104,7 @@ export function Part(props: {
       <Match when={chunk().type === 'thought_delta'}>{null}</Match>
       <Match when={chunk().type === 'tool_call' || chunk().type === 'tool_call_update'}>
         <Trace>
-          <ToolRow tool={chunk().tool_call} />
+          <ToolRow tool={chunk().tool_call} sessionId={props.sessionId} />
         </Trace>
       </Match>
       <Match when={chunk().type === 'plan'}>
@@ -159,7 +168,7 @@ export function Block(props: {
                   </For>
                 }
               >
-                <ToolGroup lines={seg().lines} />
+                <ToolGroup lines={seg().lines} sessionId={props.sessionId} />
               </Show>
             )}
           </For>
@@ -404,7 +413,7 @@ function ErrorLine(props: { message: string }): JSX.Element {
  * call keeps its own collapsed Tool row inside. Matched by position, so the
  * group stays open while its calls stream in.
  */
-function ToolGroup(props: { lines: ChatLine[] }): JSX.Element {
+function ToolGroup(props: { lines: ChatLine[]; sessionId?: string }): JSX.Element {
   const status = () => toolGroupStatus(props.lines.map((line) => line.chunk.tool_call));
   return (
     <Trace>
@@ -418,7 +427,7 @@ function ToolGroup(props: { lines: ChatLine[] }): JSX.Element {
         <TraceCollapsibleContent>
           <Trace>
             <For each={props.lines} keyed={false}>
-              {(line) => <ToolRow tool={line().chunk.tool_call} />}
+              {(line) => <ToolRow tool={line().chunk.tool_call} sessionId={props.sessionId} />}
             </For>
           </Trace>
         </TraceCollapsibleContent>
@@ -427,11 +436,38 @@ function ToolGroup(props: { lines: ChatLine[] }): JSX.Element {
   );
 }
 
-/** Tool: the call's name and status, collapsed; its command and output inside. */
-function ToolRow(props: { tool: unknown }): JSX.Element {
+/**
+ * Tool: the call's name and status, collapsed; its command and output inside.
+ * A replay leaves out output over 2 KiB (a stand-in); opening the row fetches
+ * it, one request per distinct stand-in, and the body shows its command and
+ * "Loading output…" until the answers arrive.
+ */
+function ToolRow(props: { tool: unknown; sessionId?: string }): JSX.Element {
+  // What the daemon answered, by the `at` of the stand-in it replaced.
+  const [answers, setAnswers] = syncSignal<Record<string, unknown>>({});
+  const asked = new Set<string>();
+  const filled = () => fillStandIns(props.tool, answers());
+  const waiting = () => standInAts(filled()).length > 0;
+  const detail = () => {
+    if (waiting()) return toolDetail(filled(), 'Loading output…');
+    const hadStandIn = standInAts(props.tool).length > 0;
+    return toolDetail(filled(), hadStandIn && !outputText(filled()) ? 'No output.' : undefined);
+  };
   const summary = () => toolSummary(props.tool);
-  const detail = () => toolDetail(props.tool);
   const status = () => toolStatus(props.tool);
+  const fetchOutput = () => {
+    const id = props.sessionId;
+    if (!id) return;
+    for (const at of standInAts(filled())) {
+      if (asked.has(at)) continue;
+      asked.add(at);
+      fetchToolOutput(id, at)
+        .then((fields) => setAnswers({ ...answers(), [at]: fields }))
+        // A failed fetch is not told to the user yet: the row stays on
+        // "Loading output…", and opening it again asks again.
+        .catch(() => asked.delete(at));
+    }
+  };
   const line = () => (
     <TraceLine
       status={
@@ -444,8 +480,8 @@ function ToolRow(props: { tool: unknown }): JSX.Element {
     </TraceLine>
   );
   return (
-    <Show when={detail()} fallback={line()}>
-      <TraceCollapsible>
+    <Show when={toolOpenable(props.tool)} fallback={line()}>
+      <TraceCollapsible onOpenChange={(open: boolean) => open && fetchOutput()}>
         <TraceCollapsibleTrigger>{line()}</TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
           <pre class="m-0 max-h-64 overflow-auto font-mono text-xs whitespace-pre-wrap">{detail()}</pre>

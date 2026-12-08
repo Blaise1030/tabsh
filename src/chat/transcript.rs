@@ -55,12 +55,30 @@ pub(crate) fn load(data_dir: &Path, session_id: &str) -> Vec<UiChunk> {
     let Ok(text) = std::fs::read_to_string(path(data_dir, session_id)) else {
         return Vec::new();
     };
-    let mut chunks: Vec<UiChunk> = text
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect();
+    let mut chunks: Vec<UiChunk> = text.lines().filter_map(parse_line).collect();
     seal_open_turn(data_dir, session_id, &mut chunks);
     chunks
+}
+
+/// The `n`th chunk (1-based, as `load` counts) of a card's transcript, read
+/// without sealing an open turn or writing anything: it stops at chunk `n`.
+/// `None` for `n` of 0, one past the end, or a missing file.
+pub(crate) fn chunk_at(data_dir: &Path, session_id: &str, n: u64) -> Option<UiChunk> {
+    use std::io::BufRead;
+    if n == 0 || !valid_id(session_id) {
+        return None;
+    }
+    let file = std::fs::File::open(path(data_dir, session_id)).ok()?;
+    std::io::BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|line| parse_line(&line))
+        .nth(usize::try_from(n - 1).ok()?)
+}
+
+/// A transcript line as a chunk; an unreadable line is `None`.
+fn parse_line(line: &str) -> Option<UiChunk> {
+    serde_json::from_str(line).ok()
 }
 
 /// Tests count each card's loads (keyed by data dir and card, so tests
@@ -185,5 +203,41 @@ mod tests {
         ));
         // A second load must not append another seal.
         assert_eq!(load(&dir, "card-2").len(), chunks.len());
+    }
+
+    // X2.7: the read for one chunk never seals an open turn, which `load`
+    // does by appending a `turn_end`; a skipped unreadable line is not
+    // counted, as in `load`.
+    #[test]
+    fn chunk_at_reads_the_nth_chunk_and_writes_nothing() {
+        let dir = crate::test_support::scratch();
+        let user = UiChunk::UserText {
+            session_id: "a".into(),
+            text: "go".into(),
+        };
+        let tool = UiChunk::ToolCall {
+            session_id: "a".into(),
+            tool_call: serde_json::json!({"toolCallId": "t", "content": "out"}),
+        };
+        append(&dir, "card-3", &user).unwrap();
+        let file = path(&dir, "card-3");
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        text.push_str("not json\n");
+        std::fs::write(&file, text).unwrap();
+        append(&dir, "card-3", &tool).unwrap();
+        let before = std::fs::read(&file).unwrap();
+
+        assert_eq!(chunk_at(&dir, "card-3", 1), Some(user));
+        assert_eq!(chunk_at(&dir, "card-3", 2), Some(tool));
+        assert_eq!(chunk_at(&dir, "card-3", 0), None);
+        assert_eq!(chunk_at(&dir, "card-3", 3), None, "no seal is read");
+        assert_eq!(chunk_at(&dir, "missing", 1), None);
+        assert_eq!(chunk_at(&dir, "../evil", 1), None);
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "the file is unchanged"
+        );
+        assert_eq!(loads(&dir, "card-3"), 0, "it is not a load");
     }
 }
