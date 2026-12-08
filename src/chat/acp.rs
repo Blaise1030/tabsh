@@ -733,6 +733,12 @@ while True:
         if "show-pid" in text:
             update(sid, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "pid:" + str(os.getpid())}})
+        if "many-tools" in text:
+            for n in range(300):
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t%d" % n,
+                             "title": "tool %d" % n, "status": "completed"})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if "exit-after-turn" in text:
             update(sid, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "exiting"}})
