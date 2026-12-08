@@ -571,7 +571,7 @@ export function Panel(): JSX.Element {
         hidden={!shown()}
         class="flex min-w-0 flex-[0_1_min(calc(var(--panel-width,.45)*100%),max(0px,calc(100%_-_20rem_-_1px)))] flex-col bg-background max-[799px]:flex-[1_1_100%] pointer-coarse:[body:has(.term_.xterm-helper-textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))]"
       >
-        <div class="panel-bar flex h-9 flex-none items-center gap-1 px-1.5 pointer-coarse:h-11">
+        <div class="panel-bar flex h-[2.625rem] flex-none items-center gap-1 px-1.5 pointer-coarse:h-11">
           {/* Under 800px the panel has the screen: this returns to the agent. */}
           <Button
             variant="ghost"
@@ -639,25 +639,28 @@ export function Panel(): JSX.Element {
               </Show>
             </TabsList>
           </Tabs>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={(trigger) => (
-                <Button
-                  {...trigger}
-                  variant="ghost"
-                  size="icon-xs"
-                  class="flex-none"
-                  aria-label="Add panel tab"
-                  title="Add panel tab"
-                >
-                  {icons.plus()}
-                </Button>
-              )}
-            />
-            <DropdownMenuContent aria-label="Panel" side="bottom" align="end" class="min-w-40">
-              <Entries />
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {/* With no tab open, the panel body offers the same entries. */}
+          <Show when={tabCount(card()) > 0}>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={(trigger) => (
+                  <Button
+                    {...trigger}
+                    variant="ghost"
+                    size="icon-xs"
+                    class="flex-none"
+                    aria-label="Add panel tab"
+                    title="Add panel tab"
+                  >
+                    {icons.plus()}
+                  </Button>
+                )}
+              />
+              <DropdownMenuContent aria-label="Panel" side="bottom" align="end" class="min-w-40">
+                <Entries />
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </Show>
         </div>
         {/* Every card's terminals stay here, hidden but for the selected one, so
           xterm and its scrollback outlive a switch of tab or card. The Explorer's
@@ -666,13 +669,16 @@ export function Panel(): JSX.Element {
         <div id="panel-body" class="relative min-h-0 flex-1 overflow-hidden">
           {/* Open with no tab: what it can open, one under another. */}
           <Show when={tabCount(card()) === 0}>
-            <nav aria-label="Open in panel" class="panel-empty absolute inset-0 flex flex-col gap-0.5 p-2">
+            <nav
+              aria-label="Open in panel"
+              class="panel-empty absolute inset-0 flex flex-col items-center justify-center gap-2 p-2"
+            >
               <For each={entriesFor()}>
                 {(entry) => (
                   <Button
-                    variant="ghost"
+                    variant="outline"
                     size="sm"
-                    class="h-8 justify-start gap-2 px-2 font-normal"
+                    class="h-8 w-44 justify-start gap-2 px-3 font-normal"
                     onClick={() => open(entry.kind)}
                   >
                     {entryIcon(entry.kind)}
