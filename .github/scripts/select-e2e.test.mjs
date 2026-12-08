@@ -24,6 +24,15 @@ test('combines feature selections without duplicates', () => {
   });
 });
 
+test('chat changes run the chat specs, the long-thread measure included', () => {
+  for (const path of ['web/src/app/chat/markdown.ts', 'src/chat/routes.rs']) {
+    assert.deepEqual(selectE2e([path]), {
+      mode: 'selected',
+      specs: ['e2e/chat-long-thread.spec.ts', 'e2e/chat-ui.spec.ts', 'e2e/kit.spec.ts', 'e2e/smoke.spec.ts'],
+    });
+  }
+});
+
 test('remote changes run the remote spec', () => {
   for (const path of ['src/remote/listen.rs', 'web/src/app/remote/view.ts']) {
     assert.deepEqual(selectE2e([path]), {

@@ -51,7 +51,7 @@ const featureRules = [
   },
   {
     paths: [/^web\/src\/app\/chat\//, /^src\/chat\//],
-    specs: ['chat-ui', 'kit'],
+    specs: ['chat-long-thread', 'chat-ui', 'kit'],
   },
 ];
 
