@@ -118,9 +118,22 @@ function agentOptions(props: Props) {
     ({ id }) => void load(id),
   );
 
+  // What the user last asked for, shown as checked until the agent answers, so
+  // arrow keys pressed faster than the agent replies keep the checked radio
+  // under the focused one. A pick made while a write is open waits its turn:
+  // only the last one is sent.
+  const [target, setTarget] = syncSignal<{ id: string; value: string } | null>(null);
+  let queued: { id: string; value: string } | null = null;
+
   const choose = async (option: ChatConfigOption, value: string) => {
-    if (props.busy || pending() || value === option.current) return;
+    if (props.busy || value === option.current) return;
+    if (pending()) {
+      queued = { id: option.id, value };
+      setTarget(queued);
+      return;
+    }
     setPending(true);
+    setTarget({ id: option.id, value });
     try {
       if (legacy) {
         // The old route answers with that one list: swap it in.
@@ -131,13 +144,19 @@ function agentOptions(props: Props) {
       }
       props.onError(null);
     } catch (e) {
+      queued = null;
       props.onError(e instanceof ApiError ? e.message : `Could not change the ${option.name.toLowerCase()}.`);
     } finally {
       setPending(false);
+      const next = queued;
+      queued = null;
+      setTarget(null);
+      const again = next && options().find((o) => o.id === next.id);
+      if (next && again) void choose(again, next.value);
     }
   };
 
-  return { options, pending, choose };
+  return { options, pending, target, choose };
 }
 
 /** The composer's settings button, and the dialog behind it. */
@@ -190,7 +209,7 @@ export function ModelPopover(props: Props): JSX.Element {
                 }}
               >
                 <PopoverTrigger
-                  disabled={props.busy || agent.pending()}
+                  disabled={props.busy || (agent.pending() && !open())}
                   render={(trigger) => (
                     <InputGroupButton
                       {...trigger}
@@ -211,10 +230,10 @@ export function ModelPopover(props: Props): JSX.Element {
                   side="top"
                   align="start"
                   initialFocus="input"
-                  class="w-auto flex-row gap-0 p-0"
+                  class="w-auto max-w-[calc(100vw-1rem)] flex-row gap-0 p-0"
                 >
                   <Command
-                    class="w-64"
+                    class="w-64 min-w-0 shrink"
                     filter={false}
                     query={query()}
                     onQueryChange={(next: string) => setQuery(next)}
@@ -262,7 +281,7 @@ export function ModelPopover(props: Props): JSX.Element {
                   </Command>
                   <Show when={roles().effort}>
                     {(effort) => (
-                      <div class="flex w-40 flex-col gap-2 border-l p-2">
+                      <div class="flex w-40 shrink-0 flex-col gap-2 border-l p-2">
                         <h3 class="flex items-baseline justify-between gap-2 px-1 text-xs">
                           <span class="font-medium">Reasoning</span>
                           <span class="truncate text-muted-foreground">{current()?.name ?? model().current}</span>
@@ -270,7 +289,8 @@ export function ModelPopover(props: Props): JSX.Element {
                         <SegmentedControl
                           aria-label="Reasoning"
                           orientation="vertical"
-                          value={effort().current}
+                          disabled={props.busy}
+                          value={agent.target()?.id === effort().id ? agent.target()?.value : effort().current}
                           onValueChange={(value: string | null) => {
                             if (value) void agent.choose(effort(), value);
                           }}

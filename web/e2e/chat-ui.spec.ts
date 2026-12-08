@@ -991,6 +991,54 @@ test('the Reasoning group lists the agent levels, sets one and follows the model
   await expect(dialog.getByRole('heading', { name: /Reasoning/ })).toContainText('Smart');
 });
 
+// F3.5 against an agent that answers slowly: arrow keys pressed faster than the
+// agent replies keep the checked level under the focused one, and the last
+// level is the one the agent holds.
+test('Reasoning arrow keys pressed faster than the agent answers end on the last level', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await page.route('**/api/sessions/*/chat/config', async (route) => {
+    if (route.request().method() === 'POST') await new Promise((done) => setTimeout(done, 600));
+    await route.continue();
+  });
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const model = chat(page).getByRole('button', { name: 'Model', exact: true });
+  await model.click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  const radio = (name: string) =>
+    dialog.getByRole('radiogroup', { name: 'Reasoning' }).getByRole('radio', { name, exact: true });
+  await radio('Low').click();
+  await expect(model).toContainText('Fast Low');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  // Focus is on High while the agent is still answering: High is the one checked.
+  await expect(radio('High')).toBeFocused();
+  await expect(radio('High')).toBeChecked();
+  await expect(model).toContainText('Fast High');
+  await expect(radio('Medium')).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('reasoning_effort=high');
+});
+
+// The dialog is two columns wide with a Reasoning column: on a phone it still
+// fits the screen.
+test('the model dialog with a Reasoning column fits a phone screen', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await chat(page).getByRole('button', { name: 'Model', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  await expect(dialog.getByRole('radiogroup', { name: 'Reasoning' })).toBeVisible();
+  const box = (await dialog.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await expect(dialog.getByRole('radio').last()).toBeInViewport();
+});
+
 // F3.4: an agent that advertises no effort option gets no Reasoning column.
 test('an agent with no effort option shows no Reasoning column', async ({ page, daemon, project }) => {
   await openCardWith(page, daemon, project, 'Models only', 'fake-agent --profile models-only');
