@@ -344,7 +344,9 @@ test('F6.3: a status reads as added, modified, deleted or renamed, and a rename 
   assert.equal(changeNote({ path: 'b', status: 'M' }), null);
 });
 
-test('skippedNote says in a few words why a changed file has no lines', () => {
-  assert.equal(skippedNote('not-a-file'), 'Not a regular file');
+test('skippedNote says in a few words why a changed file has no lines, for each reason', () => {
+  assert.equal(skippedNote('binary'), 'Binary file');
   assert.equal(skippedNote('too-large'), 'Too large to show');
+  assert.equal(skippedNote('budget'), 'Not shown: too many changes');
+  assert.equal(skippedNote('not-a-file'), 'Not a regular file');
 });

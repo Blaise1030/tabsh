@@ -89,13 +89,18 @@ export interface Changes {
   skipped: { path: string; reason: SkipReason }[];
 }
 // Why a changed file has no lines in the patch.
-export type SkipReason = 'too-large' | 'not-a-file';
+export type SkipReason = 'binary' | 'too-large' | 'budget' | 'not-a-file';
 
 const STATUS_LABELS: Record<ChangeStatus, string> = { A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed' };
 export const statusLabel = (status: ChangeStatus): string => STATUS_LABELS[status];
 
 // What a section says in place of lines.
-const SKIP_NOTES: Record<SkipReason, string> = { 'too-large': 'Too large to show', 'not-a-file': 'Not a regular file' };
+const SKIP_NOTES: Record<SkipReason, string> = {
+  binary: 'Binary file',
+  'too-large': 'Too large to show',
+  budget: 'Not shown: too many changes',
+  'not-a-file': 'Not a regular file',
+};
 export const skippedNote = (reason: SkipReason): string => SKIP_NOTES[reason];
 
 // What a rename adds to its row: where the file was.

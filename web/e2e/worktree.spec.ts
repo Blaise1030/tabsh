@@ -1158,6 +1158,7 @@ test('F4.1, F4.2: a .ts diff has token colours, a .txt one has a single colour, 
     writeFileSync(path.join(wt, 'a.ts'), 'export const a = "two";\n');
     writeFileSync(path.join(wt, 'notes.txt'), 'export const a = "two";\n');
     await pickTheme(page, 'Nord');
+    await expect(page.locator('html')).toHaveClass(/\bdark\b/);
     await pickPanelEntry(page, 'Pull request');
     await expect(diffLine(changeRow(page, 'a.ts'), 'change-addition')).toHaveText('export const a = "two";', {
       timeout: 20_000,
@@ -1169,6 +1170,14 @@ test('F4.1, F4.2: a .ts diff has token colours, a .txt one has a single colour, 
     // Every token of the .txt line is one colour.
     expect(new Set(await tokenColours(changeRow(page, 'notes.txt'))).size).toBeLessThanOrEqual(1);
 
+    // The colours are the app's own variables, read live: change one and its tokens change.
+    const keyword = (await tokenColours(changeRow(page, 'a.ts')))[0];
+    await page.evaluate(() => document.documentElement.style.setProperty('--syntax-keyword', 'rgb(1, 2, 3)'));
+    await expect.poll(async () => (await tokenColours(changeRow(page, 'a.ts')))[0]).toBe('rgb(1, 2, 3)');
+    expect(keyword).not.toBe('rgb(1, 2, 3)');
+    await page.evaluate(() => document.documentElement.style.removeProperty('--syntax-keyword'));
+    await expect.poll(async () => (await tokenColours(changeRow(page, 'a.ts')))[0]).toBe(keyword);
+
     // The app goes light: the same tokens take other colours, and the page is not reloaded.
     const dark = await tokenColours(changeRow(page, 'a.ts'));
     await page.evaluate(() => {
@@ -1178,6 +1187,42 @@ test('F4.1, F4.2: a .ts diff has token colours, a .txt one has a single colour, 
     await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
     await expect.poll(async () => JSON.stringify(await tokenColours(changeRow(page, 'a.ts')))).not.toBe(JSON.stringify(dark));
     expect(await page.evaluate(() => (window as unknown as { __kept?: number }).__kept)).toBe(1);
+  });
+});
+
+// F3.1, F3.2: a file git can't show as text, or whose diff is too big, is named with a reason and
+// the rest still show. (The 2 MB budget, F3.3, is proved in the daemon's tests: about 2 MB of
+// diff in a browser is slow and shows nothing they don't.)
+test('F3.1, F3.2: a binary file and a 300 KB one are named with a reason, the other file shows its diff, and the big one still opens', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    writeFileSync(path.join(repo, 'a-bin.dat'), Buffer.from([1, 0, 2, 0, 3]));
+    writeFileSync(path.join(repo, 'b-big.txt'), 'base\n');
+    writeFileSync(path.join(repo, 'c-small.txt'), 'small\n');
+    runGit(repo, 'add', '.');
+    runGit(repo, 'commit', '-qm', 'base files');
+    runGit(repo, 'push', 'origin', 'main');
+    const id = await openNewCard(page, repo, 'Big and binary', true);
+    const wt = wtOf(daemon, id);
+    writeFileSync(path.join(wt, 'a-bin.dat'), Buffer.from([9, 0, 8, 0, 7, 0]));
+    writeFileSync(path.join(wt, 'b-big.txt'), `${'0123456789'.repeat(9)}\n`.repeat(3_400));
+    writeFileSync(path.join(wt, 'c-small.txt'), 'small\nedited\n');
+    await pickPanelEntry(page, 'Pull request');
+
+    await expect(diffLine(changeRow(page, 'c-small.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
+    await expect(changeRow(page, 'a-bin.dat')).toContainText('Binary file');
+    await expect(changeRow(page, 'b-big.txt')).toContainText('Too large to show');
+    for (const file of ['a-bin.dat', 'b-big.txt']) {
+      await expect(changeRow(page, file).locator('[data-line]')).toHaveCount(0);
+      await expect(changeRow(page, file).locator('diffs-container')).toHaveCount(0);
+    }
+    // The file that shows has no note, and the big one's name still opens its File tab (F2).
+    await expect(changeRow(page, 'c-small.txt')).not.toContainText('Too large');
+    await changeRow(page, 'b-big.txt').getByRole('button').click();
+    await expect(panelTab(page, 'b-big.txt')).toHaveAttribute('aria-selected', 'true');
+    await expect(panelTab(page, 'Pull request')).toBeVisible();
   });
 });
 
