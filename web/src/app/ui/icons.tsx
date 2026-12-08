@@ -70,6 +70,7 @@ export const icons: Record<
   | 'shieldOff'
   | 'map'
   | 'bot'
+  | 'circleDashed'
   | 'info'
   | 'activity'
   | 'back'
@@ -351,6 +352,19 @@ export const icons: Record<
       <path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z" />
       <path d="M15 5.764v15" />
       <path d="M9 3.236v15" />
+    </>
+  )),
+  // Lucide's circle-dashed: a neutral mark, for a mode no pattern names.
+  circleDashed: lucide(() => (
+    <>
+      <path d="M10.1 2.182a10 10 0 0 1 3.8 0" />
+      <path d="M13.9 21.818a10 10 0 0 1-3.8 0" />
+      <path d="M17.609 3.721a10 10 0 0 1 2.69 2.7" />
+      <path d="M2.182 13.9a10 10 0 0 1 0-3.8" />
+      <path d="M20.279 17.609a10 10 0 0 1-2.7 2.69" />
+      <path d="M21.818 10.1a10 10 0 0 1 0 3.8" />
+      <path d="M3.721 6.391a10 10 0 0 1 2.7-2.69" />
+      <path d="M6.391 20.279a10 10 0 0 1-2.69-2.7" />
     </>
   )),
   bot: lucide(() => (
