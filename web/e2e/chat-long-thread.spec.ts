@@ -120,6 +120,8 @@ test('a streamed reply costs as much per flush at 500 turns as at 20', { tag: '@
   const figures = `20 turns: ${short.toFixed(3)} ms/flush; 500 turns: ${long.toFixed(3)} ms/flush`;
   console.log(`F3.1 ${figures}`);
   test.info().annotations.push({ type: 'F3.1', description: figures });
-  // Within 2x of the short thread, or under the timer's 1 ms noise floor.
-  expect(long < 1 || long <= 2 * short, figures).toBe(true);
+  // Within 3x of the short thread, or under 5 ms (spec F3.1, revision 4).
+  // Page-level :has() style recalculation outside chat still grows with the
+  // page; #312 removes it and restores the 2x bound.
+  expect(long < 5 || long <= 3 * short, figures).toBe(true);
 });

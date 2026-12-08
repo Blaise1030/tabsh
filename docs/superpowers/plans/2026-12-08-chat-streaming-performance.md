@@ -1,7 +1,7 @@
 # Chat streaming performance (Phase A): slice plan
 
 - Status: approved (2026-12-08)
-- Spec: docs/superpowers/specs/2026-12-08-chat-streaming-performance-design.md (revision 3)
+- Spec: docs/superpowers/specs/2026-12-08-chat-streaming-performance-design.md (revision 4)
 - Parent: #296
 
 ```mermaid
@@ -125,7 +125,7 @@ Every slice that changes `web/src` rebuilds the embedded app in the same commit 
 - Flow: `user watches a long Markdown reply stream at the end of a thread with hundreds of turns → it stays as smooth as in a new thread, and earlier paragraphs, lists and code blocks stay put`
 - Acceptance criteria:
   - F3.1: An e2e test, driven by `web/e2e/fake-agent.py`, streams the same reply twice: at the end of a 20-turn thread and at the end of a 500-turn thread. It measures main-thread time per flush as the sum of the CDP `Performance.getMetrics` `ScriptDuration`, `LayoutDuration` and `RecalcStyleDuration` over the whole stream, divided by the number of flushes, so it includes rendering. Then:
-    - at 500 turns that figure is within 2× of the 20-turn figure, or under 1 ms (the timer's noise floor);
+    - at 500 turns that figure is within 3× of the 20-turn figure, or under 5 ms (relaxed from 2× or 1 ms by the owner on 2026-12-08; #312 restores 2×);
     - the PR records both figures twice: once at a first commit that adds only the measurement, and once after the change.
   - F3.5: Given a transcript with 500 turns, when a delta is applied, then:
     - every block except the tip is the same object;
