@@ -1477,22 +1477,6 @@ test('Reasoning arrow keys pressed faster than the agent answers end on the last
   await expect(chat(page)).toContainText('reasoning_effort=high');
 });
 
-// The dialog is two columns wide with a Reasoning column: on a phone it still
-// fits the screen.
-test('the model dialog with a Reasoning column fits a phone screen', async ({ page, daemon, project }) => {
-  await openApp(page, daemon);
-  await openUiCard(page, project, 'Say hello');
-  await page.setViewportSize({ width: 390, height: 844 });
-  await chat(page).getByRole('button', { name: 'Model', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Model' });
-  await expect(dialog.getByRole('radiogroup', { name: 'Reasoning' })).toBeVisible();
-  const box = (await dialog.boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(390);
-  await expect(dialog.getByRole('radio').last()).toBeInViewport();
-  await expect(dialog.getByRole('switch', { name: 'Ultracode' })).toBeInViewport({ ratio: 1 });
-});
-
 // F3.4: an agent that advertises no effort option gets no Reasoning column.
 test('an agent with no effort option shows no Reasoning column', async ({ page, daemon, project }) => {
   await openCardWith(page, daemon, project, 'Models only', 'fake-agent --profile models-only');
@@ -1594,4 +1578,45 @@ test('an agent with no speed or ultracode option shows neither in the bottom bar
   await expect(dialog.getByRole('radiogroup', { name: 'Speed' })).toHaveCount(0);
   await expect(dialog.getByRole('radio', { name: 'Fast', exact: true })).toHaveCount(0);
   await expect(dialog.getByRole('switch', { name: 'Ultracode' })).toHaveCount(0);
+});
+
+// On a narrow screen the Model dialog fits the viewport: Reasoning moves under
+// the model list as a row, so no level is cut off at the screen's edge.
+test('the Model dialog fits a phone-width screen with Reasoning under the list', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await chat(page).getByRole('button', { name: 'Model', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  await expectInViewport(page, dialog);
+  const reasoning = dialog.getByRole('radiogroup', { name: 'Reasoning' });
+  await expect(reasoning).toHaveAttribute('aria-orientation', 'horizontal');
+  for (const level of await reasoning.getByRole('radio').all()) await expectInViewport(page, level);
+  const list = await dialog.getByRole('listbox').boundingBox();
+  const levels = await reasoning.boundingBox();
+  expect(levels!.y).toBeGreaterThanOrEqual(list!.y + list!.height);
+  await expect(dialog.getByRole('switch', { name: 'Ultracode' })).toBeInViewport({ ratio: 1 });
+  // A pick still works there.
+  await reasoning.getByRole('radio', { name: 'High', exact: true }).click();
+  await expect(chat(page).getByRole('button', { name: 'Model', exact: true })).toContainText('High');
+});
+
+// On a touch phone the dialog opens without focusing the search field, so no
+// on-screen keyboard covers the models.
+test('the Model dialog on a touch phone does not focus the search field', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await expect.poll(() => page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+  await chat(page).getByRole('button', { name: 'Model', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  await expect(dialog).toBeFocused();
+  await expect(dialog.getByRole('combobox', { name: 'Search models' })).not.toBeFocused();
+  await expect(dialog.getByRole('option', { name: 'Smart' })).toBeVisible();
 });
