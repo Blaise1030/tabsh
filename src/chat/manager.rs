@@ -283,6 +283,15 @@ pub(crate) struct Subscription {
     pub rx: Option<broadcast::Receiver<UiChunk>>,
 }
 
+/// Why `ChatManager::chunk_at` has no chunk to give.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ChunkAtError {
+    /// The epoch is not the card's current one: positions may have moved.
+    Stale,
+    /// No chunk at that position (0, past the history, or no history).
+    Missing,
+}
+
 /// A start in flight: its handshake runs outside every lock, waiters
 /// park on `done` until the live chat (or the failure) is published.
 struct Starting {
@@ -1198,6 +1207,35 @@ impl ChatManager {
                 .clone(),
             None => self.load(session_id),
         }
+    }
+
+    /// The chunk at history position `n` (1-based) of the card's `epoch`.
+    /// Reads only: with an agent live, the one chunk under the history lock
+    /// (never `history()`, which clones them all); with none, the file, up to
+    /// chunk `n` and without sealing an open turn. Blocking: call it off the
+    /// async workers.
+    pub(crate) fn chunk_at(
+        &self,
+        session_id: &str,
+        epoch: &str,
+        n: u64,
+    ) -> Result<UiChunk, ChunkAtError> {
+        if let Some(live) = self.live(session_id) {
+            let history = live.history.lock().unwrap_or_else(|e| e.into_inner());
+            if self.epoch(&live.generation) != epoch {
+                return Err(ChunkAtError::Stale);
+            }
+            return usize::try_from(n)
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|i| history.chunks.get(i))
+                .cloned()
+                .ok_or(ChunkAtError::Missing);
+        }
+        if self.epoch(&self.generation(session_id)) != epoch {
+            return Err(ChunkAtError::Stale);
+        }
+        transcript::chunk_at(&self.inner.data_dir, session_id, n).ok_or(ChunkAtError::Missing)
     }
 
     /// The card's generation counter, made on first use.
@@ -2165,6 +2203,69 @@ mod tests {
         assert_eq!(chats.subscribe("card-l", None).epoch, idle, "live");
         chats.forget("card-l");
         assert_eq!(chats.subscribe("card-l", None).epoch, idle, "stopped");
+    }
+
+    // X2.6, X2.7, X2.9: one chunk by position, in the card's current epoch
+    // only; with no agent the file is read, and nothing is written.
+    #[test]
+    fn chunk_at_reads_a_position_of_the_current_epoch_from_the_file() {
+        let dir = crate::test_support::scratch();
+        transcript::append(&dir, "card-c", &said("a")).unwrap();
+        transcript::append(&dir, "card-c", &said("b")).unwrap();
+        let chats = ChatManager::new(dir.clone());
+        let epoch = chats.subscribe("card-c", None).epoch;
+        let before = std::fs::read(chats.transcript_path("card-c")).unwrap();
+        assert_eq!(chats.chunk_at("card-c", &epoch, 2), Ok(said("b")));
+        assert_eq!(
+            chats.chunk_at("card-c", &epoch, 0),
+            Err(ChunkAtError::Missing)
+        );
+        assert_eq!(
+            chats.chunk_at("card-c", &epoch, 3),
+            Err(ChunkAtError::Missing)
+        );
+        assert_eq!(
+            chats.chunk_at("card-c", "other-0", 1),
+            Err(ChunkAtError::Stale),
+            "a stale epoch is told apart from a missing position"
+        );
+        assert_eq!(
+            chats.chunk_at("nobody", &chats.subscribe("nobody", None).epoch, 1),
+            Err(ChunkAtError::Missing)
+        );
+        assert_eq!(
+            std::fs::read(chats.transcript_path("card-c")).unwrap(),
+            before
+        );
+    }
+
+    // X2.6: with an agent live, the position is in the live history.
+    #[tokio::test]
+    async fn chunk_at_reads_a_live_chats_history_by_position() {
+        let chats = test_manager();
+        chats
+            .start("card-q", &fake_acp_command(), Path::new("/tmp"), Some("hi"))
+            .await
+            .unwrap();
+        wait_for(&chats, "card-q", "fake reply: hi").await;
+        let epoch = chats.subscribe("card-q", None).epoch;
+        let history = chats.history("card-q");
+        assert!(!history.is_empty());
+        for (i, chunk) in history.iter().enumerate() {
+            assert_eq!(
+                chats.chunk_at("card-q", &epoch, i as u64 + 1).as_ref(),
+                Ok(chunk)
+            );
+        }
+        let past = history.len() as u64 + 1;
+        assert_eq!(
+            chats.chunk_at("card-q", &epoch, past),
+            Err(ChunkAtError::Missing)
+        );
+        assert_eq!(
+            chats.chunk_at("card-q", "old-0", 1),
+            Err(ChunkAtError::Stale)
+        );
     }
 
     // F1.1: a chunk that never reached the file shifts every later position

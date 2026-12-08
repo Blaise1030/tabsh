@@ -20,13 +20,17 @@ use axum::{
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::{manager::ChatError, normalize::UiChunk};
+use super::{
+    manager::{ChatError, ChunkAtError},
+    normalize::{UiChunk, elide_output},
+};
 use crate::AppState;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/sessions/{id}/chat", get(history))
         .route("/api/sessions/{id}/chat/stream", get(stream))
+        .route("/api/sessions/{id}/chat/output", get(output))
         .route("/api/sessions/{id}/chat/message", post(message))
         .route("/api/sessions/{id}/chat/stop", post(stop))
         .route("/api/sessions/{id}/chat/approve", post(approve))
@@ -194,12 +198,20 @@ impl StreamState {
             .map(|m| m.len())
     }
 
-    fn chunk(&mut self, chunk: &UiChunk) -> Event {
+    /// The event for the next chunk. A replayed chunk's big tool output is a
+    /// stand-in naming its own id (see `elide_output`); one read live from
+    /// the broadcast goes out whole, so an open row of a running tool keeps
+    /// updating with no fetch.
+    fn chunk(&mut self, chunk: UiChunk, replayed: bool) -> Event {
         self.sent += 1;
-        let data = serde_json::to_string(chunk).unwrap_or_default();
-        Event::default()
-            .id(format!("{}:{}", self.epoch, self.sent))
-            .data(data)
+        let id = format!("{}:{}", self.epoch, self.sent);
+        let chunk = if replayed {
+            elide_output(chunk, &id)
+        } else {
+            chunk
+        };
+        let data = serde_json::to_string(&chunk).unwrap_or_default();
+        Event::default().id(id).data(data)
     }
 }
 
@@ -274,7 +286,7 @@ fn chat_stream(
                 return Some((Ok(Event::default().event("reset").data(data)), state));
             }
             if let Some(chunk) = state.replay.pop_front() {
-                let event = state.chunk(&chunk);
+                let event = state.chunk(chunk, true);
                 return Some((Ok(event), state));
             }
             // A launch that never became a live chat has no broadcast.
@@ -291,7 +303,7 @@ fn chat_stream(
             match &mut state.rx {
                 Some(rx) => match rx.recv().await {
                     Ok(chunk) => {
-                        let event = state.chunk(&chunk);
+                        let event = state.chunk(chunk, false);
                         return Some((Ok(event), state));
                     }
                     // More than the channel holds went by: take them from
@@ -320,6 +332,50 @@ fn chat_stream(
             }
         }
     })
+}
+
+#[derive(Deserialize)]
+struct OutputQuery {
+    at: String,
+}
+
+/// `GET …/chat/output?at=<epoch>:<n>`: the `content` and `rawOutput` of the
+/// tool chunk at history position `n`, whole, as recorded. The page asks for
+/// it when the user opens a row whose replay held a stand-in. A read only:
+/// the file read runs off the async workers and never writes.
+async fn output(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<OutputQuery>,
+) -> Response {
+    if card_row(&st, &id).is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some((epoch, n)) = resume_param(&query.at) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let (epoch, chats) = (epoch.to_string(), st.chats.clone());
+    let chunk = match tokio::task::spawn_blocking(move || chats.chunk_at(&id, &epoch, n)).await {
+        Ok(Ok(chunk)) => chunk,
+        Ok(Err(ChunkAtError::Stale)) => return StatusCode::GONE.into_response(),
+        Ok(Err(ChunkAtError::Missing)) => return StatusCode::NOT_FOUND.into_response(),
+        Err(e) => {
+            eprintln!("chat output read failed: {e}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let (UiChunk::ToolCall { tool_call, .. } | UiChunk::ToolCallUpdate { tool_call, .. }) = chunk
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    // The output can hold secrets: keep it out of the browser's disk cache.
+    let mut out = serde_json::Map::new();
+    for key in ["content", "rawOutput"] {
+        if let Some(value) = tool_call.get(key) {
+            out.insert(key.to_string(), value.clone());
+        }
+    }
+    ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(out)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -1613,6 +1669,7 @@ mod tests {
         let mut sse = SseReader {
             body: Box::pin(res.into_body().into_data_stream()),
             buf: String::new(),
+            bytes: 0,
         };
         let replay = sse.reset_and_replay().await;
         assert_eq!(
@@ -1830,6 +1887,8 @@ mod tests {
             Box<dyn futures_util::Stream<Item = Result<axum::body::Bytes, axum::Error>> + Send>,
         >,
         buf: String,
+        /// Bytes of body read so far.
+        bytes: usize,
     }
 
     impl SseReader {
@@ -1863,6 +1922,7 @@ mod tests {
                     .ok()?
                     .expect("SSE stream ended")
                     .unwrap();
+                self.bytes += bytes.len();
                 self.buf.push_str(&String::from_utf8_lossy(&bytes));
             }
         }
@@ -1908,6 +1968,7 @@ mod tests {
         SseReader {
             body: Box::pin(res.into_body().into_data_stream()),
             buf: String::new(),
+            bytes: 0,
         }
     }
 
@@ -2143,6 +2204,613 @@ mod tests {
             .collect();
         assert_eq!(frames.iter().map(Frame::json).collect::<Vec<_>>(), history);
         st.chats.forget(&id);
+    }
+
+    fn tool_chunk(kind: &str, id: &str, fields: serde_json::Value) -> UiChunk {
+        let mut call =
+            serde_json::json!({"toolCallId": id, "title": "Read", "status": "completed"});
+        call.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        match kind {
+            "tool_call" => UiChunk::ToolCall {
+                session_id: "acp-1".into(),
+                tool_call: call,
+            },
+            _ => UiChunk::ToolCallUpdate {
+                session_id: "acp-1".into(),
+                tool_call: call,
+            },
+        }
+    }
+
+    fn big_text() -> String {
+        "o".repeat(3000)
+    }
+
+    /// A finished card whose transcript holds exactly `chunks`.
+    async fn card_with(st: &AppState, chunks: &[UiChunk]) -> String {
+        let id = finished_card(st, &[]).await;
+        for chunk in chunks {
+            crate::chat::transcript::append(&data_dir(st, &id), &id, chunk).unwrap();
+        }
+        id
+    }
+
+    /// A history that holds each case of the elision rule, by position:
+    /// 1 text, 2 big `content`, 3 big `rawOutput` beside small `content`,
+    /// 4 small `content`, 5 a big `permission`, 6 a big thought.
+    fn mixed_history() -> Vec<UiChunk> {
+        let big = big_text();
+        vec![
+            said("hello"),
+            tool_chunk(
+                "tool_call",
+                "t1",
+                serde_json::json!({"content": [{"type": "content", "content": {"type": "text", "text": big}}]}),
+            ),
+            tool_chunk(
+                "tool_call_update",
+                "t1",
+                serde_json::json!({"rawOutput": big, "content": "small"}),
+            ),
+            tool_chunk("tool_call", "t2", serde_json::json!({"content": "small"})),
+            UiChunk::Permission {
+                session_id: "acp-1".into(),
+                request_id: "7".into(),
+                tool_call: serde_json::json!({"toolCallId": "t3", "content": big}),
+                options: serde_json::json!([]),
+            },
+            UiChunk::ThoughtDelta {
+                session_id: "acp-1".into(),
+                text: big,
+            },
+        ]
+    }
+
+    fn stand_in(epoch: &str, n: u64) -> serde_json::Value {
+        serde_json::json!({"tabsh_elided": {"at": format!("{epoch}:{n}")}})
+    }
+
+    /// X1.1–X1.3: the replay swaps each big tool field for a stand-in that
+    /// names the chunk's own id; nothing else, and no chunk, is changed.
+    fn assert_elided(frames: &[Frame], epoch: &str, from: u64) {
+        let history: Vec<serde_json::Value> = mixed_history()
+            .iter()
+            .map(|c| serde_json::to_value(c).unwrap())
+            .collect();
+        for frame in frames {
+            let n = frame.n();
+            let mut want = history[n as usize - 1].clone();
+            match n {
+                2 => want["tool_call"]["content"] = stand_in(epoch, n),
+                3 => want["tool_call"]["rawOutput"] = stand_in(epoch, n),
+                _ => {}
+            }
+            assert_eq!(frame.json(), want, "chunk {n}");
+        }
+        assert_eq!(positions(frames), (from..=6).collect::<Vec<_>>());
+    }
+
+    // X1.1–X1.4: a new connection and a usable resume both elide.
+    #[tokio::test]
+    async fn a_replay_elides_big_tool_output_by_the_chunks_own_id() {
+        let st = test_state();
+        let id = card_with(&st, &mixed_history()).await;
+        let epoch = st.chats.subscribe(&id, None).epoch;
+
+        let mut sse = open_stream(&st, &id, None).await;
+        let replay = sse.reset_and_replay().await;
+        assert_elided(&replay, &epoch, 1);
+
+        let mut sse = open_stream(&st, &id, Some(&format!("{epoch}:2"))).await;
+        let mut resumed = Vec::new();
+        for _ in 0..4 {
+            resumed.push(sse.expect().await);
+        }
+        assert!(resumed.iter().all(|f| f.event.is_none()), "no reset");
+        assert_elided(&resumed, &epoch, 3);
+    }
+
+    // X1.4: an idle stream that picks up chunks an agent wrote elides too.
+    #[tokio::test]
+    async fn an_idle_stream_elides_the_chunks_it_picks_up() {
+        let st = test_state();
+        let id = card_with(&st, &[said("a")]).await;
+        let mut sse = open_stream(&st, &id, None).await;
+        let replay = sse.reset_and_replay().await;
+        let epoch = replay[0].epoch();
+        let big = tool_chunk(
+            "tool_call",
+            "t1",
+            serde_json::json!({"content": big_text()}),
+        );
+        crate::chat::transcript::append(&data_dir(&st, &id), &id, &big).unwrap();
+        let picked = sse.expect().await;
+        assert_eq!(picked.n(), 2);
+        assert_eq!(picked.json()["tool_call"]["content"], stand_in(&epoch, 2));
+    }
+
+    // X1.4: the chunks after a lag come from the history, so they elide;
+    // X3.1: a chunk read live from the broadcast is whole.
+    #[tokio::test]
+    async fn a_lag_resubscribe_elides_and_a_live_chunk_never_does() {
+        let st = test_state();
+        let id = create_ui_card(&st, "hi").await;
+        move_in_progress(&st, &id).await;
+        wait_live(&st, &id).await;
+        wait_for_text(&st, &id, "fake reply: hi").await;
+
+        // Live: the stream is read as the chunk is recorded.
+        let mut sse = open_stream(&st, &id, None).await;
+        sse.reset_and_replay().await;
+        let (code, _) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/message"),
+            serde_json::json!({"text": "big-tools-1"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::ACCEPTED);
+        let live = loop {
+            let frame = sse.expect().await;
+            if frame.json()["type"] == "tool_call" {
+                break frame;
+            }
+        };
+        let content = live.json()["tool_call"]["content"].to_string();
+        assert!(
+            content.len() > 3000 && !content.contains("tabsh_elided"),
+            "{}",
+            &content[..80]
+        );
+
+        // Lagged: the stream is not read while 300 big calls go by.
+        let lags = lag_count(&id);
+        let mut sse = open_stream(&st, &id, None).await;
+        let (code, _) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/message"),
+            serde_json::json!({"text": "big-tools-300"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::ACCEPTED);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let total = loop {
+            let history = st.chats.history(&id);
+            let calls = history.iter().filter(|c| matches!(c, UiChunk::ToolCall { tool_call, .. } if tool_call["toolCallId"].as_str().is_some_and(|t| t.starts_with('b')))).count();
+            if matches!(history.last(), Some(UiChunk::TurnEnd { .. })) && calls == 301 {
+                break history.len() as u64;
+            }
+            assert!(std::time::Instant::now() < deadline, "the tools never came");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+        let mut frames = sse.reset_and_replay().await;
+        while frames.last().map(Frame::n) != Some(total) {
+            frames.push(sse.expect().await);
+        }
+        assert!(lag_count(&id) > lags, "the receiver lagged");
+        let calls: Vec<&Frame> = frames
+            .iter()
+            .filter(|f| {
+                f.json()["type"] == "tool_call"
+                    && f.json()["tool_call"]["toolCallId"]
+                        .as_str()
+                        .is_some_and(|t| t.starts_with('b'))
+            })
+            .collect();
+        assert_eq!(calls.len(), 301);
+        for frame in calls.iter().skip(1) {
+            assert_eq!(
+                frame.json()["tool_call"]["content"],
+                stand_in(&frame.epoch(), frame.n()),
+                "chunk {}",
+                frame.n()
+            );
+        }
+        st.chats.forget(&id);
+    }
+
+    /// `GET …/chat/output?at=…`: status, headers and JSON body.
+    async fn output_of(
+        st: &AppState,
+        id: &str,
+        at: &str,
+    ) -> (StatusCode, axum::http::HeaderMap, serde_json::Value) {
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/api/sessions/{id}/chat/output?at={at}"))
+            .header("Host", "127.0.0.1:7681")
+            .header("Authorization", format!("Bearer {}", st.token))
+            .extension(crate::test_support::loopback_peer())
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let res = crate::state::router(st.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        let (code, headers) = (res.status(), res.headers().clone());
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (
+            code,
+            headers,
+            serde_json::from_slice(&bytes).unwrap_or_default(),
+        )
+    }
+
+    // X2.6 + X6.3: the answer is the recorded fields, whole, for the chunk
+    // the stand-in names; only those two fields, only if recorded; never cached.
+    #[tokio::test]
+    async fn the_output_route_returns_the_recorded_fields_whole_and_uncached() {
+        let st = test_state();
+        let id = card_with(&st, &mixed_history()).await;
+        let mut sse = open_stream(&st, &id, None).await;
+        let replay = sse.reset_and_replay().await;
+        // Follow a stand-in the way the page does.
+        let at = replay[1].json()["tool_call"]["content"]["tabsh_elided"]["at"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let (code, headers, body) = output_of(&st, &id, &at).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(headers[axum::http::header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            body,
+            serde_json::json!({"content": [{"type": "content", "content": {"type": "text", "text": big_text()}}]})
+        );
+
+        let epoch = replay[0].epoch();
+        let (_, _, body) = output_of(&st, &id, &format!("{epoch}:3")).await;
+        assert_eq!(
+            body,
+            serde_json::json!({"content": "small", "rawOutput": big_text()})
+        );
+        // A call that recorded neither field answers an empty object.
+        let bare = card_with(&st, &[tool_chunk("tool_call", "t", serde_json::json!({}))]).await;
+        let bare_epoch = st.chats.subscribe(&bare, None).epoch;
+        assert_eq!(
+            output_of(&st, &bare, &format!("{bare_epoch}:1")).await.2,
+            serde_json::json!({})
+        );
+    }
+
+    // X2.6, X6.2, X6.3, X2.9: the statuses.
+    #[tokio::test]
+    async fn the_output_route_refuses_what_it_cannot_answer() {
+        let st = test_state();
+        let id = card_with(&st, &mixed_history()).await;
+        let epoch = st.chats.subscribe(&id, None).epoch;
+        for (at, want) in [
+            (format!("{epoch}:0"), StatusCode::NOT_FOUND),
+            (format!("{epoch}:7"), StatusCode::NOT_FOUND),
+            (format!("{epoch}:1"), StatusCode::NOT_FOUND), // a text chunk
+            (format!("{epoch}:5"), StatusCode::NOT_FOUND), // a permission
+            (format!("{epoch}:6"), StatusCode::NOT_FOUND), // a thought
+            ("other-0:2".to_string(), StatusCode::GONE),
+            ("nocolon".to_string(), StatusCode::BAD_REQUEST),
+            (format!("{epoch}:x"), StatusCode::BAD_REQUEST),
+            (format!("{epoch}:-1"), StatusCode::BAD_REQUEST),
+            (
+                format!("{epoch}:18446744073709551616"),
+                StatusCode::BAD_REQUEST,
+            ),
+            (format!("{epoch}:"), StatusCode::BAD_REQUEST),
+            (String::new(), StatusCode::BAD_REQUEST),
+        ] {
+            let (code, _, body) = output_of(&st, &id, &at).await;
+            assert_eq!(code, want, "at={at:?}");
+            assert!(body.get("content").is_none(), "no output in {at:?}: {body}");
+        }
+        // No card: 404, whatever the epoch.
+        assert_eq!(
+            output_of(&st, "nobody", &format!("{epoch}:2")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            output_of(&st, "nobody", "other-0:2").await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    // X6.2: the position names a chunk of this card only.
+    #[tokio::test]
+    async fn the_output_route_never_answers_with_another_cards_chunk() {
+        let st = test_state();
+        let mine = card_with(
+            &st,
+            &[tool_chunk(
+                "tool_call",
+                "a",
+                serde_json::json!({"content": "mine"}),
+            )],
+        )
+        .await;
+        let _theirs = card_with(
+            &st,
+            &[
+                tool_chunk("tool_call", "b", serde_json::json!({"content": "theirs 1"})),
+                tool_chunk("tool_call", "c", serde_json::json!({"content": "theirs 2"})),
+            ],
+        )
+        .await;
+        let epoch = st.chats.subscribe(&mine, None).epoch;
+        assert_eq!(
+            output_of(&st, &mine, &format!("{epoch}:1")).await.2["content"],
+            "mine"
+        );
+        // Position 2 exists only in the other card's transcript.
+        assert_eq!(
+            output_of(&st, &mine, &format!("{epoch}:2")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        // An id that is not a card, however it is spelt, reads no file.
+        for id in ["..%2F..%2Felsewhere", "%2e%2e", "a%2Fb"] {
+            assert_eq!(
+                output_of(&st, id, &format!("{epoch}:1")).await.0,
+                StatusCode::NOT_FOUND,
+                "{id}"
+            );
+        }
+    }
+
+    // X2.7: a read never seals an open turn in the file; the stream's load does.
+    #[tokio::test]
+    async fn the_output_route_writes_nothing_to_the_transcript() {
+        let st = test_state();
+        let open = vec![
+            UiChunk::UserText {
+                session_id: "acp-1".into(),
+                text: "go".into(),
+            },
+            tool_chunk("tool_call", "t1", serde_json::json!({"content": "out"})),
+        ];
+        let id = card_with(&st, &open).await;
+        let file = st.chats.transcript_path(&id);
+        let before = std::fs::read(&file).unwrap();
+        let epoch = st.chats.subscribe(&id, None).epoch; // loads: seals the turn
+        let sealed = std::fs::read(&file).unwrap();
+        assert!(
+            sealed.len() > before.len(),
+            "the stream's load sealed the open turn"
+        );
+        // The tool chunk keeps its position either way.
+        let (code, _, body) = output_of(&st, &id, &format!("{epoch}:2")).await;
+        assert_eq!(
+            (code, body["content"].as_str()),
+            (StatusCode::OK, Some("out"))
+        );
+
+        let unsealed = card_with(&st, &open).await;
+        let file = st.chats.transcript_path(&unsealed);
+        let before = std::fs::read(&file).unwrap();
+        let epoch = st.chats.subscribe(&unsealed, None).epoch;
+        std::fs::write(&file, &before).unwrap(); // as it was, turn open
+        let (code, _, body) = output_of(&st, &unsealed, &format!("{epoch}:2")).await;
+        assert_eq!(
+            (code, body["content"].as_str()),
+            (StatusCode::OK, Some("out"))
+        );
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "the read left the open turn open"
+        );
+    }
+
+    // X2.6: with an agent live, the answer is the live history's chunk.
+    #[tokio::test]
+    async fn the_output_route_reads_a_live_chats_history() {
+        let st = test_state();
+        let id = create_ui_card(&st, "hi").await;
+        move_in_progress(&st, &id).await;
+        wait_live(&st, &id).await;
+        wait_for_text(&st, &id, "fake reply: hi").await;
+        let (code, _) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/message"),
+            serde_json::json!({"text": "big-tools-1"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::ACCEPTED);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let n = loop {
+            let found = st.chats.history(&id).iter().position(|c| matches!(c, UiChunk::ToolCall { tool_call, .. } if tool_call["toolCallId"] == "b0"));
+            if let Some(i) = found {
+                break i as u64 + 1;
+            }
+            assert!(std::time::Instant::now() < deadline, "no tool call");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+        let epoch = st.chats.subscribe(&id, None).epoch;
+        let (code, _, body) = output_of(&st, &id, &format!("{epoch}:{n}")).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body["content"][0]["content"]["text"], big_text());
+        assert_eq!(
+            output_of(&st, &id, &format!("old-0:{n}")).await.0,
+            StatusCode::GONE
+        );
+        st.chats.forget(&id);
+    }
+
+    // X6.1: the same guard as the other chat routes.
+    #[tokio::test]
+    async fn the_output_route_is_behind_the_guard() {
+        let st = test_state();
+        let id = card_with(&st, &mixed_history()).await;
+        let epoch = st.chats.subscribe(&id, None).epoch;
+        let uri = format!("/api/sessions/{id}/chat/output?at={epoch}:2");
+        for (host, auth, want) in [
+            ("127.0.0.1:7681", None, StatusCode::UNAUTHORIZED),
+            (
+                "127.0.0.1:7681",
+                Some("Bearer wrong"),
+                StatusCode::UNAUTHORIZED,
+            ),
+            ("evil.example", Some("Bearer t0k3n"), StatusCode::FORBIDDEN),
+            ("127.0.0.1:7681", Some("Bearer t0k3n"), StatusCode::OK),
+        ] {
+            let mut builder = Request::builder()
+                .method(Method::GET)
+                .uri(&uri)
+                .header("Host", host);
+            if let Some(auth) = auth {
+                builder = builder.header("Authorization", auth);
+            }
+            let request = builder
+                .extension(crate::test_support::loopback_peer())
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let res = crate::state::router(st.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(res.status(), want, "{host} {auth:?}");
+        }
+    }
+
+    /// The 54 MB-shaped transcript (see `fixture`) as a finished card's.
+    async fn big_card(st: &AppState) -> (String, crate::chat::fixture::Fixture) {
+        let id = finished_card(st, &[]).await;
+        let fixture = crate::chat::fixture::write(&data_dir(st, &id), &id);
+        (id, fixture)
+    }
+
+    // The fixture is the shape the spec measured, so the numbers in the next
+    // tests mean what they say.
+    #[tokio::test]
+    async fn the_fixture_has_the_measured_shape() {
+        use crate::chat::fixture::*;
+        let st = test_state();
+        let (id, fixture) = big_card(&st).await;
+        let size = std::fs::metadata(&fixture.file).unwrap().len();
+        assert!((52_000_000..57_000_000).contains(&size), "{size} bytes");
+        let chunks = crate::chat::transcript::load(&data_dir(&st, &id), &id);
+        assert_eq!(chunks.len(), CHUNKS);
+        let (mut big, mut small, mut image, mut diff, mut no_text, mut thoughts) =
+            (0, 0, 0, 0, 0, 0);
+        for chunk in &chunks {
+            match chunk {
+                UiChunk::ThoughtDelta { .. } => thoughts += 1,
+                UiChunk::ToolCall { tool_call, .. } | UiChunk::ToolCallUpdate { tool_call, .. } => {
+                    let Some(content) = tool_call.get("content") else {
+                        continue;
+                    };
+                    if content.to_string().len() <= 2048 {
+                        small += 1;
+                        continue;
+                    }
+                    big += 1;
+                    let has = |k: &str| {
+                        content
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|i| i["type"] == k || i["content"]["type"] == k)
+                    };
+                    image += usize::from(has("image"));
+                    diff += usize::from(has("diff"));
+                    no_text += usize::from(!has("text"));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((big, small, thoughts), (BIG_OUTPUTS, SMALL_OUTPUTS, 19_161));
+        assert_eq!((image, no_text), (149, 11));
+        assert!(diff >= 32, "{diff} diffs");
+        assert_eq!(fixture.big_at.len(), BIG_OUTPUTS);
+        // Every turn ends in `turn_end`, so loading it writes nothing.
+        assert!(matches!(chunks.last(), Some(UiChunk::TurnEnd { .. })));
+    }
+
+    // X1.6: the 54 MB-shaped chat opens in at most 9 MB with every chunk and
+    // id in place. X1.7: the file is untouched, and `GET …/chat` is whole.
+    #[tokio::test]
+    async fn a_54_mb_chat_opens_in_at_most_9_mb_and_is_left_untouched() {
+        use crate::chat::fixture::*;
+        let st = test_state();
+        let (id, fixture) = big_card(&st).await;
+        let before = std::fs::read(&fixture.file).unwrap();
+
+        let mut sse = open_stream(&st, &id, None).await;
+        let replay = sse.reset_and_replay().await;
+        assert_eq!(replay.len(), CHUNKS);
+        assert_eq!(positions(&replay), (1..=CHUNKS as u64).collect::<Vec<_>>());
+        eprintln!(
+            "X1.6: {} stream bytes for a {} byte file",
+            sse.bytes,
+            before.len()
+        );
+        assert!(sse.bytes <= 9_000_000, "the stream is {} bytes", sse.bytes);
+        let elided = replay
+            .iter()
+            .filter(|f| f.data.contains("tabsh_elided"))
+            .count();
+        assert_eq!(elided, BIG_OUTPUTS);
+        drop(sse);
+
+        assert_eq!(
+            std::fs::read(&fixture.file).unwrap(),
+            before,
+            "the file is untouched"
+        );
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/api/sessions/{id}/chat"))
+            .header("Host", "127.0.0.1:7681")
+            .header("Authorization", format!("Bearer {}", st.token))
+            .extension(crate::test_support::loopback_peer())
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let res = crate::state::router(st.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let got = axum::body::to_bytes(res.into_body(), 1 << 30)
+            .await
+            .unwrap();
+        // The builder's own serialization: one chunk per line of the file.
+        let lines = std::str::from_utf8(&before)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(
+            got == format!("{{\"messages\":[{lines}]}}").as_bytes(),
+            "GET …/chat is not whole"
+        );
+    }
+
+    // X2.8 (recorded, not gated): the biggest text output of the 54 MB chat,
+    // asked of a daemon with no live agent.
+    #[tokio::test]
+    async fn the_last_big_text_output_of_a_54_mb_chat_is_fetched() {
+        let st = test_state();
+        let (id, fixture) = big_card(&st).await;
+        let epoch = st.chats.subscribe(&id, None).epoch;
+        let at = format!("{epoch}:{}", fixture.last_big_text_at);
+        let started = std::time::Instant::now();
+        let (code, _, body) = output_of(&st, &id, &at).await;
+        eprintln!(
+            "X2.8: chunk {} of 24643 answered in {:?}",
+            fixture.last_big_text_at,
+            started.elapsed()
+        );
+        assert_eq!(code, StatusCode::OK);
+        assert!(body["content"].to_string().len() > 2048);
+        // The answer is the chunk the file holds at that position.
+        let line = std::fs::read_to_string(&fixture.file)
+            .unwrap()
+            .lines()
+            .nth(fixture.last_big_text_at as usize - 1)
+            .unwrap()
+            .to_string();
+        let want: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(body["content"], want["tool_call"]["content"]);
     }
 
     async fn messages(st: &AppState, id: &str) -> Vec<serde_json::Value> {
