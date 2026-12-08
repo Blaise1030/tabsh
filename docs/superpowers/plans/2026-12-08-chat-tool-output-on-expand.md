@@ -2,7 +2,7 @@
 
 - Status: approved (2026-12-08)
 - Spec: docs/superpowers/specs/2026-12-08-chat-tool-output-on-expand-design.md (approved 2026-12-08; X2.9 added and X2.8 tightened after the plan review, both listed at the plan gate)
-- Parent: (tracker id filled in when tracked)
+- Parent: #330
 
 ```mermaid
 graph LR
@@ -16,7 +16,7 @@ Criteria coverage (32 of 32, each in exactly one slice): slice 1 has X1.1–X1.7
 
 ## Slice 1: Expand a big tool row and see its output; the 54 MB chat opens light
 
-- Tracker: (filled in when tracked)
+- Tracker: #331
 - Depends on: none
 - Flow: user refreshes a long chat → the stream is a fraction of the size with every tool row in place; expands a row with big output → sees its command, then its output
 - Acceptance criteria:
@@ -55,7 +55,7 @@ Criteria coverage (32 of 32, each in exactly one slice): slice 1 has X1.1–X1.7
 
 ## Slice 2: Expanded rows keep their output and stay correct as chunks merge
 
-- Tracker: (filled in when tracked)
+- Tracker: #332
 - Depends on: slice 1
 - Flow: user expands a row, collapses it, expands it again, or a running tool's chunks keep arriving → sees the same output with no second request, and never sees old and new text together
 - Acceptance criteria:
@@ -73,7 +73,7 @@ Criteria coverage (32 of 32, each in exactly one slice): slice 1 has X1.1–X1.7
 
 ## Slice 3: A failed output fetch says so and can be retried
 
-- Tracker: (filled in when tracked)
+- Tracker: #333
 - Depends on: slice 2
 - Flow: user expands a big row while the daemon is unreachable, or after the card is gone → sees "Couldn't load output." with Retry, or "This output is no longer available."
 - Acceptance criteria:

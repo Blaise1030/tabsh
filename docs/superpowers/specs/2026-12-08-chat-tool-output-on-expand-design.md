@@ -1,7 +1,7 @@
 # Chat tool output loads on expand
 
 - Status: approved (2026-12-08)
-- Tracker: none yet (the owner approved the direction in chat on 2026-12-08; the plan opens the item)
+- Tracker: #330 (slices #331, #332, #333)
 - Areas:
   - `src/chat/` (routes, manager, normalize)
   - `src/state.rs` (the `every_route_is_guarded` test)
