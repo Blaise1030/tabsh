@@ -3,6 +3,7 @@
 // menu's CSS stroke rule still reaches the parts of a Hugeicons check.
 import { STROKE_WIDTH } from '../src/app/kit/hugeicons.ts';
 import { expect, openApp, setOnboarded, test } from './fixture.ts';
+import { openCompose } from './helpers/new-card.ts';
 
 test.beforeEach(async ({ page, daemon }) => {
   await setOnboarded(page, daemon, true);
@@ -31,12 +32,12 @@ test('F1.6 the Board button is drawn at the chosen weight', async ({ page }) => 
 });
 
 test('F1.7 an icon made hidden is hidden from a screen reader (the folder icon)', async ({ page }) => {
-  await page.locator('#board .board-col[data-status="backlog"] header [aria-label^="New card"]').click();
+  await openCompose(page, '/tmp');
   await expect(page.locator('#new-card button[aria-label="Folder"] svg').first()).toHaveAttribute('aria-hidden', 'true');
 });
 
 test('F2.2 a checked menu item shows its check', async ({ page }) => {
-  await page.locator('#board .board-col[data-status="backlog"] header [aria-label^="New card"]').click();
+  await openCompose(page, '/tmp');
   await page.locator('#new-card button[aria-label="Agent"]').click();
   const check = page.locator('[role="menu"][aria-label="Agent"] [role="menuitemradio"][aria-checked="true"] svg').last();
   await expect(check).toBeVisible();

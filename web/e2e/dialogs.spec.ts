@@ -4,6 +4,7 @@
 // are the kit's, with New card's chips the kit's menu, select and popovers.
 import type { Locator, Page } from '@playwright/test';
 import { dropSessions, expect, openApp, setOnboarded, test } from './fixture.ts';
+import { openCompose } from './helpers/new-card.ts';
 
 // A 1×1 PNG.
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -19,30 +20,32 @@ test('New card: a folder that is not there shows the error, and reopening clears
   expect(put.status()).toBe(204);
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await page.locator('[aria-label="New card in Backlog"]').click();
+  await openCompose(page, '/no/such/folder/here');
   const dialog = page.locator('#new-card');
   const error = dialog.locator('.new-card-error');
   await expect(error).toBeHidden();
-  await dialog.locator('button[aria-label="Folder"]').click();
-  await dialog.locator('input[name="cwd"]').fill('/no/such/folder/here');
   await dialog.locator('textarea[name="prompt"]').fill('Go');
   await dialog.locator('button[type="submit"]').click();
   await expect(error).toHaveText('No folder at /no/such/folder/here');
-  await dialog.locator('[value="cancel"]').click();
+  await dialog.getByRole('button', { name: 'Close' }).filter({ visible: true }).click();
   await expect(dialog).toBeHidden();
   await page.locator('[aria-label="New card in Backlog"]').click();
   await expect(error).toBeHidden();
-  await expect(dialog.locator('input[name="cwd"]')).toHaveValue('');
+  await expect(dialog.getByRole('option', { name: 'Use a folder…' })).toBeVisible();
 });
 
 const newCardKey = process.platform === 'darwin' ? 'Meta+Shift+KeyC' : 'Alt+Shift+KeyN';
 
-test('the New card shortcut opens the dialog on Backlog', async ({ page, daemon }) => {
+test('the New card shortcut opens the dialog on Backlog', async ({ page, daemon, project }) => {
   await setOnboarded(page, daemon, true);
   await openApp(page, daemon);
   await page.keyboard.press(newCardKey);
   const dialog = page.locator('#new-card');
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('combobox', { name: 'Search projects' })).toBeFocused();
+  await dialog.getByRole('option', { name: 'Use a folder…' }).click();
+  await dialog.locator('input[name="cwd"]').fill(project);
+  await dialog.locator('input[name="cwd"]').press('Enter');
   await expect(dialog.getByRole('combobox', { name: 'Column' })).toContainText('Backlog');
 });
 
@@ -50,7 +53,7 @@ test('New card closes when its backdrop is clicked', async ({ page, daemon }) =>
   await setOnboarded(page, daemon, true);
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await page.locator('[aria-label="New card in Backlog"]').click();
+  await openCompose(page, '/tmp');
   const dialog = page.locator('#new-card');
   await expect(dialog).toBeVisible();
   await dialog.locator('textarea[name="prompt"]').click();
@@ -61,11 +64,14 @@ test('New card closes when its backdrop is clicked', async ({ page, daemon }) =>
   await expect(dialog).toBeHidden();
 });
 
-test('New card stays open when a text selection is dragged out onto its backdrop', async ({ page, daemon }) => {
+test('New card stays open when a text selection is dragged out onto its backdrop', async ({
+  page,
+  daemon,
+}) => {
   await setOnboarded(page, daemon, true);
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await page.locator('[aria-label="New card in Backlog"]').click();
+  await openCompose(page, '/tmp');
   const dialog = page.locator('#new-card');
   const prompt = dialog.locator('textarea[name="prompt"]');
   await prompt.fill('select me past the edge');
@@ -77,7 +83,6 @@ test('New card stays open when a text selection is dragged out onto its backdrop
   await page.mouse.up();
   await expect(dialog).toBeVisible();
 });
-
 test('About is a palette page: it says so when the daemon does not answer, and lists the rows when it does', async ({
   page,
   daemon,
@@ -182,10 +187,8 @@ test("a chat image's lightbox is a kit dialog: focus stays inside, Esc and the b
     await openApp(page, daemon);
     await page.locator('#board-btn').click();
     await page.locator('#drawer-close').click();
-    await page.locator('[aria-label="New card in In progress"]').click();
+    await openCompose(page, project, 'In progress');
     const dialog = page.getByRole('dialog', { name: 'New card' });
-    await dialog.getByRole('button', { name: 'Folder' }).click();
-    await dialog.locator('input[name="cwd"]').fill(project);
     await dialog.locator('textarea[name="prompt"]').fill('Show a picture');
     await dialog.getByRole('button', { name: 'Agent' }).click();
     await page.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();
@@ -230,10 +233,8 @@ test('New card with Create more stays open and empty after Create', async ({ pag
     await openApp(page, daemon);
     await page.locator('#board-btn').click();
     await page.locator('#drawer-close').click();
-    await page.locator('[aria-label="New card in Backlog"]').click();
+    await openCompose(page, project, 'Backlog');
     const dialog = page.getByRole('dialog', { name: 'New card' });
-    await dialog.getByRole('button', { name: 'Folder' }).click();
-    await dialog.locator('input[name="cwd"]').fill(project);
     await dialog.locator('textarea[name="prompt"]').fill('First of many');
     await dialog.locator('input[type="file"]').setInputFiles([
       { name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
@@ -271,7 +272,7 @@ test("New card's chips open the kit's menu, select and popovers with today's cho
   await setOnboarded(page, daemon, true);
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await page.locator('[aria-label="New card in Backlog"]').click();
+  await openCompose(page, project, 'Backlog');
   const dialog = page.getByRole('dialog', { name: 'New card' });
 
   await dialog.getByRole('button', { name: 'Agent' }).click();
@@ -303,14 +304,8 @@ test("New card's chips open the kit's menu, select and popovers with today's cho
   await expect(tags).toBeHidden();
   await expect(dialog).toBeVisible();
 
+  // Folder chip returns to the project picker (F2.4); folder search lives there.
   await dialog.getByRole('button', { name: 'Folder' }).click();
-  const folders = page.getByRole('dialog', { name: 'Folder' });
-  await expect(folders).toHaveAttribute('data-slot', 'popover-content');
-  const search = folders.getByRole('combobox', { name: 'Folder' });
-  await expect(search).toBeFocused();
-  await search.fill(`${project}/`);
-  await expect(folders.getByRole('option')).toHaveText(['docs', 'src', 'target'].map((d) => `${project}/${d}`));
-  await page.keyboard.press('Escape');
-  await expect(folders).toBeHidden();
-  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('combobox', { name: 'Search projects' })).toBeFocused();
+  await expect(dialog.getByRole('option', { name: 'Use a folder…' })).toBeVisible();
 });
