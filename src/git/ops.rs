@@ -482,11 +482,10 @@ pub(crate) struct Changes {
     pub(crate) files: Vec<ChangedFile>,
     /// How many more changed files than `CHANGES_LIMIT` there were.
     pub(crate) truncated: usize,
-    /// The unified diff of the tracked files' sections, in path order, for the files
-    /// above that fit `PATCH_BUDGET`.
+    /// The unified diff of the files above, in path order, for those that fit
+    /// `PATCH_BUDGET` and are shown.
     pub(crate) patch: String,
-    /// Files the patch leaves out, and why (none yet: the readers that skip files come
-    /// with the untracked-file and size limits).
+    /// Files the patch leaves out for a reason, in path order.
     pub(crate) skipped: Vec<Skipped>,
 }
 
@@ -501,8 +500,12 @@ pub(crate) struct Skipped {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum SkipReason {
+    /// Git or the file's own bytes say it is not text.
+    Binary,
     /// Over `PATCH_FILE_LIMIT`.
     TooLarge,
+    /// Past the 2 MB budget, in path order.
+    Budget,
     /// Not a regular file: a symlink, a FIFO, a socket, a device or a directory (a
     /// nested repository).
     NotAFile,
@@ -547,7 +550,7 @@ fn needs_quoting(path: &str) -> bool {
 /// it is opened (a symlink is never followed, a FIFO never opened); the open itself
 /// refuses a link and does not wait on a pipe, and what was opened is judged again, in
 /// case the path changed in between.
-fn untracked_section(worktree: &Path, path: &str) -> Untracked {
+fn untracked_section(worktree: &Path, path: &str, room: usize) -> Untracked {
     use std::io::Read;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     if needs_quoting(path)
@@ -563,6 +566,10 @@ fn untracked_section(worktree: &Path, path: &str) -> Untracked {
     };
     if let Some(reason) = classify(&meta) {
         return Untracked::Skipped(reason);
+    }
+    // A file longer than what is left of the budget is not opened.
+    if meta.len() > room as u64 {
+        return Untracked::Skipped(SkipReason::Budget);
     }
     let Ok(file) = std::fs::OpenOptions::new()
         .read(true)
@@ -588,6 +595,10 @@ fn untracked_section(worktree: &Path, path: &str) -> Untracked {
     }
     if bytes.len() > PATCH_FILE_LIMIT {
         return Untracked::Skipped(SkipReason::TooLarge);
+    }
+    // Like git: a NUL byte in the first 8000 bytes makes it binary.
+    if bytes.iter().take(8000).any(|&b| b == 0) {
+        return Untracked::Skipped(SkipReason::Binary);
     }
     let mode = if opened.permissions().mode() & 0o111 != 0 {
         "100755"
@@ -687,7 +698,7 @@ fn section_path(section: &str) -> Option<String> {
 }
 
 /// The unified diff of the tracked changes since `fork`, as one section per file in
-/// `files` (with its path), in path order. Git is read through `PATCH_BUDGET`; a section the cap cuts is dropped,
+/// `files`, by path. Git is read through `PATCH_BUDGET`; a section the cap cuts is dropped,
 /// and so is every later one. Git is told not to run an external diff, a `textconv` or
 /// `fsmonitor` command, and to ignore the user's prefix and blank-line diff settings. A
 /// clean or smudge filter a repo's config names is not disabled (as for the calls above),
@@ -696,7 +707,7 @@ fn tracked_patch(
     worktree: &Path,
     fork: &str,
     files: &[ChangedFile],
-) -> std::io::Result<Vec<(String, String)>> {
+) -> std::io::Result<TrackedPatch> {
     let mut cmd = Command::new("git");
     cmd.args(["--no-pager", "--no-optional-locks", "-C"])
         .arg(worktree)
@@ -722,23 +733,53 @@ fn tracked_patch(
     patch_from(&mut cmd, files)
 }
 
-/// The sections of the diff `cmd` prints, with their paths, read through `PATCH_BUDGET`,
-/// for `files`.
-fn patch_from(cmd: &mut Command, files: &[ChangedFile]) -> std::io::Result<Vec<(String, String)>> {
+/// The tracked part of the patch: each wanted file's section by path, and the section the
+/// cap cut, if it did.
+struct TrackedPatch {
+    sections: std::collections::HashMap<String, String>,
+    /// The cut section's path (`None` when its header was cut too) and how many bytes of it
+    /// were read.
+    cut: Option<(Option<String>, usize)>,
+    /// Whether git had more than the cap: files with no section may be past it.
+    more: bool,
+}
+
+/// The sections of the diff `cmd` prints, read through `PATCH_BUDGET`, for `files`.
+fn patch_from(cmd: &mut Command, files: &[ChangedFile]) -> std::io::Result<TrackedPatch> {
     let (bytes, more) = capped_output(cmd, PATCH_BUDGET)?;
     let text = String::from_utf8_lossy(&bytes);
     let mut parts = split_sections(&text);
-    if more {
-        parts.pop();
-    }
+    let path_of = |s: &str| section_path(s.strip_prefix("diff --git ")?);
+    let cut = if more {
+        parts.pop().map(|s| (path_of(s), s.len()))
+    } else {
+        None
+    };
     let wanted: std::collections::HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
-    let mut kept: Vec<(String, String)> = parts
+    let sections = parts
         .into_iter()
-        .filter_map(|s| Some((section_path(s.strip_prefix("diff --git ")?)?, s.to_owned())))
+        .filter_map(|s| Some((path_of(s)?, s.to_owned())))
         .filter(|(p, _)| wanted.contains(p.as_str()))
         .collect();
-    kept.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(kept)
+    Ok(TrackedPatch {
+        sections,
+        cut,
+        more,
+    })
+}
+
+/// Why a tracked file's section is not shown: git says it is binary, or it is over
+/// `PATCH_FILE_LIMIT`. A changed line can't say "Binary files": every line of a hunk starts
+/// with ` `, `+`, `-` or `\`, so only a header line can.
+fn tracked_reason(section: &str) -> Option<SkipReason> {
+    let header = section.lines().skip(1).take_while(|l| !l.starts_with("@@"));
+    if header.into_iter().any(|l| l.starts_with("Binary files ")) {
+        Some(SkipReason::Binary)
+    } else if section.len() > PATCH_FILE_LIMIT {
+        Some(SkipReason::TooLarge)
+    } else {
+        None
+    }
 }
 
 /// `git diff --name-status -z -M` as files. A rename is `R`; a copy, a type
@@ -846,35 +887,63 @@ pub(crate) fn changed_files(repo_root: &Path, worktree: &Path) -> Result<Changes
     let mut files = parse_name_status(&diff);
     files.extend(untracked);
     let (files, truncated) = cap_changes(files);
-    let mut sections =
+    let mut tracked =
         tracked_patch(worktree, &fork, &files).map_err(|e| GitError(e.to_string()))?;
-    // The untracked files' sections, in path order, from what the tracked part left of
-    // the budget: the first one that does not fit ends them.
-    let mut used: usize = sections.iter().map(|(_, s)| s.len()).sum();
+    // One pass over the files in path order spends the budget on both kinds: a section
+    // is kept if it fits what is left, and the first that does not (and every regular,
+    // small file after it) is named as past the budget. Files that are not text, or are
+    // too big for one section, are named for that reason and cost nothing.
+    let mut patch = String::new();
     let mut skipped = Vec::new();
-    let mut room = true;
-    for f in files
-        .iter()
-        .filter(|f| f.status == "A" && untracked_paths.contains(&f.path))
-    {
-        if !room {
-            break;
-        }
-        match untracked_section(worktree, &f.path) {
-            Untracked::Section(s) if used + s.len() <= PATCH_BUDGET => {
-                used += s.len();
-                sections.push((f.path.clone(), s));
-            }
-            Untracked::Section(_) => room = false,
-            Untracked::Skipped(reason) => skipped.push(Skipped {
+    let mut spent = false;
+    for f in &files {
+        let mut skip = |reason| {
+            skipped.push(Skipped {
                 path: f.path.clone(),
                 reason,
-            }),
-            Untracked::Nothing => {}
+            })
+        };
+        let room = if spent { 0 } else { PATCH_BUDGET - patch.len() };
+        if f.status == "A" && untracked_paths.contains(&f.path) {
+            match untracked_section(worktree, &f.path, room) {
+                Untracked::Section(s) if s.len() <= room => patch.push_str(&s),
+                Untracked::Section(_) => {
+                    spent = true;
+                    skip(SkipReason::Budget);
+                }
+                Untracked::Skipped(reason) => {
+                    spent |= reason == SkipReason::Budget;
+                    skip(reason);
+                }
+                Untracked::Nothing => {}
+            }
+        } else if let Some(section) = tracked.sections.remove(&f.path) {
+            match tracked_reason(&section) {
+                Some(reason) => skip(reason),
+                None if section.len() <= room => patch.push_str(&section),
+                None => {
+                    spent = true;
+                    skip(SkipReason::Budget);
+                }
+            }
+        } else if let Some((_, len)) = tracked
+            .cut
+            .as_ref()
+            .filter(|(c, _)| c.as_ref() == Some(&f.path))
+        {
+            // The section the cap cut: too big for one file, or the one the budget ran out in.
+            spent = true;
+            skip(if *len > PATCH_FILE_LIMIT {
+                SkipReason::TooLarge
+            } else {
+                SkipReason::Budget
+            });
+        } else if tracked.more {
+            // Past what git was read for.
+            spent = true;
+            skip(SkipReason::Budget);
         }
     }
-    sections.sort_by(|a, b| a.0.cmp(&b.0));
-    let patch = sections.into_iter().map(|(_, s)| s).collect();
     Ok(Changes {
         base,
         files,
@@ -1415,6 +1484,16 @@ mod tests {
                 "section {i} is cut"
             );
         }
+        // Every file after them, the one the cap cut included, is named as past the budget.
+        let want: Vec<(String, SkipReason)> = (kept.len()..30)
+            .map(|i| (format!("big{i:02}.txt"), SkipReason::Budget))
+            .collect();
+        let got: Vec<(String, SkipReason)> = c
+            .skipped
+            .iter()
+            .map(|s| (s.path.clone(), s.reason))
+            .collect();
+        assert_eq!(got, want);
     }
     #[test]
     fn a_single_changed_file_of_3_mb_gives_no_cut_section_and_a_small_answer() {
@@ -1425,8 +1504,9 @@ mod tests {
         let c = changed_files(&repo, &wt).unwrap();
         // Over the budget on its own: its section is dropped whole, not cut in half...
         assert_eq!(c.patch, "");
-        // ...and the file is still named in the list.
+        // ...and the file is still named in the list, with its reason.
         assert_eq!(c.files, vec![cf("huge.txt", "M", None)]);
+        assert_eq!(reasons(&c), [("huge.txt", SkipReason::TooLarge)]);
     }
     #[test]
     fn the_patch_is_read_through_the_cap_whatever_git_is_run() {
@@ -1439,7 +1519,7 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("patch_from did not return")
             .unwrap();
-        assert!(patch.is_empty());
+        assert!(patch.sections.is_empty() && patch.cut.is_none());
     }
     /// A FIFO, a socket and a symlink in `dir`, as `ls-files --others` lists them.
     fn mkfifo(path: &Path) {
@@ -1475,7 +1555,7 @@ mod tests {
         let meta = std::fs::symlink_metadata("/dev/null").unwrap();
         assert_eq!(classify(&meta), Some(SkipReason::NotAFile));
         assert_eq!(
-            untracked_section(Path::new("/dev"), "null"),
+            untracked_section(Path::new("/dev"), "null", PATCH_BUDGET),
             Untracked::Skipped(SkipReason::NotAFile)
         );
     }
@@ -1506,7 +1586,7 @@ mod tests {
         // Opening a FIFO to read blocks until someone writes: only a writer that looks at
         // the file's kind first returns.
         let d = dir.clone();
-        let got = within_ten_seconds(move || untracked_section(&d, "pipe"));
+        let got = within_ten_seconds(move || untracked_section(&d, "pipe", PATCH_BUDGET));
         assert_eq!(got, Untracked::Skipped(SkipReason::NotAFile));
     }
     #[test]
@@ -1516,7 +1596,7 @@ mod tests {
         std::fs::write(dir.join("no-eol.txt"), "a\nb").unwrap();
         std::fs::write(dir.join("empty.txt"), "").unwrap();
         std::fs::write(dir.join("sp ace.txt"), "x\n").unwrap();
-        let section = |p: &str| match untracked_section(&dir, p) {
+        let section = |p: &str| match untracked_section(&dir, p, PATCH_BUDGET) {
             Untracked::Section(s) => s,
             other => panic!("{p}: {other:?}"),
         };
@@ -1534,10 +1614,17 @@ mod tests {
         );
         assert!(section("sp ace.txt").starts_with("diff --git a/sp ace.txt b/sp ace.txt\n"));
         // Gone, or a name a header can't hold: no section, no reason.
-        assert_eq!(untracked_section(&dir, "missing.txt"), Untracked::Nothing);
+        assert_eq!(
+            untracked_section(&dir, "missing.txt", PATCH_BUDGET),
+            Untracked::Nothing
+        );
         for odd in ["tab\there", "quo\"te", "back\\slash"] {
             std::fs::write(dir.join(odd), "x\n").unwrap();
-            assert_eq!(untracked_section(&dir, odd), Untracked::Nothing, "{odd}");
+            assert_eq!(
+                untracked_section(&dir, odd, PATCH_BUDGET),
+                Untracked::Nothing,
+                "{odd}"
+            );
         }
     }
     #[test]
@@ -1683,6 +1770,168 @@ mod tests {
             );
             assert_eq!(s.matches("\n+z").count(), 2000, "section {i} is whole");
         }
+    }
+    /// `n` bytes of numbered 99-character lines, ending in a newline.
+    fn lines_of(n: usize, tag: &str) -> String {
+        let line = |i: usize| format!("{tag}{i:05} {}\n", "x".repeat(90));
+        let mut out = String::new();
+        let mut i = 0;
+        while out.len() < n {
+            out.push_str(&line(i));
+            i += 1;
+        }
+        out
+    }
+    fn reasons(c: &Changes) -> Vec<(&str, SkipReason)> {
+        c.skipped
+            .iter()
+            .map(|s| (s.path.as_str(), s.reason))
+            .collect()
+    }
+    #[test]
+    fn a_changed_binary_file_is_named_binary_and_has_no_section() {
+        let (repo, wt) = repo_and_worktree(|r| {
+            std::fs::write(r.join("b-tracked.bin"), b"old\0bytes\n").unwrap();
+        });
+        // Tracked (edited), tracked (added) and untracked binaries, and one text file.
+        std::fs::write(wt.join("b-tracked.bin"), b"new\0other bytes\n").unwrap();
+        std::fs::write(wt.join("c-added.bin"), b"\0\x01\x02").unwrap();
+        git(&wt, &["add", "c-added.bin"]);
+        std::fs::write(wt.join("d-loose.bin"), b"\x89PNG\r\n\0\0data").unwrap();
+        std::fs::write(wt.join("e-text.txt"), "hello\n").unwrap();
+        let c = changed_files(&repo, &wt).unwrap();
+        assert_eq!(
+            reasons(&c),
+            [
+                ("b-tracked.bin", SkipReason::Binary),
+                ("c-added.bin", SkipReason::Binary),
+                ("d-loose.bin", SkipReason::Binary),
+            ]
+        );
+        let heads: Vec<&str> = sections(&c.patch)
+            .iter()
+            .map(|s| s.lines().next().unwrap())
+            .collect();
+        assert_eq!(heads, ["a/e-text.txt b/e-text.txt"]);
+        // The file list still names all four.
+        assert_eq!(c.files.len(), 4);
+    }
+    #[test]
+    fn a_changed_line_that_says_binary_files_does_not_make_its_file_binary() {
+        let (repo, wt) = repo_and_worktree(|r| std::fs::write(r.join("t.txt"), "a\n").unwrap());
+        std::fs::write(wt.join("t.txt"), "a\nBinary files a/x and b/x differ\n").unwrap();
+        let c = changed_files(&repo, &wt).unwrap();
+        assert_eq!(c.skipped, vec![]);
+        assert!(c.patch.contains("\n+Binary files a/x and b/x differ\n"));
+    }
+    #[test]
+    fn a_tracked_change_over_256_kb_is_named_too_large_and_a_smaller_one_is_shown() {
+        let (repo, wt) = repo_and_worktree(|r| {
+            std::fs::write(r.join("a-big.txt"), "base\n").unwrap();
+            std::fs::write(r.join("b-fits.txt"), "base\n").unwrap();
+        });
+        std::fs::write(wt.join("a-big.txt"), lines_of(300_000, "big")).unwrap();
+        std::fs::write(wt.join("b-fits.txt"), lines_of(240_000, "fit")).unwrap();
+        let c = changed_files(&repo, &wt).unwrap();
+        assert_eq!(reasons(&c), [("a-big.txt", SkipReason::TooLarge)]);
+        let heads: Vec<&str> = sections(&c.patch)
+            .iter()
+            .map(|s| s.lines().next().unwrap())
+            .collect();
+        assert_eq!(heads, ["a/b-fits.txt b/b-fits.txt"]);
+        // Whole, and itself under the limit.
+        assert!(c.patch.len() < PATCH_FILE_LIMIT, "{}", c.patch.len());
+        assert_eq!(
+            c.patch.matches("\n+fit").count(),
+            lines_of(240_000, "fit").lines().count()
+        );
+    }
+    #[test]
+    fn files_past_the_budget_are_named_in_path_order_tracked_and_untracked_together() {
+        // 12 files with a patch of about 200 KB each, a tracked one and an untracked one in
+        // turn by path: the first ten fit in 2 MB, the last two do not.
+        let (repo, wt) = repo_and_worktree(|r| {
+            for i in (0..12).step_by(2) {
+                std::fs::write(r.join(format!("f{i:02}.txt")), "base\n").unwrap();
+            }
+        });
+        for i in 0..12 {
+            // Even ones edit a tracked file, odd ones are new untracked files.
+            let text = lines_of(200_000, &format!("f{i:02}-"));
+            std::fs::write(wt.join(format!("f{i:02}.txt")), text).unwrap();
+        }
+        let c = changed_files(&repo, &wt).unwrap();
+        assert_eq!(c.files.len(), 12);
+        let heads: Vec<String> = sections(&c.patch)
+            .iter()
+            .map(|s| s.lines().next().unwrap().to_owned())
+            .collect();
+        let want: Vec<String> = (0..10)
+            .map(|i| format!("a/f{i:02}.txt b/f{i:02}.txt"))
+            .collect();
+        assert_eq!(heads, want);
+        assert!(c.patch.len() <= PATCH_BUDGET);
+        assert_eq!(
+            reasons(&c),
+            [
+                ("f10.txt", SkipReason::Budget),
+                ("f11.txt", SkipReason::Budget)
+            ]
+        );
+    }
+    #[test]
+    fn after_the_budget_is_spent_an_untracked_link_is_still_named_not_a_file() {
+        let (repo, wt) = repo_and_worktree(|_| {});
+        for i in 0..12 {
+            std::fs::write(wt.join(format!("u{i:02}.txt")), lines_of(200_000, "u")).unwrap();
+        }
+        std::os::unix::fs::symlink("/etc/hosts", wt.join("zz-link")).unwrap();
+        let big = std::fs::File::create(wt.join("zz-big")).unwrap();
+        big.set_len(300 * 1024).unwrap();
+        std::fs::write(wt.join("zz-small.txt"), "s\n").unwrap();
+        let c = changed_files(&repo, &wt).unwrap();
+        assert_eq!(
+            reasons(&c),
+            [
+                ("u10.txt", SkipReason::Budget),
+                ("u11.txt", SkipReason::Budget),
+                ("zz-big", SkipReason::TooLarge),
+                ("zz-link", SkipReason::NotAFile),
+                ("zz-small.txt", SkipReason::Budget),
+            ]
+        );
+    }
+    #[test]
+    fn an_untracked_file_is_not_read_when_the_room_left_is_smaller_than_it() {
+        let dir = crate::test_support::scratch();
+        std::fs::write(dir.join("t.txt"), "twelve bytes").unwrap();
+        // Over the room: named without opening it (a FIFO-free proof: it is a plain file, so
+        // only the length can have decided).
+        assert_eq!(
+            untracked_section(&dir, "t.txt", 11),
+            Untracked::Skipped(SkipReason::Budget)
+        );
+        assert!(matches!(
+            untracked_section(&dir, "t.txt", 12),
+            Untracked::Section(_)
+        ));
+    }
+    #[test]
+    fn an_untracked_file_with_a_nul_byte_in_its_first_8000_bytes_is_binary() {
+        let dir = crate::test_support::scratch();
+        let mut late = vec![b'a'; 9000];
+        late.push(0);
+        std::fs::write(dir.join("early.bin"), b"abc\0def").unwrap();
+        std::fs::write(dir.join("late.txt"), &late).unwrap();
+        assert_eq!(
+            untracked_section(&dir, "early.bin", PATCH_BUDGET),
+            Untracked::Skipped(SkipReason::Binary)
+        );
+        // Like git, only the start is looked at.
+        assert!(matches!(
+            untracked_section(&dir, "late.txt", PATCH_BUDGET),
+            Untracked::Section(_)
+        ));
     }
     #[test]
     fn changed_files_with_nothing_changed_is_empty_and_uses_the_local_default_without_a_remote() {
