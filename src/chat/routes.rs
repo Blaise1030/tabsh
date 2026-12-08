@@ -1949,6 +1949,10 @@ mod tests {
             ("nocolon".to_string(), StatusCode::BAD_REQUEST),
             (format!("{epoch}:x"), StatusCode::BAD_REQUEST),
             (format!("{epoch}:-1"), StatusCode::BAD_REQUEST),
+            (
+                format!("{epoch}:18446744073709551616"),
+                StatusCode::BAD_REQUEST,
+            ),
             (format!("{epoch}:"), StatusCode::BAD_REQUEST),
             (String::new(), StatusCode::BAD_REQUEST),
         ] {
@@ -1980,27 +1984,32 @@ mod tests {
             )],
         )
         .await;
-        let theirs = card_with(
+        let _theirs = card_with(
             &st,
-            &[tool_chunk(
-                "tool_call",
-                "b",
-                serde_json::json!({"content": "theirs"}),
-            )],
+            &[
+                tool_chunk("tool_call", "b", serde_json::json!({"content": "theirs 1"})),
+                tool_chunk("tool_call", "c", serde_json::json!({"content": "theirs 2"})),
+            ],
         )
         .await;
         let epoch = st.chats.subscribe(&mine, None).epoch;
-        let (_, _, body) = output_of(&st, &mine, &format!("{epoch}:1")).await;
-        assert_eq!(body["content"], "mine");
-        // A path-shaped id is no card.
         assert_eq!(
-            output_of(&st, "..%2F..%2Felsewhere", &format!("{epoch}:1"))
-                .await
-                .0,
+            output_of(&st, &mine, &format!("{epoch}:1")).await.2["content"],
+            "mine"
+        );
+        // Position 2 exists only in the other card's transcript.
+        assert_eq!(
+            output_of(&st, &mine, &format!("{epoch}:2")).await.0,
             StatusCode::NOT_FOUND
         );
-        assert_ne!(body["content"], "theirs");
-        let _ = theirs;
+        // An id that is not a card, however it is spelt, reads no file.
+        for id in ["..%2F..%2Felsewhere", "%2e%2e", "a%2Fb"] {
+            assert_eq!(
+                output_of(&st, id, &format!("{epoch}:1")).await.0,
+                StatusCode::NOT_FOUND,
+                "{id}"
+            );
+        }
     }
 
     // X2.7: a read never seals an open turn in the file; the stream's load does.

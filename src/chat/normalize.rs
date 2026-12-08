@@ -292,6 +292,26 @@ mod tests {
                 session_id: "s".into(),
                 update: serde_json::json!({"content": big}),
             },
+            UiChunk::UserText {
+                session_id: "s".into(),
+                text: big.clone(),
+            },
+            UiChunk::Plan {
+                session_id: "s".into(),
+                entries: serde_json::json!([{"content": big}]),
+            },
+            UiChunk::PermissionAnswered {
+                session_id: "s".into(),
+                request_id: "1".into(),
+                allow: true,
+            },
+            UiChunk::TurnEnd {
+                session_id: "s".into(),
+                stop_reason: big.clone(),
+            },
+            UiChunk::Error {
+                message: big.clone(),
+            },
         ];
         for chunk in others {
             assert_eq!(elide_output(chunk.clone(), "e-1:1"), chunk);
