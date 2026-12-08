@@ -437,3 +437,34 @@ function messageOf(value: unknown): string | null {
   const message = (value as { message: unknown }).message;
   return typeof message === 'string' && message.trim() ? message : null;
 }
+
+/** The daemon's path for one elided tool output: the card, and the stand-in's `at`. */
+export function toolOutputPath(sessionId: string, at: string): string {
+  return `/api/sessions/${encodeURIComponent(sessionId)}/chat/output?at=${encodeURIComponent(at)}`;
+}
+
+/** The output fields of an answer: `content` and `rawOutput`, whichever the chunk recorded. */
+export function toolOutputFields(body: unknown): Record<string, unknown> {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('The output answer was not an object.');
+  const answer = body as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of ['content', 'rawOutput']) {
+    if (answer[key] !== undefined && answer[key] !== null) out[key] = answer[key];
+  }
+  return out;
+}
+
+/**
+ * Fetches the output fields a replay left out, by the `at` of a stand-in.
+ * A failed request throws an `ApiError` carrying the status.
+ */
+export async function fetchToolOutput(
+  sessionId: string,
+  at: string,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const { ApiError, daemonFetch } = await import('../daemon/client.ts');
+  const res = await daemonFetch(toolOutputPath(sessionId, at), { signal });
+  if (!res.ok) throw new ApiError(`The tool output request failed (${res.status}).`, res.status);
+  return toolOutputFields(await res.json());
+}

@@ -5,6 +5,8 @@
 //! (`transcript`), and serves `UiChunk`s over the guarded chat routes.
 
 pub(crate) mod acp;
+#[cfg(test)]
+pub(crate) mod fixture;
 pub(crate) mod manager;
 pub(crate) mod models;
 pub(crate) mod normalize;
