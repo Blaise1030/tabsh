@@ -2,7 +2,7 @@
 
 import { STATUS_NAMES } from '../board/glyph.ts';
 import type { Status } from '../board/model.ts';
-import { lastSeen, remoteMessage, remoteScreen } from '../remote/model.ts';
+import { lastSeen, remoteMessage, remoteScreen, tailscaleDownloadLink } from '../remote/model.ts';
 import type { RemoteView } from '../remote/share.ts';
 import { CARD_SOUNDS, FONT_SIZES, FONTS, THEMES, type ThemeColors, TYPING_SOUNDS } from '../settings/catalog.ts';
 import { type KeyId, keyLabel } from '../settings/keys.ts';
@@ -45,6 +45,7 @@ export interface PaletteItem {
   preview?: () => void;
   checked?: boolean;
   disabled?: boolean; // greyed out and not selectable
+  href?: string; // a link inside a disabled note, opened in a new tab
   edit?: TextEdit;
   copy?: string;
   figure?: Element; // drawn full size in place of the row, not selectable
@@ -622,7 +623,10 @@ function remotePage(ctx: { remote: RemoteView; toggleSharing(): void; addDevice(
   if (info === null) notes.push({ label: 'Loading…', disabled: true });
   const screen = info === null ? null : remoteScreen(info);
   const message = info === null ? null : remoteMessage(info);
-  if (message) notes.push({ label: message, disabled: true });
+  if (message) {
+    const download = screen === 'no-tailscale' ? tailscaleDownloadLink(message) : null;
+    notes.push({ label: message, disabled: true, href: download?.href });
+  }
   const groups: PalettePage['groups'] = [];
   if (notes.length) groups.push({ heading: 'Open on another device', items: notes });
   if (info === null || info === 'forbidden' || (screen !== 'on' && screen !== 'off')) {

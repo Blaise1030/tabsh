@@ -9,7 +9,7 @@ import { syncSignal } from '../kit/sync-signal.ts';
 
 /** A message's image: framed, at most a thumbnail's size. */
 export const USER_IMAGE =
-  'chat-user-image pointer-events-none block max-h-56 rounded-md border border-border bg-muted object-contain max-w-[min(100%,20rem)]';
+  'chat-user-image pointer-events-none block max-h-56 w-80 max-w-full rounded-md border border-border bg-muted object-contain';
 
 export function ZoomableImage(props: { src: string; alt?: string; title?: string; class?: string }): JSX.Element {
   const [open, setOpen] = syncSignal(false);

@@ -10,6 +10,7 @@ import {
   Board,
   drawer as boardDrawer,
   shown as boardShown,
+  closeDrawer,
   drawerExpanded,
   FilterButton,
   layout,
@@ -19,7 +20,6 @@ import { DIVIDER } from '../explorer/sidebar.tsx';
 import { Button } from '../kit/button.tsx';
 import { later } from '../kit/later.tsx';
 import { cn } from '../kit/utils.ts';
-import { go } from '../nav/router.ts';
 import { Palette } from '../palette/init.ts';
 import { coversAgent, Panel, PanelButton } from '../panel/panel.tsx';
 import { grouping, TabStrip } from '../sessions/groups.tsx';
@@ -141,7 +141,7 @@ function DrawerBar(): JSX.Element {
         label="Close drawer"
         title="Close drawer"
         id="drawer-close"
-        onClick={() => go({ drawer: false })}
+        onClick={closeDrawer}
       />
       <span class="drawer-title min-w-0 flex-1 truncate text-base font-medium">{title()}</span>
       {/* It follows the active card itself; its code loads as the drawer first shows. */}
@@ -150,12 +150,12 @@ function DrawerBar(): JSX.Element {
       </Show>
       <PanelButton />
       <BarButton
-        icon={expanded() ? icons.collapse : icons.expand}
+        icon={expanded() ? icons.shrink : icons.expand}
         label={expanded() ? 'Collapse terminal' : 'Expand terminal'}
         title={expanded() ? 'Collapse terminal' : 'Expand terminal'}
         id="drawer-expand"
         // The card's terminal covers the screen: Close is the way back.
-        class="max-[799px]:hidden"
+        class="max-[799px]:hidden aria-pressed:bg-muted"
         pressed={expanded()}
         onClick={toggleDrawerExpanded}
       />

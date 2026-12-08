@@ -36,6 +36,15 @@ test('feedSse skips a data line that is not JSON and keeps the next chunk', () =
   assert.deepEqual(chunks(fed), [{ type: 'text_delta', session_id: 's', text: 'ok' }]);
 });
 
+test('errorNotice reads an ACP JSON-RPC error as its message', () => {
+  const raw = 'ACP error: {"code":-32000,"data":"no auth method id provided","message":"Authentication required"}';
+  const note = errorNotice(raw);
+  assert.equal(note.text, 'Authentication required');
+  assert.match(note.hint ?? '', /CLI/);
+  assert.equal(errorNotice('ACP error: not json').text, 'ACP error: not json');
+  assert.equal(errorNotice('not logged in').text, 'not logged in');
+});
+
 test('feedSse turns spawn and auth stream events into inline errors', () => {
   const spawn = feedSse(
     '',

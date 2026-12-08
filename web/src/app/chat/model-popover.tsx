@@ -17,7 +17,7 @@
 // routes it has.
 
 import type { JSX } from '@solidjs/web';
-import { createEffect, For, Show } from 'solid-js';
+import { createEffect, For, onCleanup, Show } from 'solid-js';
 import { ApiError } from '../daemon/client.ts';
 import { Button } from '../kit/button.tsx';
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '../kit/command.tsx';
@@ -27,6 +27,7 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '../kit/po
 import { SegmentedControl, SegmentedControlItem } from '../kit/segmented-control.tsx';
 import { Switch } from '../kit/switch.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
+import { narrow, phone } from '../ui/dom.ts';
 import { icons, providerIcon } from '../ui/icons.tsx';
 import {
   type ChatConfigOption,
@@ -226,8 +227,21 @@ function modeMark(choice: ChatSelectChoice | null): SVGSVGElement {
   return svg;
 }
 
+/** Whether a media query matches, kept current while the component lives. */
+function matches(query: MediaQueryList): () => boolean {
+  const [on, setOn] = syncSignal(query.matches);
+  const sync = () => setOn(query.matches);
+  query.addEventListener('change', sync);
+  onCleanup(() => query.removeEventListener('change', sync));
+  return on;
+}
+
 /** The composer's settings button, and the dialog behind it. */
 export function ModelPopover(props: Props): JSX.Element {
+  // Under 800px the dialog spans the screen and Reasoning sits under the list as a row.
+  const isNarrow = matches(narrow);
+  // On a touch phone the dialog opens on itself, so no on-screen keyboard covers the models.
+  const isPhone = matches(phone);
   const agent = agentOptions(props);
   const approvals = allowAll(props);
   const [open, setOpen] = syncSignal(false);
@@ -326,9 +340,9 @@ export function ModelPopover(props: Props): JSX.Element {
           <SegmentedControl
             aria-label="Mode"
             aria-describedby={caption() ? captionId() : undefined}
+            orientation="vertical"
             title={wait()}
             disabled={props.busy}
-            class="flex-wrap"
             value={shown()}
             onValueChange={(value: string | null) => {
               if (value) void agent.choose(mode(), value);
@@ -336,9 +350,9 @@ export function ModelPopover(props: Props): JSX.Element {
           >
             <For each={mode().options} keyed={(choice) => choice.id}>
               {(choice) => (
-                <SegmentedControlItem value={choice().id} class="flex-1 gap-1.5 whitespace-nowrap">
+                <SegmentedControlItem value={choice().id} class="justify-start gap-1.5 text-left">
                   {modeMark(choice())}
-                  <span>{choice().name}</span>
+                  <span class="truncate">{choice().name}</span>
                 </SegmentedControlItem>
               )}
             </For>
@@ -394,15 +408,15 @@ export function ModelPopover(props: Props): JSX.Element {
         aria-label={roles().model ? 'Model' : 'Settings'}
         side="top"
         align="start"
-        initialFocus={roles().model ? 'input' : 'auto'}
-        class="w-auto max-w-[calc(100vw-1rem)] gap-0 p-0"
+        initialFocus={isPhone() ? 'content' : roles().model ? 'input' : 'auto'}
+        class={`max-w-[calc(100vw-1rem)] gap-0 p-0 ${isNarrow() ? 'w-[calc(100vw-1rem)]' : 'w-auto'}`}
       >
         <Show when={roles().model}>
-          <div class="flex min-h-0">
+          <div class={`flex min-h-0 ${isNarrow() ? 'flex-col' : ''}`}>
             {/* The rail comes after the list in the DOM (the tab order) and before it on screen. */}
-            <div class="flex flex-row-reverse">
+            <div class="flex min-w-0 flex-row-reverse">
               <Command
-                class="w-64 min-w-0 shrink"
+                class={`min-w-0 shrink ${isNarrow() ? 'flex-1' : 'w-64'}`}
                 filter={false}
                 query={query()}
                 onQueryChange={(next: string) => setQuery(next)}
@@ -482,14 +496,14 @@ export function ModelPopover(props: Props): JSX.Element {
             </div>
             <Show when={roles().effort}>
               {(effort) => (
-                <div class="flex w-40 shrink-0 flex-col gap-2 border-l p-2">
+                <div class={`flex shrink-0 flex-col gap-2 p-2 ${isNarrow() ? 'border-t' : 'w-40 border-l'}`}>
                   <h3 class="flex items-baseline justify-between gap-2 px-1 text-xs">
                     <span class="font-medium">Reasoning</span>
                     <span class="truncate text-muted-foreground">{current()?.name ?? model().current}</span>
                   </h3>
                   <SegmentedControl
                     aria-label="Reasoning"
-                    orientation="vertical"
+                    orientation={isNarrow() ? 'horizontal' : 'vertical'}
                     title={wait()}
                     disabled={props.busy}
                     value={agent.target()?.id === effort().id ? agent.target()?.value : effort().current}
@@ -499,7 +513,10 @@ export function ModelPopover(props: Props): JSX.Element {
                   >
                     <For each={effort().options} keyed={(level) => level.id}>
                       {(level) => (
-                        <SegmentedControlItem value={level().id} class="justify-start text-left">
+                        <SegmentedControlItem
+                          value={level().id}
+                          class={isNarrow() ? 'min-w-0 flex-1' : 'justify-start text-left'}
+                        >
                           <span class="truncate">{level().name}</span>
                         </SegmentedControlItem>
                       )}

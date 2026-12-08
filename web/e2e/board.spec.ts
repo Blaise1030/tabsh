@@ -927,9 +927,14 @@ test('a list heading folds its rows as a Collapsible and each row is an Item', a
   for (const slot of await rows.evaluateAll((rs) => rs.map((r) => r.getAttribute('data-slot')))) {
     expect(slot).toBe('item');
   }
-  // A row keeps its folder, agent and age.
+  // A row wears kanban's project badge and status name, then folder, agent and age.
   const row = card(page, 'Row me');
-  await expect(row.locator('.row-folder')).toHaveText(project.split('/').pop() as string);
+  const projectName = project.split('/').pop() as string;
+  await expect(row.locator('.card-project-badge')).toHaveText(/^[A-Z0-9]{1,2}$/);
+  await expect(row.locator('.card-project')).toHaveText(projectName);
+  await expect(row.locator('.card-status-name')).toHaveText('Backlog');
+  await expect(row.locator('i[data-status="backlog"]')).toBeVisible();
+  await expect(row.locator('.row-folder')).toHaveText(projectName);
   await expect(row.locator('.card-agent')).toHaveAttribute('title', 'true');
   await expect(row.locator('.row-since')).toHaveText(/^(now|\d+[smhd])$/);
   await card(page, 'Fold me').dragTo(col(page, 'completed').locator('header'));
