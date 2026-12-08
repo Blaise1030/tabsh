@@ -110,12 +110,14 @@ export function chatTree(text: string): Root {
 
 // A footnote, or a reference definition on its own line: references that
 // cross blocks, so a message holding one is always parsed whole.
-const CROSS_BLOCK = /\[\^[^\]\s]+\]|^ {0,3}\[[^\]\n]+\]:/m;
+// A definition may sit inside a quote or a list item, after their markers.
+const CROSS_BLOCK = /\[\^[^\]\s]+\]|^[ \t>*+\-\d.)]*\[[^\]\n]+\]:/m;
 
-// A last line that is only a list marker: whether that empty item starts a
-// list depends on blocks before the last one, so it is parsed whole. The
+// A last line that is only markers (`-`, `2.`, `> -`): whether that empty
+// item starts a list depends on blocks before the last one, so it is parsed
+// whole. The
 // next delta (`- item`) is incremental again.
-const EMPTY_ITEM = /(?:^|\n)[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]*$/;
+const EMPTY_ITEM = /(?:^|\n)[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)+$/;
 
 /**
  * `chatTree(text)`, reusing the tree of an earlier prefix of the same
@@ -138,7 +140,18 @@ export function parseIncremental(
   if (!prev || at == null || !text.startsWith(prev.text) || CROSS_BLOCK.test(text) || EMPTY_ITEM.test(text)) {
     return parse(text);
   }
-  const cut = lineStart(text, at);
+  // Cut where a blank line ends the block before: a block that follows
+  // another directly can be read differently in its context (a list item
+  // interrupting a paragraph), so walk back to the first block after one.
+  let keep = prev.tree.children.length - 1;
+  let cut = lineStart(text, at);
+  while (keep > 0 && !/\n[ \t]*\n$/.test(text.slice(0, cut))) {
+    const start = prev.tree.children[keep - 1]?.position?.start.offset;
+    if (start == null) return parse(text);
+    keep--;
+    cut = lineStart(text, start);
+  }
+  const first = prev.tree.children[keep]!;
   const tail = parse(text.slice(cut));
   // What came before can decide what a block's first line is (after
   // indented code an empty list item is a paragraph; a list item after a
@@ -146,9 +159,9 @@ export function parseIncremental(
   // context, so when the last block turned into another kind of block, as
   // it does once at the start of a list item, a table or a fence, parse the
   // whole message.
-  if (tail.children[0]?.type !== last?.type) return parse(text);
+  if (tail.children[0]?.type !== first.type) return parse(text);
   if (cut > 0) shiftPositions(tail, cut, text.slice(0, cut).split('\n').length - 1);
-  return { ...prev.tree, children: [...prev.tree.children.slice(0, -1), ...tail.children] };
+  return { ...prev.tree, children: [...prev.tree.children.slice(0, keep), ...tail.children] };
 }
 
 // The start of the line holding `offset`.

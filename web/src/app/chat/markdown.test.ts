@@ -105,6 +105,10 @@ const CORPUS: Record<string, string> = {
     'See [docs](https://example.com) and /Users/me/a.ts:3 and https://x.dev/y with *em*, **strong** and ~~del~~.\n\n- [ ] task\n- [x] done',
   'thematic breaks and breaks': 'one  \ntwo\\\nthree\n\n***\n\n- a\n- b\n---\n\nc',
   footnotes: 'A claim[^1] here.\n\nMore text.\n\n[^1]: The source.\n\nAfter.',
+  'a list that interrupts a paragraph': 'Key dates:\n- 2019. Founded in Berlin\n- 2021. Moved to Paris\n\nAfter.',
+  'nested empty markers': 'Quote:\n> - item\n\n*e*|a\n* 2) x',
+  'a reference definition in a quote': '> [x]: https://example.com\n\nsee [link][x] here',
+  'a reference definition after its use, in a list': 'see [link][x] here\n\n- [x]: https://e.com',
   'reference links':
     'A [ref link][r] and [another].\n\nMiddle.\n\n[r]: https://example.com/r "Title"\n[another]: /docs\n\nEnd.',
 };
@@ -178,10 +182,10 @@ test('each delta parses only from the start of the last block, and earlier block
     }
     prev = { text: prefix, tree };
   }
-  // Parsed whole only where a block changes kind or is an empty list item:
-  // `- ` and `- one\n- ` (empty items), the ``` that turns a paragraph into a
-  // fence, and the `| - |` that turns one into a table.
-  assert.deepEqual(wholeAt, [25, 31, 40, 76]);
+  // Parsed whole only where a block changes kind or its line is only
+  // markers: `- ` and `- one\n- ` (empty items), the ``` that turns a
+  // paragraph into a fence, a lone `>`, and the `| - |` that makes a table.
+  assert.deepEqual(wholeAt, [25, 31, 40, 58, 76]);
   // At the end, the last delta parsed only the last paragraph.
   assert.deepEqual(parsed, [text.slice(text.lastIndexOf('\n') + 1, text.length - ((text.length - 1) % 3))]);
 });
@@ -256,6 +260,11 @@ const SNIPPETS = [
   '  - indented list',
   '2.',
   '-',
+  'Lead-in:\n- 2019. item\n- 3) x',
+  '> [r]: /docs',
+  'use [a][r] here',
+  '> -',
+  '* 2)',
 ];
 
 function* documents(count: number): Generator<string> {
