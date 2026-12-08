@@ -1,9 +1,9 @@
 // A UI card's agent surface: the Chat element (a Message Scroller that
 // follows the end while the user is there) holding the stream's replay, then
 // whatever the agent says next, with the Prompt Input along the bottom. A
-// dropped stream connects again; the first chunk of that connection replaces
-// the transcript, because the daemon replays finished turns before the new
-// ones. A send paints the user line at once; while a turn is open, further
+// dropped stream, or a card shown again, resumes from the transcript's
+// cursor: only what it lacks is appended, so the messages on screen stay.
+// A `reset` replaces the transcript once its whole replay is in. A send paints the user line at once; while a turn is open, further
 // sends wait in the Queue above the Prompt Input and drain after turn_end
 // (Steer stops first, then sends that text next).
 
@@ -32,12 +32,12 @@ import {
 import { icons } from '../ui/icons.tsx';
 import { ApprovalsToggle } from './approvals-toggle.tsx';
 import { isImageFile, type PendingImage, revokeImages } from './attach.tsx';
-import { type ChatChunk, postMessage, postStop, readChatStream } from './client.ts';
+import { openChatStream, postMessage, postStop } from './client.ts';
 import { Composer } from './composer.tsx';
 import { loading, takePending } from './optimistic.ts';
 import { Block, chatBlocks, ThinkingRow } from './parts.tsx';
 import { loadQueue, saveQueue } from './queue.ts';
-import { replayFlushDelay } from './replay.ts';
+import { createReplay } from './replay.ts';
 import { ModelSelector, ModeSelect } from './select-picker.tsx';
 import { applyChunks, emptyTranscript, replaceTranscript, type Transcript } from './thread.ts';
 
@@ -134,6 +134,8 @@ export function ChatPanel(props: {
     ({ id, list }) => saveQueue(id, list),
   );
 
+  // The card whose stream filled the transcript.
+  let streamedFor = untrack(() => props.sessionId);
   createEffect(
     () => ({ id: props.sessionId, active: isActive() }),
     ({ id, active }) => {
@@ -149,95 +151,65 @@ export function ChatPanel(props: {
       // setImages updater does not subscribe this effect to `images`.
       clearImages();
       posting = false;
-      const ac = new AbortController();
+      // A transcript from another card can't resume this one's stream.
+      if (streamedFor !== id) {
+        streamedFor = id;
+        setTranscript(emptyTranscript());
+      }
       let gone = false;
-      // Trailing timer while coalescing the SSE replay across TCP reads.
-      let replayTimer: ReturnType<typeof setTimeout> | null = null;
-      const stop = () => {
-        gone = true;
-        ac.abort();
-        if (replayTimer) {
-          clearTimeout(replayTimer);
-          replayTimer = null;
+      // A stream error clears once the stream delivers again. A send error
+      // stays until the composer clears it.
+      let streamError = false;
+      const replay = createReplay();
+      let scheduled = false;
+      // Chunks that land together paint together, once.
+      const flush = () => {
+        scheduled = false;
+        const paint = replay.take();
+        if (gone || !paint) return;
+        if (import.meta.env.DEV) flushCounter.__tabshChatFlushes! += 1;
+        if (paint.replace) setTranscript(replaceTranscript(paint.chunks, paint.cursor));
+        else setTranscript((t) => applyChunks(t, paint.chunks, paint.cursor));
+      };
+      const delivered = () => {
+        if (streamError) {
+          streamError = false;
+          setNotice(null);
+        }
+        if (!scheduled) {
+          scheduled = true;
+          queueMicrotask(flush);
         }
       };
-      void (async () => {
-        // A stream error clears once the next connection delivers a chunk.
-        // A send error stays until the composer clears it.
-        let streamError = false;
-        while (!gone) {
-          // First idle window of each connection replaces; later flushes apply at the tip.
-          // A single queueMicrotask flush after the first read painted a partial replay
-          // (outdated transcript) before the rest of the history arrived.
-          let replacing = true;
-          // When this connection's first chunk came, for the replay's deadline.
-          let firstAt: number | null = null;
-          let batch: ChatChunk[] = [];
-          let applyScheduled = false;
-          const flush = () => {
-            applyScheduled = false;
-            if (replayTimer) {
-              clearTimeout(replayTimer);
-              replayTimer = null;
+      const close = openChatStream(
+        id,
+        untrack(() => transcript().cursor),
+        {
+          reset(n) {
+            replay.reset(n);
+            delivered();
+          },
+          chunk(chunkId, chunk) {
+            if (chunk.type === 'user_text' && typeof chunk.text === 'string') {
+              setPendingUser((list) => takePending(list, chunk.text ?? ''));
             }
-            if (gone || !batch.length) return;
-            if (import.meta.env.DEV) flushCounter.__tabshChatFlushes! += 1;
-            const next = batch;
-            batch = [];
-            if (replacing) {
-              replacing = false;
-              setTranscript(replaceTranscript(next));
-              if (streamError) {
-                streamError = false;
-                setNotice(null);
-              }
-            } else {
-              setTranscript((t) => applyChunks(t, next));
-            }
-          };
-          const scheduleFlush = () => {
-            if (replacing) {
-              // Paint once the replay goes quiet, or by its deadline: a live
-              // reply streaming faster than the quiet gap never goes quiet.
-              const now = performance.now();
-              firstAt ??= now;
-              if (replayTimer) clearTimeout(replayTimer);
-              replayTimer = setTimeout(
-                () => {
-                  replayTimer = null;
-                  flush();
-                },
-                replayFlushDelay(firstAt, now),
-              );
-              return;
-            }
-            if (!applyScheduled) {
-              applyScheduled = true;
-              queueMicrotask(flush);
-            }
-          };
-          try {
-            await readChatStream(id, ac.signal, (chunk) => {
-              if (gone) return;
-              if (chunk.type === 'user_text' && typeof chunk.text === 'string') {
-                setPendingUser((list) => takePending(list, chunk.text ?? ''));
-              }
-              batch.push(chunk);
-              scheduleFlush();
-            });
-            // Connection ended mid-replay debounce: commit what we have.
-            if (!gone && batch.length) flush();
-          } catch (e) {
-            if (gone || ac.signal.aborted) return;
-            if (batch.length) flush();
+            replay.chunk(chunkId, chunk);
+            delivered();
+          },
+          skip(chunkId) {
+            replay.skip(chunkId);
+            delivered();
+          },
+          error(message) {
             streamError = true;
-            setNotice(e instanceof ApiError ? e.message : 'The chat stream stopped.');
-          }
-          if (gone || ac.signal.aborted) return;
-          await wait(1000, ac.signal);
-        }
-      })();
-      return stop;
+            setNotice(message);
+          },
+        },
+      );
+      return () => {
+        gone = true;
+        close();
+      };
     },
   );
 
@@ -396,18 +368,4 @@ function Queue(props: { items: string[] }): JSX.Element {
       </Trace>
     </section>
   );
-}
-
-function wait(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true },
-    );
-  });
 }

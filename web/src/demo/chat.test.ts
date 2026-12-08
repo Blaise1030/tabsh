@@ -1,0 +1,52 @@
+// The pretend daemon's chat stream speaks the real one's wire format: ids
+// `<epoch>:<n>`, `resume=` honoured within its epoch, `event: reset` before
+// every full replay. Parsed here with the app's own SSE reader.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { type ChatStreamEvent, feedSse } from '../app/chat/client.ts';
+import { chunkFrame, openingFrames, recordChunk } from './chat.ts';
+
+const history = [
+  { type: 'user_text', session_id: 's', text: 'hi' },
+  { type: 'text_delta', session_id: 's', text: 'yo' },
+  { type: 'turn_end', session_id: 's', stop_reason: 'end_turn' },
+];
+
+const events = (frames: string[]): ChatStreamEvent[] => feedSse('', frames.join('')).events;
+const ids = (frames: string[]) => events(frames).map((e) => (e.kind === 'reset' ? `reset ${e.n}` : e.id));
+
+test('with no resume the stream sends reset {n}, then ids 1 to n', () => {
+  assert.deepEqual(ids(openingFrames(history, 'demo-a', null)), ['reset 3', 'demo-a:1', 'demo-a:2', 'demo-a:3']);
+  const first = events(openingFrames(history, 'demo-a', null))[1];
+  assert.deepEqual(first, { kind: 'chunk', id: 'demo-a:1', chunk: history[0] });
+});
+
+test('a resume in this epoch sends the chunks after the cursor, or nothing at the end', () => {
+  assert.deepEqual(ids(openingFrames(history, 'demo-a', 'demo-a:1')), ['demo-a:2', 'demo-a:3']);
+  assert.deepEqual(ids(openingFrames(history, 'demo-a', 'demo-a:0')), ['demo-a:1', 'demo-a:2', 'demo-a:3']);
+  assert.deepEqual(openingFrames(history, 'demo-a', 'demo-a:3'), []);
+});
+
+test('an unusable resume resets and replays everything', () => {
+  for (const resume of ['demo-b:1', 'demo-a:4', 'demo-a:-1', 'demo-a:x', 'demo-a', '']) {
+    assert.deepEqual(
+      ids(openingFrames(history, 'demo-a', resume)),
+      ['reset 3', 'demo-a:1', 'demo-a:2', 'demo-a:3'],
+      `resume=${resume}`,
+    );
+  }
+});
+
+test('a chunk pushed later carries the next position', () => {
+  const pushed = { type: 'text_delta', session_id: 's', text: 'more' };
+  assert.deepEqual(events([chunkFrame('demo-a', 4, pushed)]), [{ kind: 'chunk', id: 'demo-a:4', chunk: pushed }]);
+});
+
+test('a recorded chunk joins the history and is framed at its new position', () => {
+  const log = [...history];
+  const pushed = { type: 'text_delta', session_id: 's', text: 'more' };
+  assert.deepEqual(events([recordChunk(log, 'demo-a', pushed)]), [{ kind: 'chunk', id: 'demo-a:4', chunk: pushed }]);
+  assert.equal(log.length, 4);
+  // A cursor at that position resumes after it.
+  assert.deepEqual(openingFrames(log, 'demo-a', 'demo-a:4'), []);
+});

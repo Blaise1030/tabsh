@@ -96,25 +96,28 @@ export interface Transcript {
   blocks: ChatBlock[];
   answered: ReadonlySet<string>;
   turn: TurnState;
+  /** The last stream id these chunks reach, `<epoch>:<n>`: where a reconnect resumes. */
+  cursor: string | null;
 }
 
 export function emptyTranscript(): Transcript {
-  return { lines: [], blocks: [], answered: new Set(), turn: emptyTurn() };
+  return { lines: [], blocks: [], answered: new Set(), turn: emptyTurn(), cursor: null };
 }
 
-/** Full rebuild (connection replace / session switch). */
-export function replaceTranscript(chunks: ChatChunk[]): Transcript {
+/** Full rebuild (a stream `reset`), up to `cursor`. */
+export function replaceTranscript(chunks: ChatChunk[], cursor: string | null = null): Transcript {
   const answered = new Set(
     chunks.filter((c) => c.type === 'permission_answered' && c.request_id).map((c) => c.request_id as string),
   );
   const lines = chatLines(chunks);
-  return { lines, blocks: chatBlocks(lines), answered, turn: chunks.reduce(stepTurn, emptyTurn()) };
+  return { lines, blocks: chatBlocks(lines), answered, turn: chunks.reduce(stepTurn, emptyTurn()), cursor };
 }
 
-export function applyChunks(state: Transcript, chunks: ChatChunk[]): Transcript {
+/** Appends `chunks`; `cursor` is their last id, or null to keep the one the transcript has. */
+export function applyChunks(state: Transcript, chunks: ChatChunk[], cursor: string | null = null): Transcript {
   let next = state;
   for (const chunk of chunks) next = applyChunk(next, chunk);
-  return next;
+  return cursor === null || next.cursor === cursor ? next : { ...next, cursor };
 }
 
 /**
@@ -131,9 +134,9 @@ export function applyChunk(state: Transcript, chunk: ChatChunk): Transcript {
       (line) => !(line.chunk.type === 'permission' && line.chunk.request_id === chunk.request_id),
     );
     if (lines.length === state.lines.length) {
-      return { lines: state.lines, blocks: state.blocks, answered, turn };
+      return { lines: state.lines, blocks: state.blocks, answered, turn, cursor: state.cursor };
     }
-    return { lines, blocks: chatBlocks(lines), answered, turn };
+    return { lines, blocks: chatBlocks(lines), answered, turn, cursor: state.cursor };
   }
 
   if (chunk.type === 'permission' && chunk.request_id && state.answered.has(chunk.request_id)) {
@@ -186,12 +189,18 @@ function appendLine(state: Transcript, turn: TurnState, line: ChatLine): Transcr
   const last = state.blocks[state.blocks.length - 1];
   if (last && last.role === role && role !== 'error' && !!last.queued === queued) {
     const block: ChatBlock = { ...last, lines: last.lines.concat(line) };
-    return { lines, blocks: state.blocks.slice(0, -1).concat(block), answered: state.answered, turn };
+    return {
+      lines,
+      blocks: state.blocks.slice(0, -1).concat(block),
+      answered: state.answered,
+      turn,
+      cursor: state.cursor,
+    };
   }
   // The new block's turn: the user lines before it, which the turn state
   // counts as one thoughts entry each after the first.
   const block: ChatBlock = { role, lines: [line], turn: state.turn.thoughts.length - 1, queued: queued || undefined };
-  return { lines, blocks: state.blocks.concat(block), answered: state.answered, turn };
+  return { lines, blocks: state.blocks.concat(block), answered: state.answered, turn, cursor: state.cursor };
 }
 
 function replaceLineAt(state: Transcript, turn: TurnState, index: number, line: ChatLine): Transcript {
@@ -210,14 +219,14 @@ function replaceLineAt(state: Transcript, turn: TurnState, index: number, line: 
     at += block.lines.length;
   }
   if (blockIndex < 0) {
-    return { lines, blocks: chatBlocks(lines), answered: state.answered, turn };
+    return { lines, blocks: chatBlocks(lines), answered: state.answered, turn, cursor: state.cursor };
   }
   const prev = state.blocks[blockIndex]!;
   const blockLines = prev.lines.slice();
   blockLines[lineInBlock] = line;
   const blocks = state.blocks.slice();
   blocks[blockIndex] = { ...prev, lines: blockLines };
-  return { lines, blocks, answered: state.answered, turn };
+  return { lines, blocks, answered: state.answered, turn, cursor: state.cursor };
 }
 
 /** Consecutive tool rows vs everything else, so the UI can fold tools into one "N operations" group. */

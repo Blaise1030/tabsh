@@ -181,10 +181,22 @@ async fn write_line(stdin: &Arc<AsyncMutex<ChildStdin>>, msg: &Value) -> Result<
     write_locked(&mut guard, msg).await
 }
 
-/// Prefer `allow_once` over `allow_always`, and `reject_once` over
-/// `reject_always`, whatever order the agent listed them. No matching
-/// option cancels the request.
-fn permission_outcome(allow: bool, options: &Value) -> Value {
+/// The option the user picked when the agent offered it; otherwise prefer
+/// `allow_once` over `allow_always`, and `reject_once` over `reject_always`,
+/// whatever order the agent listed them. No matching option cancels the
+/// request. An `option_id` the agent did not offer is never forwarded.
+fn permission_outcome(allow: bool, option_id: Option<&str>, options: &Value) -> Value {
+    let picked = option_id.and_then(|want| {
+        options.as_array().and_then(|opts| {
+            opts.iter()
+                .filter_map(|o| o.get("optionId"))
+                .find(|id| id.as_str() == Some(want))
+                .cloned()
+        })
+    });
+    if let Some(option_id) = picked {
+        return json!({"outcome": "selected", "optionId": option_id});
+    }
     let kinds: &[&str] = if allow {
         &["allow_once", "allow_always"]
     } else {
@@ -293,7 +305,7 @@ impl AcpClient {
                             // Allow-all answers here, before the UI ever sees
                             // the prompt. The turn continues as if approved.
                             if auto_approve.load(Ordering::SeqCst) {
-                                let outcome = permission_outcome(true, &options);
+                                let outcome = permission_outcome(true, None, &options);
                                 let _ = write_line(
                                     &stdin,
                                     &json!({"jsonrpc": "2.0", "id": id,
@@ -540,10 +552,16 @@ impl AcpClient {
         self.auto_approve.store(auto, Ordering::SeqCst);
     }
 
-    /// `allow` picks an allow option; otherwise a reject option. With no
-    /// matching option the request is cancelled. An unknown id is a no-op
-    /// so a repeated approve still acknowledges.
-    pub(crate) async fn answer_permission(&self, request_id: &str, allow: bool) -> Result<()> {
+    /// `option_id` picks that option when the agent offered it; otherwise
+    /// `allow` picks an allow option and `!allow` a reject option. With no
+    /// matching option the request is cancelled. An unknown request id is a
+    /// no-op so a repeated approve still acknowledges.
+    pub(crate) async fn answer_permission(
+        &self,
+        request_id: &str,
+        allow: bool,
+        option_id: Option<&str>,
+    ) -> Result<()> {
         let pending = self
             .permissions
             .lock()
@@ -552,7 +570,7 @@ impl AcpClient {
         let Some(pending) = pending else {
             return Ok(());
         };
-        let outcome = permission_outcome(allow, &pending.options);
+        let outcome = permission_outcome(allow, option_id, &pending.options);
         write_line(
             &self.stdin,
             &json!({"jsonrpc": "2.0", "id": pending.rpc_id,
@@ -733,6 +751,12 @@ while True:
         if "show-pid" in text:
             update(sid, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "pid:" + str(os.getpid())}})
+        if "many-tools" in text:
+            for n in range(300):
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t%d" % n,
+                             "title": "tool %d" % n, "status": "completed"})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if "exit-after-turn" in text:
             update(sid, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "exiting"}})
@@ -885,7 +909,10 @@ mod tests {
             }
         }
         let request_id = request_id.expect("permission request");
-        client.answer_permission(&request_id, allow).await.unwrap();
+        client
+            .answer_permission(&request_id, allow, None)
+            .await
+            .unwrap();
         while let Some(ev) = rx.recv().await {
             let ended = matches!(ev, AcpEvent::PromptEnded { .. });
             if let AcpEvent::AgentMessageChunk { text, .. } = &ev {

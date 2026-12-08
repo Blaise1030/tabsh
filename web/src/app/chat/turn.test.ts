@@ -3,7 +3,7 @@
 // chunk at a time, so a delta never rescans the thread.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { emptyTurn, permissionLabel, stepTurn, type TurnState } from './turn.ts';
+import { emptyTurn, permissionChoices, permissionLabel, primaryChoice, stepTurn, type TurnState } from './turn.ts';
 
 type Chunk = { type: string; text?: string; queued?: boolean };
 
@@ -122,4 +122,52 @@ test('a permission row names the tool', () => {
   assert.equal(permissionLabel({ name: 'Bash' }), 'Bash');
   assert.equal(permissionLabel({ title: '  ' }), 'Permission requested');
   assert.equal(permissionLabel(null), 'Permission requested');
+});
+
+test("a permission row offers the agent's own options, in its order", () => {
+  assert.deepEqual(
+    permissionChoices([
+      { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+      { optionId: 'always', name: 'Allow always', kind: 'allow_always' },
+      { optionId: 'no', name: 'Reject', kind: 'reject_once' },
+    ]),
+    [
+      { id: 'once', name: 'Allow once', kind: 'allow_once', allow: true },
+      { id: 'always', name: 'Allow always', kind: 'allow_always', allow: true },
+      { id: 'no', name: 'Reject', kind: 'reject_once', allow: false },
+    ],
+  );
+});
+
+test('a permission option without an id is skipped; one without a name shows its id', () => {
+  assert.deepEqual(
+    permissionChoices([{ name: 'No id', kind: 'allow_once' }, { optionId: 'x', kind: 'reject_always' }, 'junk']),
+    [{ id: 'x', name: 'x', kind: 'reject_always', allow: false }],
+  );
+  assert.deepEqual(permissionChoices(undefined), []);
+  assert.deepEqual(permissionChoices({}), []);
+});
+
+// The daemon prefers a once-option whatever order the agent lists them; the
+// emphasised button must not be a permanent grant just because it came first.
+test('the primary choice is the first allow-once option, not an allow-always listed before it', () => {
+  const choices = permissionChoices([
+    { optionId: 'always', name: 'Always', kind: 'allow_always' },
+    { optionId: 'once', name: 'Once', kind: 'allow_once' },
+    { optionId: 'no', name: 'No', kind: 'reject_once' },
+  ]);
+  assert.equal(primaryChoice(choices)?.id, 'once');
+});
+
+test('with no allow-once option the first allowing one is primary; with none, nothing is', () => {
+  assert.equal(
+    primaryChoice(
+      permissionChoices([
+        { optionId: 'no', kind: 'reject_once' },
+        { optionId: 'always', kind: 'allow_always' },
+      ]),
+    )?.id,
+    'always',
+  );
+  assert.equal(primaryChoice(permissionChoices([{ optionId: 'no', kind: 'reject_once' }])), undefined);
 });
