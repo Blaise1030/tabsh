@@ -22,6 +22,7 @@ import { Dialog, DialogContent, DialogTitle } from '../kit/dialog.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { back, backPastPalette, go, here, isLeavingPalette, isPaletteEntry } from '../nav/router.ts';
 import { closeSelectedFile, searchFiles, toggleExplorer } from '../panel/panel.tsx';
+import { tailscaleDownloadLink } from '../remote/model.ts';
 import {
   addRemoteDevice,
   forgetRemote,
@@ -238,6 +239,24 @@ function highlighted(proposed: string | null): void {
 
 function PaletteRow(props: { row: Row }): JSX.Element {
   const item = props.row.item;
+  const download = item.href ? tailscaleDownloadLink(item.label) : null;
+  // A disabled command row swallows clicks, so the download link is its own note.
+  if (download) {
+    return (
+      <p data-filter={item.label} class="px-2 py-1.5 text-sm whitespace-normal text-muted-foreground">
+        {download.before}
+        <a
+          href={download.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="text-foreground underline underline-offset-2"
+        >
+          {download.label}
+        </a>
+        {download.after}
+      </p>
+    );
+  }
   if (item.figure) {
     return (
       <div
