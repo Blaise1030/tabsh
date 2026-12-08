@@ -263,8 +263,7 @@ impl ChatManager {
         ChatManager::new(data_dir)
     }
 
-    // Used by tests to pin the on-disk transcript location.
-    #[allow(dead_code)]
+    /// Where the card's transcript is written.
     pub(crate) fn transcript_path(&self, session_id: &str) -> PathBuf {
         transcript::path(&self.inner.data_dir, session_id)
     }

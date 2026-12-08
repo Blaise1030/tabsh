@@ -118,47 +118,159 @@ async fn history(
     }))
 }
 
+#[derive(Deserialize)]
+struct StreamQuery {
+    resume: Option<String>,
+}
+
+/// `resume=<epoch>:<n>`, as the terminal socket's. Anything else (no colon,
+/// a negative or non-numeric `n`) is no cursor, so the stream resets.
+fn resume_param(v: &str) -> Option<(&str, u64)> {
+    let (epoch, n) = v.rsplit_once(':')?;
+    Some((epoch, n.parse().ok()?))
+}
+
+/// How often a stream with no live agent looks for one, or for a
+/// transcript that grew.
+const IDLE_TICK: std::time::Duration = std::time::Duration::from_millis(100);
+
 struct StreamState {
     st: AppState,
     id: String,
+    /// The epoch of every id this stream sends.
+    epoch: String,
+    /// A `reset` frame owed before `replay`, with the history length.
+    reset: Option<usize>,
     replay: VecDeque<UiChunk>,
     rx: Option<tokio::sync::broadcast::Receiver<UiChunk>>,
-    /// Chunks already sent: a resubscribe's replay skips this many, so
-    /// a chat started after this stream opened arrives gap-free and
-    /// without duplicates (`subscribe` snapshots under the history lock).
-    seen: usize,
+    /// The history position of the last chunk sent: the next chunk's id is
+    /// `<epoch>:<sent + 1>`, and a resubscribe resumes from here.
+    sent: u64,
+    /// This connection started with a full replay. Only such a connection
+    /// carries the launch failure, so a resume never repeats it.
+    began_with_reset: bool,
     /// A start failure already written on this connection. It is not a
-    /// history chunk, so it does not count toward `seen`.
+    /// history chunk: it has no id and does not count toward `sent`.
     told: Option<String>,
+    /// The transcript file's size when this stream last subscribed, while
+    /// no agent was live: the idle tick reads the file only once it changes.
+    size: Option<u64>,
 }
 
+impl StreamState {
+    /// Takes up a subscription: a reset starts the positions over.
+    fn take(&mut self, sub: crate::chat::manager::Subscription) {
+        if sub.reset {
+            self.reset = Some(sub.replay.len());
+        }
+        self.epoch = sub.epoch;
+        self.sent = sub.from;
+        self.replay = sub.replay.into();
+        self.rx = sub.rx;
+    }
+
+    /// Subscribes again from what this stream has sent.
+    fn resubscribe(&mut self) {
+        let sub = self
+            .st
+            .chats
+            .subscribe(&self.id, Some((self.epoch.as_str(), self.sent)));
+        self.take(sub);
+    }
+
+    fn transcript_size(&self) -> Option<u64> {
+        std::fs::metadata(self.st.chats.transcript_path(&self.id))
+            .ok()
+            .map(|m| m.len())
+    }
+
+    fn chunk(&mut self, chunk: &UiChunk) -> Event {
+        self.sent += 1;
+        let data = serde_json::to_string(chunk).unwrap_or_default();
+        Event::default()
+            .id(format!("{}:{}", self.epoch, self.sent))
+            .data(data)
+    }
+}
+
+/// Lagged receivers seen per card (tests only).
+#[cfg(test)]
+static LAGS: std::sync::Mutex<Option<std::collections::HashMap<String, usize>>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+fn note_lag(id: &str) {
+    let mut lags = LAGS.lock().unwrap_or_else(|e| e.into_inner());
+    *lags
+        .get_or_insert_with(Default::default)
+        .entry(id.to_string())
+        .or_default() += 1;
+}
+
+#[cfg(test)]
+fn lag_count(id: &str) -> usize {
+    LAGS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|lags| lags.get(id).copied())
+        .unwrap_or(0)
+}
+
+/// `GET …/chat/stream[?resume=<epoch>:<n>]`: the history after the cursor,
+/// or `event: reset` (`{"n": <history length>}`) and all of it, then live
+/// chunks. Every history chunk carries the id `<epoch>:<n>`, n counting
+/// from 1, which a client sends back as its cursor.
 async fn stream(
     State(st): State<AppState>,
     Path(id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<StreamQuery>,
 ) -> Result<Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>>, StatusCode> {
     if card_row(&st, &id).is_none() {
         return Err(StatusCode::NOT_FOUND);
     }
-    let crate::chat::manager::Subscription { replay, rx, .. } = st.chats.subscribe(&id, None);
-    let state = StreamState {
+    Ok(Sse::new(chat_stream(st, id, query.resume.as_deref()))
+        .keep_alive(axum::response::sse::KeepAlive::default()))
+}
+
+fn chat_stream(
+    st: AppState,
+    id: String,
+    resume: Option<&str>,
+) -> impl futures_util::Stream<Item = Result<Event, Infallible>> + use<> {
+    let mut state = StreamState {
         st,
         id,
-        replay: replay.into(),
-        rx,
-        seen: 0,
+        epoch: String::new(),
+        reset: None,
+        replay: VecDeque::new(),
+        rx: None,
+        sent: 0,
+        began_with_reset: false,
         told: None,
+        size: None,
     };
-    let stream = futures_util::stream::unfold(state, |mut state| async {
+    // Before the load, so a write landing after it shows as a change.
+    state.size = state.transcript_size();
+    let sub = state
+        .st
+        .chats
+        .subscribe(&state.id, resume.and_then(resume_param));
+    state.began_with_reset = sub.reset;
+    state.take(sub);
+    futures_util::stream::unfold(state, |mut state| async {
         loop {
+            if let Some(n) = state.reset.take() {
+                let data = serde_json::json!({ "n": n }).to_string();
+                return Some((Ok(Event::default().event("reset").data(data)), state));
+            }
             if let Some(chunk) = state.replay.pop_front() {
-                state.seen += 1;
-                let data = serde_json::to_string(&chunk).unwrap_or_default();
-                return Some((Ok(Event::default().data(data)), state));
+                let event = state.chunk(&chunk);
+                return Some((Ok(event), state));
             }
             // A launch that never became a live chat has no broadcast.
-            // Hand the failure string over once; it is not part of `seen`,
-            // so the later replay of a successful start is not shifted.
+            // Hand the failure string over once, after the full replay.
             if state.rx.is_none()
+                && state.began_with_reset
                 && let Some(message) = state.st.chats.failure(&state.id)
                 && state.told.as_deref() != Some(message.as_str())
             {
@@ -169,27 +281,35 @@ async fn stream(
             match &mut state.rx {
                 Some(rx) => match rx.recv().await {
                     Ok(chunk) => {
-                        state.seen += 1;
-                        let data = serde_json::to_string(&chunk).unwrap_or_default();
-                        return Some((Ok(Event::default().data(data)), state));
+                        let event = state.chunk(&chunk);
+                        return Some((Ok(event), state));
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    // More than the channel holds went by: take them from
+                    // the history instead, after what was sent.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        #[cfg(test)]
+                        note_lag(&state.id);
+                        state.resubscribe();
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
                 },
-                // No chat is live yet: poll until one starts, then take
-                // its replay (past what we already sent) plus receiver.
+                // No chat is live: look for one in memory, and for chunks
+                // written while none was seen (an agent that started and
+                // exited between ticks) by the file's size. Only then read.
                 None => {
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                    let sub = state.st.chats.subscribe(&state.id, None);
-                    if sub.rx.is_some() {
-                        state.replay = sub.replay.into_iter().skip(state.seen).collect();
-                        state.rx = sub.rx;
+                    tokio::time::sleep(IDLE_TICK).await;
+                    if !state.st.chats.is_live(&state.id) {
+                        let size = state.transcript_size();
+                        if size == state.size {
+                            continue;
+                        }
+                        state.size = size;
                     }
+                    state.resubscribe();
                 }
             }
         }
-    });
-    Ok(Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default()))
+    })
 }
 
 #[derive(Deserialize)]
@@ -908,7 +1028,6 @@ mod tests {
 
     #[tokio::test]
     async fn chat_stream_replays_history_then_stays_open() {
-        use futures_util::StreamExt;
         let st = test_state();
         let (code, _) = req(
             &st,
@@ -943,56 +1062,45 @@ mod tests {
                 .unwrap()
                 .starts_with("text/event-stream")
         );
-        let mut stream = Box::pin(res.into_body().into_data_stream());
-        let first = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next())
-            .await
-            .expect("SSE replay timed out")
-            .expect("SSE stream ended early")
-            .unwrap();
-        let text = String::from_utf8_lossy(&first);
-        assert!(text.contains("data:"), "first SSE bytes: {text}");
+        let mut sse = SseReader {
+            body: Box::pin(res.into_body().into_data_stream()),
+            buf: String::new(),
+        };
+        let replay = sse.reset_and_replay().await;
+        assert_eq!(
+            positions(&replay),
+            (1..=st.chats.history(&id).len() as u64).collect::<Vec<_>>()
+        );
+        assert!(texts(&replay).iter().any(|t| t == "fake reply: hi"));
+        let more = sse.next(std::time::Duration::from_millis(300)).await;
+        assert!(more.is_none(), "the stream stays open and quiet: {more:?}");
         st.chats.forget(&id);
     }
 
+    // F4.2: a stream opened before the card's first agent continues from
+    // the count it sent (here none) once the agent starts: no second reset.
     #[tokio::test]
     async fn chat_stream_before_start_receives_later_chunks() {
-        use futures_util::StreamExt;
         let st = test_state();
         let id = create_ui_card(&st, "early-bird").await;
         assert!(!st.chats.is_live(&id));
 
         // Subscribe before any chat exists for the card.
-        let request = Request::builder()
-            .method(Method::GET)
-            .uri(format!("/api/sessions/{id}/chat/stream"))
-            .header("Host", "127.0.0.1:7681")
-            .header("Authorization", format!("Bearer {}", st.token))
-            .extension(crate::test_support::loopback_peer())
-            .body(axum::body::Body::empty())
-            .unwrap();
-        let res = crate::state::router(st.clone())
-            .oneshot(request)
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let mut stream = Box::pin(res.into_body().into_data_stream());
+        let mut sse = open_stream(&st, &id, None).await;
+        assert!(sse.reset_and_replay().await.is_empty());
 
         // The chat only starts now; its chunks must reach this stream.
         move_in_progress(&st, &id).await;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        let mut received = String::new();
-        while !received.contains("fake reply: early-bird") {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "pre-live SSE subscriber never saw the chat; got: {received}"
-            );
-            let next = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next())
-                .await
-                .expect("SSE stream stalled before the chat started")
-                .expect("SSE stream ended before the chat started")
-                .unwrap();
-            received.push_str(&String::from_utf8_lossy(&next));
+        let mut live = Vec::new();
+        while !texts(&live).iter().any(|t| t == "fake reply: early-bird") {
+            let frame = sse.expect().await;
+            assert!(frame.event.is_none(), "no reset: {frame:?}");
+            live.push(frame);
         }
+        assert_eq!(
+            positions(&live),
+            (1..=live.len() as u64).collect::<Vec<_>>()
+        );
         st.chats.forget(&id);
     }
 
@@ -1103,9 +1211,10 @@ mod tests {
         );
     }
 
+    // F1.1: the launch failure is no history chunk: no id, sent after the
+    // reset, and never again on a resumed connection.
     #[tokio::test]
     async fn launch_ui_failure_reaches_the_chat_stream() {
-        use futures_util::StreamExt;
         let st = test_state();
         let (code, body) = req(
             &st,
@@ -1123,9 +1232,115 @@ mod tests {
         let id = body["id"].as_str().unwrap().to_string();
         move_in_progress(&st, &id).await;
 
+        let mut sse = open_stream(&st, &id, None).await;
+        let replay = sse.reset_and_replay().await;
+        assert!(replay.is_empty(), "{replay:?}");
+        let failure = sse.expect().await;
+        assert_eq!(failure.json()["type"], "error", "{failure:?}");
+        assert!(failure.data.contains("tabsh-acp-agent"), "{failure:?}");
+        assert!(failure.id.is_none(), "the failure has no id: {failure:?}");
+
+        let epoch = st.chats.subscribe(&id, None).epoch;
+        let mut resumed = open_stream(&st, &id, Some(&format!("{epoch}:0"))).await;
+        let again = resumed.next(std::time::Duration::from_millis(500)).await;
+        assert!(again.is_none(), "a resume never repeats it: {again:?}");
+    }
+
+    /// One SSE frame as the browser parses it.
+    #[derive(Debug, Clone, Default)]
+    struct Frame {
+        event: Option<String>,
+        id: Option<String>,
+        data: String,
+    }
+
+    impl Frame {
+        fn json(&self) -> serde_json::Value {
+            serde_json::from_str(&self.data).unwrap_or_default()
+        }
+        /// `n` of an `<epoch>:<n>` id.
+        fn n(&self) -> u64 {
+            let id = self.id.as_deref().expect("a history chunk has an id");
+            id.rsplit_once(':').unwrap().1.parse().unwrap()
+        }
+        fn epoch(&self) -> String {
+            let id = self.id.as_deref().expect("a history chunk has an id");
+            id.rsplit_once(':').unwrap().0.to_string()
+        }
+    }
+
+    /// A chat stream body, read frame by frame. Nothing runs the route's
+    /// stream while this is not being read.
+    struct SseReader {
+        body: std::pin::Pin<
+            Box<dyn futures_util::Stream<Item = Result<axum::body::Bytes, axum::Error>> + Send>,
+        >,
+        buf: String,
+    }
+
+    impl SseReader {
+        /// The next frame (keep-alive comments skipped), or `None` if none
+        /// comes within `wait`.
+        async fn next(&mut self, wait: std::time::Duration) -> Option<Frame> {
+            use futures_util::StreamExt;
+            let deadline = tokio::time::Instant::now() + wait;
+            loop {
+                while let Some(end) = self.buf.find("\n\n") {
+                    let raw: String = self.buf.drain(..end + 2).collect();
+                    let mut frame = Frame::default();
+                    let mut data = Vec::new();
+                    for line in raw.lines() {
+                        if let Some(v) = line.strip_prefix("event:") {
+                            frame.event = Some(v.trim_start().to_string());
+                        } else if let Some(v) = line.strip_prefix("id:") {
+                            frame.id = Some(v.trim_start().to_string());
+                        } else if let Some(v) = line.strip_prefix("data:") {
+                            data.push(v.strip_prefix(' ').unwrap_or(v).to_string());
+                        }
+                    }
+                    if frame.event.is_none() && frame.id.is_none() && data.is_empty() {
+                        continue;
+                    }
+                    frame.data = data.join("\n");
+                    return Some(frame);
+                }
+                let bytes = tokio::time::timeout_at(deadline, self.body.next())
+                    .await
+                    .ok()?
+                    .expect("SSE stream ended")
+                    .unwrap();
+                self.buf.push_str(&String::from_utf8_lossy(&bytes));
+            }
+        }
+
+        async fn expect(&mut self) -> Frame {
+            self.next(std::time::Duration::from_secs(10))
+                .await
+                .expect("SSE stream stalled")
+        }
+
+        /// The `reset` frame and the replay it announces.
+        async fn reset_and_replay(&mut self) -> Vec<Frame> {
+            let reset = self.expect().await;
+            assert_eq!(reset.event.as_deref(), Some("reset"), "{reset:?}");
+            assert!(reset.id.is_none(), "reset has no id: {reset:?}");
+            let n = reset.json()["n"].as_u64().expect("reset carries n");
+            let mut replay = Vec::new();
+            for _ in 0..n {
+                replay.push(self.expect().await);
+            }
+            replay
+        }
+    }
+
+    async fn open_stream(st: &AppState, id: &str, resume: Option<&str>) -> SseReader {
+        let uri = match resume {
+            Some(r) => format!("/api/sessions/{id}/chat/stream?resume={r}"),
+            None => format!("/api/sessions/{id}/chat/stream"),
+        };
         let request = Request::builder()
             .method(Method::GET)
-            .uri(format!("/api/sessions/{id}/chat/stream"))
+            .uri(uri)
             .header("Host", "127.0.0.1:7681")
             .header("Authorization", format!("Bearer {}", st.token))
             .extension(crate::test_support::loopback_peer())
@@ -1136,25 +1351,218 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
-        let mut stream = Box::pin(res.into_body().into_data_stream());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        let mut received = String::new();
-        while !received.contains("tabsh-acp-agent") {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "launch failure never reached the stream; got: {received}"
-            );
-            let next = tokio::time::timeout(std::time::Duration::from_secs(1), stream.next())
-                .await
-                .expect("SSE stalled")
-                .expect("SSE ended")
-                .unwrap();
-            received.push_str(&String::from_utf8_lossy(&next));
+        SseReader {
+            body: Box::pin(res.into_body().into_data_stream()),
+            buf: String::new(),
         }
-        assert!(
-            received.contains("\"type\":\"error\"") || received.contains("\"type\": \"error\""),
-            "stream must carry an error chunk: {received}"
+    }
+
+    fn data_dir(st: &AppState, id: &str) -> PathBuf {
+        let path = st.chats.transcript_path(id);
+        path.parent().unwrap().parent().unwrap().to_path_buf()
+    }
+
+    fn said(text: &str) -> UiChunk {
+        UiChunk::TextDelta {
+            session_id: "acp-1".into(),
+            text: text.into(),
+        }
+    }
+
+    /// A UI card with no agent (Completed, never launched) whose transcript
+    /// holds `texts`, one text delta each.
+    async fn finished_card(st: &AppState, texts: &[&str]) -> String {
+        let (code, body) = req(
+            st,
+            Method::POST,
+            "/api/sessions",
+            serde_json::json!({"cwd": "/tmp", "mode": "ui", "acp_command": fake_acp_command()}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "create: {body}");
+        let id = body["id"].as_str().unwrap().to_string();
+        let (code, body) = req(
+            st,
+            Method::PATCH,
+            &format!("/api/sessions/{id}/status"),
+            serde_json::json!({"status": "completed", "source": "user"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "status: {body}");
+        for text in texts {
+            crate::chat::transcript::append(&data_dir(st, &id), &id, &said(text)).unwrap();
+        }
+        assert!(!st.chats.is_live_or_starting(&id));
+        id
+    }
+
+    fn texts(frames: &[Frame]) -> Vec<String> {
+        frames
+            .iter()
+            .map(|f| f.json()["text"].as_str().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    fn positions(frames: &[Frame]) -> Vec<u64> {
+        frames.iter().map(Frame::n).collect()
+    }
+
+    // F1.1 + F1.4: with no resume, `reset {n}` and then every history chunk
+    // with the id `<epoch>:<n>`, n counting from 1.
+    #[tokio::test]
+    async fn a_stream_without_resume_sends_reset_then_ids_1_to_n() {
+        let st = test_state();
+        let id = finished_card(&st, &["a", "b", "c"]).await;
+        let mut sse = open_stream(&st, &id, None).await;
+        let replay = sse.reset_and_replay().await;
+        assert_eq!(texts(&replay), ["a", "b", "c"]);
+        assert_eq!(positions(&replay), [1, 2, 3]);
+        let epoch = replay[0].epoch();
+        assert!(replay.iter().all(|f| f.epoch() == epoch));
+        assert_eq!(epoch, st.chats.subscribe(&id, None).epoch);
+    }
+
+    // F1.2: a cursor in the current epoch gets the chunks after it, and
+    // nothing (not even a reset) when it is at the end.
+    #[tokio::test]
+    async fn a_resume_sends_the_chunks_from_the_cursor_on() {
+        let st = test_state();
+        let id = finished_card(&st, &["a", "b", "c"]).await;
+        let epoch = st.chats.subscribe(&id, None).epoch;
+
+        let mut sse = open_stream(&st, &id, Some(&format!("{epoch}:1"))).await;
+        let (b, c) = (sse.expect().await, sse.expect().await);
+        assert!(b.event.is_none() && c.event.is_none(), "no reset: {b:?}");
+        assert_eq!(texts(&[b.clone(), c.clone()]), ["b", "c"]);
+        assert_eq!(positions(&[b, c]), [2, 3]);
+
+        let mut sse = open_stream(&st, &id, Some(&format!("{epoch}:3"))).await;
+        let none = sse.next(std::time::Duration::from_millis(400)).await;
+        assert!(none.is_none(), "a cursor at the end gets nothing: {none:?}");
+    }
+
+    // F1.4: anything but a usable cursor is a full replay after `reset`.
+    #[tokio::test]
+    async fn an_unusable_resume_resets_and_replays_everything() {
+        let st = test_state();
+        let id = finished_card(&st, &["a", "b", "c"]).await;
+        let epoch = st.chats.subscribe(&id, None).epoch;
+        for resume in [
+            "another-0:1".to_string(),
+            format!("{epoch}:4"),
+            format!("{epoch}:-1"),
+            format!("{epoch}:x"),
+            epoch.clone(),
+            "garbage".to_string(),
+            String::new(),
+        ] {
+            let mut sse = open_stream(&st, &id, Some(&resume)).await;
+            let replay = sse.reset_and_replay().await;
+            assert_eq!(texts(&replay), ["a", "b", "c"], "resume={resume}");
+            assert_eq!(positions(&replay), [1, 2, 3], "resume={resume}");
+        }
+    }
+
+    // F4.1 + F4.2: an idle stream reads the file once, then picks up chunks
+    // from an agent it never saw live and from one that starts, continuing
+    // the ids with no reset.
+    #[tokio::test]
+    async fn an_idle_stream_reads_the_file_once_then_continues_when_chunks_come() {
+        let st = test_state();
+        let id = finished_card(&st, &["a", "b"]).await;
+        let dir = data_dir(&st, &id);
+        let before = crate::chat::transcript::loads(&dir, &id);
+
+        let mut sse = open_stream(&st, &id, None).await;
+        let replay = sse.reset_and_replay().await;
+        assert_eq!(positions(&replay), [1, 2]);
+        let epoch = replay[0].epoch();
+        // A second of idle ticks, the stream being read all along.
+        let idle = sse.next(std::time::Duration::from_secs(1)).await;
+        assert!(idle.is_none(), "{idle:?}");
+        assert_eq!(
+            crate::chat::transcript::loads(&dir, &id) - before,
+            1,
+            "the transcript is read once, for the replay"
         );
+
+        // Chunks an agent recorded between two ticks, never seen live.
+        crate::chat::transcript::append(&dir, &id, &said("between ticks")).unwrap();
+        let missed = sse.expect().await;
+        assert!(missed.event.is_none(), "no reset: {missed:?}");
+        assert_eq!((missed.epoch(), missed.n()), (epoch.clone(), 3));
+        assert_eq!(texts(&[missed]), ["between ticks"]);
+
+        // An agent starts on the card.
+        let (code, body) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/message"),
+            serde_json::json!({"text": "later"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{body}");
+        let mut live = Vec::new();
+        while !texts(&live).iter().any(|t| t == "fake reply: later") {
+            let frame = sse.expect().await;
+            assert!(frame.event.is_none(), "no reset: {frame:?}");
+            live.push(frame);
+        }
+        assert_eq!(live[0].json()["type"], "user_text", "{live:?}");
+        assert!(live.iter().all(|f| f.epoch() == epoch));
+        assert_eq!(
+            positions(&live),
+            (4..4 + live.len() as u64).collect::<Vec<_>>()
+        );
+        st.chats.forget(&id);
+    }
+
+    // F1.6: a subscriber more than the broadcast's 256 behind takes up from
+    // the count it has sent: every chunk once, in order.
+    #[tokio::test]
+    async fn a_lagging_stream_resubscribes_and_sends_every_chunk_once() {
+        let st = test_state();
+        let id = create_ui_card(&st, "hi").await;
+        move_in_progress(&st, &id).await;
+        wait_live(&st, &id).await;
+        wait_for_text(&st, &id, "fake reply: hi").await;
+
+        // The route's stream holds its receiver; it is not read meanwhile.
+        let mut sse = open_stream(&st, &id, None).await;
+        let lags = lag_count(&id);
+        let (code, _) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/message"),
+            serde_json::json!({"text": "many-tools"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::ACCEPTED);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let total = loop {
+            let history = st.chats.history(&id);
+            if matches!(history.last(), Some(UiChunk::TurnEnd { .. }))
+                && history
+                    .iter()
+                    .filter(|c| matches!(c, UiChunk::ToolCall { .. }))
+                    .count()
+                    == 300
+            {
+                break history.len() as u64;
+            }
+            assert!(std::time::Instant::now() < deadline, "the tools never came");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+
+        let mut frames = sse.reset_and_replay().await;
+        while frames.last().map(Frame::n) != Some(total) {
+            let frame = sse.expect().await;
+            assert!(frame.event.is_none(), "no second reset: {frame:?}");
+            frames.push(frame);
+        }
+        assert!(lag_count(&id) > lags, "the receiver lagged");
+        assert_eq!(positions(&frames), (1..=total).collect::<Vec<_>>());
+        st.chats.forget(&id);
     }
 
     async fn messages(st: &AppState, id: &str) -> Vec<serde_json::Value> {
