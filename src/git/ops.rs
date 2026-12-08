@@ -1470,6 +1470,16 @@ mod tests {
         }
     }
     #[test]
+    fn a_device_is_not_a_file_and_is_never_read() {
+        // /dev/null is a character device: it reads as empty, so only its kind names it.
+        let meta = std::fs::symlink_metadata("/dev/null").unwrap();
+        assert_eq!(classify(&meta), Some(SkipReason::NotAFile));
+        assert_eq!(
+            untracked_section(Path::new("/dev"), "null"),
+            Untracked::Skipped(SkipReason::NotAFile)
+        );
+    }
+    #[test]
     fn classify_names_a_file_over_the_limit_too_large_and_lets_a_regular_one_through() {
         let dir = crate::test_support::scratch();
         let sized = |name: &str, len: usize| {
@@ -1483,6 +1493,9 @@ mod tests {
             Some(SkipReason::TooLarge)
         );
         assert_eq!(sized("at-limit", PATCH_FILE_LIMIT), None);
+        // The limit is 256 KB: 262,144 bytes is in, one more is out.
+        assert_eq!(sized("lit-at", 262_144), None);
+        assert_eq!(sized("lit-over", 262_145), Some(SkipReason::TooLarge));
         assert_eq!(sized("small", 12), None);
         assert_eq!(sized("empty", 0), None);
     }
