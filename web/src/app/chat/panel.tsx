@@ -32,9 +32,10 @@ import {
 import { icons } from '../ui/icons.tsx';
 import { ApprovalsToggle } from './approvals-toggle.tsx';
 import { isImageFile, type PendingImage, revokeImages } from './attach.tsx';
-import { openChatStream, postMessage, postStop } from './client.ts';
+import { fetchToolOutput, openChatStream, postMessage, postStop } from './client.ts';
 import { Composer } from './composer.tsx';
 import { loading, takePending } from './optimistic.ts';
+import { createToolOutputs, type KeptTexts } from './outputs.ts';
 import { Block, chatBlocks, ThinkingRow } from './parts.tsx';
 import { loadQueue, saveQueue } from './queue.ts';
 import { createReplay } from './replay.ts';
@@ -60,6 +61,10 @@ export function ChatPanel(props: {
   // Hydrated from this browser so a refresh keeps the queue.
   const [queue, setQueue] = syncSignal<string[]>(untrack(() => loadQueue(props.sessionId)));
   const [notice, setNotice] = syncSignal<string | null>(null);
+  // Tool output fetched for rows that were opened, by the `at` of the stand-in
+  // each replaced: kept until the history is replaced or the card changes.
+  const [kept, setKept] = syncSignal<KeptTexts>({});
+  const outputs = createToolOutputs((at) => fetchToolOutput(props.sessionId, at), { get: kept, set: setKept });
   const [images, setImages] = syncSignal<PendingImage[]>([]);
   // The scroller follows new output while the user is at the end; a send
   // brings it back there.
@@ -154,6 +159,7 @@ export function ChatPanel(props: {
       // A transcript from another card can't resume this one's stream.
       if (streamedFor !== id) {
         streamedFor = id;
+        outputs.clear();
         setTranscript(emptyTranscript());
       }
       let gone = false;
@@ -168,8 +174,11 @@ export function ChatPanel(props: {
         const paint = replay.take();
         if (gone || !paint) return;
         if (import.meta.env.DEV) flushCounter.__tabshChatFlushes! += 1;
-        if (paint.replace) setTranscript(replaceTranscript(paint.chunks, paint.cursor));
-        else setTranscript((t) => applyChunks(t, paint.chunks, paint.cursor));
+        if (paint.replace) {
+          // The history is replaced: what was fetched for the old one goes with it.
+          outputs.clear();
+          setTranscript(replaceTranscript(paint.chunks, paint.cursor));
+        } else setTranscript((t) => applyChunks(t, paint.chunks, paint.cursor));
       };
       const delivered = () => {
         if (streamError) {
@@ -258,6 +267,8 @@ export function ChatPanel(props: {
                     <Block
                       block={block()}
                       sessionId={props.sessionId}
+                      outputs={outputs}
+                      kept={kept}
                       thinking={waiting() && block().role === 'agent' && last()}
                       reasoning={block().role === 'agent' ? thoughts()[block().turn] : undefined}
                       running={busy() && last()}
@@ -277,6 +288,8 @@ export function ChatPanel(props: {
                       turn: 0,
                     }}
                     sessionId={props.sessionId}
+                    outputs={outputs}
+                    kept={kept}
                     onError={setNotice}
                   />
                 </MessageScrollerItem>

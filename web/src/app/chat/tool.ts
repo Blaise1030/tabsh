@@ -92,20 +92,40 @@ export function standInAts(tool: unknown): string[] {
   return [...new Set(ats)];
 }
 
+/** The text of the output fields an answer held, by field; a field with no text is left out. */
+export interface KeptText {
+  content?: string;
+  rawOutput?: string;
+}
+
 /**
- * The row with each stand-in replaced by what the daemon answered for its
- * `at`: the field it recorded, or none. A stand-in with no answer yet stays.
+ * What the page keeps of an answer from the daemon: the text each field shows,
+ * by the row's own output rule. Anything with no text (a diff, an object)
+ * is not kept.
  */
-export function fillStandIns(tool: unknown, answers: Record<string, unknown>): unknown {
+export function keepText(fields: Record<string, unknown>): KeptText {
+  const kept: KeptText = {};
+  const content = outputText({ content: fields.content });
+  if (content) kept.content = content;
+  const rawOutput = field(fields, 'rawOutput');
+  if (rawOutput) kept.rawOutput = rawOutput;
+  return kept;
+}
+
+/**
+ * The row with each stand-in replaced by the text kept for its `at`: the field
+ * it recorded, or none. A stand-in with nothing kept yet stays. A field that is
+ * already inline is left alone.
+ */
+export function fillStandIns(tool: unknown, kept: Record<string, KeptText>): unknown {
   if (!isRecord(tool)) return tool;
   const out: Record<string, unknown> = { ...tool };
   for (const key of OUTPUT_KEYS) {
     const at = elidedAt(tool[key]);
-    if (at === null || !(at in answers)) continue;
-    const answer = answers[at];
-    const value = isRecord(answer) ? answer[key] : undefined;
-    if (value === undefined || value === null) delete out[key];
-    else out[key] = value;
+    if (at === null || !(at in kept)) continue;
+    const text = kept[at]![key];
+    if (text === undefined) delete out[key];
+    else out[key] = key === 'content' ? [{ type: 'content', content: { type: 'text', text } }] : text;
   }
   return out;
 }
