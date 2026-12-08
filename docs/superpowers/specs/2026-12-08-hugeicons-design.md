@@ -1,6 +1,6 @@
 # Switch the icon set to Hugeicons
 
-- Status: draft
+- Status: approved (2026-12-08)
 - Tracker: none yet; an issue is opened when the plan is made (the request came in chat: "update all icons using Hugeicons")
 - Areas:
   - `web/src/app/kit/`: new `hugeicons.ts`, and the seven files that draw an inline icon
