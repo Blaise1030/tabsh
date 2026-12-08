@@ -139,7 +139,7 @@ async fn stream(
     if card_row(&st, &id).is_none() {
         return Err(StatusCode::NOT_FOUND);
     }
-    let (replay, rx) = st.chats.subscribe(&id);
+    let crate::chat::manager::Subscription { replay, rx, .. } = st.chats.subscribe(&id, None);
     let state = StreamState {
         st,
         id,
@@ -180,10 +180,10 @@ async fn stream(
                 // its replay (past what we already sent) plus receiver.
                 None => {
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                    let (history, rx) = state.st.chats.subscribe(&state.id);
-                    if rx.is_some() {
-                        state.replay = history.into_iter().skip(state.seen).collect();
-                        state.rx = rx;
+                    let sub = state.st.chats.subscribe(&state.id, None);
+                    if sub.rx.is_some() {
+                        state.replay = sub.replay.into_iter().skip(state.seen).collect();
+                        state.rx = sub.rx;
                     }
                 }
             }
