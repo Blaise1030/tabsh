@@ -3,14 +3,32 @@
 import type { Page } from '@playwright/test';
 import { expect } from '../fixture.ts';
 
-/** Open New card in `status` and reach compose with `path` as a one-off folder. */
+/** Board columns use "In progress"; Focus renames that column "Working". */
+export type NewCardColumn = 'Backlog' | 'In progress' | 'Working';
+
+function newCardButton(page: Page, status: NewCardColumn) {
+  if (status === 'Backlog') return page.locator('[aria-label="New card in Backlog"]');
+  return page.locator('[aria-label="New card in In progress"], [aria-label="New card in Working"]');
+}
+
+/**
+ * Reach compose with `path` as a one-off folder.
+ * If compose is already showing (caller attached images / set chips), leave it.
+ * Otherwise dismiss a half-open picker and open in `status`.
+ */
 export async function openCompose(
   page: Page,
   path: string,
-  status: 'Backlog' | 'In progress' = 'Backlog',
+  status: NewCardColumn = 'Backlog',
 ): Promise<void> {
-  await page.locator(`[aria-label="New card in ${status}"]`).click();
   const dialog = page.locator('#new-card');
+  if (await dialog.isVisible()) {
+    const step = (await dialog.getByTestId('new-card-step').textContent())?.trim();
+    if (step === 'compose') return;
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  }
+  await newCardButton(page, status).first().click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole('option', { name: 'Use a folder…' }).click();
   const cwd = dialog.locator('input[name="cwd"]');
@@ -19,4 +37,5 @@ export async function openCompose(
   // Enter picks the typed path when the list is empty or confirms the field.
   await cwd.press('Enter');
   await expect(dialog.locator('textarea[name="prompt"]')).toBeVisible();
+  await expect(dialog.getByTestId('new-card-step')).toHaveText('compose');
 }

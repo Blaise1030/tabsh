@@ -40,12 +40,21 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
     const search = dialog.getByPlaceholder('Search projects…');
     await expect(search).toBeVisible();
     await expect(search).toBeFocused();
-    await expect(dialog.getByText('↑↓ Navigate · Enter Select · Esc Close')).toBeVisible();
-    // lastProject = b → highlighted
+    // lastProject = b → highlighted; ArrowUp moves onto a, Enter selects
     await expect(dialog.getByRole('option', { name: path.basename(b) })).toHaveAttribute(
       'data-highlighted',
       '',
     );
+    await page.keyboard.press('ArrowUp');
+    await expect(dialog.getByRole('option', { name: path.basename(a) })).toHaveAttribute(
+      'data-highlighted',
+      '',
+    );
+    await page.keyboard.press('Enter');    const prompt = dialog.locator('textarea[name="prompt"]');
+    await expect(prompt).toBeFocused();
+    await expect(dialog.getByRole('button', { name: 'Project' })).toContainText(path.basename(a));
+    await dialog.getByRole('button', { name: 'Project' }).click();
+    await expect(search).toBeFocused();
 
     await search.fill('proj-a');
     await expect(dialog.getByRole('option', { name: path.basename(a) })).toBeVisible();
@@ -54,15 +63,8 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
     await expect(dialog.getByRole('option', { name: 'Add project…' })).toBeVisible();
     await search.fill('');
     await dialog.getByRole('option', { name: path.basename(a) }).click();
-
-    const prompt = dialog.locator('textarea[name="prompt"]');
-    await expect(prompt).toBeFocused();
-    await expect(dialog.getByRole('button', { name: 'Project' })).toContainText(path.basename(a));
+    await expect(prompt).toHaveValue('');
     await prompt.fill('keep me');
-    await dialog.getByRole('button', { name: 'Project' }).click();
-    await expect(search).toBeFocused();
-    await dialog.getByRole('option', { name: path.basename(a) }).click();
-    await expect(prompt).toHaveValue('keep me');
     await dialog.getByRole('button', { name: 'Create card' }).click();
     await expect(page.locator('#board .board-card').filter({ hasText: 'keep me' })).toBeVisible();
     const list = await (
@@ -70,20 +72,28 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
     ).json();
     const made = (list as { name: string; cwd: string | null }[]).find((s) => s.name === 'keep me');
     expect(made?.cwd).toBe(a);
-    const settings = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    let settings = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
     expect(settings.lastProject).toBe(a);
 
-    // Use a folder…
+    // Use a folder… once: Create uses that cwd; lastProject stays the project
     await page.locator('[aria-label="New card in Backlog"]').click();
     await dialog.getByRole('option', { name: 'Use a folder…' }).click();
     await dialog.locator('input[name="cwd"]').fill(once);
     await dialog.locator('input[name="cwd"]').press('Enter');
     await expect(dialog.getByRole('button', { name: 'Folder' })).toBeVisible();
-    await dialog.locator('input[name="cwd"]').press('Backspace'); // empty → already on compose; go via chip
-    await dialog.getByRole('button', { name: 'Folder' }).click();
-    await expect(dialog.getByRole('option', { name: 'Use a folder…' })).toBeVisible();
-    await page.keyboard.press('Escape');
-
+    await expect(dialog.getByRole('button', { name: 'Folder' })).toContainText(path.basename(once));
+    await prompt.fill('once folder');
+    await dialog.getByRole('button', { name: 'Create card' }).click();
+    await expect(page.locator('#board .board-card').filter({ hasText: 'once folder' })).toBeVisible();
+    const afterOnce = await (
+      await page.request.get(`${daemon.baseUrl}/api/sessions`, { headers })
+    ).json();
+    const onceCard = (afterOnce as { name: string; cwd: string | null }[]).find(
+      (s) => s.name === 'once folder',
+    );
+    expect(onceCard?.cwd).toBe(once);
+    settings = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    expect(settings.lastProject).toBe(a);
     // Add project…
     await page.locator('[aria-label="New card in Backlog"]').click();
     await dialog.getByRole('option', { name: 'Add project…' }).click();

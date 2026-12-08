@@ -53,7 +53,7 @@ test('New card closes when its backdrop is clicked', async ({ page, daemon }) =>
   await setOnboarded(page, daemon, true);
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await page.locator('[aria-label="New card in Backlog"]').click();
+  await openCompose(page, '/tmp');
   const dialog = page.locator('#new-card');
   await expect(dialog).toBeVisible();
   await dialog.locator('textarea[name="prompt"]').click();
@@ -64,11 +64,14 @@ test('New card closes when its backdrop is clicked', async ({ page, daemon }) =>
   await expect(dialog).toBeHidden();
 });
 
-test('New card stays open when a text selection is dragged out onto its backdrop', async ({ page, daemon }) => {
+test('New card stays open when a text selection is dragged out onto its backdrop', async ({
+  page,
+  daemon,
+}) => {
   await setOnboarded(page, daemon, true);
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await page.locator('[aria-label="New card in Backlog"]').click();
+  await openCompose(page, '/tmp');
   const dialog = page.locator('#new-card');
   const prompt = dialog.locator('textarea[name="prompt"]');
   await prompt.fill('select me past the edge');
@@ -80,7 +83,6 @@ test('New card stays open when a text selection is dragged out onto its backdrop
   await page.mouse.up();
   await expect(dialog).toBeVisible();
 });
-
 test('About is a palette page: it says so when the daemon does not answer, and lists the rows when it does', async ({
   page,
   daemon,
