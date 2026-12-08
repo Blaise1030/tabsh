@@ -235,3 +235,36 @@ test('release leaves a request for another position, and a kept answer, alone', 
   );
   assert.deepEqual(h.kept(), { 'e-1:2': { rawOutput: 'two' } });
 });
+
+test('X4.3 a request that fails after its release or the clear is not told as a failure', async () => {
+  const late: ((error: unknown) => void)[] = [];
+  const h = harness(() => new Promise((_resolve, reject) => late.push(reject)));
+  h.outputs.ask('e-1:2');
+  h.outputs.release('e-1:2');
+  h.outputs.ask('e-1:5');
+  h.outputs.clear();
+  late[0]!(new TypeError('Failed to fetch'));
+  late[1]!(new TypeError('Failed to fetch'));
+  await settle();
+  assert.deepEqual(h.outputs.failed(), {});
+  // The same position asked again after the release is the new request's to answer.
+  h.outputs.ask('e-1:2');
+  late[2]!(Object.assign(new Error('gone'), { status: 410 }));
+  await settle();
+  assert.deepEqual(h.outputs.failed(), { 'e-1:2': 'gone' });
+});
+
+test('X4.2 a reset forgets a gone output, and its row asks for its new position', async () => {
+  const h = harness(async (at) => {
+    if (at === 'old:2') throw Object.assign(new Error('gone'), { status: 410 });
+    return { rawOutput: `text of ${at}` };
+  });
+  h.outputs.ask('old:2');
+  await settle();
+  assert.deepEqual(h.outputs.failed(), { 'old:2': 'gone' });
+  h.outputs.clear();
+  assert.deepEqual(h.outputs.failed(), {});
+  h.outputs.ask('new:2');
+  await settle();
+  assert.deepEqual(h.kept(), { 'new:2': { rawOutput: 'text of new:2' } });
+});

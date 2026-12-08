@@ -4,7 +4,7 @@
 // card's JSONL, shaped as the daemon records it (`src/chat/normalize.rs`).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
 import { dropSessions, expect, openApp, setOnboarded, test } from './fixture.ts';
 
@@ -501,3 +501,23 @@ test('closing the group of a row whose output is on its way aborts the request',
   await expect(chat(page).getByRole('button', { name: /^Read/ })).toHaveCount(0);
   await expect.poll(aborted).toEqual([true]);
 });
+
+// X4.1, X4.2: how the request failed decides what the row says: a dropped connection and
+// a 401 may pass, so Retry; a 404 is gone.
+for (const [name, fail, note, retry] of [
+  ['the connection drops', (r: Route) => r.abort('connectionrefused'), "Couldn't load output.", true],
+  ['the daemon answers 401', (r: Route) => r.fulfill({ status: 401, body: 'no' }), "Couldn't load output.", true],
+  ['the daemon answers 404', (r: Route) => r.fulfill({ status: 404, body: 'none' }), 'This output is no longer available.', false],
+] as const) {
+  test(`when ${name}, the row says ${note}`, async ({ page, daemon, project }) => {
+    await seededCard(page, daemon, project);
+    await page.route('**/chat/output?*', fail);
+    await openCard(page, daemon);
+    await chat(page).getByRole('button', { name: '3 operations', exact: true }).click();
+    await chat(page).getByRole('button', { name: /^Read/ }).click();
+    const body = chat(page).locator('pre').filter({ hasText: 'cat big.txt' });
+    await expect(body).toContainText(note);
+    await expect(body).toContainText('cwd: /work');
+    await expect(chat(page).getByRole('button', { name: 'Retry', exact: true })).toHaveCount(retry ? 1 : 0);
+  });
+}
