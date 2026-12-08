@@ -93,6 +93,15 @@ pub(crate) enum AcpEvent {
     /// Stdout closed: the agent process is gone. Not a transcript chunk;
     /// the chat manager drops the live entry when it sees this.
     AgentExited,
+    /// `session/update` with `config_option_update`: the agent changed its
+    /// own options (a mode switch it made itself, say). `session_id` is the
+    /// ACP session it names, which is not always the card's. `update` is the
+    /// whole update, so the transcript keeps the agent's payload unchanged.
+    ConfigOptions {
+        session_id: String,
+        options: Value,
+        update: Value,
+    },
     Unknown {
         session_id: String,
         update: Value,
@@ -167,6 +176,11 @@ fn parse_update(session_id: &str, update: &Value) -> AcpEvent {
             session_id,
         },
         Some("session_end") => AcpEvent::SessionEnded { session_id },
+        Some("config_option_update") => AcpEvent::ConfigOptions {
+            session_id,
+            options: update.get("configOptions").cloned().unwrap_or(Value::Null),
+            update: update.clone(),
+        },
         _ => AcpEvent::Unknown {
             update: update.clone(),
             session_id,
@@ -679,6 +693,43 @@ if "--profile" in sys.argv[1:-1]:
 MODEL = {"current": "fast"}
 MODE = {"current": "ask"}
 SETS = {"count": 0}
+# Reasoning levels are reported for the current model only: "smart" has its own.
+EFFORT = {"fast": "medium", "smart": "standard"}
+LEVELS = {
+    "fast": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"},
+             {"value": "high", "name": "High"}, {"value": "xhigh", "name": "Extra high"}],
+    "smart": [{"value": "standard", "name": "Standard"},
+              {"value": "extended", "name": "Extended thinking"}],
+}
+
+def effort_options():
+    # Named as Codex names it, so a client that guessed the id would fail.
+    model = MODEL["current"]
+    return [{
+        "id": "reasoning_effort", "name": "Reasoning effort", "category": "thought_level",
+        "currentValue": EFFORT[model], "options": LEVELS[model],
+    }]
+
+# Claude's on/off selects: speed belongs to a model ("smart" has none).
+SPEED = {"current": "off"}
+ULTRACODE = {"current": "off"}
+ON_OFF = [{"value": "off", "name": "Off"}, {"value": "on", "name": "On"}]
+
+def speed_options():
+    if MODEL["current"] == "smart":
+        return []
+    return [{
+        "id": "fast", "name": "Fast mode", "category": "speed",
+        "description": "About 2.5x faster output at a higher price",
+        "currentValue": SPEED["current"], "options": ON_OFF,
+    }]
+
+def ultracode_options():
+    return [{
+        "id": "ultracode", "name": "Ultracode", "category": "model_config",
+        "description": "Spends extra effort on hard problems",
+        "currentValue": ULTRACODE["current"], "options": ON_OFF,
+    }]
 
 def model_options():
     return [{
@@ -709,7 +760,8 @@ def config_options():
         return mode_options()
     if PROFILE == "none":
         return []
-    return mode_options() + model_options()
+    return (mode_options() + model_options() + effort_options()
+            + speed_options() + ultracode_options())
 
 def config_result():
     # An agent with no options sends no `configOptions` at all.
@@ -741,6 +793,12 @@ while True:
             MODEL["current"] = params.get("value") or MODEL["current"]
         if params.get("configId") == "mode":
             MODE["current"] = params.get("value") or MODE["current"]
+        if params.get("configId") == "reasoning_effort":
+            EFFORT[MODEL["current"]] = params.get("value") or EFFORT[MODEL["current"]]
+        if params.get("configId") == "fast":
+            SPEED["current"] = params.get("value") or SPEED["current"]
+        if params.get("configId") == "ultracode":
+            ULTRACODE["current"] = params.get("value") or ULTRACODE["current"]
         send({"jsonrpc": "2.0", "id": mid, "result": config_result()})
     elif method == "session/prompt":
         sid = params.get("sessionId", "")
@@ -764,6 +822,22 @@ while True:
             time.sleep(0.4)
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
+        if "flip mode" in text:
+            # The agent changes its own mode and says so. A subagent (another
+            # ACP session id) sends the same update, which is not this card's.
+            other = "code" if MODE["current"] == "ask" else "ask"
+            owner = "fake-subagent-1" if "subagent" in text else sid
+            if owner == sid:
+                MODE["current"] = other
+            options = config_options()
+            for o in options:
+                if o["id"] == "mode":
+                    o["currentValue"] = other
+            update(owner, {"sessionUpdate": "config_option_update", "configOptions": options})
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "fake reply: " + text}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if "which config" in text:
             # The agent's own state: each option's current value in its order,
             # and how many `set_config_option` calls it has taken.
@@ -781,6 +855,16 @@ while True:
         if "show-pid" in text:
             update(sid, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "pid:" + str(os.getpid())}})
+        if "big-tools" in text:
+            # `big-tools-<n>`: n completed calls, each with 3000 bytes of output.
+            count = int(text.split("big-tools-")[1].split()[0]) if "big-tools-" in text else 1
+            for n in range(count):
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": "b%d" % n,
+                             "title": "big %d" % n, "status": "completed",
+                             "content": [{"type": "content",
+                                          "content": {"type": "text", "text": "o" * 3000}}]})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if "many-tools" in text:
             for n in range(300):
                 update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t%d" % n,
@@ -874,6 +958,26 @@ pub(crate) fn fake_agent() -> (String, Vec<String>) {
 mod tests {
     use super::*;
     use crate::chat::normalize::{UiChunk, to_chunks};
+
+    #[test]
+    fn a_config_option_update_is_read_with_the_session_it_names() {
+        let update = serde_json::json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": [{"id": "mode", "currentValue": "code"}],
+        });
+        match parse_update("acp-sub-2", &update) {
+            AcpEvent::ConfigOptions {
+                session_id,
+                options,
+                update: whole,
+            } => {
+                assert_eq!(session_id, "acp-sub-2");
+                assert_eq!(options, update["configOptions"]);
+                assert_eq!(whole, update);
+            }
+            other => panic!("not a ConfigOptions: {other:?}"),
+        }
+    }
 
     #[tokio::test]
     async fn acp_client_prompt_receives_session_update() {

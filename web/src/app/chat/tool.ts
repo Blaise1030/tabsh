@@ -51,15 +51,83 @@ export function toolSummary(tool: unknown): string {
   return 'Tool';
 }
 
-export function toolDetail(tool: unknown): string {
+/** The row's body: command, cwd, then the output text; `note` ("Loading output…") goes last. */
+export function toolDetail(tool: unknown, note?: string): string {
   const parts: string[] = [];
   const command = toolCommand(tool);
   if (command) parts.push(command);
   const cwd = toolCwd(tool);
   if (cwd) parts.push(`cwd: ${cwd}`);
-  const output = toolOutput(tool);
+  const output = outputText(tool);
   if (output) parts.push(output);
+  if (note) parts.push(note);
   return parts.join('\n\n');
+}
+
+/** Whether the row opens: it has something to show, or output still to fetch. */
+export function toolOpenable(tool: unknown): boolean {
+  return !!toolDetail(tool) || standInAts(tool).length > 0;
+}
+
+const OUTPUT_KEYS = ['content', 'rawOutput'] as const;
+
+/**
+ * What the daemon puts in place of a tool output field it did not send:
+ * `{"tabsh_elided": {"at": "<epoch>:<n>"}}`. Returns its `at`, or null for
+ * anything else (an object with other keys, or an `at` that isn't text).
+ */
+export function elidedAt(value: unknown): string | null {
+  if (!isRecord(value)) return null;
+  const keys = Object.keys(value);
+  if (keys.length !== 1 || keys[0] !== 'tabsh_elided') return null;
+  const inner = value.tabsh_elided;
+  if (!isRecord(inner) || Object.keys(inner).length !== 1) return null;
+  return typeof inner.at === 'string' && inner.at ? inner.at : null;
+}
+
+/** Each distinct `at` among the row's stand-ins, in field order. */
+export function standInAts(tool: unknown): string[] {
+  if (!isRecord(tool)) return [];
+  const ats = OUTPUT_KEYS.map((key) => elidedAt(tool[key])).filter((at): at is string => at !== null);
+  return [...new Set(ats)];
+}
+
+/** The text of the output fields an answer held, by field; a field with no text is left out. */
+export interface KeptText {
+  content?: string;
+  rawOutput?: string;
+}
+
+/**
+ * What the page keeps of an answer from the daemon: the text each field shows,
+ * by the row's own output rule. Anything with no text (a diff, an object)
+ * is not kept.
+ */
+export function keepText(fields: Record<string, unknown>): KeptText {
+  const kept: KeptText = {};
+  const content = outputText({ content: fields.content });
+  if (content) kept.content = content;
+  const rawOutput = field(fields, 'rawOutput');
+  if (rawOutput) kept.rawOutput = rawOutput;
+  return kept;
+}
+
+/**
+ * The row with each stand-in replaced by the text kept for its `at`: the field
+ * it recorded, or none. A stand-in with nothing kept yet stays. A field that is
+ * already inline is left alone.
+ */
+export function fillStandIns(tool: unknown, kept: Record<string, KeptText>): unknown {
+  if (!isRecord(tool)) return tool;
+  const out: Record<string, unknown> = { ...tool };
+  for (const key of OUTPUT_KEYS) {
+    const at = elidedAt(tool[key]);
+    if (at === null || !(at in kept)) continue;
+    const text = kept[at]![key];
+    if (text === undefined) delete out[key];
+    else out[key] = key === 'content' ? [{ type: 'content', content: { type: 'text', text } }] : text;
+  }
+  return out;
 }
 
 export function toolCommand(tool: unknown): string | null {
@@ -73,7 +141,12 @@ function toolCwd(tool: unknown): string | null {
   return field(raw, 'cwd')?.trim() || null;
 }
 
-function toolOutput(tool: unknown): string | null {
+/**
+ * The text a row shows as its output: `rawOutput` if it is a non-empty
+ * string, else the text items of `content` joined by newlines. A stand-in is
+ * neither a string nor an array, so it reads as no output.
+ */
+export function outputText(tool: unknown): string | null {
   const rawOut = field(tool, 'rawOutput');
   if (rawOut) return rawOut;
   const content = isRecord(tool) ? tool.content : null;

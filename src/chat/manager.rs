@@ -29,7 +29,7 @@ use tokio::sync::{broadcast, watch};
 
 use super::{
     acp::{AcpClient, AcpEvent},
-    models::{ConfigOptions, ModeConfig, ModelConfig, Role, SelectConfig},
+    models::{ConfigOptions, ModeConfig, ModelConfig, Role, SelectConfig, parse_config_options},
     normalize::{UiChunk, to_chunks},
     transcript,
 };
@@ -281,6 +281,15 @@ pub(crate) struct Subscription {
     pub replay: Vec<UiChunk>,
     /// Live chunks after `replay`; `None` while no agent is live.
     pub rx: Option<broadcast::Receiver<UiChunk>>,
+}
+
+/// Why `ChatManager::chunk_at` has no chunk to give.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ChunkAtError {
+    /// The epoch is not the card's current one: positions may have moved.
+    Stale,
+    /// No chunk at that position (0, past the history, or no history).
+    Missing,
 }
 
 /// A start in flight: its handshake runs outside every lock, waiters
@@ -1200,6 +1209,35 @@ impl ChatManager {
         }
     }
 
+    /// The chunk at history position `n` (1-based) of the card's `epoch`.
+    /// Reads only: with an agent live, the one chunk under the history lock
+    /// (never `history()`, which clones them all); with none, the file, up to
+    /// chunk `n` and without sealing an open turn. Blocking: call it off the
+    /// async workers.
+    pub(crate) fn chunk_at(
+        &self,
+        session_id: &str,
+        epoch: &str,
+        n: u64,
+    ) -> Result<UiChunk, ChunkAtError> {
+        if let Some(live) = self.live(session_id) {
+            let history = live.history.lock().unwrap_or_else(|e| e.into_inner());
+            if self.epoch(&live.generation) != epoch {
+                return Err(ChunkAtError::Stale);
+            }
+            return usize::try_from(n)
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|i| history.chunks.get(i))
+                .cloned()
+                .ok_or(ChunkAtError::Missing);
+        }
+        if self.epoch(&self.generation(session_id)) != epoch {
+            return Err(ChunkAtError::Stale);
+        }
+        transcript::chunk_at(&self.inner.data_dir, session_id, n).ok_or(ChunkAtError::Missing)
+    }
+
     /// The card's generation counter, made on first use.
     fn generation(&self, session_id: &str) -> Arc<AtomicU64> {
         self.inner
@@ -1280,10 +1318,31 @@ fn apply_event(live: &std::sync::Weak<LiveChat>, ev: &AcpEvent) {
     for chunk in to_chunks(ev) {
         live.record(chunk);
     }
+    if let Some(next) = config_from_event(&live.acp_session_id, ev) {
+        *live.config.lock().unwrap_or_else(|e| e.into_inner()) = next;
+    }
     if let Some(status) = acp_card_status(ev)
         && let Some(board) = &live.board
     {
         crate::board::note_acp_status(&board.db, &board.events, &live.card_id, status);
+    }
+}
+
+/// The options an agent's own `config_option_update` replaces ours with, or
+/// `None` when it is not for this card. An agent that spawns subagents sends
+/// updates for their sessions down the same pipe; those are not the card's
+/// options. A payload that is not a list is ignored rather than read as
+/// "no options", so a malformed update cannot empty the dialog.
+fn config_from_event(acp_session_id: &str, ev: &AcpEvent) -> Option<ConfigOptions> {
+    match ev {
+        AcpEvent::ConfigOptions {
+            session_id,
+            options,
+            ..
+        } if session_id == acp_session_id && options.is_array() => {
+            Some(parse_config_options(options))
+        }
+        _ => None,
     }
 }
 
@@ -1436,6 +1495,58 @@ mod tests {
     fn test_manager() -> ChatManager {
         let unique = crate::auth::random_hex(8).unwrap_or_else(|_| "test".into());
         ChatManager::new(std::env::temp_dir().join(format!("tabsh-chats-test-{unique}")))
+    }
+
+    fn config_update(session: &str, options: serde_json::Value) -> AcpEvent {
+        AcpEvent::ConfigOptions {
+            session_id: session.to_string(),
+            update: serde_json::json!({
+                "sessionUpdate": "config_option_update",
+                "configOptions": options.clone(),
+            }),
+            options,
+        }
+    }
+
+    fn one_mode(current: &str) -> serde_json::Value {
+        serde_json::json!([{
+            "id": "mode", "name": "Mode", "category": "mode", "currentValue": current,
+            "options": [{"value": "ask", "name": "Ask"}, {"value": "code", "name": "Code"}],
+        }])
+    }
+
+    // F6.2, F6.3
+    #[test]
+    fn a_config_update_replaces_the_options_only_for_the_cards_own_session() {
+        let own = config_update("acp-1", one_mode("code"));
+        let next = config_from_event("acp-1", &own).expect("the card's own update applies");
+        assert_eq!(next.mode().map(|m| m.current.as_str()), Some("code"));
+
+        let theirs = config_update("acp-sub-2", one_mode("code"));
+        assert_eq!(config_from_event("acp-1", &theirs), None);
+        // Nothing but a config update changes the options.
+        let other = AcpEvent::Unknown {
+            session_id: "acp-1".into(),
+            update: serde_json::json!({"sessionUpdate": "x"}),
+        };
+        assert_eq!(config_from_event("acp-1", &other), None);
+    }
+
+    #[test]
+    fn a_config_update_with_no_list_leaves_the_options_alone() {
+        for bad in [
+            serde_json::Value::Null,
+            serde_json::json!("code"),
+            serde_json::json!({"id": "mode"}),
+        ] {
+            assert_eq!(
+                config_from_event("acp-1", &config_update("acp-1", bad)),
+                None
+            );
+        }
+        // An agent that now has no options says so with an empty list.
+        let empty = config_from_event("acp-1", &config_update("acp-1", serde_json::json!([])));
+        assert_eq!(empty, Some(ConfigOptions::default()));
     }
 
     fn user_texts(chunks: &[UiChunk]) -> Vec<String> {
@@ -2092,6 +2203,69 @@ mod tests {
         assert_eq!(chats.subscribe("card-l", None).epoch, idle, "live");
         chats.forget("card-l");
         assert_eq!(chats.subscribe("card-l", None).epoch, idle, "stopped");
+    }
+
+    // X2.6, X2.7, X2.9: one chunk by position, in the card's current epoch
+    // only; with no agent the file is read, and nothing is written.
+    #[test]
+    fn chunk_at_reads_a_position_of_the_current_epoch_from_the_file() {
+        let dir = crate::test_support::scratch();
+        transcript::append(&dir, "card-c", &said("a")).unwrap();
+        transcript::append(&dir, "card-c", &said("b")).unwrap();
+        let chats = ChatManager::new(dir.clone());
+        let epoch = chats.subscribe("card-c", None).epoch;
+        let before = std::fs::read(chats.transcript_path("card-c")).unwrap();
+        assert_eq!(chats.chunk_at("card-c", &epoch, 2), Ok(said("b")));
+        assert_eq!(
+            chats.chunk_at("card-c", &epoch, 0),
+            Err(ChunkAtError::Missing)
+        );
+        assert_eq!(
+            chats.chunk_at("card-c", &epoch, 3),
+            Err(ChunkAtError::Missing)
+        );
+        assert_eq!(
+            chats.chunk_at("card-c", "other-0", 1),
+            Err(ChunkAtError::Stale),
+            "a stale epoch is told apart from a missing position"
+        );
+        assert_eq!(
+            chats.chunk_at("nobody", &chats.subscribe("nobody", None).epoch, 1),
+            Err(ChunkAtError::Missing)
+        );
+        assert_eq!(
+            std::fs::read(chats.transcript_path("card-c")).unwrap(),
+            before
+        );
+    }
+
+    // X2.6: with an agent live, the position is in the live history.
+    #[tokio::test]
+    async fn chunk_at_reads_a_live_chats_history_by_position() {
+        let chats = test_manager();
+        chats
+            .start("card-q", &fake_acp_command(), Path::new("/tmp"), Some("hi"))
+            .await
+            .unwrap();
+        wait_for(&chats, "card-q", "fake reply: hi").await;
+        let epoch = chats.subscribe("card-q", None).epoch;
+        let history = chats.history("card-q");
+        assert!(!history.is_empty());
+        for (i, chunk) in history.iter().enumerate() {
+            assert_eq!(
+                chats.chunk_at("card-q", &epoch, i as u64 + 1).as_ref(),
+                Ok(chunk)
+            );
+        }
+        let past = history.len() as u64 + 1;
+        assert_eq!(
+            chats.chunk_at("card-q", &epoch, past),
+            Err(ChunkAtError::Missing)
+        );
+        assert_eq!(
+            chats.chunk_at("card-q", "old-0", 1),
+            Err(ChunkAtError::Stale)
+        );
     }
 
     // F1.1: a chunk that never reached the file shifts every later position

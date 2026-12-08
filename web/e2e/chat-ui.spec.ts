@@ -139,34 +139,16 @@ async function sendChat(page: Page, text: string): Promise<void> {
   await field.press('Enter');
 }
 
-// F6.5: the mode picker is a Solid UI Select, the model picker the Model
-// Selector (a search over the agent's models, the kit's Command in a popover),
-// each with the agent's choices.
-test('the mode Select and the Model Selector list the agent choices and change them', async ({
+// F6.5: the Model Selector (a search over the agent's models, the kit's Command
+// in a popover) lists the agent's choices and changes them. The mode is the
+// Permissions popover's.
+test('the Model Selector lists the agent choices and changes them', async ({
   page,
   daemon,
   project,
 }) => {
   await openApp(page, daemon);
   await openUiCard(page, project, 'Say hello');
-  const mode = chat(page).getByRole('combobox', { name: 'Agent mode' });
-  await expect(mode).toContainText('Ask');
-  await mode.click();
-  const modes = page.getByRole('listbox');
-  await expectInViewport(page, modes);
-  await expect(modes.getByRole('option')).toHaveText(['Ask', 'Code', 'Plan']);
-  // Each mode wears its icon (#280): shield to ask, bot to act, map to plan; the trigger wears the current one's.
-  const icon = (option: string) => modes.getByRole('option', { name: option }).locator('svg[data-icon]');
-  await expect(mode.locator('svg[data-icon]')).toHaveAttribute('data-icon', 'shield');
-  await expect(icon('Ask')).toHaveAttribute('data-icon', 'shield');
-  await expect(icon('Code')).toHaveAttribute('data-icon', 'bot');
-  await expect(icon('Plan')).toHaveAttribute('data-icon', 'map');
-  await expect(icon('Plan')).toBeVisible();
-  await modes.getByRole('option', { name: 'Code' }).click();
-  await expect(mode).toContainText('Code');
-  await expect(mode.locator('svg[data-icon]')).toHaveAttribute('data-icon', 'bot');
-  await expect(modes).toBeHidden();
-
   const model = chat(page).getByRole('button', { name: 'Model' });
   await expect(model).toContainText('Fast');
   await model.click();
@@ -180,7 +162,7 @@ test('the mode Select and the Model Selector list the agent choices and change t
   await expect(models).toBeHidden();
   // The agent itself is now on those choices.
   await sendChat(page, 'which config');
-  await expect(chat(page)).toContainText('config: mode=code model=smart');
+  await expect(chat(page)).toContainText('config: mode=ask model=smart');
 });
 
 // #278: the Model Selector opens on its search field, which narrows the
@@ -367,7 +349,7 @@ test('one Model button opens the model dialog and picks a model', async ({ page,
   // The card agent's mark, the label, the chevron.
   await expect(model.locator('svg')).toHaveCount(2);
   const agentMark = await markOf(model);
-  await expect(model.locator('span.truncate')).toHaveText('Fast');
+  await expect(model.locator('span.truncate')).toHaveText('Fast Medium');
 
   await model.click();
   const dialog = page.getByRole('dialog', { name: 'Model' });
@@ -446,16 +428,29 @@ test('a model row shows the description the agent sent', async ({ page, daemon, 
   await expect(rows.nth(0)).not.toContainText('Slower');
 });
 
-// F1.4: an agent with a mode and no model shows the mode's name. Opening that
-// button is the permissions slice's; the old mode Select still changes the mode.
+// F1.4, F5.1: an agent with a mode and no model shows the mode's name on a
+// button named "Permissions", which opens a dialog holding only the bottom bar.
 test('an agent with only a mode shows the mode on the button', async ({ page, daemon, project }) => {
   await openCardWith(page, daemon, project, 'Mode only', 'fake-agent --profile mode-only');
-  // With no model to open, the button is named for what it will hold ("Permissions") and says the mode.
   const trigger = chat(page).getByRole('button', { name: 'Permissions' });
   await expect(trigger).toHaveText('Ask');
+  await expect(trigger).toBeEnabled();
   await expect(chat(page).getByRole('button', { name: 'Model' })).toHaveCount(0);
-  await chat(page).getByRole('combobox', { name: 'Agent mode' }).click();
-  await page.getByRole('option', { name: 'Code' }).click();
+  await expect(chat(page).getByRole('combobox', { name: 'Agent mode' })).toHaveCount(0);
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  // No model: no list and no search. The mode shows twice, here and on the trigger (F5.1).
+  await expect(dialog.getByRole('combobox')).toHaveCount(0);
+  const bar = dialog.getByRole('button', { name: 'Permissions' });
+  await expect(bar).toHaveText('Ask');
+  await expect(bar.locator('svg[data-icon]')).toHaveAttribute('data-icon', 'shield');
+  await bar.click();
+  await page.getByRole('dialog', { name: 'Permissions' }).getByRole('radio', { name: 'Code' }).click();
+  await expect(bar).toHaveText('Code');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toHaveText('Code');
   await sendChat(page, 'which config');
   await expect(chat(page)).toContainText('config: mode=code');
 });
@@ -464,19 +459,83 @@ test('an agent with only models shows the model button and no mode', async ({ pa
   await openCardWith(page, daemon, project, 'Models only', 'fake-agent --profile models-only');
   await expect(chat(page).getByRole('button', { name: 'Model' })).toContainText('Fast');
   await expect(chat(page).getByRole('combobox', { name: 'Agent mode' })).toHaveCount(0);
+  // No mode: the dialog's bar holds Allow all and no Permissions button (F1.5).
+  await chat(page).getByRole('button', { name: 'Model' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  await expect(dialog.getByRole('switch', { name: 'Allow all permission requests' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Permissions' })).toHaveCount(0);
 });
 
-// An agent that advertises nothing gets no new button. (Its Allow all stays
-// the old Approvals button until the permissions slice.)
-test('an agent with no options shows no model button', async ({ page, daemon, project }) => {
+// F1.5: an agent that advertises nothing still gets the button, named
+// "Permissions", and its dialog holds only the bottom bar with Allow all, so the
+// switch is reachable for every agent.
+test('an agent with no options shows the Permissions button with only Allow all', async ({
+  page,
+  daemon,
+  project,
+}) => {
   await openCardWith(page, daemon, project, 'No options', 'fake-agent --profile none');
   await sendChat(page, 'which config');
   // The agent has no options: its echo is empty.
   await expect(chat(page)).toContainText('config:');
   await expect(chat(page)).not.toContainText(/mode=|model=/);
   await expect(chat(page).getByRole('button', { name: 'Model' })).toHaveCount(0);
-  await expect(chat(page).getByRole('button', { name: 'Permissions' })).toHaveCount(0);
-  await expect(chat(page).getByRole('button', { name: 'Approvals' })).toBeVisible();
+  await expect(chat(page).getByRole('button', { name: 'Approvals' })).toHaveCount(0);
+  const trigger = chat(page).getByRole('button', { name: 'Permissions' });
+  await expect(trigger).toHaveText('Permissions');
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  const allow = dialog.getByRole('switch', { name: 'Allow all permission requests' });
+  await expect(allow).toBeVisible();
+  await expect(dialog.getByRole('option')).toHaveCount(0);
+  await expect(dialog.getByRole('combobox')).toHaveCount(0);
+  await expect(dialog.getByRole('radio')).toHaveCount(0);
+  await expect(dialog.getByRole('switch')).toHaveCount(1);
+  await expect(dialog.getByRole('button')).toHaveCount(0);
+  // The switch works here too.
+  await allow.click();
+  await expect(trigger).toHaveAttribute('data-auto', 'true');
+  await expect(trigger.locator('svg[data-icon="shieldOff"]')).toBeVisible();
+});
+
+// F1.5: before the agent has reported anything (a chat not live yet), the button
+// is the same: "Permissions", and a dialog of only the Allow all switch.
+test('before the agent reports its options the button is Permissions with Allow all', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await page.route('**/api/sessions/*/chat/config', (route) =>
+    route.request().method() === 'GET' ? route.fulfill({ json: { options: [] } }) : route.continue(),
+  );
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const trigger = chat(page).getByRole('button', { name: 'Permissions' });
+  await expect(trigger).toHaveText('Permissions');
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  await expect(dialog.getByRole('switch')).toHaveCount(1);
+  await expect(dialog.getByRole('switch', { name: 'Allow all permission requests' })).toBeVisible();
+  await expect(dialog.getByRole('option')).toHaveCount(0);
+  await expect(dialog.getByRole('radio')).toHaveCount(0);
+});
+
+// F5.2: a mode with no description has no caption.
+test('a mode without a description shows no caption', async ({ page, daemon, project }) => {
+  await page.route('**/api/sessions/*/chat/config', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { options: { role?: string; options: { description?: string }[] }[] };
+    for (const o of body.options.filter((o) => o.role === 'mode')) for (const c of o.options) delete c.description;
+    await route.fulfill({ response: res, json: body });
+  });
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await chat(page).getByRole('button', { name: 'Model', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Model' }).getByRole('button', { name: 'Permissions' }).click();
+  const popover = page.getByRole('dialog', { name: 'Permissions' });
+  await expect(popover.getByRole('radio')).toHaveCount(3);
+  await expect(popover.locator('p')).toHaveCount(0);
+  await expect(popover.getByRole('radiogroup', { name: 'Mode' })).not.toHaveAttribute('aria-describedby');
 });
 
 // F1.16: a daemon older than this app answers 404 to `…/chat/config`. The
@@ -514,6 +573,28 @@ test('an older daemon gives the button the mode of an agent with no model', asyn
   await expect(chat(page).getByRole('button', { name: 'Model' })).toHaveCount(0);
 });
 
+// F1.16 with the Permissions popover: against an older daemon a mode pick goes
+// to the old mode route, not the model route.
+test('an older daemon changes the mode through its own mode route', async ({ page, daemon, project }) => {
+  const seen: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && /\/chat\/(config|model|mode)$/.test(r.url())) seen.push(r.url().split('/chat/')[1]!);
+  });
+  await page.route('**/api/sessions/*/chat/config', (route) => route.fulfill({ status: 404, body: '' }));
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await chat(page).getByRole('button', { name: 'Model', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Model' }).getByRole('button', { name: 'Permissions' }).click();
+  const popover = page.getByRole('dialog', { name: 'Permissions' });
+  await popover.getByRole('radio', { name: 'Code', exact: true }).click();
+  await expect(popover.getByRole('radio', { name: 'Code', exact: true })).toBeChecked();
+  await expect.poll(() => seen).toEqual(['mode']);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('mode=code model=fast');
+});
+
 // The whole popup is on screen: a chat edge or the dock never clips it.
 async function expectInViewport(page: Page, popup: ReturnType<Page['locator']>): Promise<void> {
   await expect(popup).toBeVisible();
@@ -526,26 +607,285 @@ async function expectInViewport(page: Page, popup: ReturnType<Page['locator']>):
   expect(box!.x + box!.width).toBeLessThanOrEqual(view!.width);
 }
 
+// F5.4, F5.5: Allow all is a switch in the Permissions popover; on, the daemon
+// answers each permission request as allow, and the trigger wears the open
+// shield with `data-auto="true"` without opening anything.
 test('Allow all answers permission requests without asking', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await openUiCard(page, project, 'Say hello');
-  const toggle = chat(page).getByRole('button', { name: 'Approvals' });
-  await expect(toggle).toContainText('Approve');
-  await expect(toggle.locator('svg').first()).toBeVisible();
-  await toggle.click();
-  await expect(toggle).toContainText('Allow all');
+  const model = chat(page).getByRole('button', { name: 'Model', exact: true });
+  await expect(model).not.toHaveAttribute('data-auto', 'true');
+  await expect(model.locator('svg[data-icon="shieldOff"]')).toHaveCount(0);
+  await model.click();
+  await page.getByRole('dialog', { name: 'Model' }).getByRole('button', { name: 'Permissions' }).click();
+  const allow = page.getByRole('dialog', { name: 'Permissions' }).getByRole('switch', {
+    name: 'Allow all permission requests',
+  });
+  await expect(allow).not.toBeChecked();
+  const written = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/chat/approvals'));
+  await allow.click();
+  expect((await written).postDataJSON()).toEqual({ auto: true });
+  await expect(allow).toBeChecked();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // The toolbar shows it with nothing open.
+  await expect(model).toHaveAttribute('data-auto', 'true');
+  await expect(model.locator('svg[data-icon="shieldOff"]')).toBeVisible();
 
   await sendChat(page, 'needs permission');
   await expect(chat(page)).toContainText('permission outcome: selected:allow');
   await expect(confirmation(page)).toHaveCount(0);
 
-  // Back to Approve: the next request waits for the user.
-  await toggle.click();
-  await expect(toggle).toContainText('Approve');
+  // Off: the next request waits for the user.
+  await model.click();
+  await page.getByRole('dialog', { name: 'Model' }).getByRole('button', { name: 'Permissions' }).click();
+  await expect(allow).toBeChecked();
+  await allow.click();
+  await expect(allow).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(model).not.toHaveAttribute('data-auto', 'true');
   await sendChat(page, 'needs permission');
   await expect(confirmation(page)).toContainText('Fake tool');
   await confirmation(page).getByRole('button', { name: 'Allow' }).click();
   await expect(chat(page).getByText('permission outcome: selected:allow')).toHaveCount(2);
+});
+
+// A read of Allow all that was sent before the user flipped the switch and answers after
+// must not turn the switch, and the toolbar's shield-off, back off.
+test('a late read of Allow all does not undo a switch the user just flipped', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  let release: () => void = () => {};
+  const late = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/sessions/*/chat/approvals', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    await late;
+    await route.fulfill({ json: { auto: false } });
+  });
+  // A turn opening makes the page read Allow all again; that read waits.
+  await sendChat(page, 'slow please');
+  await expect(chat(page)).toContainText('slow started');
+  const model = chat(page).getByRole('button', { name: 'Model', exact: true });
+  await model.click();
+  await page.getByRole('dialog', { name: 'Model' }).getByRole('button', { name: 'Permissions' }).click();
+  const allow = page.getByRole('dialog', { name: 'Permissions' }).getByRole('switch', {
+    name: 'Allow all permission requests',
+  });
+  await allow.click();
+  await expect(allow).toBeChecked();
+  release();
+  // Give the late answer time to land, then look.
+  await page.waitForTimeout(500);
+  await expect(allow).toBeChecked();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(model).toHaveAttribute('data-auto', 'true');
+});
+
+// F5.1, F5.2, F5.3, F5.6, F5.8: the bottom bar's Permissions button shows the
+// mode and its icon; it opens a popover of one radio per mode and the mode's
+// caption; picking one writes the mode option; Esc closes only the popover and a
+// click inside it keeps the dialog.
+test('the Permissions button shows the mode, lists the modes and changes it', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  // F5.8: the old controls are gone (with the new button on screen, so the toolbar has rendered).
+  await expect(chat(page).getByRole('button', { name: 'Model', exact: true })).toBeVisible();
+  await expect(chat(page).getByRole('combobox', { name: 'Agent mode' })).toHaveCount(0);
+  await expect(chat(page).getByRole('button', { name: 'Approvals' })).toHaveCount(0);
+  const model = chat(page).getByRole('button', { name: 'Model', exact: true });
+  await model.click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+
+  // F5.1: on the bar's right, named "Permissions", its text the mode, with its icon.
+  const button = dialog.getByRole('button', { name: 'Permissions' });
+  await expect(button).toHaveText('Ask');
+  await expect(button.locator('svg[data-icon]').first()).toHaveAttribute('data-icon', 'shield');
+  const bar = (await dialog.getByRole('radiogroup', { name: 'Speed' }).boundingBox())!;
+  const at = (await button.boundingBox())!;
+  expect(at.x).toBeGreaterThan(bar.x + bar.width);
+
+  // F5.2: a popover titled "Permissions", a radio per mode with its icon, the current one checked, a caption.
+  await button.click();
+  const popover = page.getByRole('dialog', { name: 'Permissions' });
+  await expectInViewport(page, popover);
+  await expect(popover.getByRole('heading', { name: 'Permissions' })).toBeVisible();
+  const modes = popover.getByRole('radiogroup', { name: 'Mode' });
+  const radios = modes.getByRole('radio');
+  await expect(radios).toHaveText(['Ask', 'Code', 'Plan']);
+  await expect(radios.nth(0)).toBeChecked();
+  await expect(radios.nth(1)).not.toBeChecked();
+  await expect(radios.nth(2)).not.toBeChecked();
+  const icon = (name: string) => modes.getByRole('radio', { name, exact: true }).locator('svg[data-icon]');
+  await expect(icon('Ask')).toHaveAttribute('data-icon', 'shield');
+  await expect(icon('Code')).toHaveAttribute('data-icon', 'bot');
+  await expect(icon('Plan')).toHaveAttribute('data-icon', 'map');
+  const caption = popover.getByText('Request permission before making changes');
+  await expect(caption).toBeVisible();
+
+  // F5.6: a click inside keeps both open; Esc closes only the popover.
+  await caption.click();
+  await expect(popover).toBeVisible();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(popover).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await button.click();
+  await expect(popover).toBeVisible();
+
+  // F5.3: picking Plan writes the mode option's id; the button and the caption follow.
+  const written = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/chat/config'));
+  await modes.getByRole('radio', { name: 'Plan', exact: true }).click();
+  expect((await written).postDataJSON()).toEqual({ configId: 'mode', value: 'plan' });
+  await expect(modes.getByRole('radio', { name: 'Plan', exact: true })).toBeChecked();
+  await expect(popover.getByText('Read and plan without changing anything')).toBeVisible();
+  await expect(popover.getByText('Request permission before making changes')).toHaveCount(0);
+  await expect(button).toHaveText('Plan');
+  await expect(button.locator('svg[data-icon]').first()).toHaveAttribute('data-icon', 'map');
+  // The popover stays open, the dialog too; the agent holds the mode.
+  await expect(popover).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('config: mode=plan');
+});
+
+// F6.1: a turn is open: the trigger still opens the dialog; every control that
+// needs the agent is disabled with the reason, and Allow all is not.
+test('during a turn the dialog opens, its controls wait and Allow all still works', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await sendChat(page, 'slow please');
+  await expect(chat(page)).toContainText('slow started');
+  const model = chat(page).getByRole('button', { name: 'Model', exact: true });
+  await expect(model).toBeEnabled();
+  await model.click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  const hint = 'Wait for the current turn to finish';
+  await expect(dialog.getByRole('option').first()).toBeVisible();
+  for (const row of await dialog.getByRole('option').all()) {
+    await expect(row).toHaveAttribute('aria-disabled', 'true');
+    await expect(row).toHaveAttribute('title', hint);
+  }
+  const waiting = [
+    dialog.getByRole('radiogroup', { name: 'Reasoning' }),
+    dialog.getByRole('radiogroup', { name: 'Speed' }),
+  ];
+  const counts = [4, 2];
+  for (const [n, group] of waiting.entries()) {
+    await expect(group).toHaveAttribute('title', hint);
+    await expect(group.getByRole('radio')).toHaveCount(counts[n]!);
+    for (const radio of await group.getByRole('radio').all()) await expect(radio).toBeDisabled();
+  }
+  const ultracode = dialog.getByRole('switch', { name: 'Ultracode' });
+  await expect(ultracode).toBeDisabled();
+  await expect(ultracode).toHaveAttribute('title', hint);
+  // A pick on a disabled row sends nothing.
+  let writes = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/chat/config')) writes += 1;
+  });
+  await dialog.getByRole('option', { name: 'Smart' }).click({ force: true });
+  await expect(model).toContainText('Fast');
+
+  // The mode segments wait; Allow all does not.
+  await dialog.getByRole('button', { name: 'Permissions' }).click();
+  const popover = page.getByRole('dialog', { name: 'Permissions' });
+  const modes = popover.getByRole('radiogroup', { name: 'Mode' });
+  await expect(modes).toHaveAttribute('title', hint);
+  await expect(modes.getByRole('radio')).toHaveCount(3);
+  for (const radio of await modes.getByRole('radio').all()) await expect(radio).toBeDisabled();
+  const allow = popover.getByRole('switch', { name: 'Allow all permission requests' });
+  await expect(allow).toBeEnabled();
+  const written = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/chat/approvals'));
+  await allow.click();
+  expect((await written).postDataJSON()).toEqual({ auto: true });
+  await expect(allow).toBeChecked();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(model).toHaveAttribute('data-auto', 'true');
+  expect(writes).toBe(0);
+
+  // The turn ends: the controls come back.
+  await chat(page).getByRole('button', { name: 'Stop' }).click();
+  await expect(model).toBeEnabled();
+  await model.click();
+  await expect(dialog.getByRole('option', { name: 'Smart' })).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(dialog.getByRole('switch', { name: 'Ultracode' })).toBeEnabled();
+  for (const radio of await dialog.getByRole('radiogroup', { name: 'Reasoning' }).getByRole('radio').all())
+    await expect(radio).toBeEnabled();
+  for (const radio of await dialog.getByRole('radiogroup', { name: 'Speed' }).getByRole('radio').all())
+    await expect(radio).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Permissions' }).click();
+  for (const radio of await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio').all())
+    await expect(radio).toBeEnabled();
+});
+
+// Model Selector F6.4: the agent changes its own mode during a turn; when the turn ends the
+// Permissions button and its caption show the mode the agent now reports. A subagent's
+// update (another ACP session id) changes nothing.
+test('the agent changing its own mode shows on the Permissions button after the turn', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const model = chat(page).getByRole('button', { name: 'Model', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  const popover = page.getByRole('dialog', { name: 'Permissions' });
+  const showsMode = async (name: string, caption: string) => {
+    await model.click();
+    const button = dialog.getByRole('button', { name: 'Permissions' });
+    await expect(button).toHaveText(name);
+    await button.click();
+    await expect(popover.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name, exact: true })).toBeChecked();
+    await expect(popover.getByText(caption)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  };
+  await showsMode('Ask', 'Request permission before making changes');
+
+  await sendChat(page, 'flip mode');
+  await expect(chat(page)).toContainText('fake reply: flip mode');
+  await expect(chat(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  await showsMode('Code', 'Write and modify code with full tool access');
+
+  // A subagent's session reports another mode: the card's own stays.
+  await sendChat(page, 'subagent flip mode');
+  await expect(chat(page)).toContainText('fake reply: subagent flip mode');
+  await expect(chat(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  await showsMode('Code', 'Write and modify code with full tool access');
+});
+
+// Model Selector F6.4: the reload is for a turn that ends, not for every chunk of one. A turn
+// that streams eight thoughts asks for the agent's options a couple of times, not eight.
+test('the model button reloads the options at the turn boundaries, not on every thought', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  let reads = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'GET' && r.url().endsWith('/chat/config')) reads += 1;
+  });
+  await sendChat(page, 'ponder awhile');
+  await expect(chat(page)).toContainText('pondered');
+  await expect(chat(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  expect(reads).toBeGreaterThan(0);
+  expect(reads).toBeLessThanOrEqual(3);
 });
 
 const confirmation = (page: Page) => chat(page).getByRole('group', { name: 'Permission request' });
@@ -1008,4 +1348,226 @@ test('a reply of many small deltas renders in full and is stored as a few merged
   expect(deltas.map((m) => m.text).join('')).toBe(`${words} long reply end`);
   expect(deltas.length).toBeGreaterThanOrEqual(2);
   expect(deltas.length).toBeLessThanOrEqual(30);
+});
+
+// F3.1, F3.2, F3.3, F3.5: the dialog has a "Reasoning" radio group beside the
+// model list, with the agent's own levels for the model it runs. The fake names
+// its effort option `reasoning_effort` (as Codex does), so a page that wrote to
+// a guessed id would fail. Picking a level changes the button, not the dialog.
+test('the Reasoning group lists the agent levels, sets one and follows the model', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const model = chat(page).getByRole('button', { name: 'Model', exact: true });
+  await expect(model).toContainText('Fast Medium');
+  await model.click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  const levels = dialog.getByRole('radiogroup', { name: 'Reasoning' });
+
+  // F3.1: the agent's levels, in its order and names, the current one checked;
+  // the heading says whose levels they are.
+  await expect(levels.getByRole('radio')).toHaveText(['Low', 'Medium', 'High', 'Extra high']);
+  await expect(levels.getByRole('radio', { name: 'Medium', exact: true })).toBeChecked();
+  await expect(levels.getByRole('radio', { name: 'High', exact: true })).not.toBeChecked();
+  await expect(dialog.getByRole('heading', { name: /Reasoning/ })).toContainText('Fast');
+
+  // F3.2: the write names the effort option's own id and the level's value; the
+  // button shows the level's name; the dialog stays open on it.
+  const written = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/chat/config'));
+  await levels.getByRole('radio', { name: 'High', exact: true }).click();
+  expect((await written).postDataJSON()).toEqual({ configId: 'reasoning_effort', value: 'high' });
+  await expect(model).toContainText('Fast High');
+  await expect(levels.getByRole('radio', { name: 'High', exact: true })).toBeChecked();
+  await expect(dialog).toBeVisible();
+
+  // The agent holds it, and the dialog shows the agent's level on reopening.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('reasoning_effort=high');
+  await model.click();
+  await expect(levels.getByRole('radio', { name: 'High', exact: true })).toBeChecked();
+
+  // F3.5: ArrowDown moves focus to the next level and checks it, one at a time
+  // from the top of the list, and the level it leaves is no longer checked.
+  const radio = (name: string) => levels.getByRole('radio', { name, exact: true });
+  await radio('Low').click();
+  await expect(model).toContainText('Fast Low');
+  await page.keyboard.press('ArrowDown');
+  await expect(radio('Medium')).toBeFocused();
+  await expect(radio('Medium')).toBeChecked();
+  await expect(radio('Low')).not.toBeChecked();
+  await expect(model).toContainText('Fast Medium');
+  await page.keyboard.press('ArrowDown');
+  await expect(radio('High')).toBeFocused();
+  await expect(radio('High')).toBeChecked();
+  await expect(radio('Medium')).not.toBeChecked();
+  await expect(model).toContainText('Fast High');
+
+  // F3.3: another model brings its own levels, and the heading names it.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await model.click();
+  await dialog.getByRole('option', { name: 'Smart' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(model).toContainText('Smart Standard');
+  await model.click();
+  await expect(levels.getByRole('radio')).toHaveText(['Standard', 'Extended thinking']);
+  await expect(levels.getByRole('radio', { name: 'Standard', exact: true })).toBeChecked();
+  await expect(dialog.getByRole('heading', { name: /Reasoning/ })).toContainText('Smart');
+});
+
+// F3.5 against an agent that answers slowly: arrow keys pressed faster than the
+// agent replies keep the checked level under the focused one, and the last
+// level is the one the agent holds.
+test('Reasoning arrow keys pressed faster than the agent answers end on the last level', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await page.route('**/api/sessions/*/chat/config', async (route) => {
+    if (route.request().method() === 'POST') await new Promise((done) => setTimeout(done, 600));
+    await route.continue();
+  });
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const model = chat(page).getByRole('button', { name: 'Model', exact: true });
+  await model.click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  const radio = (name: string) =>
+    dialog.getByRole('radiogroup', { name: 'Reasoning' }).getByRole('radio', { name, exact: true });
+  await radio('Low').click();
+  await expect(model).toContainText('Fast Low');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  // Focus is on High while the agent is still answering: High is the one checked.
+  await expect(radio('High')).toBeFocused();
+  await expect(radio('High')).toBeChecked();
+  await expect(model).toContainText('Fast High');
+  await expect(radio('Medium')).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('reasoning_effort=high');
+});
+
+// The dialog is two columns wide with a Reasoning column: on a phone it still
+// fits the screen.
+test('the model dialog with a Reasoning column fits a phone screen', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await chat(page).getByRole('button', { name: 'Model', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  await expect(dialog.getByRole('radiogroup', { name: 'Reasoning' })).toBeVisible();
+  const box = (await dialog.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await expect(dialog.getByRole('radio').last()).toBeInViewport();
+  await expect(dialog.getByRole('switch', { name: 'Ultracode' })).toBeInViewport({ ratio: 1 });
+});
+
+// F3.4: an agent that advertises no effort option gets no Reasoning column.
+test('an agent with no effort option shows no Reasoning column', async ({ page, daemon, project }) => {
+  await openCardWith(page, daemon, project, 'Models only', 'fake-agent --profile models-only');
+  await chat(page).getByRole('button', { name: 'Model' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  await expect(dialog.getByRole('option').first()).toBeVisible();
+  await expect(dialog.getByRole('radiogroup')).toHaveCount(0);
+  await expect(dialog.getByText('Reasoning')).toHaveCount(0);
+});
+
+// F4.1 to F4.4, F4.6, F4.7: the bottom bar of the model dialog. A speed option
+// is a Standard | Fast radio group (`off` | `on`), an ultracode option a switch
+// named after it; each write names the option's own id, and each control's
+// `title` is the description the agent sent. "Smart" has no `fast` option.
+test('the bottom bar picks Standard or Fast and turns Ultracode on and off', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const model = chat(page).getByRole('button', { name: 'Model', exact: true });
+  await model.click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  const speed = dialog.getByRole('radiogroup', { name: 'Speed' });
+  const ultracode = dialog.getByRole('switch', { name: 'Ultracode' });
+  const write = () => page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/chat/config'));
+
+  // F4.1: Standard | Fast, the agent's value (`off`) checked. F4.3: the switch, off.
+  await expect(speed.getByRole('radio')).toHaveText(['Standard', 'Fast']);
+  await expect(speed.getByRole('radio', { name: 'Standard', exact: true })).toBeChecked();
+  await expect(speed.getByRole('radio', { name: 'Fast', exact: true })).not.toBeChecked();
+  await expect(ultracode).not.toBeChecked();
+  // F4.7: the agent's descriptions are the controls' titles.
+  await expect(speed).toHaveAttribute('title', 'About 2.5x faster output at a higher price');
+  await expect(ultracode).toHaveAttribute('title', 'Spends extra effort on hard problems');
+
+  // F4.2: Fast writes `on` to the speed option's id; the dialog stays open on it.
+  let written = write();
+  await speed.getByRole('radio', { name: 'Fast', exact: true }).click();
+  expect((await written).postDataJSON()).toEqual({ configId: 'fast', value: 'on' });
+  await expect(speed.getByRole('radio', { name: 'Fast', exact: true })).toBeChecked();
+  await expect(dialog).toBeVisible();
+  // F4.4: flipping the switch writes `on` to the ultracode option's id.
+  written = write();
+  await ultracode.click();
+  expect((await written).postDataJSON()).toEqual({ configId: 'ultracode', value: 'on' });
+  await expect(ultracode).toBeChecked();
+
+  // The agent holds both, and the dialog shows the agent's values on reopening.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('fast=on ultracode=on');
+  await model.click();
+  await expect(speed.getByRole('radio', { name: 'Fast', exact: true })).toBeChecked();
+  await expect(ultracode).toBeChecked();
+
+  // F4.2: Standard writes `off`. F4.4: flipping back writes `off`.
+  written = write();
+  await speed.getByRole('radio', { name: 'Standard', exact: true }).click();
+  expect((await written).postDataJSON()).toEqual({ configId: 'fast', value: 'off' });
+  await expect(speed.getByRole('radio', { name: 'Standard', exact: true })).toBeChecked();
+  written = write();
+  await ultracode.click();
+  expect((await written).postDataJSON()).toEqual({ configId: 'ultracode', value: 'off' });
+  await expect(ultracode).not.toBeChecked();
+  // The agent holds both `off`s too, not only the page.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await sendChat(page, 'which config again');
+  await expect(chat(page)).toContainText('fast=off ultracode=off');
+  await model.click();
+
+  // The bar sits under the model list and the Reasoning column.
+  const list = (await dialog.getByRole('listbox').boundingBox())!;
+  const bar = (await speed.boundingBox())!;
+  expect(bar.y).toBeGreaterThanOrEqual(list.y + list.height);
+
+  // F4.6: "Smart" has no `fast`: the Standard | Fast group is gone, Ultracode stays.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await model.click();
+  await dialog.getByRole('option', { name: 'Smart' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(model).toContainText('Smart');
+  await model.click();
+  await expect(ultracode).toBeVisible();
+  await expect(dialog.getByRole('radiogroup', { name: 'Speed' })).toHaveCount(0);
+  await expect(dialog.getByRole('radio', { name: 'Fast', exact: true })).toHaveCount(0);
+});
+
+// F4.5: an agent that advertises neither option gets neither control.
+test('an agent with no speed or ultracode option shows neither in the bottom bar', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openCardWith(page, daemon, project, 'Models only', 'fake-agent --profile models-only');
+  await chat(page).getByRole('button', { name: 'Model' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  await expect(dialog.getByRole('option').first()).toBeVisible();
+  await expect(dialog.getByRole('radiogroup', { name: 'Speed' })).toHaveCount(0);
+  await expect(dialog.getByRole('radio', { name: 'Fast', exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole('switch', { name: 'Ultracode' })).toHaveCount(0);
 });

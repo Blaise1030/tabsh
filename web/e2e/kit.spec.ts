@@ -186,6 +186,14 @@ test('the chat is all kit controls', async ({ page, daemon, project }) => {
   const chat = page.getByRole('region', { name: 'Chat' });
   await expect(chat.getByRole('textbox', { name: 'Message' })).toBeEnabled();
   await expectOnKit(page);
+  // The model dialog's Reasoning radios are the kit's segmented control: its
+  // root, each item and the indicator carry their slots, and the items are kit buttons.
+  await chat.getByRole('button', { name: 'Model' }).click();
+  const levels = page.getByRole('radiogroup', { name: 'Reasoning' });
+  await expect(levels).toHaveAttribute('data-slot', 'segmented-control');
+  await expect(levels.getByRole('radio').first()).toHaveAttribute('data-slot', 'segmented-control-item');
+  await expect(levels.locator('[data-slot=segmented-control-indicator]')).toHaveAttribute('data-visible', '');
+  await expectOnKit(page);
   expect(requests).toEqual([]);
 });
 

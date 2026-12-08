@@ -223,18 +223,21 @@ function turnStarts(state: Transcript): number[] {
 function scanTurn(chunks: ChatChunk[]) {
   let open = false;
   let sawAgent = false;
+  let ended = 0;
   const thoughts = [''];
   for (const c of chunks) {
     if (c.type === 'user_text') {
       [open, sawAgent] = [true, false];
       thoughts.push('');
-    } else if (c.type === 'turn_end' || c.type === 'error') [open, sawAgent] = [false, false];
-    else if (c.type === 'thought_delta') thoughts[thoughts.length - 1] += c.text ?? '';
+    } else if (c.type === 'turn_end' || c.type === 'error') {
+      [open, sawAgent] = [false, false];
+      ended++;
+    } else if (c.type === 'thought_delta') thoughts[thoughts.length - 1] += c.text ?? '';
     else if (open && ['text_delta', 'tool_call', 'tool_call_update', 'plan', 'permission'].includes(c.type)) {
       sawAgent = true;
     }
   }
-  return { open, sawAgent, thoughts };
+  return { open, sawAgent, thoughts, ended };
 }
 
 // Every chunk kind: turns that end, fail, use tools, ask permission, think.
