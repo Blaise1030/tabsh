@@ -1,0 +1,166 @@
+// New card's project list: pick, search, add, remove, use a folder once.
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { expect, openApp, setOnboarded, test } from './fixture.ts';
+
+test.beforeEach(async ({ page, daemon }) => setOnboarded(page, daemon, true));
+
+test('project row Remove stays inside the New card dialog', async ({ page, daemon }) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  // Long path + long name: the row used to spill Remove past the dialog edge.
+  const deep = realpathSync(
+    mkdtempSync(path.join(tmpdir(), 'tabsh-demo-a-very-long-project-name-vw9Yrq-')),
+  );
+  try {
+    const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+      headers,
+      data: {
+        ...now,
+        boardOnboarded: true,
+        projects: [{ name: path.basename(deep), path: deep }],
+        lastProject: deep,
+      },
+    });
+    expect(put.status()).toBe(204);
+
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    const dialog = page.locator('#new-card');
+    await expect(dialog).toBeVisible();
+    const row = dialog.getByRole('option', { name: path.basename(deep) });
+    await expect(row).toHaveAttribute('data-highlighted', '');
+    const remove = dialog.getByRole('button', { name: `Remove ${path.basename(deep)}` });
+    await expect(remove).toBeVisible();
+    const dialogBox = await dialog.boundingBox();
+    const removeBox = await remove.boundingBox();
+    expect(dialogBox).toBeTruthy();
+    expect(removeBox).toBeTruthy();
+    expect(removeBox!.x + removeBox!.width).toBeLessThanOrEqual(dialogBox!.x + dialogBox!.width + 1);
+  } finally {
+    rmSync(deep, { recursive: true, force: true });
+  }
+});
+
+test('New card opens on projects: search, pick, chip, add, remove, use a folder', async ({
+  page,
+  daemon,
+}) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const a = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-proj-a-')));
+  const b = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-proj-b-')));
+  const once = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-once-')));
+  const added = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-added-')));
+  try {
+    const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+      headers,
+      data: {
+        ...now,
+        boardOnboarded: true,
+        projects: [
+          { name: path.basename(a), path: a },
+          { name: path.basename(b), path: b },
+        ],
+        lastProject: b,
+      },
+    });
+    expect(put.status()).toBe(204);
+
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    const dialog = page.locator('#new-card');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId('new-card-step')).toHaveText('pick');
+    const search = dialog.getByPlaceholder('Search projects…');
+    await expect(search).toBeVisible();
+    await expect(search).toBeFocused();
+    // lastProject = b → highlighted; ArrowUp moves onto a, Enter selects
+    await expect(dialog.getByRole('option', { name: path.basename(b) })).toHaveAttribute(
+      'data-highlighted',
+      '',
+    );
+    await page.keyboard.press('ArrowUp');
+    await expect(dialog.getByRole('option', { name: path.basename(a) })).toHaveAttribute(
+      'data-highlighted',
+      '',
+    );
+    await page.keyboard.press('Enter');    const prompt = dialog.locator('textarea[name="prompt"]');
+    await expect(prompt).toBeFocused();
+    await expect(dialog.getByRole('button', { name: 'Project' })).toContainText(path.basename(a));
+    await dialog.getByRole('button', { name: 'Project' }).click();
+    await expect(search).toBeFocused();
+
+    await search.fill('proj-a');
+    await expect(dialog.getByRole('option', { name: path.basename(a) })).toBeVisible();
+    await expect(dialog.getByRole('option', { name: path.basename(b) })).toHaveCount(0);
+    await expect(dialog.getByRole('option', { name: 'Use a folder…' })).toBeVisible();
+    await expect(dialog.getByRole('option', { name: 'Add project…' })).toBeVisible();
+    await search.fill('');
+    await dialog.getByRole('option', { name: path.basename(a) }).click();
+    await expect(prompt).toHaveValue('');
+    await prompt.fill('keep me');
+    await dialog.getByRole('button', { name: 'Create card' }).click();
+    await expect(page.locator('#board .board-card').filter({ hasText: 'keep me' })).toBeVisible();
+    const list = await (
+      await page.request.get(`${daemon.baseUrl}/api/sessions`, { headers })
+    ).json();
+    const made = (list as { name: string; cwd: string | null }[]).find((s) => s.name === 'keep me');
+    expect(made?.cwd).toBe(a);
+    let settings = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    expect(settings.lastProject).toBe(a);
+
+    // Use a folder… once: Create uses that cwd; lastProject stays the project
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    await dialog.getByRole('option', { name: 'Use a folder…' }).click();
+    await dialog.locator('input[name="cwd"]').fill(once);
+    await dialog.locator('input[name="cwd"]').press('Enter');
+    await expect(dialog.getByRole('button', { name: 'Folder' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Folder' })).toContainText(path.basename(once));
+    await prompt.fill('once folder');
+    await dialog.getByRole('button', { name: 'Create card' }).click();
+    await expect(page.locator('#board .board-card').filter({ hasText: 'once folder' })).toBeVisible();
+    const afterOnce = await (
+      await page.request.get(`${daemon.baseUrl}/api/sessions`, { headers })
+    ).json();
+    const onceCard = (afterOnce as { name: string; cwd: string | null }[]).find(
+      (s) => s.name === 'once folder',
+    );
+    expect(onceCard?.cwd).toBe(once);
+    settings = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    expect(settings.lastProject).toBe(a);
+    // Add project…
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    await dialog.getByRole('option', { name: 'Add project…' }).click();
+    await expect(dialog.getByRole('heading', { name: 'Add project' })).toBeVisible();
+    await dialog.locator('input[name="cwd"]').fill(added);
+    await dialog.locator('input[name="cwd"]').press('Enter');
+    await expect(dialog.getByRole('button', { name: 'Project' })).toContainText(path.basename(added));
+    await dialog.getByRole('button', { name: 'Close' }).filter({ visible: true }).click();
+
+    await page.reload();
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    await expect(dialog.getByRole('option', { name: path.basename(added) })).toBeVisible();
+
+    // Add again → no duplicate; Remove → gone, card stays
+    await dialog.getByRole('option', { name: 'Add project…' }).click();
+    await dialog.locator('input[name="cwd"]').fill(added);
+    await dialog.locator('input[name="cwd"]').press('Enter');
+    await dialog.getByRole('button', { name: 'Project' }).click();
+    const options = dialog.getByRole('option', { name: path.basename(added) });
+    await expect(options).toHaveCount(1);
+    await options.hover();
+    await dialog.getByRole('button', { name: `Remove ${path.basename(added)}` }).click();
+    await expect(dialog.getByRole('option', { name: path.basename(added) })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('#board .board-card').filter({ hasText: 'keep me' })).toBeVisible();
+  } finally {
+    for (const d of [a, b, once, added]) rmSync(d, { recursive: true, force: true });
+  }
+});

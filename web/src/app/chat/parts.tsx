@@ -7,7 +7,7 @@
 // an error.
 
 import type { JSX } from '@solidjs/web';
-import { createEffect, createMemo, For, Match, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, For, Match, onCleanup, Show, Switch } from 'solid-js';
 import { daemonFetch } from '../daemon/client.ts';
 import { rawBlobUrl } from '../files/api.ts';
 import { Alert, AlertDescription, AlertTitle } from '../kit/alert.tsx';
@@ -46,6 +46,7 @@ import {
   replaceTranscript,
 } from './thread.ts';
 import {
+  failureNote,
   fillStandIns,
   outputText,
   standInAts,
@@ -484,19 +485,30 @@ function ToolRow(props: { tool: unknown; outputs: ToolOutputs; kept: () => KeptT
   const [open, setOpen] = syncSignal(false);
   const filled = () => fillStandIns(props.tool, props.kept());
   const waiting = () => standInAts(filled()).length > 0;
+  const summary = () => toolSummary(props.tool);
+  const status = () => toolStatus(props.tool);
+  // What the row still waits for that failed: told in its body, with Retry for
+  // the failures that may pass (`outputs.ts` asks again only on Retry).
+  const failure = () => failureNote(standInAts(filled()), props.outputs.failed());
   const detail = () => {
+    const failed = failure();
+    if (failed) return toolDetail(filled(), failed.note);
     if (waiting()) return toolDetail(filled(), 'Loading output…');
     const hadStandIn = standInAts(props.tool).length > 0;
     return toolDetail(filled(), hadStandIn && !outputText(filled()) ? 'No output.' : undefined);
   };
-  const summary = () => toolSummary(props.tool);
-  const status = () => toolStatus(props.tool);
-  // A failed fetch is not told to the user yet: the row stays on
-  // "Loading output…", and opening it again asks again.
+  // Positions this row asked for: a row that goes away aborts them.
+  const asked = new Set<string>();
+  onCleanup(() => {
+    for (const at of asked) props.outputs.release(at);
+  });
   createEffect(
     () => (open() ? standInAts(filled()) : []),
     (ats) => {
-      for (const at of ats) props.outputs.ask(at);
+      for (const at of ats) {
+        asked.add(at);
+        props.outputs.ask(at);
+      }
     },
   );
   const line = () => (
@@ -516,6 +528,18 @@ function ToolRow(props: { tool: unknown; outputs: ToolOutputs; kept: () => KeptT
         <TraceCollapsibleTrigger>{line()}</TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
           <pre class="m-0 max-h-64 overflow-auto font-mono text-xs whitespace-pre-wrap">{detail()}</pre>
+          <Show when={failure()?.retry.length}>
+            <Button
+              variant="outline"
+              size="sm"
+              class="mt-2"
+              onClick={() => {
+                for (const at of failure()?.retry ?? []) props.outputs.retry(at);
+              }}
+            >
+              Retry
+            </Button>
+          </Show>
         </TraceCollapsibleContent>
       </TraceCollapsible>
     </Show>

@@ -4,7 +4,7 @@
 // card's JSONL, shaped as the daemon records it (`src/chat/normalize.rs`).
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
 import { dropSessions, expect, openApp, setOnboarded, test } from './fixture.ts';
 
@@ -391,3 +391,133 @@ test('an open row whose inline output is replaced by a stand-in loads it once, n
   await page.waitForTimeout(300);
   expect(asked.length).toBe(1);
 });
+
+// X4.1, X4.4: a failed fetch is told to the user, keeps the command and cwd,
+// and is asked again only when the user presses Retry.
+test('a failed output fetch says so, and Retry asks again and shows the output', async ({ page, daemon, project }) => {
+  await seededCard(page, daemon, project);
+  const asked: string[] = [];
+  let status = 500;
+  await page.route('**/chat/output?*', async (route) => {
+    asked.push(route.request().url());
+    if (status === 200) await route.continue();
+    else await route.fulfill({ status, body: 'nope' });
+  });
+  await openCard(page, daemon);
+  await chat(page).getByRole('button', { name: '3 operations', exact: true }).click();
+  const body = chat(page).locator('pre').filter({ hasText: 'cat big.txt' });
+  const retry = chat(page).getByRole('button', { name: 'Retry', exact: true });
+
+  await chat(page).getByRole('button', { name: /^Read/ }).click();
+  await expect(body).toContainText("Couldn't load output.");
+  await expect(body).toContainText('cwd: /work');
+  await expect(body).not.toContainText('Loading output…');
+  await expect(retry).toBeVisible();
+
+  // Nothing asks again by itself: not another row's answer, not time.
+  await chat(page).getByRole('button', { name: /^Grep/ }).click();
+  await expect(chat(page).locator('pre').filter({ hasText: 'grep nothing' })).toContainText("Couldn't load output.");
+  await page.waitForTimeout(500);
+  expect(asked.length).toBe(2);
+
+  // The row closed and opened again asks nothing either; the failure is still told.
+  await chat(page).getByRole('button', { name: /^Read/ }).click();
+  await chat(page).getByRole('button', { name: /^Read/ }).click();
+  await expect(body).toContainText("Couldn't load output.");
+  expect(asked.length).toBe(2);
+
+  // Retry sends the request again; the answer replaces the failure.
+  status = 200;
+  await retry.first().click();
+  await expect(body).toContainText('big output end');
+  await expect(body).not.toContainText("Couldn't load output.");
+  expect(asked.length).toBe(3);
+  expect(asked[2]).toBe(asked[0]);
+  await expect(chat(page).getByRole('button', { name: 'Retry', exact: true })).toHaveCount(1);
+});
+
+// X4.2: the card or position is gone: no Retry.
+test('a 410 says the output is no longer available, with no Retry', async ({ page, daemon, project }) => {
+  await seededCard(page, daemon, project);
+  const asked: string[] = [];
+  await page.route('**/chat/output?*', async (route) => {
+    asked.push(route.request().url());
+    await route.fulfill({ status: 410, body: 'gone' });
+  });
+  await openCard(page, daemon);
+  await chat(page).getByRole('button', { name: '3 operations', exact: true }).click();
+  await chat(page).getByRole('button', { name: /^Read/ }).click();
+  const body = chat(page).locator('pre').filter({ hasText: 'cat big.txt' });
+  await expect(body).toContainText('This output is no longer available.');
+  await expect(body).toContainText('cwd: /work');
+  await expect(chat(page).getByRole('button', { name: 'Retry' })).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(asked.length).toBe(1);
+});
+
+// X4.1: a failed row stays failed while another row's answer lands; the page
+// never asks again by itself.
+test('a failed row is not asked again when another row’s output arrives', async ({ page, daemon, project }) => {
+  await seededCard(page, daemon, project);
+  const asked: string[] = [];
+  await page.route('**/chat/output?*', async (route) => {
+    asked.push(decodeURIComponent(route.request().url().split('at=')[1]!));
+    if (asked.at(-1)!.endsWith(':2')) await route.fulfill({ status: 503, body: 'down' });
+    else await route.continue();
+  });
+  await openCard(page, daemon);
+  await chat(page).getByRole('button', { name: '3 operations', exact: true }).click();
+  await chat(page).getByRole('button', { name: /^Read/ }).click();
+  await expect(chat(page).locator('pre').filter({ hasText: 'cat big.txt' })).toContainText("Couldn't load output.");
+  await chat(page).getByRole('button', { name: /^Grep/ }).click();
+  await expect(chat(page).locator('pre').filter({ hasText: 'grep nothing' })).toContainText('No output.');
+  await page.waitForTimeout(500);
+  expect(asked.map((at) => at.split(':')[1])).toEqual(['2', '4']);
+});
+
+// X4.3: a row that goes away (its group closes) aborts the request on its way.
+test('closing the group of a row whose output is on its way aborts the request', async ({ page, daemon, project }) => {
+  await seededCard(page, daemon, project);
+  // The signal of each output request, to see whether the page aborted it.
+  await page.addInitScript(() => {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    (globalThis as { __outputSignals?: typeof signals }).__outputSignals = signals;
+    const real = globalThis.fetch;
+    globalThis.fetch = (input, init) => {
+      if (String(input instanceof Request ? input.url : input).includes('/chat/output')) signals.push(init?.signal);
+      return real(input, init);
+    };
+  });
+  await page.route('**/chat/output?*', () => {}); // never answered
+  await openCard(page, daemon);
+  const group = chat(page).getByRole('button', { name: '3 operations', exact: true });
+  await group.click();
+  await chat(page).getByRole('button', { name: /^Read/ }).click();
+  await expect(chat(page).locator('pre').filter({ hasText: 'cat big.txt' })).toContainText('Loading output…');
+  const aborted = () =>
+    page.evaluate(() => (globalThis as { __outputSignals?: AbortSignal[] }).__outputSignals?.map((s) => s.aborted));
+  expect(await aborted()).toEqual([false]);
+  await group.click();
+  await expect(chat(page).getByRole('button', { name: /^Read/ })).toHaveCount(0);
+  await expect.poll(aborted).toEqual([true]);
+});
+
+// X4.1, X4.2: how the request failed decides what the row says: a dropped connection and
+// a 401 may pass, so Retry; a 404 is gone.
+for (const [name, fail, note, retry] of [
+  ['the connection drops', (r: Route) => r.abort('connectionrefused'), "Couldn't load output.", true],
+  ['the daemon answers 401', (r: Route) => r.fulfill({ status: 401, body: 'no' }), "Couldn't load output.", true],
+  ['the daemon answers 404', (r: Route) => r.fulfill({ status: 404, body: 'none' }), 'This output is no longer available.', false],
+] as const) {
+  test(`when ${name}, the row says ${note}`, async ({ page, daemon, project }) => {
+    await seededCard(page, daemon, project);
+    await page.route('**/chat/output?*', fail);
+    await openCard(page, daemon);
+    await chat(page).getByRole('button', { name: '3 operations', exact: true }).click();
+    await chat(page).getByRole('button', { name: /^Read/ }).click();
+    const body = chat(page).locator('pre').filter({ hasText: 'cat big.txt' });
+    await expect(body).toContainText(note);
+    await expect(body).toContainText('cwd: /work');
+    await expect(chat(page).getByRole('button', { name: 'Retry', exact: true })).toHaveCount(retry ? 1 : 0);
+  });
+}

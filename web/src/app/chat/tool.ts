@@ -176,3 +176,35 @@ function fieldObj(value: unknown, key: string): Record<string, unknown> | null {
   const v = value[key];
   return isRecord(v) ? v : null;
 }
+
+/** How a fetch of an elided output failed: `gone` is not worth asking for again. */
+export type OutputFailure = 'failed' | 'gone';
+
+/**
+ * 404 and 410 mean the card, the position or the epoch is gone, so asking again
+ * would only fail again. Anything else (the network, the daemon, 401, a 5xx) may
+ * pass, so the user may retry.
+ */
+export function outputFailure(error: unknown): OutputFailure {
+  const status = isRecord(error) ? error.status : undefined;
+  return status === 404 || status === 410 ? 'gone' : 'failed';
+}
+
+export const OUTPUT_FAILED = "Couldn't load output.";
+export const OUTPUT_GONE = 'This output is no longer available.';
+
+/**
+ * What an open row says about the stand-ins it still holds: a failure to retry
+ * (and which positions Retry asks for), else a gone output with nothing to
+ * retry, else null.
+ */
+export function failureNote(
+  ats: string[],
+  failures: Record<string, OutputFailure>,
+): { note: string; retry: string[] } | null {
+  const own = (at: string) => (Object.hasOwn(failures, at) ? failures[at] : undefined);
+  const retry = ats.filter((at) => own(at) === 'failed');
+  if (retry.length > 0) return { note: OUTPUT_FAILED, retry };
+  if (ats.some((at) => own(at) === 'gone')) return { note: OUTPUT_GONE, retry: [] };
+  return null;
+}

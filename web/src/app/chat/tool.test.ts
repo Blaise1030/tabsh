@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   elidedAt,
+  failureNote,
   fillStandIns,
   keepText,
   mergeToolCall,
+  outputFailure,
   outputText,
   standInAts,
   toolCallId,
@@ -234,4 +236,32 @@ test('toolDetail appends a note after the command and cwd', () => {
   const tool = { rawInput: { command: 'ls', cwd: '/tmp' }, content: standIn('e-1:2') };
   assert.equal(toolDetail(tool, 'Loading output…'), 'ls\n\ncwd: /tmp\n\nLoading output…');
   assert.equal(toolDetail({ content: standIn('e-1:2') }, 'No output.'), 'No output.');
+});
+
+test('X4.1 outputFailure: a network error, 401 and a 5xx are failures to retry', () => {
+  for (const error of [new TypeError('Failed to fetch'), { status: 401 }, { status: 500 }, { status: 503 }, 'odd']) {
+    assert.equal(outputFailure(error), 'failed', JSON.stringify(error));
+  }
+});
+
+test('X4.2 outputFailure: 404 and 410 mean the output is gone', () => {
+  assert.equal(outputFailure({ status: 404 }), 'gone');
+  assert.equal(outputFailure({ status: 410 }), 'gone');
+});
+
+test('X4.1 failureNote: a failed stand-in says so and names what Retry asks for', () => {
+  assert.deepEqual(failureNote(['e:2', 'e:5'], { 'e:5': 'failed' }), { note: "Couldn't load output.", retry: ['e:5'] });
+});
+
+test('X4.2 failureNote: a gone stand-in says so, with nothing to retry', () => {
+  assert.deepEqual(failureNote(['e:2'], { 'e:2': 'gone' }), { note: 'This output is no longer available.', retry: [] });
+});
+
+test('failureNote: a failure wins over a gone one, and no failure for these stand-ins is null', () => {
+  assert.deepEqual(failureNote(['e:2', 'e:5'], { 'e:2': 'gone', 'e:5': 'failed' }), {
+    note: "Couldn't load output.",
+    retry: ['e:5'],
+  });
+  assert.equal(failureNote(['e:2'], { 'e:9': 'failed' }), null);
+  assert.equal(failureNote([], { 'e:2': 'failed' }), null);
 });

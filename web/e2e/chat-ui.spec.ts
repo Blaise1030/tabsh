@@ -4,6 +4,7 @@
 import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
 import { dropSessions, expect, openApp, setOnboarded, TEST_PROVIDERS, test } from './fixture.ts';
+import { openCompose } from './helpers/new-card.ts';
 
 const card = (page: Page, name: string) => page.locator('#board .board-card').filter({ hasText: name });
 const col = (page: Page, status: string) => page.locator(`#board .board-col[data-status="${status}"]`);
@@ -39,8 +40,9 @@ test('a UI card in progress shows the chat composer', async ({ page, daemon, pro
   await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
 
   const dialog = page.locator('#new-card');
-  await dialog.locator('button[aria-label="Folder"]').click();
+  await dialog.getByRole('option', { name: 'Use a folder…' }).click();
   await dialog.locator('input[name="cwd"]').fill(project);
+  await dialog.locator('input[name="cwd"]').press('Enter');
   await dialog.locator('textarea[name="prompt"]').fill('Say hello');
   await dialog.locator('button[aria-label="Agent"]').click();
   await dialog.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();
@@ -110,8 +112,9 @@ async function openUiCard(page: Page, project: string, name: string): Promise<vo
   await boardAlone(page);
   await col(page, 'in_progress').locator('header [aria-label^="New card"]').click();
   const dialog = page.locator('#new-card');
-  await dialog.locator('button[aria-label="Folder"]').click();
+  await dialog.getByRole('option', { name: 'Use a folder…' }).click();
   await dialog.locator('input[name="cwd"]').fill(project);
+  await dialog.locator('input[name="cwd"]').press('Enter');
   await dialog.locator('textarea[name="prompt"]').fill(name);
   await dialog.locator('button[aria-label="Agent"]').click();
   await dialog.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();
