@@ -1,7 +1,9 @@
 // The browser's side of a UI card's chat. The daemon sends one flat
-// `UiChunk` (snake_case, `type`-tagged) as each SSE `data:` line, replays
-// the transcript at the start of every connection, and keeps the stream
-// alive with `: keep-alive` comments. Spawn and auth failures arrive as an
+// `UiChunk` (snake_case, `type`-tagged) as each SSE `data:` line, with the
+// id `<epoch>:<n>` (n counts history chunks from 1). A connection that sends
+// that id back as `?resume=` gets only what came after it; any other starts
+// with `event: reset` (`{"n": <history length>}`) and the whole history.
+// `: keep-alive` comments hold the stream open. Spawn and auth failures arrive as an
 // `event: error` or a `{type:"error"}` chunk; a failed POST is the same
 // idea when the daemon answers with a status and no chunk.
 
@@ -35,25 +37,28 @@ const CHUNK_TYPES = new Set([
   'error',
 ]);
 
-// Complete frames become chunks. A frame that has not ended in a blank line
+/**
+ * One SSE frame of the chat stream: a full replay of `n` chunks follows a
+ * reset. A history chunk this page can't read (a type from a newer daemon)
+ * is a `skip`: it still has its position.
+ */
+export type ChatStreamEvent =
+  | { kind: 'reset'; n: number }
+  | { kind: 'chunk'; id: string | null; chunk: ChatChunk }
+  | { kind: 'skip'; id: string };
+
+// Complete frames become events. A frame that has not ended in a blank line
 // stays in `rest` for the next read.
-export function feedSse(buffer: string, incoming: string): { chunks: ChatChunk[]; rest: string } {
+export function feedSse(buffer: string, incoming: string): { events: ChatStreamEvent[]; rest: string } {
   const text = buffer + incoming;
   const parts = text.split('\n\n');
   const rest = parts.pop() ?? '';
-  const chunks: ChatChunk[] = [];
+  const events: ChatStreamEvent[] = [];
   for (const frame of parts) {
-    const chunk = chunkFromFrame(frame);
-    if (chunk) chunks.push(chunk);
+    const event = eventFromFrame(frame);
+    if (event) events.push(event);
   }
-  return { chunks, rest };
-}
-
-// One connection's body is the transcript. The daemon replays finished
-// turns before anything new, so appending that replay would show them twice.
-export function applyStream(previous: ChatChunk[], connectionBody: string): ChatChunk[] {
-  void previous;
-  return feedSse('', connectionBody).chunks;
+  return { events, rest };
 }
 
 // What to show under a spawn or auth failure. `hint` is the recovery; null
@@ -205,16 +210,63 @@ async function postChat(sessionId: string, action: string, body?: unknown): Prom
   if (!res.ok) throw new ApiError(failureText(res.status, await res.text()), res.status);
 }
 
-// Reads the stream until it ends or `signal` aborts. Each connection
-// starts with the replay; the caller replaces its transcript from these
-// chunks rather than appending them to the last connection.
-export async function readChatStream(
+export interface ChatStreamHandlers {
+  /** A history chunk and its id; `id` is null only for the launch failure. */
+  chunk(id: string | null, chunk: ChatChunk): void;
+  /** A full replay of `n` chunks follows: replace the transcript with them. */
+  reset(n: number): void;
+  /** A history chunk this page can't read, at `id`: it counts, but shows nothing. */
+  skip?(id: string): void;
+  /** The stream failed; it connects again by itself. */
+  error?(message: string): void;
+}
+
+// Streams a card's chat until the returned function is called. It starts
+// from `resume` (the last id the caller holds), keeps the last id it has
+// seen, and connects again with it a second after the stream drops.
+export function openChatStream(sessionId: string, resume: string | null, on: ChatStreamHandlers): () => void {
+  const ac = new AbortController();
+  let cursor = resume;
+  void (async () => {
+    while (!ac.signal.aborted) {
+      try {
+        await readChatStream(sessionId, cursor, ac.signal, (event) => {
+          if (ac.signal.aborted) return;
+          if (event.kind === 'reset') {
+            cursor = null;
+            on.reset(event.n);
+            return;
+          }
+          if (event.kind === 'skip') {
+            cursor = event.id;
+            on.skip?.(event.id);
+            return;
+          }
+          if (event.id) cursor = event.id;
+          on.chunk(event.id, event.chunk);
+        });
+      } catch (e) {
+        if (ac.signal.aborted) return;
+        const { ApiError } = await import('../daemon/client.ts');
+        on.error?.(e instanceof ApiError ? e.message : 'The chat stream stopped.');
+      }
+      if (ac.signal.aborted) return;
+      await wait(1000, ac.signal);
+    }
+  })();
+  return () => ac.abort();
+}
+
+// Reads one connection until it ends or `signal` aborts.
+async function readChatStream(
   sessionId: string,
+  resume: string | null,
   signal: AbortSignal,
-  onChunk: (chunk: ChatChunk) => void,
+  onEvent: (event: ChatStreamEvent) => void,
 ): Promise<void> {
   const { ApiError, daemonFetch } = await import('../daemon/client.ts');
-  const res = await daemonFetch(`/api/sessions/${encodeURIComponent(sessionId)}/chat/stream`, {
+  const query = resume ? `?resume=${encodeURIComponent(resume)}` : '';
+  const res = await daemonFetch(`/api/sessions/${encodeURIComponent(sessionId)}/chat/stream${query}`, {
     headers: { Accept: 'text/event-stream' },
     signal,
   });
@@ -229,10 +281,53 @@ export async function readChatStream(
       if (done) break;
       const fed = feedSse(rest, decoder.decode(value, { stream: true }));
       rest = fed.rest;
-      for (const chunk of fed.chunks) onChunk(chunk);
+      for (const event of fed.events) onEvent(event);
     }
   } finally {
     reader.releaseLock();
+  }
+}
+
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
+function eventFromFrame(frame: string): ChatStreamEvent | null {
+  let event = 'message';
+  let id: string | null = null;
+  for (const line of frame.split('\n')) {
+    if (line.startsWith('event:')) event = line.slice(6).trim();
+    else if (line.startsWith('id:')) id = line.slice(3).trim() || null;
+  }
+  if (event === 'reset') {
+    const n = (parseData(frame) as { n?: unknown } | null)?.n;
+    return { kind: 'reset', n: typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : 0 };
+  }
+  const chunk = chunkFromFrame(frame);
+  if (chunk) return { kind: 'chunk', id, chunk };
+  return id ? { kind: 'skip', id } : null;
+}
+
+function parseData(frame: string): unknown {
+  const data = frame
+    .split('\n')
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => line.slice(5).replace(/^ /, ''));
+  if (!data.length) return null;
+  try {
+    return JSON.parse(data.join('\n'));
+  } catch {
+    return null;
   }
 }
 

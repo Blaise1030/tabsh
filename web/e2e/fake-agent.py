@@ -180,6 +180,13 @@ while True:
                          "content": {"type": "text", "text": "thinking done"}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
+        if "exit-after-turn" in text:
+            # Reply, end the turn, then quit: the daemon records the agent's exit.
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "exiting"}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            sys.stdout.flush()
+            sys.exit(0)
         if "long please" in text:
             # A long reply, streamed delta by delta. `key=value` words in the
             # prompt change it: `count` deltas (150), `delay` ms between them

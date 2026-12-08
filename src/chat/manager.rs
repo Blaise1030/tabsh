@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -87,6 +87,11 @@ struct LiveChat {
     launch_sent: AtomicBool,
     /// Process death is one error chunk, then the live entry is dropped.
     exited: AtomicBool,
+    /// The card's generation (`Generation`), shared with the manager.
+    generation: Arc<AtomicU64>,
+    /// A chunk is in this history but not in the file: the file is behind,
+    /// so its positions part from this history's once the chat ends.
+    diverged: AtomicBool,
 }
 
 /// How long a text or thought delta waits for more of the same before it
@@ -210,15 +215,27 @@ impl LiveChat {
     }
 
     /// Writes the transcript, pushes and broadcasts, all under the history
-    /// lock: the file's order is the history's, and `subscribe` (which
-    /// clones and subscribes under the same lock) sees each chunk in
-    /// exactly one of its replay or live stream.
+    /// lock: `subscribe` clones the history and subscribes under the same
+    /// lock, so a chunk is always in exactly one of a subscriber's replay or
+    /// live stream, and the file holds chunks in the history's order, so a
+    /// position names the same chunk in both. Every recorded chunk comes
+    /// through here: a chunk recorded at once, a merged delta flushed by the
+    /// next chunk, its timer, `forget` or `flush_all`.
     fn commit(&self, history: &mut History, chunk: UiChunk) {
-        if let Err(e) = transcript::append(&self.data_dir, &self.card_id, &chunk) {
-            eprintln!("chat: failed to write transcript of {}: {e}", self.card_id);
-        }
+        self.write(&chunk);
         history.chunks.push(chunk.clone());
         let _ = self.tx.send(chunk);
+    }
+
+    /// Appends one chunk to the transcript. A failed append bumps the
+    /// card's generation: positions past here differ between the file and
+    /// the history, so cursors taken before must not be honoured.
+    fn write(&self, chunk: &UiChunk) {
+        if let Err(e) = transcript::append(&self.data_dir, &self.card_id, chunk) {
+            eprintln!("chat: failed to write transcript of {}: {e}", self.card_id);
+            self.diverged.store(true, Ordering::SeqCst);
+            self.generation.fetch_add(1, Ordering::SeqCst);
+        }
     }
 }
 
@@ -226,13 +243,31 @@ impl Drop for LiveChat {
     /// `forget` records the pending delta; this catches one recorded into
     /// the chat after that, by a task still holding it.
     fn drop(&mut self) {
-        let history = self.history.get_mut().unwrap_or_else(|e| e.into_inner());
-        if let Some(p) = history.pending.take()
-            && let Err(e) = transcript::append(&self.data_dir, &self.card_id, &p.chunk)
-        {
-            eprintln!("chat: failed to write transcript of {}: {e}", self.card_id);
+        let pending = self
+            .history
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending
+            .take();
+        if let Some(p) = pending {
+            self.write(&p.chunk);
         }
     }
+}
+
+/// What a stream needs to send a card's chunks from a position on: see
+/// `ChatManager::subscribe`.
+pub(crate) struct Subscription {
+    /// The prefix of every SSE `id` (`<epoch>:<n>`): this daemon run's boot
+    /// id and the card's generation. Positions in one epoch never change.
+    pub epoch: String,
+    /// The resume was absent or unusable: `replay` is the full history.
+    pub reset: bool,
+    /// The history position of `replay[0]` (0 on a reset).
+    pub from: u64,
+    pub replay: Vec<UiChunk>,
+    /// Live chunks after `replay`; `None` while no agent is live.
+    pub rx: Option<broadcast::Receiver<UiChunk>>,
 }
 
 /// A start in flight: its handshake runs outside every lock, waiters
@@ -271,6 +306,22 @@ struct Inner {
     board: Mutex<Option<BoardPipe>>,
     /// This daemon's address, given to every ACP child as `TABSH_URL`.
     self_url: Mutex<String>,
+    /// Random per daemon run: the first half of every chat stream epoch.
+    boot: String,
+    /// Per card: the generation, the second half of its epoch.
+    generations: Mutex<HashMap<String, Generation>>,
+}
+
+/// A card's stream generation. It goes up only when history positions may
+/// no longer name the same chunks: an append failed, or the transcript file
+/// was removed or written anew (it no longer holds the last chunk seen, at
+/// the position it had).
+#[derive(Default)]
+struct Generation {
+    n: Arc<AtomicU64>,
+    /// The file as of the last load: its chunk count and last chunk.
+    /// `None` before the first load and while the file is missing.
+    file: Option<(usize, UiChunk)>,
 }
 
 /// The outcome of a PTY surface claim (`ChatManager::try_claim_pty`).
@@ -312,6 +363,13 @@ impl ChatManager {
                 approvals: Mutex::new(HashMap::new()),
                 board: Mutex::new(None),
                 self_url: Mutex::new(String::new()),
+                boot: crate::auth::random_hex(8).unwrap_or_else(|_| {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default();
+                    format!("{:x}", now.as_nanos())
+                }),
+                generations: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -343,8 +401,7 @@ impl ChatManager {
         ChatManager::new(data_dir)
     }
 
-    // Used by tests to pin the on-disk transcript location.
-    #[allow(dead_code)]
+    /// Where the card's transcript is written.
     pub(crate) fn transcript_path(&self, session_id: &str) -> PathBuf {
         transcript::path(&self.inner.data_dir, session_id)
     }
@@ -591,10 +648,7 @@ impl ChatManager {
             client,
             acp_session_id: created.session_id,
             tx: broadcast::channel(256).0,
-            history: Mutex::new(History::new(transcript::load(
-                &self.inner.data_dir,
-                session_id,
-            ))),
+            history: Mutex::new(History::new(self.load(session_id))),
             config: Mutex::new(created.config),
             data_dir: self.inner.data_dir.clone(),
             card_id: session_id.to_string(),
@@ -602,6 +656,8 @@ impl ChatManager {
             cancel: starting.cancel.clone(),
             launch_sent: AtomicBool::new(false),
             exited: AtomicBool::new(false),
+            generation: self.generation(session_id),
+            diverged: AtomicBool::new(false),
         });
         // A toggle set before the handshake finished applies to this process.
         live.client.set_auto_approve(self.approvals(session_id));
@@ -1015,7 +1071,12 @@ impl ChatManager {
             .unwrap_or_else(|e| e.into_inner());
         // A start in flight is not forgotten: it publishes (or clears)
         // its own reservation when its handshake settles.
-        let removed = if matches!(surfaces.chats.get(session_id), Some(Entry::Live(_))) {
+        let removed = if let Some(Entry::Live(live)) = surfaces.chats.get(session_id) {
+            // From now on the file is the history, and it lacks a chunk
+            // the live history had.
+            if live.diverged.load(Ordering::SeqCst) {
+                live.generation.fetch_add(1, Ordering::SeqCst);
+            }
             surfaces.chats.remove(session_id)
         } else {
             None
@@ -1064,25 +1125,81 @@ impl ChatManager {
                 .unwrap_or_else(|e| e.into_inner())
                 .chunks
                 .clone(),
-            None => transcript::load(&self.inner.data_dir, session_id),
+            None => self.load(session_id),
         }
     }
 
-    /// History to replay plus a subscription for what comes next.
-    pub(crate) fn subscribe(
-        &self,
-        session_id: &str,
-    ) -> (Vec<UiChunk>, Option<broadcast::Receiver<UiChunk>>) {
+    /// The card's generation counter, made on first use.
+    fn generation(&self, session_id: &str) -> Arc<AtomicU64> {
+        self.inner
+            .generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(session_id.to_string())
+            .or_default()
+            .n
+            .clone()
+    }
+
+    fn epoch(&self, generation: &AtomicU64) -> String {
+        format!("{}-{}", self.inner.boot, generation.load(Ordering::SeqCst))
+    }
+
+    /// The transcript file's chunks. When the file no longer holds the
+    /// last load's last chunk at its position (it was removed, cut short or
+    /// written anew), positions have moved: the generation goes up.
+    fn load(&self, session_id: &str) -> Vec<UiChunk> {
+        let chunks = transcript::load(&self.inner.data_dir, session_id);
+        let mut generations = self
+            .inner
+            .generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let card = generations.entry(session_id.to_string()).or_default();
+        if let Some((count, last)) = &card.file
+            && chunks.get(count - 1) != Some(last)
+        {
+            card.n.fetch_add(1, Ordering::SeqCst);
+        }
+        card.file = chunks.last().map(|last| (chunks.len(), last.clone()));
+        chunks
+    }
+
+    /// What a stream sends next. With a `resume` cursor in the card's
+    /// current epoch and within its history, the replay is the chunks after
+    /// it; otherwise (`reset`) it is the full history. The receiver, while
+    /// an agent is live, carries every chunk recorded after the replay.
+    pub(crate) fn subscribe(&self, session_id: &str, resume: Option<(&str, u64)>) -> Subscription {
+        let resumed = |epoch: &str, len: usize| {
+            resume
+                .filter(|&(e, n)| e == epoch && n <= len as u64)
+                .map(|(_, n)| n)
+        };
+        let slice = |epoch: String, history: &[UiChunk], rx| {
+            let from = resumed(&epoch, history.len());
+            Subscription {
+                epoch,
+                reset: from.is_none(),
+                from: from.unwrap_or(0),
+                replay: history[from.unwrap_or(0) as usize..].to_vec(),
+                rx,
+            }
+        };
         match self.live(session_id) {
             Some(live) => {
                 // Clone and subscribe under the history lock: `record`
-                // pushes and broadcasts under the same lock, so no chunk
-                // can fall between the replay snapshot and the receiver.
+                // pushes, bumps the generation and broadcasts under the same
+                // lock, so no chunk can fall between the replay snapshot and
+                // the receiver, and the epoch matches the snapshot.
                 let history = live.history.lock().unwrap_or_else(|e| e.into_inner());
                 let rx = live.tx.subscribe();
-                (history.chunks.clone(), Some(rx))
+                slice(self.epoch(&live.generation), &history.chunks, Some(rx))
             }
-            None => (transcript::load(&self.inner.data_dir, session_id), None),
+            None => {
+                let history = self.load(session_id);
+                let epoch = self.epoch(&self.generation(session_id));
+                slice(epoch, &history, None)
+            }
         }
     }
 }
@@ -1397,6 +1514,7 @@ mod tests {
         assert!(chats.is_live("card-x"));
         chats.forget("card-x");
     }
+
     // F2: deltas merge into 50 ms batches. These drive `LiveChat::record`
     // on a live fake agent with tokio's clock paused after the handshake.
 
@@ -1819,5 +1937,175 @@ mod tests {
         assert_eq!(chats.history("merge-11"), [text(&one, "one")]);
         chats.forget("merge-11");
         chats.forget("merge-12");
+    }
+
+    // A merged delta is recorded like any other chunk: when its append
+    // fails, whether its timer, `flush_all` or `forget` flushed it, the
+    // card's generation goes up so earlier cursors are not honoured.
+    #[tokio::test]
+    async fn a_flushed_delta_whose_append_fails_bumps_the_generation() {
+        use std::os::unix::fs::PermissionsExt;
+        for (n, flush) in ["timer", "flush_all", "forget"].into_iter().enumerate() {
+            let chats = test_manager();
+            let id = format!("merge-1{}", n + 3);
+            let live = live_chat(&chats, &id).await;
+            // A chunk recorded at once makes the file; then appends fail.
+            live.record(tool(&live, 1));
+            let path = chats.transcript_path(&id);
+            let writable = std::fs::metadata(&path).unwrap().permissions();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+            let before = chats.subscribe(&id, None).epoch;
+            live.record(text(&live, flush));
+            assert_eq!(chats.subscribe(&id, None).epoch, before, "{flush}: pending");
+            match flush {
+                "timer" => wait(120).await,
+                "flush_all" => chats.flush_all(),
+                _ => chats.forget(&id),
+            }
+            assert_ne!(chats.subscribe(&id, None).epoch, before, "{flush}");
+            assert_eq!(
+                live.history.lock().unwrap().chunks.last(),
+                Some(&text(&live, flush)),
+                "{flush}: recorded"
+            );
+            std::fs::set_permissions(&path, writable).unwrap();
+            chats.forget(&id);
+        }
+    }
+
+    fn said(text: &str) -> UiChunk {
+        UiChunk::TextDelta {
+            session_id: "acp-1".into(),
+            text: text.into(),
+        }
+    }
+
+    async fn wait_for(chats: &ChatManager, id: &str, needle: &str) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while !all_text(&chats.history(id)).contains(needle) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no {needle:?} in {}",
+                all_text(&chats.history(id))
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    // F1.5: positions mean the same chunks for as long as this daemon runs,
+    // so the epoch holds across loads; a restart must not honour old cursors.
+    #[test]
+    fn a_card_keeps_its_epoch_across_loads_and_a_new_daemon_run_changes_it() {
+        let dir = crate::test_support::scratch();
+        transcript::append(&dir, "card-e", &said("a")).unwrap();
+        let chats = ChatManager::new(dir.clone());
+        let one = chats.subscribe("card-e", None).epoch;
+        let two = chats.subscribe("card-e", None).epoch;
+        assert!(!one.is_empty() && !one.contains(':'), "epoch {one:?}");
+        assert_eq!(one, two, "two loads in one run share an epoch");
+        let restarted = ChatManager::new(dir);
+        assert_ne!(restarted.subscribe("card-e", None).epoch, one);
+    }
+
+    // F1.3: the epoch is the same whether or not the card's agent is live.
+    #[tokio::test]
+    async fn a_card_keeps_its_epoch_while_its_agent_starts_and_stops() {
+        let chats = test_manager();
+        let idle = chats.subscribe("card-l", None).epoch;
+        assert!(!idle.is_empty());
+        chats
+            .start("card-l", &fake_acp_command(), Path::new("/tmp"), Some("hi"))
+            .await
+            .unwrap();
+        wait_for(&chats, "card-l", "fake reply: hi").await;
+        assert_eq!(chats.subscribe("card-l", None).epoch, idle, "live");
+        chats.forget("card-l");
+        assert_eq!(chats.subscribe("card-l", None).epoch, idle, "stopped");
+    }
+
+    // F1.1: a chunk that never reached the file shifts every later position
+    // against it, so cursors from before the failure must not be honoured.
+    #[tokio::test]
+    async fn a_failed_transcript_append_bumps_the_generation() {
+        let chats = test_manager();
+        chats
+            .start("card-f", &fake_acp_command(), Path::new("/tmp"), Some("hi"))
+            .await
+            .unwrap();
+        wait_for(&chats, "card-f", "fake reply: hi").await;
+        let before = chats.subscribe("card-f", None).epoch;
+        // The file stays, but read-only: every append now fails.
+        use std::os::unix::fs::PermissionsExt;
+        let path = chats.transcript_path("card-f");
+        let writable = std::fs::metadata(&path).unwrap().permissions();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        chats.send_message("card-f", "again").await.unwrap();
+        wait_for(&chats, "card-f", "fake reply: again").await;
+        let during = chats.subscribe("card-f", None).epoch;
+        assert_ne!(during, before, "a failed append bumps the generation");
+        chats.forget("card-f");
+        std::fs::set_permissions(&path, writable).unwrap();
+        assert_ne!(
+            chats.subscribe("card-f", None).epoch,
+            during,
+            "the file is behind the live history it replaced"
+        );
+    }
+
+    // F1.1: a transcript removed or written anew holds other chunks at the
+    // same positions.
+    #[test]
+    fn a_removed_or_recreated_transcript_bumps_the_generation() {
+        let dir = crate::test_support::scratch();
+        let chats = ChatManager::new(dir.clone());
+        let path = transcript::path(&dir, "card-r");
+        let epoch = || chats.subscribe("card-r", None).epoch;
+        transcript::append(&dir, "card-r", &said("a")).unwrap();
+        transcript::append(&dir, "card-r", &said("b")).unwrap();
+        let first = epoch();
+        // Written anew between two loads, longer than before.
+        std::fs::remove_file(&path).unwrap();
+        for text in ["c", "d", "e"] {
+            transcript::append(&dir, "card-r", &said(text)).unwrap();
+        }
+        let rewritten = epoch();
+        assert_ne!(rewritten, first, "written anew");
+        transcript::append(&dir, "card-r", &said("f")).unwrap();
+        assert_eq!(epoch(), rewritten, "an append keeps the epoch");
+        std::fs::remove_file(&path).unwrap();
+        let removed = epoch();
+        assert_ne!(removed, rewritten, "removed");
+        transcript::append(&dir, "card-r", &said("g")).unwrap();
+        assert_eq!(epoch(), removed, "a history grown from empty keeps it");
+    }
+
+    // F1.2: positions in the file are positions in the live history, so
+    // chunks recorded from several tasks at once land in the same order in
+    // both.
+    #[tokio::test]
+    async fn concurrent_records_keep_the_file_in_the_history_order() {
+        let chats = test_manager();
+        chats
+            .start("card-o", &fake_acp_command(), Path::new("/tmp"), Some("hi"))
+            .await
+            .unwrap();
+        wait_for(&chats, "card-o", "fake reply: hi").await;
+        let live = chats.live("card-o").unwrap();
+        let writers: Vec<_> = (0..8)
+            .map(|w| {
+                let live = live.clone();
+                std::thread::spawn(move || {
+                    for n in 0..50 {
+                        live.record(said(&format!("{w}-{n}")));
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        let history = chats.history("card-o");
+        chats.forget("card-o");
+        assert_eq!(transcript::load(&chats.inner.data_dir, "card-o"), history);
     }
 }
