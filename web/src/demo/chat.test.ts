@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type ChatStreamEvent, feedSse } from '../app/chat/client.ts';
-import { chunkFrame, openingFrames } from './chat.ts';
+import { chunkFrame, openingFrames, recordChunk } from './chat.ts';
 
 const history = [
   { type: 'user_text', session_id: 's', text: 'hi' },
@@ -40,4 +40,13 @@ test('an unusable resume resets and replays everything', () => {
 test('a chunk pushed later carries the next position', () => {
   const pushed = { type: 'text_delta', session_id: 's', text: 'more' };
   assert.deepEqual(events([chunkFrame('demo-a', 4, pushed)]), [{ kind: 'chunk', id: 'demo-a:4', chunk: pushed }]);
+});
+
+test('a recorded chunk joins the history and is framed at its new position', () => {
+  const log = [...history];
+  const pushed = { type: 'text_delta', session_id: 's', text: 'more' };
+  assert.deepEqual(events([recordChunk(log, 'demo-a', pushed)]), [{ kind: 'chunk', id: 'demo-a:4', chunk: pushed }]);
+  assert.equal(log.length, 4);
+  // A cursor at that position resumes after it.
+  assert.deepEqual(openingFrames(log, 'demo-a', 'demo-a:4'), []);
 });

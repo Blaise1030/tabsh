@@ -1244,6 +1244,12 @@ mod tests {
         let mut resumed = open_stream(&st, &id, Some(&format!("{epoch}:0"))).await;
         let again = resumed.next(std::time::Duration::from_millis(500)).await;
         assert!(again.is_none(), "a resume never repeats it: {again:?}");
+
+        // A connection with no cursor (a reload) shows it again.
+        let mut reloaded = open_stream(&st, &id, None).await;
+        assert!(reloaded.reset_and_replay().await.is_empty());
+        let shown = reloaded.expect().await;
+        assert!(shown.data.contains("tabsh-acp-agent") && shown.id.is_none());
     }
 
     /// One SSE frame as the browser parses it.
@@ -1486,9 +1492,16 @@ mod tests {
             "the transcript is read once, for the replay"
         );
 
-        // Chunks an agent recorded between two ticks, never seen live.
+        // Chunks an agent recorded between two ticks, never seen live,
+        // arrive within 200 ms of being recorded.
+        let recorded = std::time::Instant::now();
         crate::chat::transcript::append(&dir, &id, &said("between ticks")).unwrap();
         let missed = sse.expect().await;
+        assert!(
+            recorded.elapsed() < std::time::Duration::from_millis(200),
+            "took {:?}",
+            recorded.elapsed()
+        );
         assert!(missed.event.is_none(), "no reset: {missed:?}");
         assert_eq!((missed.epoch(), missed.n()), (epoch.clone(), 3));
         assert_eq!(texts(&[missed]), ["between ticks"]);
@@ -1562,6 +1575,25 @@ mod tests {
         }
         assert!(lag_count(&id) > lags, "the receiver lagged");
         assert_eq!(positions(&frames), (1..=total).collect::<Vec<_>>());
+        // Each position holds its own chunk: the 300 tools once, in order.
+        let tools: Vec<String> = frames
+            .iter()
+            .filter(|f| f.json()["type"] == "tool_call")
+            .map(|f| {
+                f.json()["tool_call"]["toolCallId"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(tools, (0..300).map(|n| format!("t{n}")).collect::<Vec<_>>());
+        let history: Vec<serde_json::Value> = st
+            .chats
+            .history(&id)
+            .iter()
+            .map(|c| serde_json::to_value(c).unwrap())
+            .collect();
+        assert_eq!(frames.iter().map(Frame::json).collect::<Vec<_>>(), history);
         st.chats.forget(&id);
     }
 

@@ -31,3 +31,9 @@ export function openingFrames(history: DemoChunk[], epoch: string, resume: strin
   });
   return frames;
 }
+
+/** Appends `chunk` to the history and frames it at its new position. */
+export function recordChunk(history: DemoChunk[], epoch: string, chunk: DemoChunk): string {
+  history.push(chunk);
+  return chunkFrame(epoch, history.length, chunk);
+}

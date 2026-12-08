@@ -7,7 +7,7 @@
 // DEMO is answered, any other request to a daemon is refused, browser
 // storage is replaced so no pairing token (or the real app's tabs) is ever
 // read, and /demo/'s CSP blocks every connection but its own origin.
-import { chunkFrame, type DemoChunk, openingFrames } from './chat.ts';
+import { type DemoChunk, openingFrames, recordChunk } from './chat.ts';
 import { DEMO } from './origin.ts';
 
 const WS_DEMO = DEMO.replace(/^http/, 'ws');
@@ -595,9 +595,7 @@ function scriptedChat(id: string): ChatChunk[] {
 }
 
 function pushChat(id: string, chunk: ChatChunk): void {
-  const rows = scriptedChat(id);
-  rows.push(chunk);
-  const frame = enc.encode(chunkFrame(chatEpoch, rows.length, chunk));
+  const frame = enc.encode(recordChunk(scriptedChat(id), chatEpoch, chunk));
   for (const send of chatFans.get(id) ?? []) send(frame);
 }
 

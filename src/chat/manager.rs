@@ -1410,15 +1410,17 @@ mod tests {
             .unwrap();
         wait_for(&chats, "card-f", "fake reply: hi").await;
         let before = chats.subscribe("card-f", None).epoch;
-        // A directory where the file was: every append now fails.
+        // The file stays, but read-only: every append now fails.
+        use std::os::unix::fs::PermissionsExt;
         let path = chats.transcript_path("card-f");
-        std::fs::remove_file(&path).unwrap();
-        std::fs::create_dir(&path).unwrap();
+        let writable = std::fs::metadata(&path).unwrap().permissions();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
         chats.send_message("card-f", "again").await.unwrap();
         wait_for(&chats, "card-f", "fake reply: again").await;
         let during = chats.subscribe("card-f", None).epoch;
         assert_ne!(during, before, "a failed append bumps the generation");
         chats.forget("card-f");
+        std::fs::set_permissions(&path, writable).unwrap();
         assert_ne!(
             chats.subscribe("card-f", None).epoch,
             during,
