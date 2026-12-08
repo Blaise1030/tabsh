@@ -55,26 +55,30 @@ async function metrics(cdp: CDPSession): Promise<number[]> {
 const flushes = (page: Page) =>
   page.evaluate(() => (globalThis as { __tabshChatFlushes?: number }).__tabshChatFlushes ?? 0);
 
-// Main-thread ms per flush while one reply streams, best of RUNS.
-async function msPerFlush(page: Page, daemon: Daemon, project: string, turns: number): Promise<number> {
-  const name = await seededCard(page, daemon, project, turns);
+// A page showing a seeded thread, and one measured reply on it: main-thread
+// ms per flush while the reply streams.
+async function openThread(page: Page, daemon: Daemon, name: string, turns: number) {
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
   await page.locator('#drawer-close').click();
   await page.locator('#board .board-card').filter({ hasText: name }).click();
   await expect(chat(page)).toContainText(`seeded reply ${turns} end`, { timeout: 30_000 });
+  // The whole thread is on the page, not a tail of it.
+  await expect(chat(page)).toContainText('seeded reply 1 end');
+  await expect(chat(page).getByText(/^seeded prompt \d+$/)).toHaveCount(turns);
   await expect(composer(page)).toBeEnabled();
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Performance.enable');
-  let best = Number.POSITIVE_INFINITY;
-  for (let run = 1; run <= RUNS; run++) {
+  let runs = 0;
+  return async (): Promise<number> => {
+    runs++;
     // Let the previous paint settle before the window opens.
     await page.waitForTimeout(300);
     const t0 = await metrics(cdp);
     const f0 = await flushes(page);
     await composer(page).fill(PROMPT);
     await composer(page).press('Enter');
-    await expect(chat(page).getByText('long reply end')).toHaveCount(run, { timeout: 30_000 });
+    await expect(chat(page).getByText('long reply end')).toHaveCount(runs, { timeout: 30_000 });
     await expect(chat(page).getByRole('button', { name: 'Stop' })).toBeHidden();
     const t1 = await metrics(cdp);
     const f1 = await flushes(page);
@@ -82,18 +86,27 @@ async function msPerFlush(page: Page, daemon: Daemon, project: string, turns: nu
     const parts = t1.map((v, i) => ((v - t0[i]!) * 1000) / (f1 - f0));
     const ms = parts.reduce((a, b) => a + b, 0);
     const split = parts.map((v) => v.toFixed(2)).join(' + ');
-    console.log(`turns=${turns} run=${run}: ${ms.toFixed(3)} ms/flush (script + layout + style: ${split}) over ${f1 - f0} flushes`);
-    best = Math.min(best, ms);
-  }
-  await cdp.detach();
-  return best;
+    console.log(`turns=${turns} run=${runs}: ${ms.toFixed(3)} ms/flush (script + layout + style: ${split}) over ${f1 - f0} flushes`);
+    return ms;
+  };
 }
 
-test('a streamed reply costs as much per flush at 500 turns as at 20', async ({ page, daemon, project }) => {
+test('a streamed reply costs as much per flush at 500 turns as at 20', async ({ page, browser, daemon, project }) => {
   test.setTimeout(240_000);
-  const short = await msPerFlush(page, daemon, project, 20);
-  await dropSessions(page, daemon);
-  const long = await msPerFlush(page, daemon, project, 500);
+  const shortName = await seededCard(page, daemon, project, 20);
+  const longName = await seededCard(page, daemon, project, 500);
+  // Each thread on its own page, measured in turns, so a busy machine slows
+  // both alike: best of RUNS each.
+  const other = await (await browser.newContext()).newPage();
+  const shortRun = await openThread(page, daemon, shortName, 20);
+  const longRun = await openThread(other, daemon, longName, 500);
+  let short = Number.POSITIVE_INFINITY;
+  let long = Number.POSITIVE_INFINITY;
+  for (let run = 1; run <= RUNS; run++) {
+    short = Math.min(short, await shortRun());
+    long = Math.min(long, await longRun());
+  }
+  await other.context().close();
   const figures = `20 turns: ${short.toFixed(3)} ms/flush; 500 turns: ${long.toFixed(3)} ms/flush`;
   console.log(`F3.1 ${figures}`);
   test.info().annotations.push({ type: 'F3.1', description: figures });

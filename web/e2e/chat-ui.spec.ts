@@ -540,18 +540,28 @@ test('a streaming Markdown reply keeps its message and finished blocks mounted',
   await expect(chat(page)).toContainText('fake reply: Say hello');
   await expect(chat(page).getByRole('button', { name: 'Stop' })).toBeHidden();
   // Two sections, each a heading, a paragraph, a list and a fenced code
-  // block, in about 30 deltas 80 ms apart.
-  await sendChat(page, 'long please count=20 delay=0.08 md');
+  // block, in about 30 deltas 100 ms apart.
+  await sendChat(page, 'long please count=20 delay=0.1 md');
   const reply = chat(page).locator('.chat-md').filter({ hasText: 'Section 1' });
   const heading = reply.getByRole('heading', { level: 2, name: 'Section 1' });
   await expect(heading).toBeVisible();
   await expect(reply).not.toContainText('long reply end');
+  const list = reply.getByRole('list').first();
+  const code = reply.locator('pre').first();
+  await expect(code).toBeVisible();
   await reply.evaluate((el) => el.setAttribute('data-probe', 'root'));
   await heading.evaluate((el) => el.setAttribute('data-probe', 'heading'));
+  await list.evaluate((el) => el.setAttribute('data-probe', 'list'));
+  await code.evaluate((el) => el.setAttribute('data-probe', 'code'));
+  // Marked mid-stream: the reply is still coming.
+  await expect(chat(page).getByRole('button', { name: 'Stop' })).toBeVisible();
+  await expect(reply).not.toContainText('long reply end');
 
   await expect(reply).toContainText('long reply end', { timeout: 15_000 });
   await expect(reply).toHaveAttribute('data-probe', 'root');
   await expect(heading).toHaveAttribute('data-probe', 'heading');
+  await expect(list).toHaveAttribute('data-probe', 'list');
+  await expect(code).toHaveAttribute('data-probe', 'code');
   // And the whole reply rendered as Markdown.
   await expect(reply.getByRole('heading', { level: 2 })).toHaveText(['Section 1', 'Section 2']);
   await expect(reply.getByRole('listitem')).toHaveText([

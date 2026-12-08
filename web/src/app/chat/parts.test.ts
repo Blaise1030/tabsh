@@ -12,7 +12,6 @@ import {
   replaceTranscript,
   type Transcript,
 } from './thread.ts';
-import { emptyTurn, stepTurn } from './turn.ts';
 
 function lines(...chunks: ChatChunk[]) {
   return chatLines(chunks);
@@ -219,6 +218,25 @@ function turnStarts(state: Transcript): number[] {
   });
 }
 
+// Turn state as a full rescan of every chunk, the way the panel computed it
+// before the fold: the independent reference.
+function scanTurn(chunks: ChatChunk[]) {
+  let open = false;
+  let sawAgent = false;
+  const thoughts = [''];
+  for (const c of chunks) {
+    if (c.type === 'user_text') {
+      [open, sawAgent] = [true, false];
+      thoughts.push('');
+    } else if (c.type === 'turn_end' || c.type === 'error') [open, sawAgent] = [false, false];
+    else if (c.type === 'thought_delta') thoughts[thoughts.length - 1] += c.text ?? '';
+    else if (open && ['text_delta', 'tool_call', 'tool_call_update', 'plan', 'permission'].includes(c.type)) {
+      sawAgent = true;
+    }
+  }
+  return { open, sawAgent, thoughts };
+}
+
 // Every chunk kind: turns that end, fail, use tools, ask permission, think.
 const MIXED: ChatChunk[] = [
   { type: 'thought_delta', text: 'launch' },
@@ -254,7 +272,7 @@ test('block turns and turn state match a full rescan at every prefix', () => {
       turnStarts(state),
       `turns after ${n}`,
     );
-    assert.deepEqual(state.turn, prefix.reduce(stepTurn, emptyTurn()), `turn state after ${n}`);
+    assert.deepEqual(state.turn, scanTurn(prefix), `turn state after ${n}`);
     const full = replaceTranscript(prefix);
     assert.deepEqual(
       full.blocks.map((b) => b.turn),

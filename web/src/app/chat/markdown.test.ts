@@ -82,6 +82,11 @@ function bare(node: Positioned): unknown {
   return children ? { ...rest, children: children.map(bare) } : rest;
 }
 
+// Where each node starts in the message, depth first.
+function starts(node: Positioned & { position?: { start: { offset?: number; line: number } } }): unknown[] {
+  return [node.position?.start ?? null, ...(node.children ?? []).flatMap((c) => starts(c as typeof node))];
+}
+
 // The Markdown corpus: each fixture streams one character at a time.
 const CORPUS: Record<string, string> = {
   'headings, paragraphs and a setext heading':
@@ -110,7 +115,10 @@ test('the incremental parse equals a whole-message parse at every streamed prefi
     for (let n = 0; n <= text.length; n++) {
       const prefix = text.slice(0, n);
       const tree = parseIncremental(prev, prefix);
-      assert.deepEqual(bare(tree), bare(chatTree(prefix)), `${name}, after ${n} characters: ${JSON.stringify(prefix)}`);
+      const full = chatTree(prefix);
+      assert.deepEqual(bare(tree), bare(full), `${name}, after ${n} characters: ${JSON.stringify(prefix)}`);
+      // The kept and the re-parsed nodes sit where they are in the message.
+      assert.deepEqual(starts(tree), starts(full), `${name}, positions after ${n} characters`);
       prev = { text: prefix, tree };
     }
   }
@@ -150,19 +158,17 @@ test('each delta parses only from the start of the last block, and earlier block
     return chatTree(part);
   };
   let prev: { text: string; tree: ReturnType<typeof chatTree> } | null = null;
-  let whole = 0;
-  let calls = 0;
+  const wholeAt: number[] = [];
   for (let n = 1; n <= text.length; n += 3) {
     const prefix = text.slice(0, n);
     parsed.length = 0;
     const tree = parseIncremental(prev, prefix, spy);
     if (prev && prev.tree.children.length > 0) {
-      calls++;
       const tail = prefix.slice(lastLineStart(prev.text, prev.tree));
       if (parsed.at(-1) === prefix && tail !== prefix) {
         // A block turned into another kind (a list item, a table, a fence
         // opening): parsed whole, once at its start.
-        whole++;
+        wholeAt.push(n);
       } else {
         assert.deepEqual(parsed, [tail], `after ${n} characters`);
         // Every top-level node before the last one is the same object.
@@ -172,7 +178,10 @@ test('each delta parses only from the start of the last block, and earlier block
     }
     prev = { text: prefix, tree };
   }
-  assert.ok(whole <= blocks.length, `${whole} whole parses in ${calls} deltas`);
+  // Parsed whole only where a block changes kind or is an empty list item:
+  // `- ` and `- one\n- ` (empty items), the ``` that turns a paragraph into a
+  // fence, and the `| - |` that turns one into a table.
+  assert.deepEqual(wholeAt, [25, 31, 40, 76]);
   // At the end, the last delta parsed only the last paragraph.
   assert.deepEqual(parsed, [text.slice(text.lastIndexOf('\n') + 1, text.length - ((text.length - 1) % 3))]);
 });
