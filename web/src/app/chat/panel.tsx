@@ -195,6 +195,10 @@ export function ChatPanel(props: {
             replay.chunk(chunkId, chunk);
             delivered();
           },
+          skip(chunkId) {
+            replay.skip(chunkId);
+            delivered();
+          },
           error(message) {
             streamError = true;
             setNotice(message);

@@ -160,6 +160,19 @@ test('switching cards resumes the chat stream; a reload replays it once', async 
   await expect(chat(page).getByText('fake reply: second prompt')).toHaveCount(1);
   await expect(chat(page).getByText('ACP agent exited')).toHaveCount(1);
 
+  // A cursor the daemon can't use (as after a restart): `reset`, and the
+  // page replaces what it shows instead of adding the replay to it.
+  await page.route(/\/chat\/stream\?resume=/, (route) =>
+    route.continue({ url: route.request().url().replace(/resume=[^&]*/, 'resume=stale-0%3A1') }),
+  );
+  const replaced = await switchAwayAndBack(page, id, here, other);
+  await page.unroute(/\/chat\/stream\?resume=/);
+  expect(replaced.body.startsWith('event: reset')).toBe(true);
+  await expect(chat(page).locator('[data-probe]')).toHaveCount(0);
+  await expect(chat(page).getByText(`fake reply: ${here}`)).toHaveCount(1);
+  await expect(chat(page).getByText('fake reply: second prompt')).toHaveCount(1);
+  await expect(chat(page).getByText('fake reply: while away')).toHaveCount(1);
+
   // 5. A reload has no cursor: `reset`, then the whole history, shown once.
   await page.reload();
   await open(page, here);

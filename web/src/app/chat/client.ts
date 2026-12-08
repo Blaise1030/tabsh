@@ -37,8 +37,15 @@ const CHUNK_TYPES = new Set([
   'error',
 ]);
 
-/** One SSE frame of the chat stream: a full replay of `n` chunks follows a reset. */
-export type ChatStreamEvent = { kind: 'reset'; n: number } | { kind: 'chunk'; id: string | null; chunk: ChatChunk };
+/**
+ * One SSE frame of the chat stream: a full replay of `n` chunks follows a
+ * reset. A history chunk this page can't read (a type from a newer daemon)
+ * is a `skip`: it still has its position.
+ */
+export type ChatStreamEvent =
+  | { kind: 'reset'; n: number }
+  | { kind: 'chunk'; id: string | null; chunk: ChatChunk }
+  | { kind: 'skip'; id: string };
 
 // Complete frames become events. A frame that has not ended in a blank line
 // stays in `rest` for the next read.
@@ -208,6 +215,8 @@ export interface ChatStreamHandlers {
   chunk(id: string | null, chunk: ChatChunk): void;
   /** A full replay of `n` chunks follows: replace the transcript with them. */
   reset(n: number): void;
+  /** A history chunk this page can't read, at `id`: it counts, but shows nothing. */
+  skip?(id: string): void;
   /** The stream failed; it connects again by itself. */
   error?(message: string): void;
 }
@@ -226,6 +235,11 @@ export function openChatStream(sessionId: string, resume: string | null, on: Cha
           if (event.kind === 'reset') {
             cursor = null;
             on.reset(event.n);
+            return;
+          }
+          if (event.kind === 'skip') {
+            cursor = event.id;
+            on.skip?.(event.id);
             return;
           }
           if (event.id) cursor = event.id;
@@ -300,7 +314,8 @@ function eventFromFrame(frame: string): ChatStreamEvent | null {
     return { kind: 'reset', n: typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : 0 };
   }
   const chunk = chunkFromFrame(frame);
-  return chunk ? { kind: 'chunk', id, chunk } : null;
+  if (chunk) return { kind: 'chunk', id, chunk };
+  return id ? { kind: 'skip', id } : null;
 }
 
 function parseData(frame: string): unknown {

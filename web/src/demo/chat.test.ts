@@ -13,7 +13,7 @@ const history = [
 ];
 
 const events = (frames: string[]): ChatStreamEvent[] => feedSse('', frames.join('')).events;
-const ids = (frames: string[]) => events(frames).map((e) => (e.kind === 'chunk' ? e.id : `reset ${e.n}`));
+const ids = (frames: string[]) => events(frames).map((e) => (e.kind === 'reset' ? `reset ${e.n}` : e.id));
 
 test('with no resume the stream sends reset {n}, then ids 1 to n', () => {
   assert.deepEqual(ids(openingFrames(history, 'demo-a', null)), ['reset 3', 'demo-a:1', 'demo-a:2', 'demo-a:3']);

@@ -63,6 +63,19 @@ test('feedSse reads event: reset with the history length it announces', () => {
   assert.deepEqual(feedSse('', 'event: reset\ndata: {}\n\n').events, [{ kind: 'reset', n: 0 }]);
 });
 
+test('feedSse keeps the id of a history chunk it cannot read', () => {
+  const fed = feedSse(
+    '',
+    'id: b1-0:2\ndata: {"type":"from_a_newer_daemon"}\n\n' +
+      'id: b1-0:3\ndata: not-json\n\n' +
+      'data: {"type":"from_a_newer_daemon"}\n\n',
+  );
+  assert.deepEqual(fed.events, [
+    { kind: 'skip', id: 'b1-0:2' },
+    { kind: 'skip', id: 'b1-0:3' },
+  ]);
+});
+
 test('postFailure tells the user when the agent failed to start', () => {
   assert.match(postFailure(502), /TUI/);
   assert.match(postFailure(409), /terminal/i);

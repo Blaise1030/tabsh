@@ -67,3 +67,15 @@ test('a chunk with no id is appended and leaves the cursor alone', () => {
     cursor: null,
   });
 });
+
+test('a history frame the client cannot read still counts toward the replay and moves the cursor', () => {
+  const replay = createReplay();
+  replay.reset(3);
+  replay.chunk('e-0:1', said('a'));
+  replay.skip('e-0:2');
+  assert.equal(replay.take(), null);
+  replay.chunk('e-0:3', said('c'));
+  assert.deepEqual(replay.take(), { replace: true, chunks: [said('a'), said('c')], cursor: 'e-0:3' });
+  replay.skip('e-0:4');
+  assert.deepEqual(replay.take(), { replace: false, chunks: [], cursor: 'e-0:4' });
+});
