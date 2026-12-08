@@ -33,6 +33,15 @@ test('remote changes run the remote spec', () => {
   }
 });
 
+test('chat changes, daemon or web, run the chat specs, the resume one included', () => {
+  for (const path of ['src/chat/routes.rs', 'web/src/app/chat/client.ts']) {
+    assert.deepEqual(selectE2e([path]), {
+      mode: 'selected',
+      specs: ['e2e/chat-resume.spec.ts', 'e2e/chat-ui.spec.ts', 'e2e/kit.spec.ts', 'e2e/smoke.spec.ts'],
+    });
+  }
+});
+
 test('the guard gates every request, so a change to it runs the full suite', () => {
   assert.deepEqual(selectE2e(['src/web/guard.rs']), { mode: 'full', specs: [] });
 });

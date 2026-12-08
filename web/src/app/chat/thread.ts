@@ -88,25 +88,28 @@ export interface Transcript {
   lines: ChatLine[];
   blocks: ChatBlock[];
   answered: ReadonlySet<string>;
+  /** The last stream id these chunks reach, `<epoch>:<n>`: where a reconnect resumes. */
+  cursor: string | null;
 }
 
 export function emptyTranscript(): Transcript {
-  return { chunks: [], lines: [], blocks: [], answered: new Set() };
+  return { chunks: [], lines: [], blocks: [], answered: new Set(), cursor: null };
 }
 
-/** Full rebuild (connection replace / session switch). */
-export function replaceTranscript(chunks: ChatChunk[]): Transcript {
+/** Full rebuild (a stream `reset`), up to `cursor`. */
+export function replaceTranscript(chunks: ChatChunk[], cursor: string | null = null): Transcript {
   const answered = new Set(
     chunks.filter((c) => c.type === 'permission_answered' && c.request_id).map((c) => c.request_id as string),
   );
   const lines = chatLines(chunks);
-  return { chunks: chunks.slice(), lines, blocks: chatBlocks(lines), answered };
+  return { chunks: chunks.slice(), lines, blocks: chatBlocks(lines), answered, cursor };
 }
 
-export function applyChunks(state: Transcript, chunks: ChatChunk[]): Transcript {
+/** Appends `chunks`; `cursor` is their last id, or null to keep the one the transcript has. */
+export function applyChunks(state: Transcript, chunks: ChatChunk[], cursor: string | null = null): Transcript {
   let next = state;
   for (const chunk of chunks) next = applyChunk(next, chunk);
-  return next;
+  return cursor === null || next.cursor === cursor ? next : { ...next, cursor };
 }
 
 /**
@@ -123,18 +126,18 @@ export function applyChunk(state: Transcript, chunk: ChatChunk): Transcript {
       (line) => !(line.chunk.type === 'permission' && line.chunk.request_id === chunk.request_id),
     );
     if (lines.length === state.lines.length) {
-      return { chunks, lines: state.lines, blocks: state.blocks, answered };
+      return { chunks, lines: state.lines, blocks: state.blocks, answered, cursor: state.cursor };
     }
-    return { chunks, lines, blocks: chatBlocks(lines), answered };
+    return { chunks, lines, blocks: chatBlocks(lines), answered, cursor: state.cursor };
   }
 
   if (chunk.type === 'permission' && chunk.request_id && state.answered.has(chunk.request_id)) {
-    return { chunks, lines: state.lines, blocks: state.blocks, answered: state.answered };
+    return { chunks, lines: state.lines, blocks: state.blocks, answered: state.answered, cursor: state.cursor };
   }
 
   // Thinking stays on the wire / JSONL only (same as chatLines).
   if (chunk.type === 'thought_delta') {
-    return { chunks, lines: state.lines, blocks: state.blocks, answered: state.answered };
+    return { chunks, lines: state.lines, blocks: state.blocks, answered: state.answered, cursor: state.cursor };
   }
 
   if (isTool(chunk.type)) {
@@ -183,6 +186,7 @@ function appendLine(state: Transcript, chunks: ChatChunk[], line: ChatLine): Tra
       lines,
       blocks: state.blocks.slice(0, -1).concat(block),
       answered: state.answered,
+      cursor: state.cursor,
     };
   }
   return {
@@ -190,6 +194,7 @@ function appendLine(state: Transcript, chunks: ChatChunk[], line: ChatLine): Tra
     lines,
     blocks: state.blocks.concat({ role, lines: [line], queued: queued || undefined }),
     answered: state.answered,
+    cursor: state.cursor,
   };
 }
 
@@ -214,7 +219,7 @@ function replaceLineAt(state: Transcript, chunks: ChatChunk[], index: number, li
     at += block.lines.length;
   }
   if (blockIndex < 0) {
-    return { chunks, lines, blocks: chatBlocks(lines), answered: state.answered };
+    return { chunks, lines, blocks: chatBlocks(lines), answered: state.answered, cursor: state.cursor };
   }
   const prev = state.blocks[blockIndex]!;
   const blockLines = prev.lines.slice();
@@ -222,7 +227,7 @@ function replaceLineAt(state: Transcript, chunks: ChatChunk[], index: number, li
   const block: ChatBlock = { role: prev.role, lines: blockLines, queued: prev.queued };
   const blocks = state.blocks.slice();
   blocks[blockIndex] = block;
-  return { chunks, lines, blocks, answered: state.answered };
+  return { chunks, lines, blocks, answered: state.answered, cursor: state.cursor };
 }
 
 /** Consecutive tool rows vs everything else, so the UI can fold tools into one "N operations" group. */

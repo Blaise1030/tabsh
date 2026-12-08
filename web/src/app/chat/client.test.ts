@@ -1,25 +1,28 @@
 // SSE frames from GET /api/sessions/{id}/chat/stream: one UiChunk per data
-// line, comments for keep-alives, and a full replay at the start of each
-// connection. These fail if a frame is dropped, an error stays silent, or a
-// reconnect appends the replay onto the transcript it already showed.
+// line with its `<epoch>:<n>` id, comments for keep-alives, and `event: reset`
+// before a full replay. These fail if a frame is dropped, an id or a reset
+// is lost, or an error stays silent.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyStream, errorNotice, failureText, feedSse, postFailure } from './client.ts';
+import { type ChatChunk, errorNotice, failureText, feedSse, postFailure } from './client.ts';
+
+const chunks = (fed: ReturnType<typeof feedSse>): ChatChunk[] =>
+  fed.events.flatMap((e) => (e.kind === 'chunk' ? [e.chunk] : []));
 
 test('feedSse reads a text_delta, skips a keep-alive, and holds a split frame', () => {
   const head = ': keep-alive\n\ndata: {"type":"text_delta","session_id":"s1","text":"h';
   const first = feedSse('', head);
-  assert.deepEqual(first.chunks, []);
+  assert.deepEqual(first.events, []);
   assert.match(first.rest, /text_delta/);
 
   const second = feedSse(first.rest, 'i"}\n\n');
-  assert.deepEqual(second.chunks, [{ type: 'text_delta', session_id: 's1', text: 'hi' }]);
+  assert.deepEqual(chunks(second), [{ type: 'text_delta', session_id: 's1', text: 'hi' }]);
   assert.equal(second.rest, '');
 });
 
 test('feedSse skips a data line that is not JSON and keeps the next chunk', () => {
   const fed = feedSse('', 'data: not-json\n\ndata: {"type":"text_delta","session_id":"s","text":"ok"}\n\n');
-  assert.deepEqual(fed.chunks, [{ type: 'text_delta', session_id: 's', text: 'ok' }]);
+  assert.deepEqual(chunks(fed), [{ type: 'text_delta', session_id: 's', text: 'ok' }]);
 });
 
 test('feedSse turns spawn and auth stream events into inline errors', () => {
@@ -27,27 +30,37 @@ test('feedSse turns spawn and auth stream events into inline errors', () => {
     '',
     'event: error\ndata: {"message":"failed to spawn ACP agent `cursor-agent`: No such file or directory"}\n\n',
   );
-  assert.equal(spawn.chunks.length, 1);
-  assert.equal(spawn.chunks[0]?.type, 'error');
-  assert.equal(spawn.chunks[0]?.message, 'failed to spawn ACP agent `cursor-agent`: No such file or directory');
-  assert.match(errorNotice(spawn.chunks[0]?.message ?? '').hint ?? '', /TUI/);
+  assert.equal(chunks(spawn).length, 1);
+  assert.equal(chunks(spawn)[0]?.type, 'error');
+  assert.equal(chunks(spawn)[0]?.message, 'failed to spawn ACP agent `cursor-agent`: No such file or directory');
+  assert.match(errorNotice(chunks(spawn)[0]?.message ?? '').hint ?? '', /TUI/);
 
   const auth = feedSse('', 'data: {"type":"error","session_id":"s","message":"not logged in"}\n\n');
-  assert.equal(auth.chunks[0]?.type, 'error');
-  assert.equal(auth.chunks[0]?.message, 'not logged in');
-  assert.match(errorNotice(auth.chunks[0]?.message ?? '').hint ?? '', /CLI/);
+  assert.equal(chunks(auth)[0]?.type, 'error');
+  assert.equal(chunks(auth)[0]?.message, 'not logged in');
+  assert.match(errorNotice(chunks(auth)[0]?.message ?? '').hint ?? '', /CLI/);
 });
 
-test('applyStream uses one connection replay as the transcript', () => {
-  const replay =
-    'data: {"type":"user_text","session_id":"s","text":"hi"}\n\n' +
-    'data: {"type":"text_delta","session_id":"s","text":"yo"}\n\n' +
-    'data: {"type":"turn_end","session_id":"s","stop_reason":"end_turn"}\n\n';
-  const first = applyStream([], replay);
-  const again = applyStream(first, replay);
-  assert.equal(again.filter((c) => c.type === 'user_text').length, 1);
-  assert.equal(again.filter((c) => c.type === 'text_delta').length, 1);
-  assert.equal(again.length, 3);
+test('feedSse returns each chunk with its id, and null for the launch failure', () => {
+  const fed = feedSse(
+    '',
+    'id: b1-0:7\ndata: {"type":"text_delta","session_id":"s","text":"yo"}\n\n' +
+      'data: {"type":"error","message":"failed to spawn"}\n\n',
+  );
+  assert.deepEqual(fed.events, [
+    { kind: 'chunk', id: 'b1-0:7', chunk: { type: 'text_delta', session_id: 's', text: 'yo' } },
+    { kind: 'chunk', id: null, chunk: { type: 'error', message: 'failed to spawn' } },
+  ]);
+});
+
+test('feedSse reads event: reset with the history length it announces', () => {
+  const fed = feedSse('', 'event: reset\ndata: {"n":3}\n\nid: b1-0:1\ndata: {"type":"turn_end"}\n\n');
+  assert.deepEqual(fed.events, [
+    { kind: 'reset', n: 3 },
+    { kind: 'chunk', id: 'b1-0:1', chunk: { type: 'turn_end' } },
+  ]);
+  // A reset without a count is still a reset: it replaces at once.
+  assert.deepEqual(feedSse('', 'event: reset\ndata: {}\n\n').events, [{ kind: 'reset', n: 0 }]);
 });
 
 test('postFailure tells the user when the agent failed to start', () => {
