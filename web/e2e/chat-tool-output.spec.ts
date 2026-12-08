@@ -210,3 +210,184 @@ test('a row with stand-ins at two chunks asks for both, and at one chunk asks on
   // `rawOutput` is the row's output when it is text.
   await expect(chat(page).getByText('raw end').nth(1)).toBeVisible();
 });
+
+// X2.4: what was fetched is kept: a row closed and opened again, or its group,
+// sends no second request.
+test('a fetched row shows its output again with no second request, also after its group closes', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await seededCard(page, daemon, project);
+  const asked: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/chat/output')) asked.push(req.url());
+  });
+  await openCard(page, daemon);
+  const group = chat(page).getByRole('button', { name: '3 operations', exact: true });
+  const row = chat(page).getByRole('button', { name: /^Read/ });
+  const body = () => chat(page).locator('pre').filter({ hasText: 'cat big.txt' });
+
+  await group.click();
+  await row.click();
+  await expect(body()).toContainText('big output end');
+  expect(asked.length).toBe(1);
+
+  // The row closed and opened again.
+  await row.click();
+  await expect(body()).toHaveCount(0);
+  await row.click();
+  await expect(body()).toContainText('big output end');
+  await expect(body()).not.toContainText('Loading output…');
+
+  // The group closed and opened again, which mounts its rows anew.
+  await group.click();
+  await expect(row).toHaveCount(0);
+  await group.click();
+  await row.click();
+  await expect(body()).toContainText('big output end');
+  await expect(body()).not.toContainText('Loading output…');
+  await page.waitForTimeout(300);
+  expect(asked.length).toBe(1);
+});
+
+// A UI card with a live agent, sent `big tool please <file>`: its tool call
+// runs with a big output until the file exists, then finishes with another.
+async function bigToolCard(page: Page, daemon: Daemon, project: string, name: string, release: string) {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers,
+    data: { cwd: project, mode: 'ui', prompt: name, acp_command: 'fake-agent' },
+  });
+  expect(made.status()).toBe(200);
+  const { id } = (await made.json()) as { id: string };
+  const moved = await page.request.patch(`${daemon.baseUrl}/api/sessions/${id}/status`, {
+    headers,
+    data: { status: 'in_progress', source: 'user' },
+  });
+  expect(moved.status()).toBe(200);
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  await page.locator('#board .board-card').filter({ hasText: name }).click();
+  await expect(chat(page).getByText(`fake reply: ${name}`)).toBeVisible();
+  const composer = chat(page).getByRole('textbox', { name: 'Message' });
+  await expect(composer).toBeEnabled();
+  await composer.fill(`big tool please ${release}`);
+  await composer.press('Enter');
+  await chat(page).getByRole('button', { name: '1 operation', exact: true }).click();
+  await expect(chat(page).getByRole('button', { name: /^Big/ })).toBeVisible();
+  return id;
+}
+
+// X3.2: a refresh while a tool runs replays a stand-in for what it has
+// output so far (opening the row fetches it); the live chunk that follows
+// replaces it, so the open row shows the live text, and nothing more is requested.
+test('a refresh mid-tool, then a live chunk: the open row shows the live text with no request', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  const release = path.join(project, 'release-refresh');
+  await bigToolCard(page, daemon, project, 'Refresh card', release);
+  const asked: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/chat/output')) asked.push(req.url());
+  });
+
+  await page.reload();
+  await page.locator('#board-btn').click();
+  await page.locator('#board .board-card').filter({ hasText: 'Refresh card' }).click();
+  await chat(page).getByRole('button', { name: '1 operation', exact: true }).click();
+  const big = chat(page).getByRole('button', { name: /^Big/ });
+  await expect(big).toBeVisible();
+  expect(asked).toEqual([]);
+
+  // The replay holds a stand-in for the output so far: opening the row fetches it.
+  await big.click();
+  const body = chat(page).locator('pre').filter({ hasText: 'cat big.txt' });
+  await expect(body).toContainText('first end');
+  expect(asked.length).toBe(1);
+
+  // The live chunk replaces it with an inline field: the open row shows it, and asks for nothing.
+  writeFileSync(release, 'go');
+  await expect(chat(page).getByText('big tool done')).toBeVisible();
+  await expect(body).toContainText('second end');
+  await expect(body).not.toContainText('first');
+  await expect(body).not.toContainText('Loading output…');
+  await page.waitForTimeout(300);
+  expect(asked.length).toBe(1);
+});
+
+// X3.3: the card is left while the agent finishes the tool call; coming back,
+// the stream resumes and the missed chunk is a replay, a stand-in for the field
+// the open row held inline.
+test('an open row whose inline output is replaced by a stand-in loads it once, never both texts', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  const release = path.join(project, 'release-resume');
+  const id = await bigToolCard(page, daemon, project, 'Resume card', release);
+  // A second card to leave for.
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const other = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers,
+    data: { cwd: project, mode: 'ui', prompt: 'Other card', acp_command: 'fake-agent' },
+  });
+  const { id: otherId } = (await other.json()) as { id: string };
+  await page.request.patch(`${daemon.baseUrl}/api/sessions/${otherId}/status`, {
+    headers,
+    data: { status: 'in_progress', source: 'user' },
+  });
+
+  const asked: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/chat/output')) asked.push(req.url());
+  });
+  let releaseAnswer: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    releaseAnswer = resolve;
+  });
+  await page.route('**/chat/output?*', async (route) => {
+    await gate;
+    await route.continue();
+  });
+
+  // Open the row while the live chunk is whole: its text is inline, no request.
+  await chat(page).getByRole('button', { name: /^Big/ }).click();
+  const body = chat(page).locator('pre').filter({ hasText: 'cat big.txt' });
+  await expect(body).toContainText('first end');
+  expect(asked).toEqual([]);
+  await body.evaluate((el) => el.setAttribute('data-probe', 'same-row'));
+  const streams: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/chat/stream')) streams.push(req.url());
+  });
+
+  // Leave the card (the panel drops its stream), finish the call, come back.
+  const card = (name: string) => page.locator('#board .board-card').filter({ hasText: name });
+  if (!(await card('Other card').isVisible())) await page.locator('#board-btn').click();
+  await card('Other card').click();
+  await expect(chat(page).getByText('fake reply: Other card')).toBeVisible();
+  writeFileSync(release, 'go');
+  const history = () =>
+    page.request.get(`${daemon.baseUrl}/api/sessions/${id}/chat`, { headers }).then((r) => r.text());
+  await expect.poll(history).toContain('big tool done');
+  if (!(await card('Resume card').isVisible())) await page.locator('#board-btn').click();
+  await card('Resume card').click();
+
+  // The resumed stream carries a stand-in for the field: the open row waits for it, with none of the old text.
+  await expect(chat(page).getByText('big tool done')).toBeVisible();
+  await expect(body).toContainText('Loading output…');
+  await expect(body).not.toContainText('first');
+  expect(asked.length).toBe(1);
+  // The stream resumed from its cursor, and the row is the one that was open, not a rebuilt one.
+  expect(streams.at(-1)).toContain('resume=');
+  await expect(body).toHaveAttribute('data-probe', 'same-row');
+  releaseAnswer();
+  await expect(body).toContainText('second end');
+  await expect(body).not.toContainText('first');
+  await expect(body).not.toContainText('Loading output…');
+  await page.waitForTimeout(300);
+  expect(asked.length).toBe(1);
+});

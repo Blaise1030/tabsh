@@ -13,6 +13,8 @@ import {
   toolOutputFields,
   toolOutputPath,
 } from './client.ts';
+import { applyChunks, emptyTranscript } from './thread.ts';
+import { outputText, standInAts } from './tool.ts';
 
 const chunks = (fed: ReturnType<typeof feedSse>): ChatChunk[] =>
   fed.events.flatMap((e) => (e.kind === 'chunk' ? [e.chunk] : []));
@@ -112,4 +114,27 @@ test('toolOutputFields keeps only the output fields of an answer', () => {
   assert.throws(() => toolOutputFields(null));
   assert.throws(() => toolOutputFields([]));
   assert.throws(() => toolOutputFields('text'));
+});
+
+// X3.3: a stream that dropped and came back is sent what it missed as a
+// replay. The row held that field inline, so the stand-in replaces it: the row
+// has output to fetch, and holds no old text beside it.
+test('a resumed stream whose missed chunks are stand-ins replaces the inline field of an open row', () => {
+  const live = feedSse(
+    '',
+    'id: e-1:2\ndata: {"type":"tool_call","session_id":"s","tool_call":{"toolCallId":"t","title":"Run","status":"in_progress","content":[{"type":"content","content":{"type":"text","text":"first text"}}]}}\n\n',
+  );
+  const before = applyChunks(emptyTranscript(), chunks(live), 'e-1:2');
+  assert.equal(outputText(before.lines[0]!.chunk.tool_call), 'first text');
+  assert.deepEqual(standInAts(before.lines[0]!.chunk.tool_call), []);
+
+  const resumed = feedSse(
+    '',
+    'id: e-1:3\ndata: {"type":"tool_call_update","session_id":"s","tool_call":{"toolCallId":"t","status":"completed","content":{"tabsh_elided":{"at":"e-1:3"}}}}\n\n',
+  );
+  const after = applyChunks(before, chunks(resumed), 'e-1:3');
+  const row = after.lines[0]!.chunk.tool_call;
+  assert.deepEqual(standInAts(row), ['e-1:3']);
+  assert.equal(outputText(row), null, 'the first text is gone, not shown beside the new');
+  assert.equal(after.lines.length, 1, 'one row, merged');
 });
