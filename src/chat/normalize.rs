@@ -114,7 +114,12 @@ pub(crate) fn to_chunks(ev: &AcpEvent) -> Vec<UiChunk> {
         },
         // Status mapping consumes this; the transcript has no chunk for it.
         AcpEvent::SessionEnded { .. } | AcpEvent::AgentExited => return Vec::new(),
-        AcpEvent::Unknown { session_id, update } => UiChunk::Unknown {
+        // The daemon keeps its own copy of the options (`manager.rs`); the
+        // transcript holds the update as it always has.
+        AcpEvent::ConfigOptions {
+            session_id, update, ..
+        }
+        | AcpEvent::Unknown { session_id, update } => UiChunk::Unknown {
             session_id: session_id.clone(),
             update: update.clone(),
         },
@@ -165,6 +170,33 @@ fn json_len(value: &Value) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // F6.5: the transcript holds the update as it did before the daemon read it.
+    #[test]
+    fn config_option_update_is_the_same_unknown_chunk_as_before() {
+        let update = serde_json::json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": [{"id": "mode", "currentValue": "code"}],
+            "_meta": {"from": "agent"},
+        });
+        let as_unknown = to_chunks(&AcpEvent::Unknown {
+            session_id: "s1".into(),
+            update: update.clone(),
+        });
+        let as_config = to_chunks(&AcpEvent::ConfigOptions {
+            session_id: "s1".into(),
+            options: update["configOptions"].clone(),
+            update: update.clone(),
+        });
+        assert_eq!(as_config, as_unknown);
+        assert_eq!(
+            as_config,
+            vec![UiChunk::Unknown {
+                session_id: "s1".into(),
+                update
+            }]
+        );
+    }
 
     #[test]
     fn agent_message_chunk_serializes_with_type_tag() {

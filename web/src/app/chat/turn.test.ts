@@ -171,3 +171,22 @@ test('with no allow-once option the first allowing one is primary; with none, no
   );
   assert.equal(primaryChoice(permissionChoices([{ optionId: 'no', kind: 'reject_once' }])), undefined);
 });
+
+// Model Selector F6.4: the model button reloads what the agent reports when a turn ends. A
+// fast turn arrives in one flush, so `open` is false before and after; `ended` is what moves.
+test('ended counts the turns that closed, even when open never shows true', () => {
+  const user = { type: 'user_text' };
+  assert.equal(fold([]).ended, 0);
+  assert.equal(fold([user]).ended, 0);
+  assert.equal(fold([user, { type: 'turn_end' }]).ended, 1);
+  assert.equal(
+    fold([user, { type: 'text_delta', text: 'hi' }, { type: 'turn_end' }, user, { type: 'error' }]).ended,
+    2,
+  );
+  // A turn the user queued on the client is not one the agent ran.
+  assert.equal(fold([{ type: 'turn_end', queued: true }]).ended, 0);
+  // Output in the middle of a turn changes nothing.
+  assert.equal(fold([user, { type: 'text_delta', text: 'hi' }, { type: 'plan' }]).ended, 0);
+  // Folding a turn_end that closes nothing (a late one) still counts: the agent did report.
+  assert.equal(fold([{ type: 'turn_end' }]).ended, 1);
+});

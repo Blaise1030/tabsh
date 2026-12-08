@@ -29,7 +29,7 @@ use tokio::sync::{broadcast, watch};
 
 use super::{
     acp::{AcpClient, AcpEvent},
-    models::{ConfigOptions, ModeConfig, ModelConfig, Role, SelectConfig},
+    models::{ConfigOptions, ModeConfig, ModelConfig, Role, SelectConfig, parse_config_options},
     normalize::{UiChunk, to_chunks},
     transcript,
 };
@@ -1318,10 +1318,31 @@ fn apply_event(live: &std::sync::Weak<LiveChat>, ev: &AcpEvent) {
     for chunk in to_chunks(ev) {
         live.record(chunk);
     }
+    if let Some(next) = config_from_event(&live.acp_session_id, ev) {
+        *live.config.lock().unwrap_or_else(|e| e.into_inner()) = next;
+    }
     if let Some(status) = acp_card_status(ev)
         && let Some(board) = &live.board
     {
         crate::board::note_acp_status(&board.db, &board.events, &live.card_id, status);
+    }
+}
+
+/// The options an agent's own `config_option_update` replaces ours with, or
+/// `None` when it is not for this card. An agent that spawns subagents sends
+/// updates for their sessions down the same pipe; those are not the card's
+/// options. A payload that is not a list is ignored rather than read as
+/// "no options", so a malformed update cannot empty the dialog.
+fn config_from_event(acp_session_id: &str, ev: &AcpEvent) -> Option<ConfigOptions> {
+    match ev {
+        AcpEvent::ConfigOptions {
+            session_id,
+            options,
+            ..
+        } if session_id == acp_session_id && options.is_array() => {
+            Some(parse_config_options(options))
+        }
+        _ => None,
     }
 }
 
@@ -1474,6 +1495,58 @@ mod tests {
     fn test_manager() -> ChatManager {
         let unique = crate::auth::random_hex(8).unwrap_or_else(|_| "test".into());
         ChatManager::new(std::env::temp_dir().join(format!("tabsh-chats-test-{unique}")))
+    }
+
+    fn config_update(session: &str, options: serde_json::Value) -> AcpEvent {
+        AcpEvent::ConfigOptions {
+            session_id: session.to_string(),
+            update: serde_json::json!({
+                "sessionUpdate": "config_option_update",
+                "configOptions": options.clone(),
+            }),
+            options,
+        }
+    }
+
+    fn one_mode(current: &str) -> serde_json::Value {
+        serde_json::json!([{
+            "id": "mode", "name": "Mode", "category": "mode", "currentValue": current,
+            "options": [{"value": "ask", "name": "Ask"}, {"value": "code", "name": "Code"}],
+        }])
+    }
+
+    // F6.2, F6.3
+    #[test]
+    fn a_config_update_replaces_the_options_only_for_the_cards_own_session() {
+        let own = config_update("acp-1", one_mode("code"));
+        let next = config_from_event("acp-1", &own).expect("the card's own update applies");
+        assert_eq!(next.mode().map(|m| m.current.as_str()), Some("code"));
+
+        let theirs = config_update("acp-sub-2", one_mode("code"));
+        assert_eq!(config_from_event("acp-1", &theirs), None);
+        // Nothing but a config update changes the options.
+        let other = AcpEvent::Unknown {
+            session_id: "acp-1".into(),
+            update: serde_json::json!({"sessionUpdate": "x"}),
+        };
+        assert_eq!(config_from_event("acp-1", &other), None);
+    }
+
+    #[test]
+    fn a_config_update_with_no_list_leaves_the_options_alone() {
+        for bad in [
+            serde_json::Value::Null,
+            serde_json::json!("code"),
+            serde_json::json!({"id": "mode"}),
+        ] {
+            assert_eq!(
+                config_from_event("acp-1", &config_update("acp-1", bad)),
+                None
+            );
+        }
+        // An agent that now has no options says so with an empty list.
+        let empty = config_from_event("acp-1", &config_update("acp-1", serde_json::json!([])));
+        assert_eq!(empty, Some(ConfigOptions::default()));
     }
 
     fn user_texts(chunks: &[UiChunk]) -> Vec<String> {

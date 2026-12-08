@@ -1150,6 +1150,136 @@ mod tests {
         st.chats.forget(&id);
     }
 
+    /// Sends `text` to the live card and waits for the agent's reply to it.
+    async fn say_and_wait(st: &AppState, id: &str, text: &str) {
+        let (code, body) = req(
+            st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/message"),
+            serde_json::json!({"text": text}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{body}");
+        wait_for_text(st, id, &format!("fake reply: {text}")).await;
+    }
+
+    /// `GET …/chat/config`: the mode option's current value and the whole body.
+    async fn mode_now(st: &AppState, id: &str) -> (String, serde_json::Value) {
+        let (code, body) = req(
+            st,
+            Method::GET,
+            &format!("/api/sessions/{id}/chat/config"),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let mode = body["options"]
+            .as_array()
+            .and_then(|o| o.iter().find(|o| o["role"] == "mode"))
+            .and_then(|o| o["current"].as_str())
+            .expect("a mode option")
+            .to_string();
+        (mode, body)
+    }
+
+    /// The `unknown` chunks of the card's history.
+    async fn unknown_chunks(st: &AppState, id: &str) -> Vec<serde_json::Value> {
+        let (code, body) = req(
+            st,
+            Method::GET,
+            &format!("/api/sessions/{id}/chat"),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        body["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .filter(|m| m["type"] == "unknown")
+            .cloned()
+            .collect()
+    }
+
+    // F6.2
+    #[tokio::test]
+    async fn chat_config_follows_the_agents_own_config_option_update() {
+        let st = test_state();
+        let id = create_ui_card(&st, "hi").await;
+        move_in_progress(&st, &id).await;
+        wait_live(&st, &id).await;
+        wait_for_text(&st, &id, "fake reply: hi").await;
+        let (before, whole) = mode_now(&st, &id).await;
+        assert_eq!(before, "ask");
+
+        say_and_wait(&st, &id, "flip mode").await;
+
+        let (after, now) = mode_now(&st, &id).await;
+        assert_eq!(after, "code", "{now}");
+        // Only the mode moved: the rest of the list is the agent's own, in its order.
+        let rest = |v: &serde_json::Value| {
+            v["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|o| o["role"] != "mode")
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rest(&now), rest(&whole));
+        st.chats.forget(&id);
+    }
+
+    // F6.3
+    #[tokio::test]
+    async fn chat_config_ignores_a_config_option_update_for_another_session() {
+        let st = test_state();
+        let id = create_ui_card(&st, "hi").await;
+        move_in_progress(&st, &id).await;
+        wait_live(&st, &id).await;
+        wait_for_text(&st, &id, "fake reply: hi").await;
+        let (_, before) = mode_now(&st, &id).await;
+
+        say_and_wait(&st, &id, "subagent flip mode").await;
+
+        // The update did arrive (it is in the transcript), and was not applied.
+        let unknown = unknown_chunks(&st, &id).await;
+        assert_eq!(unknown.len(), 1, "{unknown:?}");
+        assert_eq!(unknown[0]["session_id"], "fake-subagent-1");
+        // It said something other than the card's mode, so applying it would show.
+        assert_eq!(
+            unknown[0]["update"]["configOptions"][0]["currentValue"],
+            "code"
+        );
+        let (mode, now) = mode_now(&st, &id).await;
+        assert_eq!(mode, "ask", "{now}");
+        assert_eq!(now, before);
+        st.chats.forget(&id);
+    }
+
+    // F6.5
+    #[tokio::test]
+    async fn a_config_option_update_is_still_an_unknown_chunk_in_the_transcript() {
+        let st = test_state();
+        let id = create_ui_card(&st, "hi").await;
+        move_in_progress(&st, &id).await;
+        wait_live(&st, &id).await;
+        wait_for_text(&st, &id, "fake reply: hi").await;
+
+        say_and_wait(&st, &id, "flip mode").await;
+
+        let unknown = unknown_chunks(&st, &id).await;
+        assert_eq!(unknown.len(), 1, "{unknown:?}");
+        assert_eq!(unknown[0]["session_id"], "fake-session-1");
+        let update = &unknown[0]["update"];
+        assert_eq!(update["sessionUpdate"], "config_option_update");
+        assert_eq!(
+            update["configOptions"][0]["currentValue"], "code",
+            "the chunk keeps the agent's payload as it sent it: {update}"
+        );
+        st.chats.forget(&id);
+    }
+
     #[tokio::test]
     async fn chat_config_is_empty_when_not_live_and_404_for_an_unknown_card() {
         let st = test_state();

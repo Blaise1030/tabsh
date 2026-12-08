@@ -741,6 +741,64 @@ test('during a turn the dialog opens, its controls wait and Allow all still work
     await expect(radio).toBeEnabled();
 });
 
+// Model Selector F6.4: the agent changes its own mode during a turn; when the turn ends the
+// Permissions button and its caption show the mode the agent now reports. A subagent's
+// update (another ACP session id) changes nothing.
+test('the agent changing its own mode shows on the Permissions button after the turn', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const model = chat(page).getByRole('button', { name: 'Model', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  const popover = page.getByRole('dialog', { name: 'Permissions' });
+  const showsMode = async (name: string, caption: string) => {
+    await model.click();
+    const button = dialog.getByRole('button', { name: 'Permissions' });
+    await expect(button).toHaveText(name);
+    await button.click();
+    await expect(popover.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name, exact: true })).toBeChecked();
+    await expect(popover.getByText(caption)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  };
+  await showsMode('Ask', 'Request permission before making changes');
+
+  await sendChat(page, 'flip mode');
+  await expect(chat(page)).toContainText('fake reply: flip mode');
+  await expect(chat(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  await showsMode('Code', 'Write and modify code with full tool access');
+
+  // A subagent's session reports another mode: the card's own stays.
+  await sendChat(page, 'subagent flip mode');
+  await expect(chat(page)).toContainText('fake reply: subagent flip mode');
+  await expect(chat(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  await showsMode('Code', 'Write and modify code with full tool access');
+});
+
+// Model Selector F6.4: the reload is for a turn that ends, not for every chunk of one. A turn
+// that streams eight thoughts asks for the agent's options a couple of times, not eight.
+test('the model button reloads the options at the turn boundaries, not on every thought', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  let reads = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'GET' && r.url().endsWith('/chat/config')) reads += 1;
+  });
+  await sendChat(page, 'ponder awhile');
+  await expect(chat(page)).toContainText('pondered');
+  await expect(chat(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  expect(reads).toBeGreaterThan(0);
+  expect(reads).toBeLessThanOrEqual(3);
+});
+
 const confirmation = (page: Page) => chat(page).getByRole('group', { name: 'Permission request' });
 
 // F6.4: a permission request is a Confirmation; Allow in it answers the agent.
