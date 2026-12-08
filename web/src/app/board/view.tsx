@@ -388,6 +388,7 @@ function Row(props: { session: Session; still?: boolean }): JSX.Element {
   const time = now;
   const status = createMemo(() => card().status);
   const cwd = createMemo(() => card().cwd);
+  const project = createMemo(() => projectOf(card()));
   let row!: HTMLElement;
   const fit = () => fitRowEnd(row, tags());
   createEffect(
@@ -401,21 +402,23 @@ function Row(props: { session: Session; still?: boolean }): JSX.Element {
       session={s}
       item
       still={props.still}
-      class="board-card board-row min-h-10 flex-row flex-wrap content-center items-center gap-x-2.5 gap-y-0.5 rounded-md border-0 bg-transparent aria-[current=true]:bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))] aria-[current=true]:inset-ring-1 aria-[current=true]:inset-ring-ring py-1 pr-2 pl-[calc(.75rem+14px+.375rem)] text-[.8125rem] hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] [&.drop-before]:before:inset-x-0 [&.drop-before]:before:top-[calc(-.125rem-1px)]"
+      class="board-card board-row min-h-10 flex-row flex-wrap content-center items-center gap-x-2.5 gap-y-0.5 rounded-md border-0 bg-transparent aria-[current=true]:bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))] aria-[current=true]:inset-ring-1 aria-[current=true]:inset-ring-ring px-2 py-1 text-[.8125rem] hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] [&.drop-before]:before:inset-x-0 [&.drop-before]:before:top-[calc(-.125rem-1px)]"
       ref={(el) => {
         row = el;
         measures.set(el, fit);
       }}
     >
-      {/* The glyph hangs in the row's left padding, so a wrapped second line
-          starts under the title and the glyph never leaves its line. */}
-      <StatusGlyph status={status()} class="-mr-1 ml-[calc(-14px-.375rem)]" />
+      {/* Same project lead as a column card: badge + name, denser than the card head. */}
+      <span class="card-project-lead flex max-w-36 min-w-0 shrink items-center gap-1.5 text-[.75rem] text-muted-foreground">
+        <ProjectBadge name={project()} />
+        <span class="card-project truncate">{project()}</span>
+      </span>
       <span class="card-title block max-w-full min-w-0 flex-[0_1_auto] truncate font-medium" title={name()}>
         {name()}
       </span>
       {/* The note and this cluster follow the title while they fit, and wrap
           under it once they don't: the note under the title, the rest at the
-          bottom right. */}
+          bottom right. Status name sits with the glyph and age, as on a card. */}
       <div class="row-end ml-auto flex max-w-full flex-[1_0_auto] flex-wrap items-center justify-end gap-x-2.5 gap-y-1.5">
         <Show when={card().note}>{(note) => <span class={ROW_NOTE}>{note()}</span>}</Show>
         {tagBox(tags(), true)}
@@ -449,10 +452,14 @@ function Row(props: { session: Session; still?: boolean }): JSX.Element {
         <Show when={card().prError}>
           {(err) => <span class={cn(ROW_NOTE, 'card-pr-error text-destructive')}>{err()}</span>}
         </Show>
+        <span class="card-status flex flex-none items-center gap-1.5 text-[.75rem] text-muted-foreground">
+          <StatusGlyph status={status()} />
+          <span class="card-status-name">{STATUS_NAMES[status()]}</span>
+          <span class="row-since tabular-nums">{since(card().statusAt, time())}</span>
+        </span>
         <span class={cn(META, 'flex-none')}>
           <AgentIcon session={s} />
         </span>
-        <span class={cn(META, 'row-since flex-none')}>{since(card().statusAt, time())}</span>
       </div>
     </CardFrame>
   );
