@@ -17,15 +17,21 @@ npm run test:e2e                     # or: TABSH_BIN=/path/to/tabsh npm run test
 `../target/debug/tabsh` relative to `web/`. CI builds it with
 `cargo build --locked` and sets `TABSH_BIN` the same way.
 
-## CI selection
+## When it runs
 
-Ordinary CI changes run `smoke.spec.ts` plus specs chosen by
-`.github/scripts/select-e2e.mjs` from the changed paths. Add a feature rule
-there when introducing a new area. Shared or unmapped paths run the full
-suite. A release-metadata-only change runs smoke in CI; the release workflow
-runs the full suite before publishing. Because e2e uses the daemon's embedded
-app, CI rejects app source changes that omit `src/app.html` or
-`src/app-assets/`. The release build verifies that the committed assets match.
+PR CI does not run e2e — run the specs your change touches locally before
+pushing, and state which ones and their result in the PR's Verification
+section. The
+release workflow runs the full suite before publishing, and publishing waits
+on it, so a failure stops the release. Because e2e uses the daemon's embedded
+app, run it against the committed `src/app.html` / `src/app-assets/` (or a
+fresh `npm run build:dev`); the release build verifies that the committed
+assets match.
+
+A spec that measures main-thread time is tagged `@timing`
+(`chat-long-thread.spec.ts`). CI runs those after the others, with
+`--workers=1`, since a second worker on the same CPU skews the figures. They
+need the development build's flush counter and skip on a production build.
 
 ## The daemon fixture
 

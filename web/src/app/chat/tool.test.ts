@@ -7,7 +7,7 @@ test('toolCallId reads ACP camelCase', () => {
   assert.equal(toolCallId({ title: 'shell' }), null);
 });
 
-test('mergeToolCall keeps title and appends content', () => {
+test('mergeToolCall takes the update title, status and content', () => {
   const merged = mergeToolCall(
     { toolCallId: 'tc-1', title: 'shell', status: 'pending' },
     {
@@ -20,6 +20,23 @@ test('mergeToolCall keeps title and appends content', () => {
   assert.equal(merged.title, 'ls -la');
   assert.equal(merged.status, 'completed');
   assert.deepEqual(merged.content, [{ content: { text: 'out' } }]);
+});
+
+// ACP: `content` on `tool_call_update` replaces the whole array.
+test('mergeToolCall replaces content, so resent output shows once', () => {
+  const merged = mergeToolCall(
+    { toolCallId: 'tc-1', content: [{ content: { text: 'line 1' } }] },
+    { toolCallId: 'tc-1', content: [{ content: { text: 'line 1' } }, { content: { text: 'line 2' } }] },
+  );
+  assert.equal(toolDetail(merged), 'line 1\nline 2');
+});
+
+test('mergeToolCall keeps content when the update carries none', () => {
+  const merged = mergeToolCall(
+    { toolCallId: 'tc-1', content: [{ content: { text: 'kept' } }] },
+    { toolCallId: 'tc-1', status: 'completed' },
+  );
+  assert.equal(toolDetail(merged), 'kept');
 });
 
 test('mergeToolCall ignores empty title patches', () => {

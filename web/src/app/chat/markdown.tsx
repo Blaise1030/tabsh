@@ -1,24 +1,30 @@
 // Chat markdown, drawn from `chatTree`'s syntax tree as Solid elements: no
 // markup string is ever parsed, and the agent's raw HTML is already gone.
-// Rows are matched by position, so a streaming reply patches the blocks it
-// grows instead of redrawing the message.
+// A streaming reply is parsed from its last block only (`parseIncremental`,
+// which keeps the earlier blocks' nodes), and rows are matched by position,
+// so a delta patches the block it grows instead of redrawing the message.
 import type { JSX } from '@solidjs/web';
-import type { AlignType, Heading, Image, Link, List, ListItem, Nodes, Parent, Table, Text } from 'mdast';
+import type { AlignType, Heading, Image, Link, List, ListItem, Nodes, Parent, Root, Table, Text } from 'mdast';
 import { createMemo, For, Match, Show, Switch } from 'solid-js';
 import { openInPane } from '../files/open.tsx';
 import { Badge } from '../kit/badge.tsx';
+import { CopyButton } from './copy-button.tsx';
 import { MarkdownImage } from './image-lightbox.tsx';
-import { chatTree, encodeFileHref, parseFileHref } from './markdown.ts';
+import { encodeFileHref, parseFileHref, parseIncremental } from './markdown.ts';
 
 // A message's blocks: a column with no margins of their own.
 const BODY = 'chat-md flex min-w-0 flex-col gap-2';
 const HEADING = 'text-[1.1em] font-semibold';
 
 export function Markdown(props: { text: string; class?: string; sessionId?: string }): JSX.Element {
-  const tree = createMemo(() => chatTree(props.text));
+  // The previous text and its tree, kept here so markdown.ts stays pure.
+  const parsed = createMemo<{ text: string; tree: Root }>((prev) => {
+    const text = props.text;
+    return { text, tree: parseIncremental(prev ?? null, text) };
+  });
   return (
     <div class={props.class ? `${BODY} ${props.class}` : BODY}>
-      <MdNodes nodes={tree().children} sessionId={props.sessionId} />
+      <MdNodes nodes={parsed().tree.children} sessionId={props.sessionId} />
     </div>
   );
 }
@@ -59,18 +65,25 @@ function MdNode(props: { node: Nodes; sessionId?: string }): JSX.Element {
         </code>
       </Match>
       <Match when={props.node.type === 'code'}>
-        <pre class="chat-md-code relative overflow-x-auto rounded-md border border-border bg-muted p-3">
-          <code
-            class={[
-              'font-mono text-[.875em] whitespace-pre',
-              (props.node as { lang?: string | null }).lang
-                ? `language-${(props.node as { lang?: string }).lang}`
-                : undefined,
-            ]}
-          >
-            {(props.node as Text).value}
-          </code>
-        </pre>
+        <div class="relative" data-slot="code-block">
+          <pre class="chat-md-code overflow-x-auto rounded-md border border-border bg-muted p-3 pr-10">
+            <code
+              class={[
+                'font-mono text-[.875em] whitespace-pre',
+                (props.node as { lang?: string | null }).lang
+                  ? `language-${(props.node as { lang?: string }).lang}`
+                  : undefined,
+              ]}
+            >
+              {(props.node as Text).value}
+            </code>
+          </pre>
+          <CopyButton
+            label="Copy code"
+            text={() => (props.node as Text).value}
+            class="absolute top-1.5 right-1.5 text-muted-foreground"
+          />
+        </div>
       </Match>
       <Match when={props.node.type === 'blockquote'}>
         <blockquote class="border-l-2 border-border pl-3 text-muted-foreground">{inner()}</blockquote>

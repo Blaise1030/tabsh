@@ -7,13 +7,13 @@
 // an error.
 
 import type { JSX } from '@solidjs/web';
-import { createEffect, For, Match, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, For, Match, Show, Switch } from 'solid-js';
 import { daemonFetch } from '../daemon/client.ts';
 import { rawBlobUrl } from '../files/api.ts';
 import { Bubble, BubbleContent } from '../kit/bubble.tsx';
 import { Button } from '../kit/button.tsx';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '../kit/item.tsx';
-import { Message, MessageContent } from '../kit/message.tsx';
+import { Message, MessageContent, MessageFooter } from '../kit/message.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import {
   Trace,
@@ -27,6 +27,8 @@ import {
 } from '../kit/trace.tsx';
 import { icons } from '../ui/icons.tsx';
 import { errorNotice, postApprove } from './client.ts';
+import { replyText } from './copy.ts';
+import { CopyButton } from './copy-button.tsx';
 import { USER_IMAGE, ZoomableImage } from './image-lightbox.tsx';
 import { Markdown } from './markdown.tsx';
 import {
@@ -40,24 +42,13 @@ import {
   lineSegments,
   operationsLabel,
   replaceTranscript,
-  stabilizeBlocks,
-  stabilizeSessionBlocks,
 } from './thread.ts';
 import { toolDetail, toolGroupStatus, toolStatus, toolSummary } from './tool.ts';
-import { permissionLabel } from './turn.ts';
+import { type PermissionChoice, permissionChoices, permissionLabel, primaryChoice } from './turn.ts';
 import { splitAttachedImages } from './user-images.ts';
 
 export type { ChatBlock, ChatLine };
-export {
-  applyChunk,
-  applyChunks,
-  chatBlocks,
-  chatLines,
-  emptyTranscript,
-  replaceTranscript,
-  stabilizeBlocks,
-  stabilizeSessionBlocks,
-};
+export { applyChunk, applyChunks, chatBlocks, chatLines, emptyTranscript, replaceTranscript };
 
 /** Shared across remounts so streaming list churn does not flash screenshots. */
 const imageUrlCache = new Map<string, Promise<string>>();
@@ -115,6 +106,7 @@ export function Part(props: {
           sessionId={props.sessionId ?? ''}
           requestId={chunk().request_id ?? ''}
           tool={chunk().tool_call}
+          options={chunk().options}
           onError={props.onError}
         />
       </Match>
@@ -122,6 +114,9 @@ export function Part(props: {
   );
 }
 
+// Lines are matched by position (`keyed={false}`): a streamed delta replaces
+// the tip line's object, and a keyed `For` would mount its Part, and its
+// Markdown, again on every flush.
 export function Block(props: {
   block: ChatBlock;
   sessionId: string;
@@ -142,8 +137,8 @@ export function Block(props: {
           <MessageContent>
             <Bubble align="end" variant="muted">
               <BubbleContent>
-                <For each={props.block.lines}>
-                  {(line) => <Part line={line} sessionId={props.sessionId} onError={props.onError} />}
+                <For each={props.block.lines} keyed={false}>
+                  {(line) => <Part line={line()} sessionId={props.sessionId} onError={props.onError} />}
                 </For>
               </BubbleContent>
             </Bubble>
@@ -159,8 +154,8 @@ export function Block(props: {
               <Show
                 when={seg().kind === 'tools'}
                 fallback={
-                  <For each={seg().lines}>
-                    {(line) => <Part line={line} sessionId={props.sessionId} onError={props.onError} />}
+                  <For each={seg().lines} keyed={false}>
+                    {(line) => <Part line={line()} sessionId={props.sessionId} onError={props.onError} />}
                   </For>
                 }
               >
@@ -170,6 +165,13 @@ export function Block(props: {
           </For>
           <Show when={props.thinking}>
             <LoadingLine />
+          </Show>
+          <Show when={replyText(props.block.lines)}>
+            {(text) => (
+              <MessageFooter class="px-0">
+                <CopyButton label="Copy message" text={text} class="-ml-1 text-muted-foreground" />
+              </MessageFooter>
+            )}
           </Show>
         </MessageContent>
       </Message>
@@ -318,22 +320,43 @@ function ChatImage(props: { path: string }): JSX.Element {
   );
 }
 
-/** Confirmation: the agent asks to run a tool; Allow or Deny answers it. */
+/** Allow and Deny, for a request that carries no options of its own. */
+const FALLBACK_CHOICES: PermissionChoice[] = [
+  { id: '', name: 'Allow', kind: 'allow_once', allow: true },
+  { id: '', name: 'Deny', kind: 'reject_once', allow: false },
+];
+
+/**
+ * Confirmation: the agent asks to run a tool; one of the agent's own options
+ * (Allow once, Allow always, Reject…) answers it, or Allow or Deny when it
+ * sent none. The primary button is the first allow-once option, else the
+ * first allowing one.
+ */
 function Confirmation(props: {
   sessionId: string;
   requestId: string;
   tool: unknown;
+  options?: unknown;
   onError?: (message: string | null) => void;
 }): JSX.Element {
-  const [done, setDone] = syncSignal(false);
-  const answer = async (allow: boolean) => {
+  // The request answered here, not a flag: rows are matched by position, so
+  // when an answered request's row goes, the next request moves into this one.
+  const [answered, setAnswered] = syncSignal<string | null>(null);
+  const done = () => answered() === props.requestId;
+  const choices = createMemo(() => {
+    const offered = permissionChoices(props.options);
+    return offered.length ? offered : FALLBACK_CHOICES;
+  });
+  const primary = () => primaryChoice(choices());
+  const answer = async (choice: PermissionChoice) => {
     if (done() || !props.sessionId || !props.requestId) return;
-    setDone(true);
+    const requestId = props.requestId;
+    setAnswered(requestId);
     try {
-      await postApprove(props.sessionId, props.requestId, allow);
+      await postApprove(props.sessionId, requestId, choice.allow, choice.id || undefined);
       props.onError?.(null);
     } catch (e) {
-      setDone(false);
+      setAnswered((id) => (id === requestId ? null : id));
       const { ApiError } = await import('../daemon/client.ts');
       props.onError?.(e instanceof ApiError ? e.message : 'Could not answer that permission.');
     }
@@ -347,13 +370,18 @@ function Confirmation(props: {
           <ItemDescription>Needs your approval.</ItemDescription>
         </ItemContent>
         <Show when={props.requestId}>
-          <ItemActions>
-            <Button size="sm" onClick={() => void answer(true)}>
-              Allow
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => void answer(false)}>
-              Deny
-            </Button>
+          <ItemActions class="flex-wrap">
+            <For each={choices()}>
+              {(choice) => (
+                <Button
+                  size="sm"
+                  variant={choice === primary() ? 'default' : 'outline'}
+                  onClick={() => void answer(choice)}
+                >
+                  {choice.name}
+                </Button>
+              )}
+            </For>
           </ItemActions>
         </Show>
       </Item>

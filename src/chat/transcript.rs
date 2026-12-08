@@ -50,6 +50,8 @@ pub(crate) fn load(data_dir: &Path, session_id: &str) -> Vec<UiChunk> {
     if !valid_id(session_id) {
         return Vec::new();
     }
+    #[cfg(test)]
+    count_load(data_dir, session_id);
     let Ok(text) = std::fs::read_to_string(path(data_dir, session_id)) else {
         return Vec::new();
     };
@@ -59,6 +61,32 @@ pub(crate) fn load(data_dir: &Path, session_id: &str) -> Vec<UiChunk> {
         .collect();
     seal_open_turn(data_dir, session_id, &mut chunks);
     chunks
+}
+
+/// Tests count each card's loads (keyed by data dir and card, so tests
+/// running at once don't see each other's).
+#[cfg(test)]
+static LOADS: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, usize>>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+fn count_load(data_dir: &Path, session_id: &str) {
+    let mut loads = LOADS.lock().unwrap_or_else(|e| e.into_inner());
+    *loads
+        .get_or_insert_with(Default::default)
+        .entry(path(data_dir, session_id))
+        .or_default() += 1;
+}
+
+/// How many times this card's transcript has been loaded (tests only).
+#[cfg(test)]
+pub(crate) fn loads(data_dir: &Path, session_id: &str) -> usize {
+    LOADS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|loads| loads.get(&path(data_dir, session_id)).copied())
+        .unwrap_or(0)
 }
 
 fn turn_open(chunks: &[UiChunk]) -> bool {

@@ -1,8 +1,8 @@
 // The Prompt Input of a UI card: pending images as Attachments above the
 // field, the field itself, and a toolbar along the bottom (the paperclip,
 // whatever pickers the panel passes, then Stop while a turn runs, else Send).
-// Enter sends (or queues while busy); ⌘Enter steers. Stop cancels an open
-// turn so a hung agent does not queue forever.
+// Enter sends (or queues while busy), except while an IME composes; ⌘Enter
+// steers. Stop cancels an open turn so a hung agent does not queue forever.
 
 import type { JSX } from '@solidjs/web';
 import { createEffect, Show } from 'solid-js';
@@ -12,6 +12,7 @@ import { syncSignal } from '../kit/sync-signal.ts';
 import { icons } from '../ui/icons.tsx';
 import { AttachButton, Attachments, isImageFile, type PendingImage } from './attach.tsx';
 import { postStop } from './client.ts';
+import { composerKey } from './composer-keys.ts';
 import { insertIntoComposer, registerComposer } from './deliver.ts';
 
 export function Composer(props: {
@@ -98,13 +99,11 @@ export function Composer(props: {
           props.onAddImages(pasted);
         }}
         onKeyDown={(e) => {
-          if (e.key !== 'Enter' || e.shiftKey) return;
+          const action = composerKey(e, props.busy);
+          if (!action) return;
           e.preventDefault();
-          if (props.busy && (e.metaKey || e.ctrlKey)) {
-            steer();
-            return;
-          }
-          send();
+          if (action === 'steer') steer();
+          else send();
         }}
       />
       <InputGroupAddon align="block-end" class="gap-1">
