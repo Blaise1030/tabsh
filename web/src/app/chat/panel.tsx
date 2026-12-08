@@ -8,7 +8,7 @@
 // (Steer stops first, then sends that text next).
 
 import type { JSX } from '@solidjs/web';
-import { createEffect, createMemo, For, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, For, onCleanup, Show, untrack } from 'solid-js';
 import { withImages } from '../board/model.ts';
 import { ApiError, uploadFile } from '../daemon/client.ts';
 import {
@@ -35,7 +35,7 @@ import { isImageFile, type PendingImage, revokeImages } from './attach.tsx';
 import { fetchToolOutput, openChatStream, postMessage, postStop } from './client.ts';
 import { Composer } from './composer.tsx';
 import { loading, takePending } from './optimistic.ts';
-import { createToolOutputs, type KeptTexts } from './outputs.ts';
+import { createToolOutputs, type KeptTexts, type OutputFailures } from './outputs.ts';
 import { Block, chatBlocks, ThinkingRow } from './parts.tsx';
 import { loadQueue, saveQueue } from './queue.ts';
 import { createReplay } from './replay.ts';
@@ -64,7 +64,15 @@ export function ChatPanel(props: {
   // Tool output fetched for rows that were opened, by the `at` of the stand-in
   // each replaced: kept until the history is replaced or the card changes.
   const [kept, setKept] = syncSignal<KeptTexts>({});
-  const outputs = createToolOutputs((at) => fetchToolOutput(props.sessionId, at), { get: kept, set: setKept });
+  // How a fetch that failed failed: told in its row, asked again only by Retry.
+  const [failedOutputs, setFailedOutputs] = syncSignal<OutputFailures>({});
+  const outputs = createToolOutputs(
+    (at, signal) => fetchToolOutput(props.sessionId, at, signal),
+    { get: kept, set: setKept },
+    { get: failedOutputs, set: setFailedOutputs },
+  );
+  // Leaving the card ends what is still on its way.
+  onCleanup(() => outputs.clear());
   const [images, setImages] = syncSignal<PendingImage[]>([]);
   // The scroller follows new output while the user is at the end; a send
   // brings it back there.
