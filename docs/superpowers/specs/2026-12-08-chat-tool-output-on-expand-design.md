@@ -1,6 +1,6 @@
 # Chat tool output loads on expand
 
-- Status: draft
+- Status: approved (2026-12-08)
 - Tracker: none yet (the owner approved the direction in chat on 2026-12-08; the plan opens the item)
 - Areas:
   - `src/chat/` (routes, manager, normalize)
