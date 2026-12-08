@@ -2,6 +2,7 @@
 // of the agent's options plays which role, and what the composer's button says.
 
 import type { ChatConfigOption } from './client.ts';
+import { type ModelBrand, modelBrand } from './model-brand.ts';
 
 export interface ConfigRoles {
   model: ChatConfigOption | null;
@@ -43,4 +44,46 @@ export function triggerLabel(roles: ConfigRoles): string | null {
     return level ? `${name} ${level}` : name;
   }
   return mode ? currentName(mode) || null : null;
+}
+
+/** One entry of the vendor rail: the models it shows and the mark it wears (`null`: the card agent's). */
+export interface Provider {
+  id: string;
+  label: string;
+  brand: ModelBrand | null;
+  choices: ChatConfigOption['options'];
+}
+
+const vendorLabels: Record<NonNullable<ModelBrand>, string> = {
+  claude: 'Claude',
+  openai: 'OpenAI',
+  gemini: 'Gemini',
+  cursor: 'Cursor',
+};
+
+/**
+ * The vendor rail: "All", then each vendor `modelBrand` finds in the order the
+ * models first show it, then "Other" for the models no rule matched. An agent
+ * whose models span fewer than two vendors has no rail (an empty list); a
+ * model nothing matched is not a vendor of its own.
+ */
+export function providers(choices: ChatConfigOption['options']): Provider[] {
+  const byBrand = new Map<NonNullable<ModelBrand>, ChatConfigOption['options']>();
+  const other: ChatConfigOption['options'] = [];
+  for (const choice of choices) {
+    const brand = modelBrand(choice.id, choice.name);
+    if (!brand) {
+      other.push(choice);
+      continue;
+    }
+    const held = byBrand.get(brand);
+    if (held) held.push(choice);
+    else byBrand.set(brand, [choice]);
+  }
+  if (byBrand.size < 2) return [];
+  return [
+    { id: 'all', label: 'All', brand: null, choices },
+    ...[...byBrand].map(([brand, held]) => ({ id: brand, label: vendorLabels[brand], brand, choices: held })),
+    ...(other.length ? [{ id: 'other', label: 'Other', brand: null, choices: other }] : []),
+  ];
 }

@@ -22,8 +22,9 @@ def update(session_id, upd):
 
 
 # `fake-agent --profile <name>` picks the options the agent advertises: `full`
-# (the default), `models-only`, `mode-only` or `none`. The embedded copy in
-# src/chat/acp.rs takes the same argument.
+# (the default), `models-only`, `mode-only`, `none` or `one-vendor` (the
+# model list without GPT: one vendor, so no rail). The embedded copy in
+# src/chat/acp.rs takes the first four; `one-vendor` is only here.
 PROFILE = "full"
 if "--profile" in sys.argv[1:-1]:
     PROFILE = sys.argv[sys.argv.index("--profile") + 1]
@@ -130,6 +131,11 @@ def model_options():
 
 
 def config_options():
+    if PROFILE == "one-vendor":
+        return [
+            {**o, "options": [c for c in o["options"] if c["value"] != "gpt-5"]}
+            for o in model_options()
+        ]
     if PROFILE == "models-only":
         return model_options()
     if PROFILE == "mode-only":
