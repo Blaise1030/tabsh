@@ -284,9 +284,10 @@ test('the board shortcut steps through columns, a list and focus', async ({ page
 });
 
 // The card open in the drawer is marked as the current one, in the columns
-// and in the list, filled as the selected tab is (bg-muted) and not as a
-// hovered row is; opening another card moves the mark and the fill, and
-// closing the drawer leaves none marked or filled (#313).
+// and in the list, with a fill of its own (bg-secondary, stronger than the
+// status headings' and the hover's) and a solid border (the ring colour);
+// opening another card moves the mark, fill and border, and closing the
+// drawer leaves none marked (#313, #317).
 test('the card open in the drawer looks selected', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await boardAlone(page);
@@ -298,15 +299,63 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   // Cards fade between fills; without the fade each read is the settled one.
   await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
   const bg = (name: string) => card(page, name).evaluate((el) => getComputedStyle(el).backgroundColor);
-  // The selected tab's fill, read off a probe wearing the same token.
-  const muted = await page.evaluate(() => {
+  // The selected fill (bg-secondary), read off a probe wearing it.
+  const fillOf = (token: string) =>
+    page.evaluate((cls) => {
+      const probe = document.createElement('div');
+      probe.className = cls;
+      document.body.append(probe);
+      const color = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return color;
+    }, token);
+  const picked = await fillOf('bg-secondary');
+  // A list row's fill: between the hover's tint and a status heading's.
+  const rowPicked = await fillOf('bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))]');
+  // The border colour of a card: the ring token marks the open one.
+  const ring = await page.evaluate(() => {
     const probe = document.createElement('div');
-    probe.className = 'bg-muted';
+    probe.className = 'border border-ring';
     document.body.append(probe);
-    const color = getComputedStyle(probe).backgroundColor;
+    const color = getComputedStyle(probe).borderTopColor;
     probe.remove();
     return color;
   });
+  const edge = (name: string) => card(page, name).evaluate((el) => getComputedStyle(el).borderTopColor);
+  // The WCAG contrast of the card's note-grey text (the folder) on the card's
+  // own fill, so a stronger fill never takes the small text under 4.5:1.
+  const meta = (name: string) =>
+    card(page, name).evaluate((el) => {
+      const rgb = (c: string) => {
+        const cx = document.createElement('canvas').getContext('2d')!;
+        cx.fillStyle = '#000';
+        cx.fillStyle = c;
+        cx.fillRect(0, 0, 1, 1);
+        return [...cx.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => {
+          const x = v / 255;
+          return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+        });
+      };
+      const lum = (c: string) => {
+        const [r, g, b] = rgb(c);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const text = el.querySelector('.text-muted-foreground');
+      if (!text) throw new Error('no muted text in the card');
+      const [a, b] = [lum(getComputedStyle(text).color), lum(getComputedStyle(el).backgroundColor)];
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    });
+  // Whether a row draws the selected border: a 1px inset ring (rows have no
+  // border of their own, so the ring adds no size).
+  const hasRing = (el: Element) => {
+    const shadow = getComputedStyle(el).boxShadow;
+    return /inset/.test(shadow) && /\b0px 0px 0px 1px\b/.test(shadow);
+  };
+  const rings = () =>
+    page.locator('#board .board-card, #board header').evaluateAll((els, f) => {
+      const has = new Function(`return (${f})`)() as (el: Element) => boolean;
+      return els.filter(has).map((el) => (el.querySelector('.card-title') ?? el).textContent?.trim());
+    }, hasRing.toString());
   const current = page.locator('#board .board-card[aria-current="true"]');
   // Opens `name`, then reads the fills with the pointer and focus away.
   const open = async (name: string) => {
@@ -330,46 +379,83 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   const card0 = await bg('Pick B');
   expect(await bg('Pick A')).toBe(card0);
   await open('Pick A');
-  await expect.poll(() => bg('Pick A')).toBe(muted);
+  await expect.poll(() => bg('Pick A')).toBe(picked);
+  expect(await meta('Pick A')).toBeGreaterThanOrEqual(4.5);
   expect(await bg('Pick B')).toBe(card0);
-  expect(muted).not.toBe(card0);
-  // Hovering the open card keeps its fill.
+  expect(picked).not.toBe(card0);
+  expect(await edge('Pick A')).toBe(ring);
+  expect(await edge('Pick B')).not.toBe(ring);
+  // Hovering the open card keeps its fill; a hovered card is not filled as
+  // the open one is.
   await card(page, 'Pick A').hover();
-  expect(await bg('Pick A')).toBe(muted);
+  expect(await bg('Pick A')).toBe(picked);
+  await card(page, 'Pick B').hover();
+  await expect.poll(() => bg('Pick B')).not.toBe(card0);
+  expect(await bg('Pick B')).not.toBe(picked);
   await open('Pick B');
   await expect(card(page, 'Pick A')).not.toHaveAttribute('aria-current', 'true');
-  await expect.poll(() => bg('Pick B')).toBe(muted);
+  await expect.poll(() => bg('Pick B')).toBe(picked);
   expect(await bg('Pick A')).toBe(card0);
   await close();
   await expect.poll(() => bg('Pick B')).toBe(card0);
 
-  // The list: the same, and the selected fill is not the hover's.
+  // The list: the same, but its fill is lighter than the status headings'
+  // (the border marks the open row), and not the hover's.
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toContainClass('list');
   await page.mouse.move(0, 0);
   await expect(current).toHaveCount(0);
   const row0 = await bg('Pick A');
   expect(await bg('Pick B')).toBe(row0);
-  expect(muted).not.toBe(row0);
+  expect(rowPicked).not.toBe(row0);
+  const heading = await col(page, 'backlog').locator('header').evaluate((el) => getComputedStyle(el).backgroundColor);
+  const page0 = await page.locator('#board').evaluate((el) => getComputedStyle(el).backgroundColor);
+  // How far a fill is from the page's: the open row's is less than a heading's.
+  const gap = (a: string, b: string) =>
+    page.evaluate(
+      ([x, y]) => {
+        const lum = (c: string) => {
+          const cx = document.createElement('canvas').getContext('2d')!;
+          cx.fillStyle = '#000';
+          cx.fillStyle = c;
+          cx.fillRect(0, 0, 1, 1);
+          const [r, g, b2] = [...cx.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => {
+            const u = v / 255;
+            return u <= 0.03928 ? u / 12.92 : ((u + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b2;
+        };
+        return Math.abs(lum(x) - lum(y));
+      },
+      [a, b],
+    );
+  expect(await gap(rowPicked, page0)).toBeGreaterThan(0);
+  expect(await gap(rowPicked, page0)).toBeLessThan(await gap(heading, page0));
+  expect(await rings()).toEqual([]);
   await open('Pick A');
-  await expect.poll(() => bg('Pick A')).toBe(muted);
+  await expect.poll(() => bg('Pick A')).toBe(rowPicked);
+  expect(await meta('Pick A')).toBeGreaterThanOrEqual(4.5);
   expect(await bg('Pick B')).toBe(row0);
+  // Only the open row has the border: not the others, not the headings.
+  expect(await rings()).toEqual(['Pick A']);
   await card(page, 'Pick A').hover();
-  expect(await bg('Pick A')).toBe(muted);
+  expect(await bg('Pick A')).toBe(rowPicked);
   await card(page, 'Pick B').hover();
   await expect.poll(() => bg('Pick B')).not.toBe(row0);
-  expect(await bg('Pick B')).not.toBe(muted);
+  expect(await bg('Pick B')).not.toBe(rowPicked);
 
   // Opening another card moves the mark and the fill to it.
   await open('Pick B');
   await expect(card(page, 'Pick A')).not.toHaveAttribute('aria-current', 'true');
-  await expect.poll(() => bg('Pick B')).toBe(muted);
+  await expect.poll(() => bg('Pick B')).toBe(rowPicked);
   expect(await bg('Pick A')).toBe(row0);
+  expect(await rings()).toEqual(['Pick B']);
 
   // Closing the drawer leaves no card marked or filled.
   await close();
   await expect.poll(() => bg('Pick B')).toBe(row0);
   expect(await bg('Pick A')).toBe(row0);
+  expect(await rings()).toEqual([]);
 });
 
 test('a stored layout that is none of the three opens as the list', async ({ page, daemon }) => {

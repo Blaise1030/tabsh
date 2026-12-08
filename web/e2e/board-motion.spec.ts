@@ -189,12 +189,16 @@ for (const layout of ['list', 'columns'] as const) {
     const look = (l: Locator) =>
       l.evaluate((el) => {
         const s = getComputedStyle(el);
-        return { fill: s.backgroundColor, border: s.borderTopColor };
+        // The inset ring's colour only: the ghost floats with a drop shadow too.
+        const ring = /(color\([^)]*\)|rgba?\([^)]*\)) 0px 0px 0px 1px inset/.exec(s.boxShadow)?.[1] ?? null;
+        return { fill: s.backgroundColor, border: s.borderTopColor, ring };
       });
     const selected = await look(at(page, layout, 'in_progress', 'Mover'));
 
     await hook(page, daemon, ids.Mover, 'needs_input');
     await expect(ghosts(page)).toHaveCount(1);
+    // A list row draws its border as an inset ring: both copies must have one.
+    if (layout === 'list') expect(selected.ring).not.toBeNull();
     expect(await look(ghosts(page))).toEqual(selected);
   });
 }
