@@ -162,6 +162,8 @@ async fn daemon() {
         _ = shutdown_signal() => {
             SHUTTING_DOWN.store(true, Ordering::SeqCst);
             flush(&state);
+            // `exit` runs no destructors: record chats' pending deltas.
+            state.chats.flush_all();
             println!("tabsh: state saved, exiting");
             std::process::exit(0);
         }

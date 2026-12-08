@@ -123,6 +123,9 @@ async function openUiCard(page: Page, project: string, name: string): Promise<vo
   await created.click();
   // Enter sends. The field is what a finished launch turn leaves usable.
   await expect(composer(page)).toBeEnabled();
+  // The field is enabled before the launch turn ends: wait for its reply, or
+  // its turn_end can land after the test's first message and close that turn.
+  await expect(chat(page)).toContainText(`fake reply: ${name}`);
 }
 
 // The chat panel and its Prompt Input's field, by role.
@@ -625,4 +628,30 @@ test('a long reply keeps the Chat at the bottom unless the user scrolled up', as
   // The scroll button takes them back to the bottom.
   await chat(page).getByRole('button', { name: 'Scroll to end' }).click();
   await expect.poll(gap).toBeLessThan(8);
+});
+
+// F2: the daemon merges an agent's deltas into 50 ms batches, so a reply of
+// 100 one-word deltas, 5 ms apart, still renders in full and in order, while
+// the history holds a few merged text_deltas for it rather than 100.
+test('a reply of many small deltas renders in full and is stored as a few merged ones', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await sendChat(page, 'long please count=100 delay=5 unit=word');
+  const words = Array.from({ length: 100 }, (_, n) => `w${n + 1}`).join(' ');
+  await expect(chat(page)).toContainText(`${words} long reply end`, { timeout: 15_000 });
+
+  const id = await card(page, 'Say hello').getAttribute('data-id');
+  const res = await page.request.get(`${daemon.baseUrl}/api/sessions/${id}/chat`, {
+    headers: { Authorization: `Bearer ${daemon.token}` },
+  });
+  const { messages } = (await res.json()) as { messages: { type: string; text?: string }[] };
+  const turn = messages.slice(messages.findLastIndex((m) => m.type === 'user_text') + 1);
+  const deltas = turn.filter((m) => m.type === 'text_delta');
+  expect(deltas.map((m) => m.text).join('')).toBe(`${words} long reply end`);
+  expect(deltas.length).toBeGreaterThanOrEqual(2);
+  expect(deltas.length).toBeLessThanOrEqual(30);
 });
