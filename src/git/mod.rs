@@ -565,6 +565,32 @@ mod tests {
         assert_eq!(body["skipped"], serde_json::json!([]));
     }
     #[tokio::test]
+    async fn changes_route_names_the_files_it_shows_no_lines_for_by_reason() {
+        let st = crate::test_support::test_state_at(
+            crate::test_support::scratch()
+                .join("state.db")
+                .to_str()
+                .unwrap(),
+        );
+        let (id, wt) = worktree_card(&st);
+        std::os::unix::fs::symlink("/etc/hosts", wt.join("link")).unwrap();
+        std::fs::File::create(wt.join("big"))
+            .unwrap()
+            .set_len(300 * 1024)
+            .unwrap();
+        let (code, body) = get_changes(&st, &id).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        // The reasons are the web's: kebab-case words.
+        assert_eq!(
+            body["skipped"],
+            serde_json::json!([
+                {"path": "big", "reason": "too-large"},
+                {"path": "link", "reason": "not-a-file"},
+            ])
+        );
+        assert_eq!(body["patch"], "");
+    }
+    #[tokio::test]
     async fn changes_route_uses_nothing_the_request_carries_beyond_the_card_id() {
         let st = crate::test_support::test_state_at(
             crate::test_support::scratch()
