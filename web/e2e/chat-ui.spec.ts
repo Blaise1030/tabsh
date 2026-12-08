@@ -1103,6 +1103,30 @@ test('a pasted image shows as an Attachment and its path follows the prompt', as
   await expect(chat(page)).toContainText(/fake reply: look at this\s*\/\S+-shot\.png/);
 });
 
+// A wide screenshot's thumbnail hugs the right edge like the user's bubble:
+// its width is definite (`w-80`), so the zoom button shrink-wraps it instead
+// of sizing to the height-capped intrinsic width and centring it.
+test('a wide screenshot in a user message hugs the right edge', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await composer(page).evaluate(async (el) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 930;
+    canvas.height = 482;
+    canvas.getContext('2d')!.fillRect(0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/png'));
+    const data = new DataTransfer();
+    data.items.add(new File([blob!], 'shot.png', { type: 'image/png' }));
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await sendChat(page, 'look at this screenshot');
+  const user = chat(page).locator('[data-slot="message"][data-align="end"]');
+  const bubble = await user.filter({ hasText: 'look at this screenshot' }).locator('[data-slot="bubble"]').boundingBox();
+  const shot = await user.locator('img.chat-user-image').boundingBox();
+  expect(bubble && shot).toBeTruthy();
+  expect(Math.abs(shot!.x + shot!.width - (bubble!.x + bubble!.width))).toBeLessThanOrEqual(2);
+});
+
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 test('an image picked with the paperclip or dropped on the page is an Attachment', async ({

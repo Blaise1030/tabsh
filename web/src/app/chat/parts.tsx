@@ -345,7 +345,7 @@ function ChatImage(props: { path: string }): JSX.Element {
       when={url()}
       fallback={
         <code
-          class="chat-md-codespan rounded-sm bg-muted px-[.35em] py-[.1em] font-mono text-[.875em] text-foreground"
+          class="chat-md-codespan max-w-full self-end rounded-sm bg-muted px-[.35em] py-[.1em] font-mono text-[.875em] break-all text-foreground"
           title={props.path}
         >
           {props.path}
