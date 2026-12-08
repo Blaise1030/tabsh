@@ -19,7 +19,9 @@ npm run test:e2e                     # or: TABSH_BIN=/path/to/tabsh npm run test
 
 ## When it runs
 
-PR CI does not run e2e — run the specs your change touches locally. The
+PR CI does not run e2e — run the specs your change touches locally before
+pushing, and state which ones and their result in the PR's Verification
+section. The
 release workflow runs the full suite before publishing, and publishing waits
 on it, so a failure stops the release. Because e2e uses the daemon's embedded
 app, run it against the committed `src/app.html` / `src/app-assets/` (or a
