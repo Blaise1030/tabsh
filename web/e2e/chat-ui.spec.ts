@@ -484,6 +484,28 @@ test('an older daemon gives the button the mode of an agent with no model', asyn
   await expect(chat(page).getByRole('button', { name: 'Model' })).toHaveCount(0);
 });
 
+// F1.16 with the Permissions popover: against an older daemon a mode pick goes
+// to the old mode route, not the model route.
+test('an older daemon changes the mode through its own mode route', async ({ page, daemon, project }) => {
+  const seen: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && /\/chat\/(config|model|mode)$/.test(r.url())) seen.push(r.url().split('/chat/')[1]!);
+  });
+  await page.route('**/api/sessions/*/chat/config', (route) => route.fulfill({ status: 404, body: '' }));
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await chat(page).getByRole('button', { name: 'Model', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Model' }).getByRole('button', { name: 'Permissions' }).click();
+  const popover = page.getByRole('dialog', { name: 'Permissions' });
+  await popover.getByRole('radio', { name: 'Code', exact: true }).click();
+  await expect(popover.getByRole('radio', { name: 'Code', exact: true })).toBeChecked();
+  await expect.poll(() => seen).toEqual(['mode']);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('mode=code model=fast');
+});
+
 // The whole popup is on screen: a chat edge or the dock never clips it.
 async function expectInViewport(page: Page, popup: ReturnType<Page['locator']>): Promise<void> {
   await expect(popup).toBeVisible();

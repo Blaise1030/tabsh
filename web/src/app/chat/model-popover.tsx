@@ -37,6 +37,7 @@ import {
   legacyOptions,
   postApprovals,
   postConfig,
+  postMode,
   postModel,
 } from './client.ts';
 import { configRoles, triggerLabel } from './config-roles.ts';
@@ -146,7 +147,11 @@ function agentOptions(props: Props) {
     setPending(true);
     setTarget({ id: option.id, value });
     try {
-      if (legacy) {
+      if (legacy && option.role === 'mode') {
+        // The old mode route answers with the mode list alone: swap it in.
+        const next = await postMode(props.sessionId, value);
+        setOptions((all) => [...all.filter((o) => o.role !== 'mode'), ...legacyOptions(null, next)]);
+      } else if (legacy) {
         // The old route answers with that one list: swap it in.
         const next = await postModel(props.sessionId, value);
         setOptions((all) => [...legacyOptions(next, null), ...all.filter((o) => o.role !== 'model')]);
