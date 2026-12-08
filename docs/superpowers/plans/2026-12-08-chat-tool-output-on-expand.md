@@ -1,6 +1,6 @@
 # Chat tool output loads on expand: slice plan
 
-- Status: draft
+- Status: approved (2026-12-08)
 - Spec: docs/superpowers/specs/2026-12-08-chat-tool-output-on-expand-design.md (approved 2026-12-08; X2.9 added and X2.8 tightened after the plan review, both listed at the plan gate)
 - Parent: (tracker id filled in when tracked)
 
