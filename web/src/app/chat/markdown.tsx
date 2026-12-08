@@ -7,6 +7,7 @@ import type { AlignType, Heading, Image, Link, List, ListItem, Nodes, Parent, Ta
 import { createMemo, For, Match, Show, Switch } from 'solid-js';
 import { openInPane } from '../files/open.tsx';
 import { Badge } from '../kit/badge.tsx';
+import { CopyButton } from './copy-button.tsx';
 import { MarkdownImage } from './image-lightbox.tsx';
 import { chatTree, encodeFileHref, parseFileHref } from './markdown.ts';
 
@@ -59,18 +60,25 @@ function MdNode(props: { node: Nodes; sessionId?: string }): JSX.Element {
         </code>
       </Match>
       <Match when={props.node.type === 'code'}>
-        <pre class="chat-md-code relative overflow-x-auto rounded-md border border-border bg-muted p-3">
-          <code
-            class={[
-              'font-mono text-[.875em] whitespace-pre',
-              (props.node as { lang?: string | null }).lang
-                ? `language-${(props.node as { lang?: string }).lang}`
-                : undefined,
-            ]}
-          >
-            {(props.node as Text).value}
-          </code>
-        </pre>
+        <div class="relative" data-slot="code-block">
+          <pre class="chat-md-code overflow-x-auto rounded-md border border-border bg-muted p-3 pr-10">
+            <code
+              class={[
+                'font-mono text-[.875em] whitespace-pre',
+                (props.node as { lang?: string | null }).lang
+                  ? `language-${(props.node as { lang?: string }).lang}`
+                  : undefined,
+              ]}
+            >
+              {(props.node as Text).value}
+            </code>
+          </pre>
+          <CopyButton
+            label="Copy code"
+            text={() => (props.node as Text).value}
+            class="absolute top-1.5 right-1.5 text-muted-foreground"
+          />
+        </div>
       </Match>
       <Match when={props.node.type === 'blockquote'}>
         <blockquote class="border-l-2 border-border pl-3 text-muted-foreground">{inner()}</blockquote>

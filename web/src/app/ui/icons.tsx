@@ -94,6 +94,7 @@ export const icons: Record<
   | 'paperclip'
   | 'stop'
   | 'clipboardPaste'
+  | 'copy'
   | 'shrink'
   | 'claude'
   | 'openai'
@@ -229,6 +230,12 @@ export const icons: Record<
   )),
   // Lucide Square — media-style stop.
   stop: lucide(() => <rect width="14" height="14" x="5" y="5" rx="2" />),
+  copy: lucide(() => (
+    <>
+      <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+    </>
+  )),
   clipboardPaste: lucide(() => (
     <>
       <path d="M11 14h10" />

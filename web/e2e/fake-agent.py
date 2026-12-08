@@ -149,6 +149,18 @@ while True:
                          "content": {"type": "text", "text": "tools done"}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
+        if "streamed tool please" in text:
+            # Each update resends the whole content array, as ACP says it does.
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "stream-1", "title": "Run",
+                         "kind": "execute", "status": "in_progress",
+                         "content": [{"type": "content", "content": {"type": "text", "text": "stream line 1"}}]})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "stream-1", "status": "completed",
+                         "content": [{"type": "content", "content": {"type": "text", "text": "stream line 1"}},
+                                     {"type": "content", "content": {"type": "text", "text": "stream line 2"}}]})
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "streamed tool done"}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if "ops please" in text:
             # Three tool calls in a row, text, then one more call.
             for n, title in enumerate(["Read", "Grep", "List"], start=1):
@@ -237,6 +249,19 @@ while True:
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
         if "permission" in text:
+            if "bare" in text:
+                opts = []
+            elif "choose" in text:
+                opts = [
+                    {"optionId": "once", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "always", "name": "Allow always", "kind": "allow_always"},
+                    {"optionId": "no", "name": "Reject", "kind": "reject_once"},
+                ]
+            else:
+                opts = [
+                    {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                    {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+                ]
             send(
                 {
                     "jsonrpc": "2.0",
@@ -245,10 +270,7 @@ while True:
                     "params": {
                         "sessionId": sid,
                         "toolCall": {"toolCallId": "tc-1", "title": "Fake tool"},
-                        "options": [
-                            {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
-                            {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
-                        ],
+                        "options": opts,
                     },
                 }
             )
