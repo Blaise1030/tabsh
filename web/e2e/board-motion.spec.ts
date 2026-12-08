@@ -169,6 +169,36 @@ const fadeOf = (l: Locator) =>
 
 const opacity = (l: Locator) => l.evaluate((el) => getComputedStyle(el).opacity);
 
+// The card open in the drawer keeps its selected look while its ghost slides:
+// the same fill and border as the real card, so a list row's ghost is not
+// see-through over the rows it passes (#313).
+for (const layout of ['list', 'columns'] as const) {
+  test(`the open card's ghost keeps its selected look: ${layout}`, async ({ page, daemon, project }) => {
+    const ids = await seed(page, daemon, project, [
+      ['Mover', 'in_progress'],
+      ['Stay A', 'needs_input'],
+    ]);
+    await openBoard(page, daemon, layout);
+    // Rows fade between fills; without the fade each read is the settled one.
+    await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
+    await at(page, layout, 'in_progress', 'Mover').click();
+    await expect(page.locator('#frame .drawer-title')).toHaveText('Mover');
+    await expect(at(page, layout, 'in_progress', 'Mover')).toHaveAttribute('aria-current', 'true');
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const look = (l: Locator) =>
+      l.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { fill: s.backgroundColor, border: s.borderTopColor };
+      });
+    const selected = await look(at(page, layout, 'in_progress', 'Mover'));
+
+    await hook(page, daemon, ids.Mover, 'needs_input');
+    await expect(ghosts(page)).toHaveCount(1);
+    expect(await look(ghosts(page))).toEqual(selected);
+  });
+}
+
 // F1.1, F1.2, F1.3: a hook's move draws a ghost from the old box to the new,
 // over the real card, which is at its new place and hidden until it lands.
 const MOVES: { layout: Layout; name: string; from: string; to: string }[] = [
