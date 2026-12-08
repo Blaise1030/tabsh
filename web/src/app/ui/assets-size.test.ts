@@ -1,6 +1,6 @@
 // The built app is committed to src/app-assets/ and embedded in the daemon, so what the
 // build emits has a ceiling (F4.3): @pierre/diffs left alone would add 404 files and
-// 12 MB. Today 79 files and 3.0 MB with the diff view; the ceiling leaves room to grow.
+// 12 MB. Today 88 files and 3.5 MB with the diff view; the ceiling leaves room to grow.
 import assert from 'node:assert/strict';
 import { readdirSync, statSync } from 'node:fs';
 import { test } from 'node:test';

@@ -1111,6 +1111,76 @@ test('F6.5: more than 500 changed files lists 500 and says how many are not show
   });
 });
 
+// F4.1, F4.2: code in the nine languages is coloured, anything else is one colour, and the
+// colours follow the app's theme. Inequality only: the exact colours are the theme's choice
+// (and theme.spec.ts's colour assertions are known flaky on CI, #289).
+const palette = (page: Page) => page.getByRole('dialog', { name: 'Command menu' });
+async function pickTheme(page: Page, name: string): Promise<void> {
+  await page.locator('#settings-btn').click();
+  await expect(palette(page)).toBeVisible();
+  await page.locator('#palette-input').fill('theme');
+  await expect(palette(page).locator('[data-slot="command-item"][data-highlighted]')).toHaveAttribute(
+    'data-filter',
+    'Theme…',
+  );
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#palette-input')).toHaveAttribute('placeholder', /Search themes/);
+  await page.locator('#palette-input').fill(name);
+  await expect(palette(page).locator('[data-slot="command-item"][data-highlighted]')).toHaveAttribute(
+    'data-filter',
+    name,
+  );
+  await page.keyboard.press('Enter');
+  if (await palette(page).isVisible()) await page.keyboard.press('Escape');
+  await expect(palette(page)).toBeHidden();
+}
+// The computed colour of each token (span) on the first added line of a file's section.
+const tokenColours = (row: Locator): Promise<string[]> =>
+  row
+    .locator('[data-line][data-line-type="change-addition"]')
+    .first()
+    .locator('span')
+    .evaluateAll((els) => els.map((e) => getComputedStyle(e).color));
+
+test('F4.1, F4.2: a .ts diff has token colours, a .txt one has a single colour, and the theme changes them without a reload', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    // The same line in both files, so only the kind of file can make the colours differ.
+    writeFileSync(path.join(repo, 'a.ts'), 'export const a = 1;\n');
+    writeFileSync(path.join(repo, 'notes.txt'), 'export const a = 1;\n');
+    runGit(repo, 'add', '.');
+    runGit(repo, 'commit', '-qm', 'base files');
+    runGit(repo, 'push', 'origin', 'main');
+    const id = await openNewCard(page, repo, 'Coloured diffs', true);
+    const wt = wtOf(daemon, id);
+    writeFileSync(path.join(wt, 'a.ts'), 'export const a = "two";\n');
+    writeFileSync(path.join(wt, 'notes.txt'), 'export const a = "two";\n');
+    await pickTheme(page, 'Nord');
+    await pickPanelEntry(page, 'Pull request');
+    await expect(diffLine(changeRow(page, 'a.ts'), 'change-addition')).toHaveText('export const a = "two";', {
+      timeout: 20_000,
+    });
+    await expect(diffLine(changeRow(page, 'notes.txt'), 'change-addition')).toHaveText('export const a = "two";');
+
+    // Two tokens of the .ts line differ (keyword, string, ...), once the grammar has loaded.
+    await expect.poll(async () => new Set(await tokenColours(changeRow(page, 'a.ts'))).size).toBeGreaterThan(1);
+    // Every token of the .txt line is one colour.
+    expect(new Set(await tokenColours(changeRow(page, 'notes.txt'))).size).toBeLessThanOrEqual(1);
+
+    // The app goes light: the same tokens take other colours, and the page is not reloaded.
+    const dark = await tokenColours(changeRow(page, 'a.ts'));
+    await page.evaluate(() => {
+      (window as unknown as { __kept?: number }).__kept = 1;
+    });
+    await pickTheme(page, 'GitHub Light');
+    await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
+    await expect.poll(async () => JSON.stringify(await tokenColours(changeRow(page, 'a.ts')))).not.toBe(JSON.stringify(dark));
+    expect(await page.evaluate(() => (window as unknown as { __kept?: number }).__kept)).toBe(1);
+  });
+});
+
 test('F6.6: the tab loads its list when selected and again on Refresh, and a PR event updates its PR line', async ({
   page,
 }) => {
