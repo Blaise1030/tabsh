@@ -57,7 +57,7 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
     }
   };
   return (
-    <div class="flex min-h-0 flex-col gap-2">
+    <div class="flex min-h-0 flex-col gap-1">
       <Command
         class="min-h-0 flex-1 bg-transparent p-0"
         filter={false}
@@ -76,14 +76,14 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
           spellcheck="false"
           ref={(el: HTMLInputElement) => props.searchRef?.(el)}
         />
-        <CommandEmpty class="py-4 text-sm text-muted-foreground">No matching projects</CommandEmpty>
+        <CommandEmpty class="py-2.5 text-sm text-muted-foreground">No matching projects</CommandEmpty>
         <CommandList class="max-h-[min(20rem,50vh)]">
           <Show when={filtered().length}>
-            <CommandGroup>
+            <CommandGroup class="p-0.5 **:data-[slot=command-group-label]:px-1.5 **:data-[slot=command-group-label]:py-1">
               <CommandGroupLabel>Projects</CommandGroupLabel>
               <For each={filtered()}>
                 {(project) => (
-                  <CommandItem value={`project:${project.path}`} label={project.name} class="group gap-2">
+                  <CommandItem value={`project:${project.path}`} label={project.name} class="group gap-2 py-1">
                     <ProjectBadge name={project.name} />
                     <span class="min-w-0 flex-1 truncate">{project.name}</span>
                     <span class="min-w-0 max-w-[40%] truncate text-xs text-muted-foreground" title={project.path}>
@@ -106,21 +106,21 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
                 )}
               </For>
             </CommandGroup>
-            <CommandSeparator />
+            <CommandSeparator class="my-0.5" />
           </Show>
-          <CommandGroup>
-            <CommandItem value="action:use" label="Use a folder…" class="gap-2">
+          <CommandGroup class="p-0.5">
+            <CommandItem value="action:use" label="Use a folder…" class="gap-2 py-1">
               {icons.folder()}
               <span>Use a folder…</span>
             </CommandItem>
-            <CommandItem value="action:add" label="Add project…" class="gap-2">
+            <CommandItem value="action:add" label="Add project…" class="gap-2 py-1">
               {icons.plus()}
               <span>Add project…</span>
             </CommandItem>
           </CommandGroup>
         </CommandList>
       </Command>
-      <p class="m-0 px-1 text-[.75rem] text-muted-foreground">↑↓ Navigate · Enter Select · Esc Close</p>
+      <p class="m-0 px-0.5 text-[.75rem] text-muted-foreground">↑↓ Navigate · Enter Select · Esc Close</p>
     </div>
   );
 }

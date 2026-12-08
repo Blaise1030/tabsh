@@ -540,7 +540,10 @@ export function NewCard(): JSX.Element {
         showCloseButton={false}
         initialFocus={() => (step() === 'compose' || editing() ? promptEl : step() === 'folder' ? cwdEl : searchEl)}
         class={cn(
-          'w-[min(44rem,100%-2rem)] max-w-none gap-3 overflow-visible rounded-[calc(var(--radius)+6px)] px-4 pt-3.5 pb-4 sm:max-w-none',
+          'w-[min(44rem,100%-2rem)] max-w-none overflow-visible rounded-[calc(var(--radius)+6px)] sm:max-w-none',
+          // Picker/folder: tighter inset so the list isn't floating in empty space.
+          // Compose keeps the roomier Linear-style padding.
+          step() === 'compose' || editing() ? 'gap-3 px-4 pt-3.5 pb-4' : 'gap-1.5 px-3 pt-2.5 pb-2.5',
           big() && step() === 'compose' && 'w-[min(64rem,100%-2rem)]',
           // On a phone it rises from the bottom as a sheet, in thumb reach,
           // with a grab bar on top, clear of the home indicator unless the
@@ -577,7 +580,7 @@ export function NewCard(): JSX.Element {
         <span class="sr-only" data-testid="new-card-step">
           {editing() ? 'compose' : step()}
         </span>
-        <div class={cn('flex flex-col gap-2', (step() !== 'pick' || editing()) && 'hidden')}>
+        <div class={cn('flex flex-col gap-1.5', (step() !== 'pick' || editing()) && 'hidden')}>
           <header class="flex items-center justify-between gap-2">
             <h2 class="m-0 text-sm font-medium">New card</h2>
             <Button variant="ghost" size="icon-sm" value="cancel" aria-label="Close" ref={listen('click', close)}>
@@ -604,7 +607,7 @@ export function NewCard(): JSX.Element {
             }}
           />
         </div>
-        <div class={cn('flex flex-col gap-2', (step() !== 'folder' || editing()) && 'hidden')}>
+        <div class={cn('flex flex-col gap-1.5', (step() !== 'folder' || editing()) && 'hidden')}>
           <header class="flex items-center gap-1">
             <Button variant="ghost" size="icon-sm" aria-label="Back" ref={listen('click', backToPicker)}>
               {icons.back()}
