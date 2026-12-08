@@ -71,6 +71,8 @@ export function ChatPanel(props: {
   const turn = createMemo(() => transcript().turn);
   // Server turn only — queued lines must not keep busy latched.
   const busy = createMemo(() => turn().open);
+  // A memo, like busy: the turn object changes on every thought, the count does not.
+  const turnsEnded = createMemo(() => turn().ended);
   // Loading only until the agent has produced a visible chunk this turn.
   const waiting = createMemo(() => loading(turn(), pendingUser()));
   // Server blocks grow via applyChunk; pending rows are a cheap tip overlay,
@@ -327,7 +329,7 @@ export function ChatPanel(props: {
             sessionId={props.sessionId}
             agentCommand={props.agentCommand}
             busy={busy()}
-            ended={turn().ended}
+            ended={turnsEnded()}
             active={isActive()}
             onError={setNotice}
           />

@@ -354,6 +354,16 @@ while True:
                          "text": "config: " + state}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
+        if "ponder awhile" in text:
+            # Eight thought chunks, spread out, so each one reaches the page on its own.
+            for n in range(8):
+                update(sid, {"sessionUpdate": "agent_thought_chunk",
+                             "content": {"type": "text", "text": "thought %d " % n}})
+                time.sleep(0.15)
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "pondered"}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if "think please" in text:
             # Reasoning, then a plan update, then the answer.
             update(sid, {"sessionUpdate": "agent_thought_chunk",

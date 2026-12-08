@@ -779,6 +779,26 @@ test('the agent changing its own mode shows on the Permissions button after the 
   await showsMode('Code', 'Write and modify code with full tool access');
 });
 
+// Model Selector F6.4: the reload is for a turn that ends, not for every chunk of one. A turn
+// that streams eight thoughts asks for the agent's options a couple of times, not eight.
+test('the model button reloads the options at the turn boundaries, not on every thought', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  let reads = 0;
+  page.on('request', (r) => {
+    if (r.method() === 'GET' && r.url().endsWith('/chat/config')) reads += 1;
+  });
+  await sendChat(page, 'ponder awhile');
+  await expect(chat(page)).toContainText('pondered');
+  await expect(chat(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  expect(reads).toBeGreaterThan(0);
+  expect(reads).toBeLessThanOrEqual(3);
+});
+
 const confirmation = (page: Page) => chat(page).getByRole('group', { name: 'Permission request' });
 
 // F6.4: a permission request is a Confirmation; Allow in it answers the agent.
