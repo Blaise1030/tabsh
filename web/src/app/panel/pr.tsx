@@ -150,12 +150,14 @@ function ChangedFiles(props: { session: Session }): JSX.Element {
           <Show when={mine()?.data}>{(data) => <>{` since ${data().base}`}</>}</Show>
         </span>
         <Button
-          variant="outline"
-          size="xs"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Refresh"
+          title="Refresh"
           disabled={mine()?.loading ?? true}
           onClick={() => void load(props.session.id)}
         >
-          Refresh
+          {icons.refresh()}
         </Button>
       </div>
       <Show when={mine()?.error}>

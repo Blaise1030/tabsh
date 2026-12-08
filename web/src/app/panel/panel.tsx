@@ -72,6 +72,7 @@ import {
   menuEntries,
   type PanelItem,
   panelItems,
+  prLabel,
   reconcile,
   tabLabels,
 } from './model.ts';
@@ -437,6 +438,8 @@ function TerminalTab(props: { side: Session }): JSX.Element {
 function OneTab(props: {
   kind: 'explorer' | 'pr';
   label: string;
+  // What a screen reader calls it, when the label is not its name (a pull request's number).
+  name?: string;
   selected: () => boolean;
   close: () => void;
 }): JSX.Element {
@@ -449,12 +452,12 @@ function OneTab(props: {
         variant="ghost"
         size="icon-xs"
         class={TAB_CLOSE}
-        aria-label={`Close ${props.label}`}
+        aria-label={`Close ${props.name ?? props.label}`}
         onClick={props.close}
       >
         {icons.close()}
       </Button>
-      <TabsTrigger value={itemKey({ kind: props.kind })} class={PANEL_TAB}>
+      <TabsTrigger value={itemKey({ kind: props.kind })} aria-label={props.name} class={PANEL_TAB}>
         {props.kind === 'explorer' ? icons.explorer() : icons.gitPullRequest()}
         <span class="overflow-hidden text-ellipsis">{props.label}</span>
       </TabsTrigger>
@@ -625,7 +628,8 @@ export function Panel(): JSX.Element {
               <Show when={prOf(card())}>
                 <OneTab
                   kind="pr"
-                  label="Pull request"
+                  label={prLabel(active()?.card().prUrl)}
+                  name={prLabel(active()?.card().prUrl).replace(/^#/, 'Pull request #')}
                   selected={panelPr}
                   close={() => {
                     const id = card();

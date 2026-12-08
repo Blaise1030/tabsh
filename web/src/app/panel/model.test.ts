@@ -14,6 +14,7 @@ import {
   menuEntries,
   panelItems,
   prItems,
+  prLabel,
   readStored,
   reconcile,
   renamePath,
@@ -349,4 +350,12 @@ test('skippedNote says in a few words why a changed file has no lines, for each 
   assert.equal(skippedNote('too-large'), 'Too large to show');
   assert.equal(skippedNote('budget'), 'Not shown: too many changes');
   assert.equal(skippedNote('not-a-file'), 'Not a regular file');
+});
+
+test('the Pull request tab is labelled with the pull request number, and with its name until there is one', () => {
+  assert.equal(prLabel('https://github.com/Blaise1030/tabsh/pull/304'), '#304');
+  assert.equal(prLabel('https://github.com/Blaise1030/tabsh/pull/304/files?x=1'), '#304');
+  assert.equal(prLabel(null), 'Pull request');
+  assert.equal(prLabel(undefined), 'Pull request');
+  assert.equal(prLabel('https://example.com/not-a-pr'), 'Pull request');
 });

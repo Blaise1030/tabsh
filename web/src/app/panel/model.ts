@@ -27,6 +27,13 @@ export function prItems(open: boolean): PanelItem[] {
   return open ? [{ kind: 'pr' }] : [];
 }
 
+// The Pull request tab's label: the pull request's number ("#304") once the card has one,
+// the tab's name until then.
+export function prLabel(prUrl: string | null | undefined): string {
+  const n = prUrl?.match(/\/pull\/(\d+)(?:[/?#]|$)/)?.[1];
+  return n ? `#${n}` : 'Pull request';
+}
+
 // A kind with one tab per card: picking it again selects that tab, never a second.
 export function isSingleton(kind: PanelKind): kind is 'explorer' | 'pr' {
   return kind === 'explorer' || kind === 'pr';

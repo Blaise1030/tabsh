@@ -725,7 +725,7 @@ test('F6.1: a worktree card with a PR shows the PR state, a link to it and the b
 
     await card(page, 'Has a PR').click();
     await pickPanelEntry(page, 'Pull request');
-    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    await expect(panelTab(page, 'Pull request #42')).toHaveAttribute('aria-selected', 'true');
     await expect(prBody(page)).toBeVisible();
     await expect(prBody(page).getByText('Open', { exact: true })).toBeVisible();
     const link = prBody(page).getByRole('link', { name: /pull request/i });
@@ -1262,6 +1262,9 @@ test('F6.6: the tab loads its list when selected and again on Refresh, and a PR 
 
     // A PR made elsewhere (another browser, or `gh`) comes as the daemon's board event.
     await expect(prBody(page).getByRole('link', { name: /pull request/i })).toHaveCount(0);
+    // The tab is named for what it is until there is a pull request; Refresh is an icon button.
+    await expect(panel(page).getByRole('tab', { name: 'Pull request', exact: true })).toBeVisible();
+    await expect(prBody(page).getByRole('button', { name: 'Refresh', exact: true })).toHaveText('');
     runGit(wt, 'add', '.');
     runGit(wt, 'commit', '-qm', 'work');
     const made = await page.request.post(`${daemon.baseUrl}/api/sessions/${id}/pr`, {
@@ -1271,6 +1274,9 @@ test('F6.6: the tab loads its list when selected and again on Refresh, and a PR 
     expect(made.ok()).toBe(true);
     await expect(prBody(page).getByRole('link', { name: /pull request/i })).toHaveAttribute('href', PR_URL);
     await expect(prBody(page).getByText('Open', { exact: true })).toBeVisible();
+    // The tab now carries the pull request's number.
+    const number = PR_URL.match(/\/pull\/(\d+)/)?.[1];
+    await expect(panel(page).getByRole('tab', { name: `Pull request #${number}`, exact: true })).toContainText(`#${number}`);
     await expect(changeRow(page, 'first.txt')).toBeVisible();
     // The event updates the PR line alone: the list is not asked for again.
     expect(asked).toBe(3);
