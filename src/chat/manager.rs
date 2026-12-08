@@ -98,14 +98,16 @@ impl LiveChat {
     /// One chunk, in order: kept for SSE replay, written to the
     /// transcript, then sent to live subscribers.
     fn record(&self, chunk: UiChunk) {
+        // Write, push and broadcast under the history lock: `subscribe`
+        // clones the history and subscribes under the same lock, so a chunk
+        // is always in exactly one of a subscriber's replay or live stream,
+        // and the file holds chunks in the history's order, so a position
+        // names the same chunk in both.
+        let mut history = self.history.lock().unwrap_or_else(|e| e.into_inner());
         let written = transcript::append(&self.data_dir, &self.card_id, &chunk);
         if let Err(e) = &written {
             eprintln!("chat: failed to write transcript of {}: {e}", self.card_id);
         }
-        // Push and broadcast under the history lock: `subscribe` clones
-        // the history and subscribes under the same lock, so a chunk is
-        // always in exactly one of a subscriber's replay or live stream.
-        let mut history = self.history.lock().unwrap_or_else(|e| e.into_inner());
         if written.is_err() {
             // Positions past here differ between the file and this history:
             // cursors taken before must not be honoured.
@@ -1453,5 +1455,35 @@ mod tests {
         assert_ne!(removed, rewritten, "removed");
         transcript::append(&dir, "card-r", &said("g")).unwrap();
         assert_eq!(epoch(), removed, "a history grown from empty keeps it");
+    }
+
+    // F1.2: positions in the file are positions in the live history, so
+    // chunks recorded from several tasks at once land in the same order in
+    // both.
+    #[tokio::test]
+    async fn concurrent_records_keep_the_file_in_the_history_order() {
+        let chats = test_manager();
+        chats
+            .start("card-o", &fake_acp_command(), Path::new("/tmp"), Some("hi"))
+            .await
+            .unwrap();
+        wait_for(&chats, "card-o", "fake reply: hi").await;
+        let live = chats.live("card-o").unwrap();
+        let writers: Vec<_> = (0..8)
+            .map(|w| {
+                let live = live.clone();
+                std::thread::spawn(move || {
+                    for n in 0..50 {
+                        live.record(said(&format!("{w}-{n}")));
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        let history = chats.history("card-o");
+        chats.forget("card-o");
+        assert_eq!(transcript::load(&chats.inner.data_dir, "card-o"), history);
     }
 }
