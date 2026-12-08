@@ -57,9 +57,9 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
     }
   };
   return (
-    <div class="flex min-h-0 flex-col gap-1">
+    <div class="flex min-h-0 min-w-0 flex-col gap-1 overflow-hidden">
       <Command
-        class="min-h-0 flex-1 bg-transparent p-0"
+        class="min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent p-0"
         filter={false}
         query={props.query}
         onQueryChange={props.onQueryChange}
@@ -83,16 +83,23 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
               <CommandGroupLabel>Projects</CommandGroupLabel>
               <For each={filtered()}>
                 {(project) => (
-                  <CommandItem value={`project:${project.path}`} label={project.name} class="group gap-2 py-1">
+                  <CommandItem
+                    value={`project:${project.path}`}
+                    label={project.name}
+                    class="group min-w-0 gap-2 overflow-hidden py-1"
+                  >
                     <ProjectBadge name={project.name} />
                     <span class="min-w-0 flex-1 truncate">{project.name}</span>
-                    <span class="min-w-0 max-w-[40%] truncate text-xs text-muted-foreground" title={project.path}>
+                    <span
+                      class="min-w-0 max-w-[40%] shrink truncate text-xs text-muted-foreground"
+                      title={project.path}
+                    >
                       {shortPath(project.path)}
                     </span>
                     <Button
                       variant="ghost"
                       size="sm"
-                      class="h-6 px-1.5 text-xs opacity-0 group-hover:opacity-100 group-data-highlighted/command-item:opacity-100"
+                      class="h-6 shrink-0 px-1.5 text-xs opacity-0 group-hover:opacity-100 group-data-highlighted/command-item:opacity-100"
                       aria-label={`Remove ${project.name}`}
                       ref={listen('click', (e) => {
                         e.preventDefault();

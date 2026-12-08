@@ -540,7 +540,10 @@ export function NewCard(): JSX.Element {
         showCloseButton={false}
         initialFocus={() => (step() === 'compose' || editing() ? promptEl : step() === 'folder' ? cwdEl : searchEl)}
         class={cn(
-          'w-[min(44rem,100%-2rem)] max-w-none overflow-visible rounded-[calc(var(--radius)+6px)] sm:max-w-none',
+          'w-[min(44rem,100%-2rem)] max-w-none rounded-[calc(var(--radius)+6px)] sm:max-w-none',
+          // Picker clips long rows; folder/compose keep overflow-visible for the
+          // folder listbox and any non-portaled popovers.
+          step() === 'pick' && !editing() ? 'overflow-hidden' : 'overflow-visible',
           // Picker/folder: tighter inset so the list isn't floating in empty space.
           // Compose keeps the roomier Linear-style padding.
           step() === 'compose' || editing() ? 'gap-3 px-4 pt-3.5 pb-4' : 'gap-1.5 px-3 pt-2.5 pb-2.5',
@@ -580,7 +583,7 @@ export function NewCard(): JSX.Element {
         <span class="sr-only" data-testid="new-card-step">
           {editing() ? 'compose' : step()}
         </span>
-        <div class={cn('flex flex-col gap-1.5', (step() !== 'pick' || editing()) && 'hidden')}>
+        <div class={cn('flex min-w-0 flex-col gap-1.5', (step() !== 'pick' || editing()) && 'hidden')}>
           <header class="flex items-center justify-between gap-2">
             <h2 class="m-0 text-sm font-medium">New card</h2>
             <Button variant="ghost" size="icon-sm" value="cancel" aria-label="Close" ref={listen('click', close)}>

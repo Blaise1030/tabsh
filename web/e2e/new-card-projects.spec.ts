@@ -6,6 +6,44 @@ import { expect, openApp, setOnboarded, test } from './fixture.ts';
 
 test.beforeEach(async ({ page, daemon }) => setOnboarded(page, daemon, true));
 
+test('project row Remove stays inside the New card dialog', async ({ page, daemon }) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  // Long path + long name: the row used to spill Remove past the dialog edge.
+  const deep = realpathSync(
+    mkdtempSync(path.join(tmpdir(), 'tabsh-demo-a-very-long-project-name-vw9Yrq-')),
+  );
+  try {
+    const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+      headers,
+      data: {
+        ...now,
+        boardOnboarded: true,
+        projects: [{ name: path.basename(deep), path: deep }],
+        lastProject: deep,
+      },
+    });
+    expect(put.status()).toBe(204);
+
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    const dialog = page.locator('#new-card');
+    await expect(dialog).toBeVisible();
+    const row = dialog.getByRole('option', { name: path.basename(deep) });
+    await expect(row).toHaveAttribute('data-highlighted', '');
+    const remove = dialog.getByRole('button', { name: `Remove ${path.basename(deep)}` });
+    await expect(remove).toBeVisible();
+    const dialogBox = await dialog.boundingBox();
+    const removeBox = await remove.boundingBox();
+    expect(dialogBox).toBeTruthy();
+    expect(removeBox).toBeTruthy();
+    expect(removeBox!.x + removeBox!.width).toBeLessThanOrEqual(dialogBox!.x + dialogBox!.width + 1);
+  } finally {
+    rmSync(deep, { recursive: true, force: true });
+  }
+});
+
 test('New card opens on projects: search, pick, chip, add, remove, use a folder', async ({
   page,
   daemon,
