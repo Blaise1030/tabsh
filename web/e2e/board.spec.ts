@@ -283,6 +283,88 @@ test('the board shortcut steps through columns, a list and focus', async ({ page
   await expect(page.locator('#board')).toContainClass('focus');
 });
 
+// The card open in the drawer is marked as the current one, in the columns
+// and in the list, filled as the selected tab is (bg-muted) and not as a
+// hovered row is; opening another card moves the mark and the fill, and
+// closing the drawer leaves none marked or filled (#313).
+test('the card open in the drawer looks selected', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await boardAlone(page);
+  for (const name of ['Pick A', 'Pick B']) {
+    await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
+    await newCard(page, name, project);
+    await expect(card(page, name)).toBeVisible();
+  }
+  // Cards fade between fills; without the fade each read is the settled one.
+  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
+  const bg = (name: string) => card(page, name).evaluate((el) => getComputedStyle(el).backgroundColor);
+  // The selected tab's fill, read off a probe wearing the same token.
+  const muted = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.className = 'bg-muted';
+    document.body.append(probe);
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+  });
+  const current = page.locator('#board .board-card[aria-current="true"]');
+  // Opens `name`, then reads the fills with the pointer and focus away.
+  const open = async (name: string) => {
+    await card(page, name).click();
+    await expect(page.locator('#frame .drawer-title')).toHaveText(name);
+    await expect(card(page, name)).toHaveAttribute('aria-current', 'true');
+    await expect(current).toHaveCount(1);
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  };
+  const close = async () => {
+    await page.locator('#drawer-close').click();
+    await expect(page.locator('#frame')).toBeHidden();
+    await expect(current).toHaveCount(0);
+    await page.mouse.move(0, 0);
+  };
+
+  // The columns: nothing marked, then the open card and only it, then the
+  // next one instead.
+  await expect(current).toHaveCount(0);
+  const card0 = await bg('Pick B');
+  expect(await bg('Pick A')).toBe(card0);
+  await open('Pick A');
+  await expect.poll(() => bg('Pick A')).toBe(muted);
+  expect(await bg('Pick B')).toBe(card0);
+  expect(muted).not.toBe(card0);
+  await open('Pick B');
+  await expect(card(page, 'Pick A')).not.toHaveAttribute('aria-current', 'true');
+  await expect.poll(() => bg('Pick B')).toBe(muted);
+  expect(await bg('Pick A')).toBe(card0);
+  await close();
+  await expect.poll(() => bg('Pick B')).toBe(card0);
+
+  // The list: the same, and the selected fill is not the hover's.
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toContainClass('list');
+  await page.mouse.move(0, 0);
+  const row0 = await bg('Pick A');
+  expect(await bg('Pick B')).toBe(row0);
+  await open('Pick A');
+  await expect.poll(() => bg('Pick A')).toBe(muted);
+  expect(await bg('Pick B')).toBe(row0);
+  await card(page, 'Pick B').hover();
+  await expect.poll(() => bg('Pick B')).not.toBe(row0);
+  expect(await bg('Pick B')).not.toBe(muted);
+
+  // Opening another card moves the mark and the fill to it.
+  await open('Pick B');
+  await expect(card(page, 'Pick A')).not.toHaveAttribute('aria-current', 'true');
+  await expect.poll(() => bg('Pick B')).toBe(muted);
+  expect(await bg('Pick A')).toBe(row0);
+
+  // Closing the drawer leaves no card marked or filled.
+  await close();
+  await expect.poll(() => bg('Pick B')).toBe(row0);
+  expect(await bg('Pick A')).toBe(row0);
+});
+
 test('a stored layout that is none of the three opens as the list', async ({ page, daemon }) => {
   const headers = { Authorization: `Bearer ${daemon.token}` };
   const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();

@@ -55,6 +55,7 @@ import {
 } from './model.ts';
 import { MotionLayer } from './motion-layer.tsx';
 import { matches } from './query.ts';
+import { isOpenCard } from './selected.ts';
 import { setStatus } from './status.ts';
 import { PR_BADGE, prBadge } from './worktree.ts';
 
@@ -229,10 +230,12 @@ let swallowClickUntil = 0;
 const PRESS_SLOP_PX = 8;
 
 // What a card and a row look like where they're the same: a drop line in
-// the gap above while a drag hovers it, faded while dragged, and on a phone
-// a long press opens the menu, not the system's callout.
+// the gap above while a drag hovers it, faded while dragged, on a phone a
+// long press opens the menu, not the system's callout, and the card open in
+// the drawer is the current one: a fill like the selected tab's (a row has no
+// border; a card's darkens too, as its hover already fills with the same).
 const FRAME =
-  "cursor-pointer text-[.8125rem] outline-none [&.dragging]:opacity-40 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] [&.drop-before]:relative [&.drop-before]:before:pointer-events-none [&.drop-before]:before:absolute [&.drop-before]:before:h-0.5 [&.drop-before]:before:rounded-[1px] [&.drop-before]:before:bg-muted-foreground [&.drop-before]:before:content-['']";
+  "cursor-pointer text-[.8125rem] outline-none aria-[current=true]:bg-muted aria-[current=true]:border-[color-mix(in_srgb,var(--foreground)_25%,transparent)] [&.dragging]:opacity-40 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] [&.drop-before]:relative [&.drop-before]:before:pointer-events-none [&.drop-before]:before:absolute [&.drop-before]:before:h-0.5 [&.drop-before]:before:rounded-[1px] [&.drop-before]:before:bg-muted-foreground [&.drop-before]:before:content-['']";
 
 function CardFrame(props: {
   session: Session;
@@ -269,6 +272,7 @@ function CardFrame(props: {
       tabindex="0"
       aria-haspopup="menu"
       aria-keyshortcuts="Shift+F10 ContextMenu"
+      aria-current={isOpenCard(s.id, store.active, drawer()) ? 'true' : undefined}
       data-id={s.id}
       onContextMenu={(e) => {
         e.preventDefault();
