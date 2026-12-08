@@ -683,9 +683,9 @@ SETS = {"count": 0}
 EFFORT = {"fast": "medium", "smart": "standard"}
 LEVELS = {
     "fast": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"},
-             {"value": "high", "name": "High"}, {"value": "xhigh", "name": "Xhigh"}],
+             {"value": "high", "name": "High"}, {"value": "xhigh", "name": "Extra high"}],
     "smart": [{"value": "standard", "name": "Standard"},
-              {"value": "extended", "name": "Extended"}],
+              {"value": "extended", "name": "Extended thinking"}],
 }
 
 def effort_options():

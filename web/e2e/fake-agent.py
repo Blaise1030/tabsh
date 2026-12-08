@@ -35,14 +35,14 @@ EFFORT = {"fast": "medium", "smart": "standard", "claude-sonnet-4-5": "medium", 
 EFFORT_LEVELS = {
     "smart": [
         {"value": "standard", "name": "Standard"},
-        {"value": "extended", "name": "Extended"},
+        {"value": "extended", "name": "Extended thinking"},
     ],
 }
 DEFAULT_LEVELS = [
     {"value": "low", "name": "Low"},
     {"value": "medium", "name": "Medium"},
     {"value": "high", "name": "High"},
-    {"value": "xhigh", "name": "Xhigh"},
+    {"value": "xhigh", "name": "Extra high"},
 ]
 
 

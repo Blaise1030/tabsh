@@ -1084,7 +1084,7 @@ mod tests {
             .iter()
             .map(|l| l["name"].as_str().unwrap())
             .collect();
-        assert_eq!(levels, ["Low", "Medium", "High", "Xhigh"]);
+        assert_eq!(levels, ["Low", "Medium", "High", "Extra high"]);
         assert_eq!(
             options[0]["options"][0]["description"],
             "Request permission before making changes"
@@ -1160,7 +1160,7 @@ mod tests {
         assert_eq!(options[1]["current"], "smart");
         assert_eq!(options[0]["current"], "ask");
         assert_eq!(options[2]["current"], "standard");
-        assert_eq!(options[2]["options"][1]["name"], "Extended");
+        assert_eq!(options[2]["options"][1]["name"], "Extended thinking");
 
         let (_, body) = req(
             &st,

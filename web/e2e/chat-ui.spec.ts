@@ -940,7 +940,7 @@ test('the Reasoning group lists the agent levels, sets one and follows the model
 
   // F3.1: the agent's levels, in its order and names, the current one checked;
   // the heading says whose levels they are.
-  await expect(levels.getByRole('radio')).toHaveText(['Low', 'Medium', 'High', 'Xhigh']);
+  await expect(levels.getByRole('radio')).toHaveText(['Low', 'Medium', 'High', 'Extra high']);
   await expect(levels.getByRole('radio', { name: 'Medium', exact: true })).toBeChecked();
   await expect(levels.getByRole('radio', { name: 'High', exact: true })).not.toBeChecked();
   await expect(dialog.getByRole('heading', { name: /Reasoning/ })).toContainText('Fast');
@@ -954,26 +954,39 @@ test('the Reasoning group lists the agent levels, sets one and follows the model
   await expect(levels.getByRole('radio', { name: 'High', exact: true })).toBeChecked();
   await expect(dialog).toBeVisible();
 
-  // F3.5: ArrowDown moves focus to the next level and checks it.
-  await expect(levels.getByRole('radio', { name: 'High', exact: true })).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(levels.getByRole('radio', { name: 'Xhigh', exact: true })).toBeFocused();
-  await expect(levels.getByRole('radio', { name: 'Xhigh', exact: true })).toBeChecked();
-  await expect(model).toContainText('Fast Xhigh');
-
-  // The agent holds it.
+  // The agent holds it, and the dialog shows the agent's level on reopening.
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await sendChat(page, 'which config');
-  await expect(chat(page)).toContainText('reasoning_effort=xhigh');
+  await expect(chat(page)).toContainText('reasoning_effort=high');
+  await model.click();
+  await expect(levels.getByRole('radio', { name: 'High', exact: true })).toBeChecked();
+
+  // F3.5: ArrowDown moves focus to the next level and checks it, one at a time
+  // from the top of the list, and the level it leaves is no longer checked.
+  const radio = (name: string) => levels.getByRole('radio', { name, exact: true });
+  await radio('Low').click();
+  await expect(model).toContainText('Fast Low');
+  await page.keyboard.press('ArrowDown');
+  await expect(radio('Medium')).toBeFocused();
+  await expect(radio('Medium')).toBeChecked();
+  await expect(radio('Low')).not.toBeChecked();
+  await expect(model).toContainText('Fast Medium');
+  await page.keyboard.press('ArrowDown');
+  await expect(radio('High')).toBeFocused();
+  await expect(radio('High')).toBeChecked();
+  await expect(radio('Medium')).not.toBeChecked();
+  await expect(model).toContainText('Fast High');
 
   // F3.3: another model brings its own levels, and the heading names it.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
   await model.click();
   await dialog.getByRole('option', { name: 'Smart' }).click();
   await expect(dialog).toBeHidden();
   await expect(model).toContainText('Smart Standard');
   await model.click();
-  await expect(levels.getByRole('radio')).toHaveText(['Standard', 'Extended']);
+  await expect(levels.getByRole('radio')).toHaveText(['Standard', 'Extended thinking']);
   await expect(levels.getByRole('radio', { name: 'Standard', exact: true })).toBeChecked();
   await expect(dialog.getByRole('heading', { name: /Reasoning/ })).toContainText('Smart');
 });
