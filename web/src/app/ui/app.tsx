@@ -15,18 +15,16 @@ import {
   layout,
   toggleDrawerExpanded,
 } from '../board/view.tsx';
-import { open as explorerOpen, toggleExplorer } from '../explorer/explorer.ts';
-import { DIVIDER, Sidebar } from '../explorer/sidebar.tsx';
-import { paneShown } from '../files/open.tsx';
+import { DIVIDER } from '../explorer/sidebar.tsx';
 import { Button } from '../kit/button.tsx';
 import { later } from '../kit/later.tsx';
 import { cn } from '../kit/utils.ts';
 import { go } from '../nav/router.ts';
 import { Palette } from '../palette/init.ts';
+import { coversAgent, Panel, PanelButton } from '../panel/panel.tsx';
 import { grouping, TabStrip } from '../sessions/groups.tsx';
 import { KeyBar } from '../sessions/keybar.tsx';
-import { SessionBar } from '../sessions/session-bar.tsx';
-import { active, isChatCard, noTab, type Session, screen, sessionList } from '../sessions/store.ts';
+import { active, isChatCard, noTab, type Session, sessionList } from '../sessions/store.ts';
 import { TagMenuHost } from '../sessions/tags.tsx';
 import { TermHost, termSessions } from '../sessions/terminal.tsx';
 import { Welcome } from '../welcome/welcome.ts';
@@ -79,13 +77,11 @@ const ChatPanel = later(() => import('../chat/panel.tsx').then((m) => m.ChatPane
 const BAR =
   'box-border flex h-[2.625rem] items-center gap-1.5 border-0 bg-background px-2 shadow-none pointer-coarse:[&_[data-size^=icon]]:size-11';
 
-// The tab bar spans the page: a tab owns the sidebar, terminal and file pane
-// under it. On the board it keeps the Board button, Filter (once onboarded)
-// and Settings.
+// The tab bar spans the page: a tab owns the agent and the panel under it. On
+// the board it keeps the Board button, Filter (once onboarded) and Settings.
 function TabBar(): JSX.Element {
   const shown = boardShown;
   const groups = grouping;
-  const explorer = explorerOpen;
   return (
     <div
       class={cn(
@@ -122,26 +118,18 @@ function TabBar(): JSX.Element {
         pressed={groups() !== 'none'}
       />
       <FilterButton />
-      <BarButton
-        icon={icons.explorer}
-        label="Toggle file explorer"
-        title="Toggle file explorer"
-        id="explorer-btn"
-        pressed={explorer()}
-      />
+      <PanelButton />
       <BarButton icon={icons.settings} class="settings-btn" label="Settings" id="settings-btn" />
     </div>
   );
 }
 
 // The drawer's own bar, standing in for the tab bar's: close, the card's name
-// and status, the file explorer (over the sidebar, on the right) and the full
-// terminal view.
+// and status, the Panel menu (Explorer, Terminal) and the full terminal view.
 function DrawerBar(): JSX.Element {
   const drawer = boardDrawer;
   const expanded = drawerExpanded;
   const tab = active;
-  const explorer = explorerOpen;
   const title = () => {
     const s = tab();
     return s ? s.name() : '';
@@ -160,13 +148,7 @@ function DrawerBar(): JSX.Element {
       <Show when={drawer()}>
         <DrawerMoveButton session={tab} />
       </Show>
-      <BarButton
-        icon={icons.explorer}
-        label="Toggle file explorer"
-        title="Toggle file explorer"
-        pressed={explorer()}
-        onClick={toggleExplorer}
-      />
+      <PanelButton />
       <BarButton
         icon={expanded() ? icons.collapse : icons.expand}
         label={expanded() ? 'Collapse terminal' : 'Expand terminal'}
@@ -181,12 +163,12 @@ function DrawerBar(): JSX.Element {
   );
 }
 
-// The terminal layout: terminals, file pane and file sidebar.
+// The terminal layout: the agent, then the panel beside it (the Explorer,
+// terminals and files).
 function Workspace(): JSX.Element {
   const empty = noTab;
-  const pane = paneShown;
+  const covers = coversAgent;
   const terms = createMemo<Session[]>((prev) => termSessions(prev ?? []));
-  const shown = screen;
   // One chat panel per UI card (like TermHost): keep transcript state while
   // browsing other tabs so a switch never paints another card's messages.
   const chatCards = createMemo(() => sessionList().filter(isChatCard));
@@ -201,22 +183,21 @@ function Workspace(): JSX.Element {
           bottom of the screen. */}
       <div
         id="main"
-        class="flex min-w-0 flex-1 flex-col pointer-coarse:[body:has(.chat_textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))] pointer-coarse:[body:has(.term_.xterm-helper-textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))]"
+        // With the panel showing, the agent keeps 20rem: the panel is what gives way.
+        // Under 800px the panel has the screen while a tab of it is open.
+        hidden={covers()}
+        class="flex min-w-0 flex-1 flex-col [#workspace:has(#panel:not([hidden]))>&]:min-w-80 pointer-coarse:[body:has(.chat_textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))] pointer-coarse:[body:has(.term_.xterm-helper-textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))]"
       >
-        <SessionBar />
         <div id="terms" class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <div class={EMPTY} id="empty" hidden={!empty()}>
             <p>No terminals open.</p>
             <Button data-new-session="">New terminal</Button>
           </div>
           <Gate />
-          <For each={terms()}>{(s) => (isChatCard(s) ? null : <TermHost session={s} />)}</For>
+          <For each={terms()}>{(s) => (isChatCard(s) || s.parent ? null : <TermHost session={s} />)}</For>
           <For each={chatCards()}>
             {(s) => {
-              const visible = () => {
-                const on = shown();
-                return !!on && on.id === s.id;
-              };
+              const visible = () => active()?.id === s.id;
               return (
                 <div class="chat-host absolute inset-0 min-h-0 min-w-0" hidden={!visible()}>
                   <ChatPanel sessionId={s.id} agentCommand={s.card().agent} active={visible()} />
@@ -225,17 +206,9 @@ function Workspace(): JSX.Element {
             }}
           </For>
         </div>
-        <KeyBar />
+        <KeyBar under="agent" />
       </div>
-      <div id="pane-divider" class={cn(DIVIDER, 'max-[799px]:hidden')} hidden={!pane()} />
-      <aside
-        id="pane"
-        class="flex min-w-0 flex-[0_0_calc(var(--pane-width,.5)*100%)] flex-col bg-background focus:outline-none max-[799px]:absolute max-[799px]:inset-0 max-[799px]:z-5"
-        hidden={!pane()}
-        tabindex="-1"
-        aria-label="File"
-      />
-      <Sidebar />
+      <Panel />
     </div>
   );
 }

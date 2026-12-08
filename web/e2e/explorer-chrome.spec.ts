@@ -4,7 +4,7 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { cdInTerminal, expect, openApp, test } from './fixture.ts';
+import { cdInTerminal, closeExplorer, expect, openApp, openExplorer, test } from './fixture.ts';
 
 test('the heading and message follow the listing while the sidebar is open', async ({ page, daemon, twins }) => {
   const empty = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-empty-')));
@@ -17,8 +17,11 @@ test('the heading and message follow the listing while the sidebar is open', asy
   try {
     await openApp(page, daemon);
     await cdInTerminal(page, twins.alpha, 'in-alpha');
-    await page.locator('#explorer-btn').click();
-    await expect(page.locator('#explorer-btn')).toHaveAttribute('aria-pressed', 'true');
+    await openExplorer(page);
+    await expect(page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     await expect(row('alpha.md')).toBeVisible();
     await expect(heading).toHaveText('alpha');
     await expect(heading).toHaveAttribute('title', twins.alpha);
@@ -43,11 +46,11 @@ test('the heading and message follow the listing while the sidebar is open', asy
       await expect(heading).toHaveAttribute('title', twins.beta);
     });
 
-    // The sidebar's state is a saved setting, shared with the next spec.
-    await page.locator('#explorer-btn').click();
-    await expect(page.locator('#explorer')).toBeHidden();
-    await expect(page.locator('#explorer-divider')).toBeHidden();
-    await expect(page.locator('#explorer-btn')).toHaveAttribute('aria-pressed', 'false');
+    await test.step('closing the tab hides it, and the panel with it', async () => {
+      await closeExplorer(page);
+      await expect(page.locator('#explorer')).toBeHidden();
+      await expect(page.locator('#panel')).toBeHidden();
+    });
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }

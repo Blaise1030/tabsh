@@ -5,7 +5,6 @@ import {
   cleanSettings,
   DEFAULT_PROVIDERS,
   defaults,
-  EXPLORER_WIDTH,
   nextLayout,
   providerNameProblem,
 } from './schema.ts';
@@ -17,12 +16,26 @@ test('cleanSettings keeps valid values and drops unknown ones', () => {
   assert.equal(cleanSettings({ theme: 'gone' }, true).theme, 'tabsh');
   assert.equal(cleanSettings({ theme: 'webterm' }, true).theme, 'tabsh');
   assert.equal(cleanSettings({ fontSize: 17 }, true).fontSize, 13);
-  assert.equal(cleanSettings({ paneWidth: 0.9 }, true).paneWidth, 0.5);
-  assert.equal(cleanSettings({ paneWidth: 0.3 }, true).paneWidth, 0.3);
+  // The file pane's width setting is retired with the pane: a File tab sits in the panel.
+  assert.equal('paneWidth' in cleanSettings({ paneWidth: 0.3 }, true), false);
   assert.equal(cleanSettings({ typingSound: 'off' }, true).typingSound, 'off');
   assert.equal(cleanSettings({ needsInputSound: 'pop' }, true).needsInputSound, 'pop');
   assert.equal(cleanSettings({ completedSound: 'off' }, true).completedSound, 'off');
   assert.equal(cleanSettings({ completedSound: 'gone' }, true).completedSound, d.completedSound);
+});
+test('the panel is 0.45 of the drawer wide, and a stored width is clamped to 0.2 to 0.8', () => {
+  assert.equal(defaults(true).panelWidth, 0.45);
+  assert.equal(cleanSettings({}, true).panelWidth, 0.45);
+  assert.equal(cleanSettings({ panelWidth: 0.6 }, true).panelWidth, 0.6);
+  assert.equal(cleanSettings({ panelWidth: 0.2 }, true).panelWidth, 0.2);
+  assert.equal(cleanSettings({ panelWidth: 0.8 }, true).panelWidth, 0.8);
+  assert.equal(cleanSettings({ panelWidth: 0.95 }, true).panelWidth, 0.8);
+  assert.equal(cleanSettings({ panelWidth: 0.05 }, true).panelWidth, 0.2);
+  assert.equal(cleanSettings({ panelWidth: -1 }, true).panelWidth, 0.2);
+  // Not a width at all: the default.
+  assert.equal(cleanSettings({ panelWidth: '0.6' }, true).panelWidth, 0.45);
+  assert.equal(cleanSettings({ panelWidth: Number.NaN }, true).panelWidth, 0.45);
+  assert.equal(cleanSettings({ panelWidth: null }, true).panelWidth, 0.45);
 });
 test('a keybinding saved on another OS falls back to this OS default', () => {
   assert.equal(cleanSettings({ keyPalette: 'meta+KeyK' }, false).keyPalette, 'ctrl+shift+KeyK');
@@ -37,19 +50,8 @@ test('a recorded keybinding is kept if it is still allowed and free', () => {
   assert.equal(s.keyPalette, 'ctrl+shift+BracketRight');
   assert.equal(s.keyNextTab, 'ctrl+shift+ArrowRight');
 });
-test('the explorer is closed at a default width, and a stored state is kept if valid', () => {
-  const d = defaults(true);
-  assert.equal(d.explorerOpen, false);
-  assert.equal(d.explorerWidth, EXPLORER_WIDTH.default);
-  assert.equal(cleanSettings({ explorerOpen: true }, true).explorerOpen, true);
-  assert.equal(cleanSettings({ explorerOpen: 'yes' }, true).explorerOpen, false);
-  assert.equal(cleanSettings({ explorerWidth: 300 }, true).explorerWidth, 300);
-  assert.equal(cleanSettings({ explorerWidth: EXPLORER_WIDTH.min }, true).explorerWidth, EXPLORER_WIDTH.min);
-  assert.equal(cleanSettings({ explorerWidth: EXPLORER_WIDTH.max }, true).explorerWidth, EXPLORER_WIDTH.max);
-  assert.equal(cleanSettings({ explorerWidth: EXPLORER_WIDTH.min - 1 }, true).explorerWidth, d.explorerWidth);
-  assert.equal(cleanSettings({ explorerWidth: EXPLORER_WIDTH.max + 1 }, true).explorerWidth, d.explorerWidth);
-  assert.equal(cleanSettings({ explorerWidth: '300' }, true).explorerWidth, d.explorerWidth);
-});
+// The explorer's width and open settings are retired with the sidebar: the Explorer is a panel tab, its
+// width the panel's (`panelWidth`) and its being open a per-card state of the page.
 test('toggling the explorer defaults to its own combo', () => {
   assert.equal(defaults(true).keyToggleExplorer, 'meta+shift+KeyE');
   assert.equal(cleanSettings({ keyToggleExplorer: 'ctrl+shift+KeyE' }, false).keyToggleExplorer, 'ctrl+shift+KeyE');

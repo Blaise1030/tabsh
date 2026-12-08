@@ -1,14 +1,15 @@
-// The file step: the place's file is the active tab's, shown in the file
-// pane. The pane (with CodeMirror) is fetched on first use.
+// The file step: the place's file is the selected File tab's, shown in the
+// file pane (one view per card and file). The pane (with CodeMirror) is
+// fetched on first use. Which files a card has open, and their tabs, are the
+// panel's; this step tells it what it learns of a path (the daemon resolved it,
+// or it could not be read).
 
 import { render } from '@solidjs/web';
-import { createEffect, createRoot, untrack } from 'solid-js';
 import { Button } from '../kit/button.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
-import { fileAction, type Place } from '../nav/place.ts';
-import { go, here, onLeave, onPlace } from '../nav/router.ts';
+import type { Place } from '../nav/place.ts';
+import { go, onPlace } from '../nav/router.ts';
 import type { Host } from './pane.tsx';
-import { rememberedFiles, rememberFile } from './remember.ts';
 
 type Pane = typeof import('./pane.tsx');
 
@@ -19,92 +20,68 @@ let paneLoad: Promise<Pane> | null = null; // shared by clicks made while it loa
 let loadFailed = false; // a second failure reloads the page instead
 // The path last clicked: only a click may open a directory (in a new tab).
 let clicked: { tab: string; file: string } | null = null;
-const never = new AbortController().signal;
 let errorDispose: (() => void) | undefined;
 
-// Whether #pane and its divider show: the active tab has a file (pane.ts
-// derives it), or the editor couldn't load (the message says so).
-export const [paneShown, setPaneShown] = syncSignal(false);
+// What the step learns of a path, for whoever keeps the tab list.
+export type FileEvents = {
+  // The daemon resolved `requested` (a link's `src/a.rs`) to the absolute `path`.
+  resolved(card: string, requested: string, path: string): void;
+  // `path` could not be shown (gone, or a directory): it is no tab.
+  dropped(card: string, path: string): void;
+};
+let events: FileEvents = { resolved() {}, dropped() {} };
+export function onFileEvents(e: FileEvents): void {
+  events = e;
+}
+
+// The files whose tab shows an unsaved edit, by `${card}\0${path}`.
+export const [dirtyFiles, setDirtyFiles] = syncSignal<ReadonlySet<string>>(new Set());
 
 export function initFilePane(h: Host, active: () => string | null): void {
   host = h;
   activeId = active;
-  // Replacing or closing a tab's file with unsaved edits or unsent comments asks first; a tab
-  // switch doesn't (each tab keeps its file), nor does a move to another line.
-  onLeave((to, from) => {
-    const action = fileAction(from, to);
-    if (!pane || !to.tab || (action !== 'open' && action !== 'close')) return true;
-    if (pane.fileOf(to.tab) === to.file) return true;
-    // Comments stay with the tab as you open other files. Only unsaved edits
-    // block that. Closing the file still asks about unsent comments.
-    if (action === 'open') return pane.hasEdits(to.tab) ? pane.confirmDiscard(to.tab, 'edits') : true;
-    if (!pane.isDirty(to.tab)) return true;
-    return pane.confirmDiscard(to.tab);
-  });
   onPlace('file', applyFile);
-  // Refit the terminal once the pane has shown or hidden. Own root: initFilePane
-  // runs outside main's createRoot, and before the pane module's render root.
-  createRoot(() => {
-    let shown = false;
-    createEffect(paneShown, (v) => {
-      if (v === shown) return;
-      shown = v;
-      untrack(() => host.layout());
-    });
-  });
 }
 
-async function applyFile(to: Place, from: Place, signal: AbortSignal, initial: boolean) {
-  const action = fileAction(from, to);
-  if (action === 'keep') return;
+async function applyFile(to: Place, _from: Place, signal: AbortSignal, initial: boolean) {
   const tab = activeId();
-  // Another tab, or one the tab step had to correct: whatever that tab shows.
-  if (action === 'adopt' || !tab || tab !== to.tab) {
-    const file = (tab && pane?.fileOf(tab)) || null;
-    return file === to.file ? undefined : { file, line: null };
-  }
-  if (action === 'close') {
-    pane?.showFile(tab, null, null, { focus: false, signal });
-    if (!initial) host.focusTerminal();
+  const file = to.panel === 'file' ? to.file : null;
+  // No File tab selected, or one of another tab (the tab step had to correct
+  // it): every view stays hidden, and the tab keeps its files.
+  if (!file || !tab || tab !== to.tab) {
+    pane?.select(null);
     return;
   }
-  const file = to.file as string;
   const clicked_ = !initial && clicked?.tab === tab && clicked.file === file;
-  const dirTab = clicked_;
   clicked = null;
   let p: Pane;
   try {
     p = await filePane();
   } catch (err) {
     console.error(err);
-    paneLoadFailed(() => go({ tab, file, line: to.line }), loadFailed);
+    paneLoadFailed(() => void reopen(tab, file, to.line), loadFailed);
     loadFailed = true;
+    return;
+  }
+  const abs = await p.showFile(tab, file, to.line, {
+    focus: !initial,
+    signal,
+    dirTab: clicked_,
+  });
+  if (signal.aborted) return;
+  if (abs === null) {
+    events.dropped(tab, file);
     return { file: null, line: null };
   }
-  // A load the user clicked says why it failed; URL, startup and restore loads drop it quietly.
-  const quiet = initial || !clicked_;
-  const abs = await p.showFile(tab, file, to.line, { focus: !initial, signal, dirTab, quiet });
   // The daemon's absolute path, so a reload after a `cd` reopens the same file.
-  if (abs !== file) return { file: abs, line: abs ? to.line : null };
+  if (abs !== file) {
+    events.resolved(tab, file, abs);
+    return { file: abs, line: to.line };
+  }
 }
 
 export function loadedPane(): Pane | null {
   return pane;
-}
-
-// Once the router has started: reopens the files the other tabs showed
-// before a reload, and forgets those of tabs that are gone. The active tab's
-// file is the place's (main.ts puts its remembered one in the startup place).
-// The pane is only fetched if there's something to show.
-export function restoreFiles(sessionIds: string[]): void {
-  const saved = rememberedFiles();
-  for (const id of Object.keys(saved)) if (!sessionIds.includes(id)) rememberFile(id, null);
-  const { tab } = here();
-  const ids = sessionIds.filter((id) => saved[id] && id !== tab);
-  if (!ids.length) return;
-  filePane().then((p) => {
-    for (const id of ids) void p.showFile(id, saved[id], null, { focus: false, signal: never });
-  }, console.error);
 }
 
 function filePane(): Promise<Pane> {
@@ -114,7 +91,6 @@ function filePane(): Promise<Pane> {
       errorDispose = undefined;
       m.init(host);
       pane = m;
-      m.show(activeId());
       return m;
     },
     (err) => {
@@ -125,7 +101,18 @@ function filePane(): Promise<Pane> {
   return paneLoad;
 }
 
-// A clicked path: a move to it, in its tab.
+// A File tab's file, once more, outside a navigation: the editor's retry.
+async function reopen(tab: string, file: string, line: number | null): Promise<void> {
+  try {
+    const p = await filePane();
+    await p.showFile(tab, file, line, { focus: true, signal: new AbortController().signal });
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+// A clicked path: a move to it, in its tab (the Explorer's, if that is where it
+// was clicked, stays open behind it).
 export function openInPane(s: { id: string; closed: boolean }, f: { text: string; line?: number }): void {
   if (s.closed) return;
   clicked = { tab: s.id, file: f.text };
@@ -136,7 +123,7 @@ export function openInPane(s: { id: string; closed: boolean }, f: { text: string
 // Chrome remembers a failed import(), so a second failure reloads the page
 // instead; the shells survive that.
 function paneLoadFailed(retry: () => void, retried: boolean): void {
-  const box = document.getElementById('pane') as HTMLElement;
+  const box = document.getElementById('files') as HTMLElement;
   errorDispose?.();
   errorDispose = render(
     () => (
@@ -146,7 +133,6 @@ function paneLoadFailed(retry: () => void, retried: boolean): void {
           onClick={() => {
             if (retried) return location.reload();
             pane = paneLoad = null;
-            setPaneShown(false);
             errorDispose?.();
             errorDispose = undefined;
             box.replaceChildren();
@@ -159,5 +145,15 @@ function paneLoadFailed(retry: () => void, retried: boolean): void {
     ),
     box,
   );
-  setPaneShown(true);
+}
+
+// The editor's own unsaved-edits check, for the tab strip: asks before a File
+// tab is closed. True when the tab may go.
+export function confirmClose(card: string, path: string): boolean {
+  return pane?.confirmDiscard(card, path) ?? true;
+}
+
+// Drops a File tab's view; its comments stay with the card.
+export function forgetFile(card: string, path: string): void {
+  pane?.forgetFile(card, path);
 }

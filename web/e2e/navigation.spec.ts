@@ -3,11 +3,11 @@
 // tab, or a tab closed elsewhere, falls back to a shown tab with the URL
 // fixed by a replace. Each test starts from one tab: the daemon is shared by
 // the worker.
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
-import { cdInTerminal, expect, newTab, openApp, setOnboarded, termCellPoint, test, typeInTerminal } from './fixture.ts';
+import { cdInTerminal, expect, newTab, openApp, openExplorer, setOnboarded, termCellPoint, test, typeInTerminal } from './fixture.ts';
 
 const tabs = (page: Page) => page.locator('#tabs .tab:not(.mirror)');
 const urlTab = (page: Page) => new URL(page.url()).searchParams.get('tab');
@@ -112,8 +112,10 @@ test('the board is a place', async ({ page, daemon }) => {
   expect(new URL(page.url()).searchParams.get('view')).toBe('board');
 });
 
-// Files: the active tab's file and line are part of the place.
-const pane = (page: Page) => page.locator('#pane');
+// Files: the selected File tab and its line are part of the place.
+const pane = (page: Page) => page.locator('#panel');
+const fileTab = (page: Page, name: string) => pane(page).getByRole('tab', { name, exact: true });
+const fileTabs = (page: Page) => pane(page).getByRole('tab');
 const urlFile = (page: Page) => new URL(page.url()).searchParams.get('file');
 const urlLine = (page: Page) => new URL(page.url()).searchParams.get('line');
 
@@ -133,7 +135,7 @@ async function openLink(page: Page, typed: string, shown: string): Promise<void>
     } finally {
       await page.keyboard.up('ControlOrMeta');
     }
-    await expect(page.locator('#pane .pane-head')).toContainText(name, { timeout: 1_000 });
+    await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText(name, { timeout: 1_000 });
   }).toPass({ timeout: 10_000 });
 }
 
@@ -148,70 +150,198 @@ test('a file and line survive a reload', async ({ page, daemon, project }) => {
 
   await page.reload();
   await expect(pane(page)).toBeVisible();
-  await expect(page.locator('#pane .pane-head')).toContainText('main.rs');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('main.rs');
   expect(page.url()).toBe(url);
 });
 
-test('Back closes the file, Forward reopens it', async ({ page, daemon, project }) => {
+test('a reload reopens the card\'s files, with the same one selected', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
+  await openLink(page, 'README.md', 'README.md');
+  await openLink(page, 'src/main.rs', 'src/main.rs');
+  await expect(fileTabs(page)).toHaveCount(2);
+  const url = page.url();
+
+  await page.reload();
+  await expect(fileTabs(page)).toHaveCount(2);
+  await expect(fileTab(page, 'README.md')).toBeVisible();
+  await expect(fileTab(page, 'main.rs')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('main.rs');
+  expect(page.url()).toBe(url);
+
+  // The other tab loads when it is picked.
+  await fileTab(page, 'README.md').click();
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('README.md');
+});
+
+test('a card\'s file kept by an earlier version (tabsh.files) reopens once, and moves to tabsh.panel', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  const tab = await onTab(page, 0);
+  await page.evaluate(
+    ([id, file]) => {
+      localStorage.removeItem('tabsh.panel');
+      localStorage.setItem('tabsh.files', JSON.stringify({ [id]: file }));
+    },
+    [tab, `${project}/README.md`],
+  );
+  await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${tab}`);
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('README.md');
+  const kept = await page.evaluate(() => ({
+    panel: localStorage.getItem('tabsh.panel'),
+    legacy: localStorage.getItem('tabsh.files'),
+  }));
+  expect(JSON.parse(kept.panel as string)[tab]).toEqual({ files: [`${project}/README.md`] });
+  expect(kept.legacy).toBeNull();
+});
+
+test('a path link opens a File tab and the panel; a second file opens a second tab beside it', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await cdInTerminal(page, project, 'in-project');
+  await expect(pane(page)).toBeHidden();
+
+  await openLink(page, 'README.md', 'README.md');
+  await expect(pane(page)).toBeVisible();
+  await expect(fileTabs(page)).toHaveCount(1);
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/README.md`);
+
+  await openLink(page, 'src/main.rs', 'src/main.rs');
+  await expect(fileTabs(page)).toHaveCount(2);
+  await expect(fileTab(page, 'main.rs')).toHaveAttribute('aria-selected', 'true');
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'false');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
+
+  // Switching is a click on a tab, and the other tab stays.
+  await fileTab(page, 'README.md').click();
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('README.md');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/README.md`);
+  await expect(fileTabs(page)).toHaveCount(2);
+});
+
+test('a relative link after a cd opens the file of the new folder, not the open one of the same name', async ({ page, daemon, twins }) => {
+  writeFileSync(path.join(twins.alpha, 'README.md'), '# in alpha\n');
+  writeFileSync(path.join(twins.beta, 'README.md'), '# in beta\n');
+  await openApp(page, daemon);
+  await cdInTerminal(page, twins.alpha, 'in-alpha');
+  await openLink(page, 'README.md', 'README.md');
+  await expect.poll(() => urlFile(page)).toBe(`${twins.alpha}/README.md`);
+  await expect(fileTabs(page)).toHaveCount(1);
+
+  await cdInTerminal(page, twins.beta, 'in-beta');
+  await openLink(page, 'README.md', 'README.md');
+  await expect.poll(() => urlFile(page)).toBe(`${twins.beta}/README.md`);
+  await expect(fileTabs(page)).toHaveCount(2);
+  await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content, #panel .pane-view:not([hidden]) .pane-frame')).toHaveCount(1);
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-path')).toHaveAttribute('title', `${twins.beta}/README.md`);
+});
+
+test('opening a file that is open selects its tab and scrolls to the line', async ({ page, daemon, project }) => {
+  writeFileSync(path.join(project, 'long.txt'), Array.from({ length: 300 }, (_, i) => `row ${i + 1}`).join('\n') + '\n');
+  await openApp(page, daemon);
+  await cdInTerminal(page, project, 'in-project');
+  await openLink(page, "long.txt':3'", 'long.txt:3');
+  await openLink(page, 'README.md', 'README.md');
+  await expect(fileTabs(page)).toHaveCount(2);
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+
+  await openLink(page, "long.txt':240'", 'long.txt:240');
+  await expect(fileTabs(page)).toHaveCount(2); // no third tab
+  await expect(fileTab(page, 'long.txt')).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => urlLine(page)).toBe('240');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content')).toContainText('row 240');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content')).not.toContainText(/\brow 3\b/);
+
+  // The tab that is selected already: another line moves it, with no new tab.
+  await openLink(page, "long.txt':10'", 'long.txt:10');
+  await expect(fileTabs(page)).toHaveCount(2);
+  await expect.poll(() => urlLine(page)).toBe('10');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content')).toContainText('row 10');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content')).not.toContainText(/\brow 240\b/);
+});
+
+test('Back returns to the previous File tab, Forward to the next', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await cdInTerminal(page, project, 'in-project');
+  await openLink(page, 'README.md', 'README.md');
   await openLink(page, 'src/main.rs', 'src/main.rs');
   await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
 
   await page.goBack();
-  await expect(pane(page)).toBeHidden();
-  expect(urlFile(page)).toBeNull();
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('README.md');
+  expect(urlFile(page)).toBe(`${project}/README.md`);
+  // Moving between tabs closes nothing.
+  await expect(fileTabs(page)).toHaveCount(2);
 
   await page.goForward();
-  await expect(page.locator('#pane .pane-head')).toContainText('main.rs');
+  await expect(fileTab(page, 'main.rs')).toHaveAttribute('aria-selected', 'true');
   expect(urlFile(page)).toBe(`${project}/src/main.rs`);
 });
 
-test('unsaved edits ask before Back', async ({ page, daemon, project }) => {
+test('closing a File tab with unsaved edits asks; declining keeps the tab and the edit', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
+  await openLink(page, 'README.md', 'README.md');
   await openLink(page, 'src/main.rs', 'src/main.rs');
   await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
-  await page.locator('#pane .cm-content').click();
+  await page.locator('#panel .pane-view:not([hidden]) .cm-content').click();
   await page.keyboard.press('ControlOrMeta+E');
   await page.keyboard.press('End');
   await page.keyboard.type('// edited');
-  await expect(page.locator('#pane .pane-dot')).toBeVisible();
-  // The cursor's line joins the place by a replace, up to 300 ms after the
-  // click: the place Back must keep is the one with it.
-  await expect.poll(() => new URL(page.url()).searchParams.get('line')).not.toBeNull();
-  const url = page.url();
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-dot')).toBeVisible();
 
   const asked: string[] = [];
   page.once('dialog', (d) => {
     asked.push(d.message());
     void d.dismiss();
   });
-  await page.evaluate(() => navigation.back().finished.catch(() => {}));
+  await pane(page).getByRole('button', { name: 'Close main.rs' }).click();
   await expect.poll(() => asked.length).toBe(1);
-  await expect(page.locator('#pane .cm-content')).toContainText('// edited');
-  await expect.poll(() => page.url()).toBe(url);
+  expect(asked[0]).toContain('main.rs');
+  await expect(fileTabs(page)).toHaveCount(2);
+  await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content')).toContainText('// edited');
 
-  await page.evaluate(() => (navigation.canGoForward ? navigation.forward().finished.catch(() => {}) : undefined));
-  await expect(page.locator('#pane .cm-content')).toContainText('// edited');
-  expect(page.url()).toBe(url);
+  // The edit is main.rs's, not the selected tab's: closing it from another tab asks too.
+  await fileTab(page, 'README.md').click();
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  page.once('dialog', (d) => {
+    asked.push(d.message());
+    void d.dismiss();
+  });
+  await pane(page).getByRole('button', { name: 'Close main.rs' }).click();
+  await expect.poll(() => asked.length).toBe(2);
+  await expect(fileTabs(page)).toHaveCount(2);
+
+  // Another tab's close asks nothing: only edits are at stake, and they are in main.rs.
+  await pane(page).getByRole('button', { name: 'Close README.md' }).click();
+  await expect(fileTabs(page)).toHaveCount(1);
+
+  page.once('dialog', (d) => void d.accept());
+  await pane(page).getByRole('button', { name: 'Close main.rs' }).click();
+  await expect(pane(page)).toBeHidden();
+  expect(urlFile(page)).toBeNull();
 });
 
 test('rapid Back keeps the latest', async ({ page, daemon, project }) => {
+  writeFileSync(path.join(project, 'src/lib.rs'), 'pub fn lib() {}\n');
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
   await openLink(page, 'README.md', 'README.md');
   await expect.poll(() => urlFile(page)).toBe(`${project}/README.md`);
   await openLink(page, 'src/main.rs', 'src/main.rs');
   await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
+  await openLink(page, 'src/lib.rs', 'src/lib.rs');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/src/lib.rs`);
 
-  // The second Back starts while the first is still loading README.
+  // The second Back starts while the first is still moving.
   await page.evaluate(async () => {
     await navigation.back().committed;
     await navigation.back().finished.catch(() => {});
   });
-  await expect(pane(page)).toBeHidden();
-  expect(urlFile(page)).toBeNull();
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  expect(urlFile(page)).toBe(`${project}/README.md`);
+  await expect(fileTabs(page)).toHaveCount(3);
 });
 
 test('a deleted file is dropped quietly', async ({ page, daemon, project }) => {
@@ -219,14 +349,87 @@ test('a deleted file is dropped quietly', async ({ page, daemon, project }) => {
   await cdInTerminal(page, project, 'in-project');
   await openLink(page, 'README.md', 'README.md');
   await expect.poll(() => urlFile(page)).toBe(`${project}/README.md`);
-  await page.locator('#pane .pane-head button[aria-label="Close file"]').click();
-  await expect(pane(page)).toBeHidden();
-  expect(urlFile(page)).toBeNull();
+  await openLink(page, 'src/main.rs', 'src/main.rs');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
+  await expect(fileTabs(page)).toHaveCount(2);
   rmSync(path.join(project, 'README.md'));
 
-  await page.goBack();
-  await expect.poll(() => urlFile(page)).toBeNull();
-  await expect(pane(page)).toBeHidden();
+  // A reload finds README gone from disk: it is dropped with the rest of the card's
+  // files, not left as a tab that fails when it is picked (F8.1).
+  await page.reload();
+  await expect(fileTab(page, 'main.rs')).toHaveAttribute('aria-selected', 'true');
+  await expect(fileTab(page, 'README.md')).toHaveCount(0);
+  await expect(fileTabs(page)).toHaveCount(1);
+  await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('main.rs');
+});
+
+test('a file deleted while its tab is open is dropped quietly when the tab is picked', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await cdInTerminal(page, project, 'in-project');
+  await openLink(page, 'README.md', 'README.md');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/README.md`);
+  await openLink(page, 'src/main.rs', 'src/main.rs');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
+  await expect(fileTabs(page)).toHaveCount(2);
+  // README is a tab that is not loaded; it goes missing while the page is open (after the
+  // reload's own check of the card's files has found it there).
+  const checked = page.waitForResponse((r) => r.request().method() === 'HEAD' && r.url().includes('README.md'));
+  await page.reload();
+  await checked;
+  await expect(fileTabs(page)).toHaveCount(2);
+  rmSync(path.join(project, 'README.md'));
+  await fileTab(page, 'README.md').click();
+  await expect(fileTab(page, 'README.md')).toHaveCount(0);
+  await expect(fileTabs(page)).toHaveCount(1);
+  await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
+});
+
+test('a deleted file that is selected is dropped quietly too, and the other tab takes the selection', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await cdInTerminal(page, project, 'in-project');
+  await openLink(page, 'README.md', 'README.md');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/README.md`);
+  await openLink(page, 'src/main.rs', 'src/main.rs');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
+  await expect(fileTabs(page)).toHaveCount(2);
+  rmSync(path.join(project, 'src/main.rs'));
+
+  await page.reload();
+  await expect(fileTab(page, 'main.rs')).toHaveCount(0);
+  await expect(fileTabs(page)).toHaveCount(1);
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/README.md`);
+});
+
+test('the Explorer tab is kept for the card across a reload, selected or not (F8.1)', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await cdInTerminal(page, project, 'in-project');
+  await openExplorer(page);
+  await openLink(page, 'README.md', 'README.md');
+  await expect.poll(() => urlFile(page)).toBe(`${project}/README.md`);
+  const explorer = pane(page).getByRole('tab', { name: 'Explorer', exact: true });
+  await expect(explorer).toHaveAttribute('aria-selected', 'false');
+
+  // The URL selects the file, and the Explorer, which it does not name, is still a tab.
+  await page.reload();
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  await expect(explorer).toHaveAttribute('aria-selected', 'false');
+
+  // Closed, it stays closed.
+  await page.getByRole('button', { name: 'Close Explorer', exact: true }).click();
+  await expect(explorer).toHaveCount(0);
+  await page.reload();
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  await expect(explorer).toHaveCount(0);
 });
 
 test('steps an overtaken Back never ran still run', async ({ page, daemon, project }) => {
@@ -241,7 +444,7 @@ test('steps an overtaken Back never ran still run', async ({ page, daemon, proje
   const q = new URLSearchParams(new URL(page.url()).search);
   q.set('file', `${project}/src/main.rs`);
   await page.evaluate((s) => navigation.navigate(`?${s}`).finished, q.toString());
-  await expect(page.locator('#pane .pane-head')).toContainText('main.rs');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('main.rs');
 
   // The first Back (to README, board open) is overtaken while README loads;
   // the second (board closed) must still show README.
@@ -251,7 +454,7 @@ test('steps an overtaken Back never ran still run', async ({ page, daemon, proje
   });
   await expect(page.locator('#board')).toBeHidden();
   expect(urlFile(page)).toBe(`${project}/README.md`);
-  await expect(page.locator('#pane .pane-head')).toContainText('README.md');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('README.md');
 });
 
 test('a tab switch overtaken mid-load is still undone', async ({ page, daemon, project }) => {
@@ -264,7 +467,7 @@ test('a tab switch overtaken mid-load is still undone', async ({ page, daemon, p
     (u) => navigation.navigate(u).finished,
     `?view=terms&tab=${b}&file=${encodeURIComponent(`${project}/README.md`)}`,
   );
-  await expect(page.locator('#pane .pane-head')).toContainText('README.md');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('README.md');
   await tabs(page).nth(0).click();
   await onTab(page, 0);
   await expect(pane(page)).toBeHidden();
@@ -282,37 +485,50 @@ test('a tab switch overtaken mid-load is still undone', async ({ page, daemon, p
   expect(urlFile(page)).toBeNull();
   await expect(pane(page)).toBeHidden();
 
-  // B kept README, and a switch to it puts README in the URL.
+  // B kept README, and a switch to it brings its File tabs back (and one of them into the URL).
   await tabs(page).nth(1).click();
-  await expect.poll(() => urlFile(page)).toBe(`${project}/README.md`);
-  await expect(page.locator('#pane .pane-head')).toContainText('README.md');
+  await expect(fileTab(page, 'README.md')).toBeVisible();
+  await expect.poll(() => urlFile(page)).not.toBeNull();
+  const shownFile = path.basename(urlFile(page) as string);
+  await expect(fileTab(page, shownFile)).toHaveAttribute('aria-selected', 'true');
 });
 
-test('Back closes the explorer and saves it', async ({ page, daemon }) => {
+// The Explorer is a panel tab: selecting it is a step of history, so Back from a
+// File tab returns to it and Forward goes on to the file again.
+test('Back from a file returns to the Explorer tab, Forward to the file', async ({ page, daemon, project }) => {
+  const explorerTab = page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true });
+  const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
   await openApp(page, daemon);
-  await page.locator('#explorer-btn').click();
-  await expect(page.locator('#explorer')).toBeVisible();
-  await expect.poll(() => new URL(page.url()).searchParams.get('explorer')).toBe('1');
+  await cdInTerminal(page, project, 'in-project');
+  await openExplorer(page);
+  await expect.poll(() => new URL(page.url()).searchParams.get('panel')).toBe('explorer');
+  await row('README.md').click();
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => new URL(page.url()).searchParams.get('panel')).toBe('file');
+
   await page.goBack();
+  await expect(explorerTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#explorer')).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get('panel')).toBe('explorer');
+  // Going back past a selection never closes a tab.
+  await expect(fileTab(page, 'README.md')).toHaveCount(1);
+
+  await page.goForward();
+  await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#explorer')).toBeHidden();
-  const headers = { Authorization: `Bearer ${daemon.token}` };
-  await expect
-    .poll(async () => ((await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json()) as { explorerOpen: boolean }).explorerOpen)
-    .toBe(false);
 });
 
 test("settings from the daemon don't move you", async ({ page, daemon }) => {
   await openApp(page, daemon);
-  await page.locator('#explorer-btn').click();
-  await expect(page.locator('#explorer')).toBeVisible();
+  await openExplorer(page);
   const headers = { Authorization: `Bearer ${daemon.token}` };
   const got = await page.request.get(`${daemon.baseUrl}/api/settings`, { headers });
   const settings = (await got.json()) as Record<string, unknown>;
-  await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...settings, explorerOpen: false } });
+  await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: settings });
   await page.evaluate(() => dispatchEvent(new Event('focus')));
   await page.waitForTimeout(300);
   await expect(page.locator('#explorer')).toBeVisible();
-  expect(new URL(page.url()).searchParams.get('explorer')).toBe('1');
+  expect(new URL(page.url()).searchParams.get('panel')).toBe('explorer');
 });
 
 // The palette: opening it is a push, its pages replace, and closing it never
@@ -462,31 +678,14 @@ test("Back after a palette action goes to the place before it, not past it", asy
   await expect.poll(() => paletteOpen(page)).toBe(false);
   await expect(page.locator('#explorer')).toBeVisible();
   await page.locator('.term.active').click();
+  const entry = () => page.evaluate(() => navigation.currentEntry?.index ?? -1);
+  const at = await entry();
   await page.keyboard.press(backKey);
-  await expect(page.locator('#explorer')).toBeHidden();
+  // Back moved one entry, to the one before the action: this tab's, not the one before it. The
+  // panel still holds its Explorer tab, which a place without a selection falls back to.
+  await expect.poll(entry).toBe(at - 1);
   expect(urlTab(page)).toBe(b);
-});
-
-test('a refused Go back leaves the palette openable', async ({ page, daemon, project }) => {
-  await openApp(page, daemon);
-  await cdInTerminal(page, project, 'in-project');
-  await openLink(page, 'src/main.rs', 'src/main.rs');
-  await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
-  await page.locator('#pane .cm-content').click();
-  await page.keyboard.press('ControlOrMeta+E');
-  await page.keyboard.press('End');
-  await page.keyboard.type('// edited');
-  await expect(page.locator('#pane .pane-dot')).toBeVisible();
-
-  await page.locator('#settings-btn').click();
-  await expect.poll(() => paletteOpen(page)).toBe(true);
-  page.once('dialog', (d) => void d.dismiss());
-  await page.locator('#palette-input').fill('go back');
-  await page.keyboard.press('Enter');
-  await expect.poll(() => paletteOpen(page)).toBe(false);
-  await expect.poll(() => urlPalette(page)).toBeNull();
-  await page.locator('#settings-btn').click();
-  await expect.poll(() => paletteOpen(page)).toBe(true);
+  await expect(page.locator('#explorer')).toBeVisible();
 });
 
 test('a fresh launch reopens the remembered file and keeps the keyboard in the terminal', async ({ page, daemon, project }) => {
@@ -498,7 +697,7 @@ test('a fresh launch reopens the remembered file and keeps the keyboard in the t
   // A terminal launch: no tab or file in the URL.
   await page.goto(`${daemon.baseUrl}/app/?view=terms`);
   await expect(page.locator('#tabs .tab').first()).toBeVisible();
-  await expect(page.locator('#pane .pane-head')).toContainText('main.rs');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('main.rs');
   await expect.poll(() => urlFile(page)).toBe(`${project}/src/main.rs`);
   // Give a stray focus() time to land, then check where the keyboard is.
   await page.waitForTimeout(500);
@@ -512,24 +711,33 @@ const inActiveTerm = (page: Page) => page.evaluate(() => !!document.activeElemen
 const explorerKey = process.platform === 'darwin' ? 'Meta+Shift+KeyE' : 'Control+Shift+KeyE';
 const forwardKey = process.platform === 'darwin' ? 'Control+Shift+Equal' : 'Alt+Shift+ArrowRight';
 
-test('Back and Forward in the same tab keep the keyboard in the terminal', async ({ page, daemon }) => {
+test('Back and Forward in the same tab keep the keyboard in the terminal', async ({ page, daemon, project }) => {
+  const explorerTab = page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true });
   await openApp(page, daemon);
   await onTab(page, 0);
+  await cdInTerminal(page, project, 'in-project');
   await page.locator('.term.active').click();
   await page.keyboard.press(explorerKey);
   await expect(page.locator('#explorer')).toBeVisible();
   await expect.poll(() => inActiveTerm(page)).toBe(true);
-
-  await page.keyboard.press(backKey);
-  await expect(page.locator('#explorer')).toBeHidden();
+  await openLink(page, 'src/main.rs', 'src/main.rs');
+  await expect(explorerTab).toHaveAttribute('aria-selected', 'false');
+  // A clicked link takes the keyboard into its file; the moves below are the ones that must not.
+  await page.locator('.term.active').click();
   await expect.poll(() => inActiveTerm(page)).toBe(true);
 
-  await page.keyboard.press(forwardKey);
+  await page.keyboard.press(backKey);
+  await expect(explorerTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#explorer')).toBeVisible();
   await expect.poll(() => inActiveTerm(page)).toBe(true);
 
-  await page.goBack();
+  await page.keyboard.press(forwardKey);
+  await expect(explorerTab).toHaveAttribute('aria-selected', 'false');
   await expect(page.locator('#explorer')).toBeHidden();
+  await expect.poll(() => inActiveTerm(page)).toBe(true);
+
+  await page.goBack();
+  await expect(explorerTab).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => inActiveTerm(page)).toBe(true);
 });
 
@@ -544,20 +752,22 @@ test('closing the palette gives the keyboard back to the terminal', async ({ pag
   await expect.poll(() => urlPalette(page)).toBeNull();
   await expect.poll(() => inActiveTerm(page)).toBe(true);
 
-  // "Go back" from the palette, staying on the tab: the explorer closes.
+  // "Go back" from the palette, staying on the tab: the place before the explorer
+  // names no selection, so the panel's Explorer tab is selected again.
   await page.keyboard.press(explorerKey);
   await expect(page.locator('#explorer')).toBeVisible();
   await page.locator('#settings-btn').click();
   await expect.poll(() => paletteOpen(page)).toBe(true);
   await page.locator('#palette-input').fill('go back');
   await page.keyboard.press('Enter');
-  await expect(page.locator('#explorer')).toBeHidden();
   await expect.poll(() => paletteOpen(page)).toBe(false);
+  await expect(page.locator('#explorer')).toBeVisible();
   await expect.poll(() => inActiveTerm(page)).toBe(true);
 });
 
-// Closing the explorer while the keyboard is inside it must not strand focus
-// on <body>: the router resets nothing, so the explorer's step hands it back.
+// Hiding the explorer while the keyboard is inside it must not strand focus
+// on <body>: the router resets nothing, so the explorer hands it back. The
+// shortcut closes its tab.
 test('closing the explorer from the tree gives the keyboard back to the terminal', async ({ page, daemon, project }) => {
   const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
   const settled = () => page.evaluate(() => navigation.transition === null);
@@ -565,17 +775,28 @@ test('closing the explorer from the tree gives the keyboard back to the terminal
   await cdInTerminal(page, project, 'in-project');
   await page.locator('.term.active').click();
 
-  for (const close of ['key', 'back'] as const) {
-    await page.keyboard.press(explorerKey);
-    await expect(page.locator('#explorer')).toBeVisible();
-    await row('src').click();
-    await expect(row('src')).toBeFocused();
-    if (close === 'key') await page.keyboard.press(explorerKey);
-    else await page.goBack();
-    await expect(page.locator('#explorer')).toBeHidden();
-    await expect.poll(settled).toBe(true);
-    await expect.poll(() => inActiveTerm(page), { message: close }).toBe(true);
-  }
+  await page.keyboard.press(explorerKey);
+  await expect(page.locator('#explorer')).toBeVisible();
+  await row('src').click();
+  await expect(row('src')).toBeFocused();
+  await page.keyboard.press(explorerKey);
+  await expect(page.locator('#explorer')).toBeHidden();
+  await expect.poll(settled).toBe(true);
+  await expect.poll(() => inActiveTerm(page)).toBe(true);
+
+  // Back can hide it too: from the Explorer, with the keyboard in its tree, to the File tab it came from.
+  await page.keyboard.press(explorerKey);
+  await expect(page.locator('#explorer')).toBeVisible();
+  await row('README.md').click();
+  await expect(page.locator('#explorer')).toBeHidden();
+  await page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true }).click();
+  await row('src').click();
+  await expect(row('src')).toBeFocused();
+  await page.goBack();
+  await expect(page.locator('#explorer')).toBeHidden();
+  await expect.poll(settled).toBe(true);
+  // The File tab it returns to was opened by a click, so its editor takes the keyboard: not <body>.
+  await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
 });
 
 // A sync (here the window's `focus`) that lists a new session before the

@@ -12,17 +12,17 @@ import { LOCAL_APP, MIXED_BLOCKED } from './daemon/config.ts';
 import { keepsTokenInAddress } from './daemon/parse.ts';
 import { adoptToken } from './daemon/token.ts';
 import { initExplorer } from './explorer/explorer.ts';
-import { initFilePane, loadedPane, restoreFiles } from './files/open.tsx';
-import { rememberedFiles } from './files/remember.ts';
-import { go, startRouter } from './nav/router.ts';
+import { initFilePane, loadedPane } from './files/open.tsx';
+import { startRouter } from './nav/router.ts';
 import { initPalette } from './palette/init.ts';
+import { initPanel, restorePanel } from './panel/panel.tsx';
+import { lastFileOf } from './panel/tabs.ts';
 import { initPwa } from './pwa/register.ts';
 import { initBell } from './sessions/bell.ts';
 import { initTabGroups } from './sessions/groups.tsx';
 import {
   allTerms,
   initTabRouting,
-  initTermRouting,
   isChatCard,
   newSession,
   newTabAt,
@@ -40,7 +40,7 @@ import { applySettings, current, loadSettings, onApply, terminalOptions } from '
 import { initChime } from './sound/chime.ts';
 import { initTypingSound } from './sound/typing.ts';
 import { App } from './ui/app.tsx';
-import { initDivider, initDrawerDivider } from './ui/divider.ts';
+import { initDrawerDivider, initPanelDivider } from './ui/divider.ts';
 import { initDrop } from './ui/drop.ts';
 import { initKeyboardInset } from './ui/keyboard.ts';
 import { initWelcome } from './welcome/welcome.ts';
@@ -75,10 +75,9 @@ initFilePane(
         fontSize: current.applied.fontSize,
       };
     },
-    layout: () => onScreen() && sendSize(onScreen()!),
     newTabAt,
     focusTerminal: () => {
-      const s = onScreen();
+      const s = store.active;
       if (s) focusAgentSurface(isChatCard(s), s.id, s.term);
     },
     paste(sessionId, text) {
@@ -87,7 +86,6 @@ initFilePane(
       // A UI card has no shell. The comment goes in the composer.
       if (isChatCard(s)) {
         deliverAgentText(true, s.id, text, s.term);
-        if (onScreen() !== s) go({ term: null });
         return 'pasted';
       }
       // Without bracketed paste a shell runs each pasted line as a command,
@@ -109,7 +107,7 @@ addEventListener('beforeunload', (e) => {
 // The features' wiring runs under one owner, so their effects have a root.
 createRoot(() => {
   initTabRouting();
-  initTermRouting();
+  initPanel();
   initBell();
   initTabStrip();
   initTabLabels();
@@ -120,7 +118,7 @@ createRoot(() => {
   initChime();
   initTypingSound();
   initPalette();
-  initDivider();
+  initPanelDivider();
   initDrawerDivider();
   initDrop();
   initKeyboardInset();
@@ -130,8 +128,7 @@ createRoot(() => {
     const opts = terminalOptions(s);
     for (const { term } of allTerms()) Object.assign(term.options, opts);
     loadedPane()?.applyTheme();
-    const shown = onScreen();
-    if (shown) sendSize(shown);
+    for (const shown of onScreen()) sendSize(shown);
   });
   // Follow the system's light/dark switch live while the tabsh theme is on.
   prefersLight?.addEventListener('change', () => current.applied.theme === 'tabsh' && applySettings(current.applied));
@@ -140,13 +137,14 @@ createRoot(() => {
   // A phone resizes in bursts (the keyboard sliding in, the address bar
   // collapsing, a turn): the terminal is fitted once it settles.
   let resizeTimer = 0;
-  new ResizeObserver(() => {
+  const resized = new ResizeObserver(() => {
     window.clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(() => {
-      const s = onScreen();
-      if (s) requestAnimationFrame(() => sendSize(s));
+      for (const s of onScreen()) requestAnimationFrame(() => sendSize(s));
     }, 150);
-  }).observe(document.getElementById('terms') as HTMLElement);
+  });
+  resized.observe(document.getElementById('terms') as HTMLElement);
+  resized.observe(document.getElementById('panel-body') as HTMLElement);
   window.addEventListener('focus', () => {
     sync().catch(() => {});
     loadSettings().catch(() => {});
@@ -171,16 +169,17 @@ createRoot(() => {
     await startRouter({
       tab,
       // The board is home; a `view` query still wins, as the URL merges over
-      // this fallback. The tab's remembered file opens as part of the startup
+      // this fallback. The tab's last file opens as part of the startup
       // place, which doesn't take the keyboard. A URL naming another tab
       // drops it.
-      file: (tab && rememberedFiles()[tab]) || null,
-      explorer: current.saved.explorerOpen,
+      file: lastFileOf(tab),
     });
     openTerminalOnPhone();
     // The router has picked the active tab: attach its socket (sessions opened
     // during sync had no active tab yet, so they stayed parked).
     syncTerminalVisibility();
-    restoreFiles(store.sessions.map((s) => s.id));
+    // A failed sync leaves no sessions: every card would look gone, and its remembered tabs
+    // would be forgotten with it.
+    if (store.sessions.length) restorePanel();
   })();
 });

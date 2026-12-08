@@ -47,6 +47,9 @@ const brand =
 export const icons: Record<
   | 'board'
   | 'explorer'
+  | 'gitPullRequest'
+  | 'panel'
+  | 'terminal'
   | 'plus'
   | 'group'
   | 'listFilter'
@@ -117,6 +120,28 @@ export const icons: Record<
     <>
       <rect width="18" height="18" x="3" y="3" rx="2" />
       <path d="M9 3v18" />
+    </>
+  )),
+  // Lucide's git-pull-request: the Pull request tab.
+  gitPullRequest: lucide(() => (
+    <>
+      <circle cx="18" cy="18" r="3" />
+      <circle cx="6" cy="6" r="3" />
+      <path d="M13 6h3a2 2 0 0 1 2 2v7" />
+      <path d="M6 9v12" />
+    </>
+  )),
+  // Lucide's panel-right: the panel beside the agent.
+  panel: lucide(() => (
+    <>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M15 3v18" />
+    </>
+  )),
+  terminal: lucide(() => (
+    <>
+      <path d="M12 19h8" />
+      <path d="m4 17 6-6-6-6" />
     </>
   )),
   arrowRightToLine: lucide(() => (

@@ -271,7 +271,7 @@ test('agent markdown renders its blocks, keeps raw HTML out, and opens file path
   expect(await page.evaluate(() => (window as { __agentHtmlRan?: number }).__agentHtmlRan)).toBeUndefined();
   // The file path is a link that opens the file in the pane.
   await reply.getByRole('link', { name: readme }).click();
-  await expect(page.locator('#pane .pane-view:not([hidden]) .pane-head')).toContainText('README.md');
+  await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('README.md');
 });
 
 // F6.1: the transcript is the Chat element, each turn a Message, the user's

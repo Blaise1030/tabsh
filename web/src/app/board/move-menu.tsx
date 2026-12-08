@@ -15,7 +15,6 @@
 // card, in its new column. `card-menu.ts` loads this on first use.
 import type { JSX } from '@solidjs/web';
 import { createMemo, flush, Show } from 'solid-js';
-import { ApiError, api } from '../daemon/client.ts';
 import { Button } from '../kit/button.tsx';
 import {
   ContextMenu,
@@ -30,12 +29,13 @@ import {
 } from '../kit/context-menu.tsx';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../kit/dropdown-menu.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
-import { closeSession, type Session, type SessionInfo } from '../sessions/store.ts';
+import { closeSession, type Session } from '../sessions/store.ts';
 import { glyph, icons } from '../ui/icons.tsx';
 import { editCard, STATUS_GLYPH } from './card-menu.ts';
+import { createPr } from './create-pr.ts';
 import { STATUS_NAMES } from './glyph.ts';
 import { COLUMNS, type Status } from './model.ts';
-import { applyCard, cardOf, setStatus } from './status.ts';
+import { applyCard, markMove, setStatus, unmarkMove } from './status.ts';
 import { TagsSubmenu } from './tags-submenu.tsx';
 
 const StatusGlyph = (props: { status: Status }): JSX.Element => (
@@ -58,36 +58,6 @@ function refocus(id: string): void {
   cardEl(id)?.focus({ preventScroll: true });
 }
 
-// The cards whose pull request is being made.
-const creatingPr = new Set<string>();
-function createPr(session: Session, draft: boolean): void {
-  if (creatingPr.has(session.id)) return;
-  creatingPr.add(session.id);
-  // Open under the click gesture; set the URL after the daemon answers so
-  // a popup blocker does not swallow Create PR. The PR's page gets no hold
-  // on this one.
-  const popup = window.open('about:blank', '_blank');
-  if (popup) popup.opener = null;
-  void (async () => {
-    try {
-      const info = await api<SessionInfo>('POST', `/${session.id}/pr`, { draft });
-      if (!info) {
-        popup?.close();
-        return;
-      }
-      applyCard(session, { ...cardOf(info), prError: null });
-      if (info.pr_url && popup) popup.location.href = info.pr_url;
-      else popup?.close();
-    } catch (err) {
-      popup?.close();
-      const message = err instanceof ApiError ? err.message : "Couldn't create the pull request";
-      applyCard(session, { ...session.card(), prError: message });
-    } finally {
-      creatingPr.delete(session.id);
-    }
-  })();
-}
-
 // The rows, for one card. `refocus`: a move focuses the card again (its own
 // menu's; the drawer's button keeps focus).
 function CardMenuRows(props: { session: Session; refocus?: boolean }): JSX.Element {
@@ -96,12 +66,16 @@ function CardMenuRows(props: { session: Session; refocus?: boolean }): JSX.Eleme
   const moveTo = (status: Status) => {
     if (now() === status) return;
     const prev = s.card();
+    // This move animates: marked first, whichever of the optimistic write,
+    // the response and its echo reaches the card first takes the mark.
+    markMove(s.id, status);
     // Archive stops the shell; mark archived before Exit so the card stays.
     if (status === 'archived') applyCard(s, { ...prev, status: 'archived' });
     void setStatus(s, status)
       .then(() => props.refocus && refocus(s.id))
       .catch((err) => {
         console.error(err);
+        unmarkMove(s.id);
         if (status === 'archived') applyCard(s, prev);
       });
   };
