@@ -48,6 +48,8 @@ import { searchChoices } from './model-search.ts';
 type Props = {
   sessionId: string;
   busy: boolean;
+  /** How many turns have ended. A turn that opens and ends in one flush never shows in `busy`. */
+  ended: number;
   /** The card is on screen. A hidden panel never wakes its agent. */
   active: boolean;
   agentCommand?: string | null;
@@ -124,9 +126,9 @@ function agentOptions(props: Props) {
     },
   );
 
-  // A finished turn can change what the agent reports.
+  // A finished turn can change what the agent reports (it may have switched its own mode).
   createEffect(
-    () => ({ busy: props.busy, id: props.sessionId }),
+    () => ({ busy: props.busy, ended: props.ended, id: props.sessionId }),
     ({ id }) => void load(id),
   );
 

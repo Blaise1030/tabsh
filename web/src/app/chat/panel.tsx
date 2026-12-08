@@ -327,6 +327,7 @@ export function ChatPanel(props: {
             sessionId={props.sessionId}
             agentCommand={props.agentCommand}
             busy={busy()}
+            ended={turn().ended}
             active={isActive()}
             onError={setNotice}
           />
