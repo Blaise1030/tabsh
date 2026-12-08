@@ -93,6 +93,15 @@ pub(crate) enum AcpEvent {
     /// Stdout closed: the agent process is gone. Not a transcript chunk;
     /// the chat manager drops the live entry when it sees this.
     AgentExited,
+    /// `session/update` with `config_option_update`: the agent changed its
+    /// own options (a mode switch it made itself, say). `session_id` is the
+    /// ACP session it names, which is not always the card's. `update` is the
+    /// whole update, so the transcript keeps the agent's payload unchanged.
+    ConfigOptions {
+        session_id: String,
+        options: Value,
+        update: Value,
+    },
     Unknown {
         session_id: String,
         update: Value,
@@ -167,6 +176,11 @@ fn parse_update(session_id: &str, update: &Value) -> AcpEvent {
             session_id,
         },
         Some("session_end") => AcpEvent::SessionEnded { session_id },
+        Some("config_option_update") => AcpEvent::ConfigOptions {
+            session_id,
+            options: update.get("configOptions").cloned().unwrap_or(Value::Null),
+            update: update.clone(),
+        },
         _ => AcpEvent::Unknown {
             update: update.clone(),
             session_id,
@@ -808,6 +822,22 @@ while True:
             time.sleep(0.4)
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
+        if "flip mode" in text:
+            # The agent changes its own mode and says so. A subagent (another
+            # ACP session id) sends the same update, which is not this card's.
+            other = "code" if MODE["current"] == "ask" else "ask"
+            owner = "fake-subagent-1" if "subagent" in text else sid
+            if owner == sid:
+                MODE["current"] = other
+            options = config_options()
+            for o in options:
+                if o["id"] == "mode":
+                    o["currentValue"] = other
+            update(owner, {"sessionUpdate": "config_option_update", "configOptions": options})
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "fake reply: " + text}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if "which config" in text:
             # The agent's own state: each option's current value in its order,
             # and how many `set_config_option` calls it has taken.
@@ -918,6 +948,26 @@ pub(crate) fn fake_agent() -> (String, Vec<String>) {
 mod tests {
     use super::*;
     use crate::chat::normalize::{UiChunk, to_chunks};
+
+    #[test]
+    fn a_config_option_update_is_read_with_the_session_it_names() {
+        let update = serde_json::json!({
+            "sessionUpdate": "config_option_update",
+            "configOptions": [{"id": "mode", "currentValue": "code"}],
+        });
+        match parse_update("acp-sub-2", &update) {
+            AcpEvent::ConfigOptions {
+                session_id,
+                options,
+                update: whole,
+            } => {
+                assert_eq!(session_id, "acp-sub-2");
+                assert_eq!(options, update["configOptions"]);
+                assert_eq!(whole, update);
+            }
+            other => panic!("not a ConfigOptions: {other:?}"),
+        }
+    }
 
     #[tokio::test]
     async fn acp_client_prompt_receives_session_update() {

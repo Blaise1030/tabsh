@@ -331,6 +331,22 @@ while True:
                          "content": {"type": "text", "text": "\n\nops done"}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
+        if "flip mode" in text:
+            # The agent changes its own mode and says so. A subagent (another
+            # ACP session id) sends the same update, which is not this card's.
+            other = "code" if MODE["current"] == "ask" else "ask"
+            owner = "fake-subagent-1" if "subagent" in text else sid
+            if owner == sid:
+                MODE["current"] = other
+            options = config_options()
+            for o in options:
+                if o["id"] == "mode":
+                    o["currentValue"] = other
+            update(owner, {"sessionUpdate": "config_option_update", "configOptions": options})
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "fake reply: " + text}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if "which config" in text:
             # The agent's own state: each option's current value, in its order.
             state = " ".join("%s=%s" % (o["id"], o["currentValue"]) for o in config_options())
