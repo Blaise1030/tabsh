@@ -2,6 +2,7 @@
 // The agent is the fake ACP binary (`fake-agent` on PATH). `TABSH_TEST_ACP=1`
 // makes the daemon store that command instead of the provider's real one.
 import type { Page } from '@playwright/test';
+import type { Daemon } from './daemon.ts';
 import { dropSessions, expect, openApp, setOnboarded, TEST_PROVIDERS, test } from './fixture.ts';
 
 const card = (page: Page, name: string) => page.locator('#board .board-card').filter({ hasText: name });
@@ -235,7 +236,7 @@ test('the Model Selector search narrows the models and picks one by keys', async
 // pick the fake agent's profile (`fake-agent --profile mode-only`), opened from the board.
 async function openCardWith(
   page: Page,
-  daemon: { baseUrl: string; token: string },
+  daemon: Daemon,
   project: string,
   name: string,
   acpCommand: string,
@@ -273,7 +274,7 @@ const AGENT_MARK = 'm4 17 6-6-6-6';
 test('one Model button opens the model dialog and picks a model', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await openUiCard(page, project, 'Say hello');
-  const buttons = chat(page).getByRole('button', { name: 'Model' });
+  const buttons = chat(page).getByRole('button', { name: 'Model', exact: true });
   await expect(buttons).toHaveCount(1);
   const model = buttons;
   await expect(model).toContainText('Fast');
@@ -343,8 +344,9 @@ test('a model row shows the description the agent sent', async ({ page, daemon, 
 // button is the permissions slice's; the old mode Select still changes the mode.
 test('an agent with only a mode shows the mode on the button', async ({ page, daemon, project }) => {
   await openCardWith(page, daemon, project, 'Mode only', 'fake-agent --profile mode-only');
+  // With no model to open, the button is named for what it will hold ("Permissions") and says the mode.
   const trigger = chat(page).getByRole('button', { name: 'Permissions' });
-  await expect(trigger).toContainText('Ask');
+  await expect(trigger).toHaveText('Ask');
   await expect(chat(page).getByRole('button', { name: 'Model' })).toHaveCount(0);
   await chat(page).getByRole('combobox', { name: 'Agent mode' }).click();
   await page.getByRole('option', { name: 'Code' }).click();
@@ -365,6 +367,7 @@ test('an agent with no options shows no model button', async ({ page, daemon, pr
   await sendChat(page, 'which config');
   // The agent has no options: its echo is empty.
   await expect(chat(page)).toContainText('config:');
+  await expect(chat(page)).not.toContainText(/mode=|model=/);
   await expect(chat(page).getByRole('button', { name: 'Model' })).toHaveCount(0);
   await expect(chat(page).getByRole('button', { name: 'Permissions' })).toHaveCount(0);
   await expect(chat(page).getByRole('button', { name: 'Approvals' })).toBeVisible();
@@ -395,6 +398,14 @@ test('an older daemon without the config route still lists and sets the model', 
   expect(seen).toContain('GET models');
   expect(seen).toContain('POST model');
   expect(seen).not.toContain('POST config');
+});
+
+// F1.16: the older daemon's mode list is the other role the button can show.
+test('an older daemon gives the button the mode of an agent with no model', async ({ page, daemon, project }) => {
+  await page.route('**/api/sessions/*/chat/config', (route) => route.fulfill({ status: 404, body: '' }));
+  await openCardWith(page, daemon, project, 'Old daemon mode', 'fake-agent --profile mode-only');
+  await expect(chat(page).getByRole('button', { name: 'Permissions' })).toHaveText('Ask');
+  await expect(chat(page).getByRole('button', { name: 'Model' })).toHaveCount(0);
 });
 
 // The whole popup is on screen: a chat edge or the dock never clips it.

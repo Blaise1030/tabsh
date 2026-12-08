@@ -814,6 +814,7 @@ mod tests {
             "fake-agentx --profile none",
             "/tmp/fake-agent",
             "sh -c fake-agent",
+            "fake-agent; touch /tmp/pwned",
             "",
         ] {
             assert_eq!(

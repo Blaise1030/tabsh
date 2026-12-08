@@ -1218,7 +1218,56 @@ mod tests {
             body["message"],
             "Wait for the current turn to finish before changing the model."
         );
+        // Neither write reached the agent: end the turn and ask it.
+        let (code, _) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/stop"),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            let (code, _) = req(
+                &st,
+                Method::POST,
+                &format!("/api/sessions/{id}/chat/message"),
+                serde_json::json!({"text": "which config"}),
+            )
+            .await;
+            if code == StatusCode::ACCEPTED {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the turn never ended");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        wait_for_text(&st, &id, "config: mode=ask model=fast sets=0").await;
         st.chats.forget(&id);
+    }
+
+    #[tokio::test]
+    async fn chat_config_routes_refuse_a_foreign_origin_even_with_the_token() {
+        let st = test_state();
+        for method in [Method::GET, Method::POST] {
+            let request = Request::builder()
+                .method(method.clone())
+                .uri("/api/sessions/x/chat/config")
+                .header("Host", "127.0.0.1:7681")
+                .header("Origin", "https://evil.example")
+                .header("Authorization", format!("Bearer {}", st.token))
+                .header("Content-Type", "application/json")
+                .extension(crate::test_support::loopback_peer())
+                .body(axum::body::Body::from(
+                    serde_json::json!({"configId": "model", "value": "smart"}).to_string(),
+                ))
+                .unwrap();
+            let res = crate::state::router(st.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{method}");
+        }
     }
 
     #[tokio::test]

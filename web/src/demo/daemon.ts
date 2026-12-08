@@ -7,7 +7,7 @@
 // DEMO is answered, any other request to a daemon is refused, browser
 // storage is replaced so no pairing token (or the real app's tabs) is ever
 // read, and /demo/'s CSP blocks every connection but its own origin.
-import { type DemoChunk, demoConfig, openingFrames, recordChunk } from './chat.ts';
+import { type DemoChunk, demoConfig, demoSetConfig, openingFrames, recordChunk } from './chat.ts';
 import { DEMO } from './origin.ts';
 
 const WS_DEMO = DEMO.replace(/^http/, 'ws');
@@ -795,9 +795,8 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
       if (method === 'GET' && sub === 'models') return json(demoModels);
       if (sub === 'config') {
         if (method === 'POST') {
-          const { configId, value } = b as { configId?: string; value?: string };
-          if (configId === 'model' && demoModels.options.some((o) => o.id === value))
-            demoModels.current = value as string;
+          const { configId, value } = b as { configId?: unknown; value?: unknown };
+          return json(demoSetConfig(demoModels, configId, value));
         }
         return json(demoConfig(demoModels));
       }

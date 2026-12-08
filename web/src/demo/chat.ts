@@ -15,6 +15,12 @@ export function demoConfig(models: ChatSelect): { options: ChatConfigOption[] } 
   };
 }
 
+/** `POST …/chat/config`: a model the list offers becomes the current one; answers the refreshed config. */
+export function demoSetConfig(models: ChatSelect, configId: unknown, value: unknown): { options: ChatConfigOption[] } {
+  if (configId === 'model' && models.options.some((o) => o.id === value)) models.current = value as string;
+  return demoConfig(models);
+}
+
 /** The position a `resume` asks for, or null when it can't be honoured. */
 function resumeAt(resume: string | null, epoch: string, length: number): number | null {
   if (!resume) return null;

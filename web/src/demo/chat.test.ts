@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type ChatStreamEvent, feedSse } from '../app/chat/client.ts';
-import { chunkFrame, demoConfig, openingFrames, recordChunk } from './chat.ts';
+import { chunkFrame, demoConfig, demoSetConfig, openingFrames, recordChunk } from './chat.ts';
 
 const history = [
   { type: 'user_text', session_id: 's', text: 'hi' },
@@ -87,4 +87,27 @@ test('the demo config follows the models it is given', () => {
     model?.options.map((o) => o.id),
     ['a', 'b'],
   );
+});
+
+// `POST …/chat/config` in the demo: the picked model becomes the current one,
+// and the answer is the refreshed config, as the real daemon's is.
+test('the demo applies a picked model and answers the refreshed config', () => {
+  const models = {
+    current: 'a',
+    options: [
+      { id: 'a', name: 'Alpha' },
+      { id: 'b', name: 'Beta' },
+    ],
+  };
+  const answer = demoSetConfig(models, 'model', 'b');
+  assert.equal(models.current, 'b');
+  assert.equal(answer.options[0]?.current, 'b');
+  assert.deepEqual(answer, demoConfig(models));
+});
+
+test('the demo ignores a value its model list does not offer, or another option', () => {
+  const models = { current: 'a', options: [{ id: 'a', name: 'Alpha' }] };
+  assert.equal(demoSetConfig(models, 'model', 'nope').options[0]?.current, 'a');
+  assert.equal(demoSetConfig(models, 'effort', 'a').options[0]?.current, 'a');
+  assert.equal(models.current, 'a');
 });

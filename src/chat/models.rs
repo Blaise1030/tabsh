@@ -425,6 +425,30 @@ mod tests {
     }
 
     #[test]
+    fn roles_match_by_id_alone_when_the_option_has_no_category() {
+        let list = json!([
+            select("model", None, &["a"]),
+            select("mode", None, &["ask"]),
+            select("fast", None, &["off", "on"]),
+            select("ultracode", None, &["off", "on"]),
+        ]);
+        assert_eq!(
+            roles(&list),
+            [
+                ("model".to_string(), Some(Role::Model)),
+                ("mode".to_string(), Some(Role::Mode)),
+                ("fast".to_string(), Some(Role::Speed)),
+                ("ultracode".to_string(), Some(Role::Ultracode)),
+            ]
+        );
+        // `effort` has no id rule: only the category `thought_level` makes one.
+        assert_eq!(
+            roles(&json!([select("effort", None, &["low", "high"])])),
+            [("effort".to_string(), None)]
+        );
+    }
+
+    #[test]
     fn a_later_option_for_a_claimed_role_gets_none() {
         let list = json!([
             select("model", Some("model"), &["a"]),
@@ -445,6 +469,28 @@ mod tests {
         let cfg = parse_config_options(&list);
         assert_eq!(cfg.model().unwrap().config_id, "model");
         assert_eq!(cfg.mode().unwrap().config_id, "mode");
+
+        // The same holds for the roles that are not model and mode.
+        let list = json!([
+            select("effort", Some("thought_level"), &["low"]),
+            select("effort_2", Some("thought_level"), &["high"]),
+            select("fast", Some("speed"), &["off", "on"]),
+            select("speed_2", Some("speed"), &["off", "on"]),
+            select("ultracode", None, &["off", "on"]),
+            select("ultracode_2", None, &["off", "on"]),
+        ]);
+        assert_eq!(
+            roles(&list),
+            [
+                ("effort".to_string(), Some(Role::Effort)),
+                ("effort_2".to_string(), None),
+                ("fast".to_string(), Some(Role::Speed)),
+                ("speed_2".to_string(), None),
+                ("ultracode".to_string(), Some(Role::Ultracode)),
+                // `ultracode_2` is not the id `ultracode`: no rule matches it at all.
+                ("ultracode_2".to_string(), None),
+            ]
+        );
     }
 
     #[test]
@@ -488,6 +534,20 @@ mod tests {
                 ("mode".to_string(), Some(Role::Mode)),
             ]
         );
+    }
+
+    #[test]
+    fn an_option_without_a_role_is_listed_without_one() {
+        // Claude's `agent` select: advertised, listed, claimed by no role.
+        let cfg = parse_config_options(&json!([
+            select("model", Some("model"), &["a"]),
+            select("agent", None, &["x", "y"]),
+        ]));
+        let wire = serde_json::to_value(&cfg.0).unwrap();
+        assert_eq!(wire.as_array().unwrap().len(), 2);
+        assert_eq!(wire[1]["id"], "agent");
+        assert!(wire[1].get("role").is_none(), "{wire}");
+        assert!(wire[1].get("category").is_none(), "{wire}");
     }
 
     #[test]
