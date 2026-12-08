@@ -679,6 +679,22 @@ if "--profile" in sys.argv[1:-1]:
 MODEL = {"current": "fast"}
 MODE = {"current": "ask"}
 SETS = {"count": 0}
+# Reasoning levels are reported for the current model only: "smart" has its own.
+EFFORT = {"fast": "medium", "smart": "standard"}
+LEVELS = {
+    "fast": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"},
+             {"value": "high", "name": "High"}, {"value": "xhigh", "name": "Extra high"}],
+    "smart": [{"value": "standard", "name": "Standard"},
+              {"value": "extended", "name": "Extended thinking"}],
+}
+
+def effort_options():
+    # Named as Codex names it, so a client that guessed the id would fail.
+    model = MODEL["current"]
+    return [{
+        "id": "reasoning_effort", "name": "Reasoning effort", "category": "thought_level",
+        "currentValue": EFFORT[model], "options": LEVELS[model],
+    }]
 
 def model_options():
     return [{
@@ -709,7 +725,7 @@ def config_options():
         return mode_options()
     if PROFILE == "none":
         return []
-    return mode_options() + model_options()
+    return mode_options() + model_options() + effort_options()
 
 def config_result():
     # An agent with no options sends no `configOptions` at all.
@@ -741,6 +757,8 @@ while True:
             MODEL["current"] = params.get("value") or MODEL["current"]
         if params.get("configId") == "mode":
             MODE["current"] = params.get("value") or MODE["current"]
+        if params.get("configId") == "reasoning_effort":
+            EFFORT[MODEL["current"]] = params.get("value") or EFFORT[MODEL["current"]]
         send({"jsonrpc": "2.0", "id": mid, "result": config_result()})
     elif method == "session/prompt":
         sid = params.get("sessionId", "")

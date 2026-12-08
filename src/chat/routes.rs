@@ -1120,11 +1120,27 @@ mod tests {
             .iter()
             .map(|o| (o["id"].as_str().unwrap(), o["role"].as_str().unwrap()))
             .collect();
-        assert_eq!(seen, [("mode", "mode"), ("model", "model")]);
+        assert_eq!(
+            seen,
+            [
+                ("mode", "mode"),
+                ("model", "model"),
+                ("reasoning_effort", "effort")
+            ]
+        );
         assert_eq!(options[1]["name"], "Model");
         assert_eq!(options[1]["current"], "fast");
         assert_eq!(options[1]["options"][1]["id"], "smart");
         assert_eq!(options[0]["current"], "ask");
+        // The effort option keeps the agent's own id and level names, in its order.
+        assert_eq!(options[2]["current"], "medium");
+        let levels: Vec<_> = options[2]["options"]
+            .as_array()
+            .expect("levels")
+            .iter()
+            .map(|l| l["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(levels, ["Low", "Medium", "High", "Extra high"]);
         assert_eq!(
             options[0]["options"][0]["description"],
             "Request permission before making changes"
@@ -1192,12 +1208,15 @@ mod tests {
         )
         .await;
         assert_eq!(code, StatusCode::OK, "{body}");
-        // The reply is the refreshed list: the new model, the mode untouched.
+        // The reply is the refreshed list: the new model, the mode untouched, and
+        // the levels the agent reports for the new model.
         let options = body["options"].as_array().expect("options");
-        assert_eq!(options.len(), 2);
+        assert_eq!(options.len(), 3);
         assert_eq!(options[1]["id"], "model");
         assert_eq!(options[1]["current"], "smart");
         assert_eq!(options[0]["current"], "ask");
+        assert_eq!(options[2]["current"], "standard");
+        assert_eq!(options[2]["options"][1]["name"], "Extended thinking");
 
         let (_, body) = req(
             &st,
@@ -1208,7 +1227,41 @@ mod tests {
         .await;
         assert_eq!(body["options"][1]["current"], "smart");
         // One call reached the agent, and it took exactly model=smart.
-        agent_config(&st, &id, "config: mode=ask model=smart sets=1").await;
+        agent_config(
+            &st,
+            &id,
+            "config: mode=ask model=smart reasoning_effort=standard sets=1",
+        )
+        .await;
+        st.chats.forget(&id);
+    }
+
+    #[tokio::test]
+    async fn chat_config_post_sets_a_reasoning_level_by_the_options_own_id() {
+        let st = test_state();
+        let id = create_ui_card(&st, "hi").await;
+        move_in_progress(&st, &id).await;
+        wait_live(&st, &id).await;
+        wait_for_text(&st, &id, "fake reply: hi").await;
+
+        let (code, body) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/config"),
+            serde_json::json!({"configId": "reasoning_effort", "value": "high"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let options = body["options"].as_array().expect("options");
+        assert_eq!(options[2]["id"], "reasoning_effort");
+        assert_eq!(options[2]["current"], "high");
+        assert_eq!(options[1]["current"], "fast");
+        agent_config(
+            &st,
+            &id,
+            "config: mode=ask model=fast reasoning_effort=high sets=1",
+        )
+        .await;
         st.chats.forget(&id);
     }
 
@@ -1245,7 +1298,12 @@ mod tests {
                 "{body}: {res}"
             );
         }
-        agent_config(&st, &id, "config: mode=ask model=fast sets=0").await;
+        agent_config(
+            &st,
+            &id,
+            "config: mode=ask model=fast reasoning_effort=medium sets=0",
+        )
+        .await;
         st.chats.forget(&id);
     }
 
@@ -1308,7 +1366,12 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "the turn never ended");
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-        wait_for_text(&st, &id, "config: mode=ask model=fast sets=0").await;
+        wait_for_text(
+            &st,
+            &id,
+            "config: mode=ask model=fast reasoning_effort=medium sets=0",
+        )
+        .await;
         st.chats.forget(&id);
     }
 

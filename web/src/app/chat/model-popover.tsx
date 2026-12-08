@@ -3,6 +3,8 @@
 // list: the kit's Command in a popover, which opens on its search field, which
 // narrows the models by name or id; arrows and Enter pick, Esc closes. Only what
 // the agent advertises is drawn, and the button is disabled while a turn runs.
+// Beside the list, the agent's reasoning levels for that model are a radio
+// group; picking one changes the button's label and keeps the dialog open.
 // An older daemon with no `…/chat/config` gets its model and mode lists from the
 // routes it has.
 
@@ -13,6 +15,7 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '.
 import { InputGroupButton } from '../kit/input-group.tsx';
 import { listen } from '../kit/listen.ts';
 import { Popover, PopoverContent, PopoverTrigger } from '../kit/popover.tsx';
+import { SegmentedControl, SegmentedControlItem } from '../kit/segmented-control.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { icons, providerIcon } from '../ui/icons.tsx';
 import {
@@ -115,9 +118,22 @@ function agentOptions(props: Props) {
     ({ id }) => void load(id),
   );
 
+  // What the user last asked for, shown as checked until the agent answers, so
+  // arrow keys pressed faster than the agent replies keep the checked radio
+  // under the focused one. A pick made while a write is open waits its turn:
+  // only the last one is sent.
+  const [target, setTarget] = syncSignal<{ id: string; value: string } | null>(null);
+  let queued: { id: string; value: string } | null = null;
+
   const choose = async (option: ChatConfigOption, value: string) => {
-    if (props.busy || pending() || value === option.current) return;
+    if (props.busy || value === option.current) return;
+    if (pending()) {
+      queued = { id: option.id, value };
+      setTarget(queued);
+      return;
+    }
     setPending(true);
+    setTarget({ id: option.id, value });
     try {
       if (legacy) {
         // The old route answers with that one list: swap it in.
@@ -128,13 +144,19 @@ function agentOptions(props: Props) {
       }
       props.onError(null);
     } catch (e) {
+      queued = null;
       props.onError(e instanceof ApiError ? e.message : `Could not change the ${option.name.toLowerCase()}.`);
     } finally {
       setPending(false);
+      const next = queued;
+      queued = null;
+      setTarget(null);
+      const again = next && options().find((o) => o.id === next.id);
+      if (next && again) void choose(again, next.value);
     }
   };
 
-  return { options, pending, choose };
+  return { options, pending, target, choose };
 }
 
 /** The composer's settings button, and the dialog behind it. */
@@ -187,7 +209,7 @@ export function ModelPopover(props: Props): JSX.Element {
                 }}
               >
                 <PopoverTrigger
-                  disabled={props.busy || agent.pending()}
+                  disabled={props.busy || (agent.pending() && !open())}
                   render={(trigger) => (
                     <InputGroupButton
                       {...trigger}
@@ -203,8 +225,15 @@ export function ModelPopover(props: Props): JSX.Element {
                     </InputGroupButton>
                   )}
                 />
-                <PopoverContent aria-label="Model" side="top" align="start" initialFocus="input" class="w-64 gap-0 p-0">
+                <PopoverContent
+                  aria-label="Model"
+                  side="top"
+                  align="start"
+                  initialFocus="input"
+                  class="w-auto max-w-[calc(100vw-1rem)] flex-row gap-0 p-0"
+                >
                   <Command
+                    class="w-64 min-w-0 shrink"
                     filter={false}
                     query={query()}
                     onQueryChange={(next: string) => setQuery(next)}
@@ -250,6 +279,33 @@ export function ModelPopover(props: Props): JSX.Element {
                       </For>
                     </CommandList>
                   </Command>
+                  <Show when={roles().effort}>
+                    {(effort) => (
+                      <div class="flex w-40 shrink-0 flex-col gap-2 border-l p-2">
+                        <h3 class="flex items-baseline justify-between gap-2 px-1 text-xs">
+                          <span class="font-medium">Reasoning</span>
+                          <span class="truncate text-muted-foreground">{current()?.name ?? model().current}</span>
+                        </h3>
+                        <SegmentedControl
+                          aria-label="Reasoning"
+                          orientation="vertical"
+                          disabled={props.busy}
+                          value={agent.target()?.id === effort().id ? agent.target()?.value : effort().current}
+                          onValueChange={(value: string | null) => {
+                            if (value) void agent.choose(effort(), value);
+                          }}
+                        >
+                          <For each={effort().options} keyed={(level) => level.id}>
+                            {(level) => (
+                              <SegmentedControlItem value={level().id} class="justify-start text-left">
+                                <span class="truncate">{level().name}</span>
+                              </SegmentedControlItem>
+                            )}
+                          </For>
+                        </SegmentedControl>
+                      </div>
+                    )}
+                  </Show>
                 </PopoverContent>
               </Popover>
             );
