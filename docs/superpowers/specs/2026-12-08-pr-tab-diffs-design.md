@@ -1,7 +1,7 @@
 # The Pull request tab shows each changed file's diff
 
 - Status: approved (2026-12-08)
-- Tracker: none yet (asked for in chat; the plan files the slice items)
+- Tracker: #306
 - Areas: `src/git/` (`ops.rs`, `mod.rs`: the `/changes` answer), `src/web/pages.rs` (the lazy-load test list), `web/src/app/panel/` (`pr.tsx`, a new `diffs.tsx`, `model.ts`), `web/src/vendor/` (NEW: build stubs), `web/astro.config.mjs` (aliases), `web/src/demo/daemon.ts` (the demo's `changes` answer), `web/e2e/worktree.spec.ts`, `docs/architecture.md`
 - Repos: tabsh only
 

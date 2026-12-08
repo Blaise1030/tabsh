@@ -1,8 +1,8 @@
 # The Pull request tab shows each changed file's diff: slice plan
 
-- Status: draft
+- Status: approved (2026-12-08)
 - Spec: [docs/superpowers/specs/2026-12-08-pr-tab-diffs-design.md](../specs/2026-12-08-pr-tab-diffs-design.md) (approved 2026-12-08)
-- Parent: none yet (filed on approval)
+- Parent: #306
 
 ```mermaid
 graph LR
@@ -17,7 +17,7 @@ All four slices ship on `feat/panel-toggle-ui-polish` (PR #304), as the spec's o
 
 ## Slice 1: Read a modified file's diff (walking skeleton)
 
-- Tracker: filed on approval
+- Tracker: #307
 - Depends on: none
 - Flow: user selects the Pull request tab on a card whose branch changed tracked files → sees each as a diff (removed and added lines) under a header whose name opens the file
 - **Step 0, a go/no-go spike (its own first commit):** add `@pierre/diffs` to `web/package.json`, add the aliases and stubs, render one hard-coded patch from `diffs.tsx` behind the Pull request tab, and check three things in this repo: the build adds at most 40 files and 2 MB to `src/app-assets/`; the diff renders under `APP_CSP` with no console error and no worker; the aliased catalogs resolve (no `resolveLanguage` or theme error). **If any fails, stop and take the spec back to its gate** (the fallbacks are `@pierre/trees` with git status marks, or a minimal unified-diff renderer of our own); nothing later in this plan is built on a failed spike.
@@ -56,7 +56,7 @@ All four slices ship on `feat/panel-toggle-ui-polish` (PR #304), as the spec's o
 
 ## Slice 2: See every kind of change
 
-- Tracker: filed on approval
+- Tracker: #308
 - Depends on: S1
 - Flow: user selects the Pull request tab on a card with added, renamed and untracked files → sees each as a section, in path order, and a file git can't read as text is named with a reason
 - Acceptance criteria:
@@ -79,7 +79,7 @@ All four slices ship on `feat/panel-toggle-ui-polish` (PR #304), as the spec's o
 
 ## Slice 3: Read code in the app's colours
 
-- Tracker: filed on approval
+- Tracker: #309
 - Depends on: S1
 - Flow: user views a diff of a `.ts` file, in light then dark → sees syntax colours that follow the app
 - Acceptance criteria:
@@ -97,7 +97,7 @@ All four slices ship on `feat/panel-toggle-ui-polish` (PR #304), as the spec's o
 
 ## Slice 4: Big and binary files are named, not shown
 
-- Tracker: filed on approval
+- Tracker: #310
 - Depends on: S1, S2 (the budget is spent over the whole path-ordered list, untracked files included)
 - Flow: user views a branch that changed a binary file, a huge file and many more besides → sees each named with a reason, and the rest of the diffs still show
 - How the accounting works: S1 caps git's output at `PATCH_BUDGET`; S2 reads untracked files within what is left. S4 replaces that with one pass: collect the tracked sections (git's output split at `diff --git`) and the untracked sections' sizes (from `metadata`, before any read), merge them in path order, spend the budget in that order, and read only the untracked files that are included.
