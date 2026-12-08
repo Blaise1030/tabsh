@@ -40,24 +40,13 @@ import {
   lineSegments,
   operationsLabel,
   replaceTranscript,
-  stabilizeBlocks,
-  stabilizeSessionBlocks,
 } from './thread.ts';
 import { toolDetail, toolGroupStatus, toolStatus, toolSummary } from './tool.ts';
 import { permissionLabel } from './turn.ts';
 import { splitAttachedImages } from './user-images.ts';
 
 export type { ChatBlock, ChatLine };
-export {
-  applyChunk,
-  applyChunks,
-  chatBlocks,
-  chatLines,
-  emptyTranscript,
-  replaceTranscript,
-  stabilizeBlocks,
-  stabilizeSessionBlocks,
-};
+export { applyChunk, applyChunks, chatBlocks, chatLines, emptyTranscript, replaceTranscript };
 
 /** Shared across remounts so streaming list churn does not flash screenshots. */
 const imageUrlCache = new Map<string, Promise<string>>();

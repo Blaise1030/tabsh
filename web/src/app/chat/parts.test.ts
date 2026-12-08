@@ -10,9 +10,9 @@ import {
   lineSegments,
   operationsLabel,
   replaceTranscript,
-  stabilizeBlocks,
-  stabilizeSessionBlocks,
+  type Transcript,
 } from './thread.ts';
+import { emptyTurn, stepTurn } from './turn.ts';
 
 function lines(...chunks: ChatChunk[]) {
   return chatLines(chunks);
@@ -156,40 +156,6 @@ test('operationsLabel counts calls, singular for one', () => {
   assert.equal(operationsLabel(3), '3 operations');
 });
 
-test('stabilizeBlocks keeps earlier block identity when the last text grows', () => {
-  const first = chatBlocks(
-    chatLines([
-      { type: 'user_text', text: 'hi /tmp/shot.png' },
-      { type: 'text_delta', text: 'Hel' },
-    ]),
-  );
-  const second = chatBlocks(
-    chatLines([
-      { type: 'user_text', text: 'hi /tmp/shot.png' },
-      { type: 'text_delta', text: 'Hello' },
-    ]),
-  );
-  const stable = stabilizeBlocks(first, second);
-  assert.equal(stable[0], first[0]);
-  assert.notEqual(stable[1], first[1]);
-  assert.equal(stable[1]?.lines[0]?.text, 'Hello');
-});
-
-test('stabilizeBlocks returns the previous array when nothing changed', () => {
-  const blocks = chatBlocks(chatLines([{ type: 'user_text', text: 'hi' }]));
-  assert.equal(stabilizeBlocks(blocks, chatBlocks(chatLines([{ type: 'user_text', text: 'hi' }]))), blocks);
-});
-
-test('stabilizeSessionBlocks does not reuse blocks from another session', () => {
-  const fromA = chatBlocks(chatLines([{ type: 'user_text', text: 'from A' }]));
-  const fromB = chatBlocks(chatLines([{ type: 'user_text', text: 'from B' }]));
-  const prev = { sessionId: 'a', blocks: fromA };
-  const next = stabilizeSessionBlocks('b', prev, fromB);
-  assert.equal(next.sessionId, 'b');
-  assert.notEqual(next.blocks[0], fromA[0]);
-  assert.equal(next.blocks[0]?.lines[0]?.text, 'from B');
-});
-
 test('applyChunk matches a full rebuild across a mixed stream', () => {
   const chunks: ChatChunk[] = [
     { type: 'user_text', text: 'hi' },
@@ -207,7 +173,7 @@ test('applyChunk matches a full rebuild across a mixed stream', () => {
     state.blocks.map((b) => [b.role, b.lines.map((l) => [l.chunk.type, l.text])]),
     full.blocks.map((b) => [b.role, b.lines.map((l) => [l.chunk.type, l.text])]),
   );
-  assert.equal(state.chunks.length, chunks.length);
+  assert.deepEqual(state.turn, full.turn);
 });
 
 test('applyChunk keeps earlier block identity while text grows', () => {
@@ -224,18 +190,121 @@ test('applyChunk keeps earlier block identity while text grows', () => {
 });
 
 test('applyChunk removes a permission row once it is answered', () => {
-  let state = applyChunks(emptyTranscript(), [
+  const chunks: ChatChunk[] = [
     { type: 'permission', request_id: '1', tool_call: { title: 'Delete' } },
     { type: 'text_delta', text: 'ok' },
-  ]);
+  ];
+  let state = applyChunks(emptyTranscript(), chunks);
   assert.equal(
     state.blocks.some((b) => b.lines.some((l) => l.chunk.type === 'permission')),
     true,
   );
-  state = applyChunk(state, { type: 'permission_answered', request_id: '1', allow: true });
+  const answer: ChatChunk = { type: 'permission_answered', request_id: '1', allow: true };
+  state = applyChunk(state, answer);
   assert.equal(
     state.blocks.some((b) => b.lines.some((l) => l.chunk.type === 'permission')),
     false,
   );
-  assert.equal(replaceTranscript(state.chunks).blocks.length, state.blocks.length);
+  assert.equal(replaceTranscript([...chunks, answer]).blocks.length, state.blocks.length);
+});
+
+// F3.5: the panel used to number each block's turn by counting user lines
+// over every block on each flush (`turnStarts`); the reference.
+function turnStarts(state: Transcript): number[] {
+  let n = 0;
+  return state.blocks.map((b) => {
+    const at = n;
+    n += b.lines.filter((l) => l.chunk.type === 'user_text').length;
+    return at;
+  });
+}
+
+// Every chunk kind: turns that end, fail, use tools, ask permission, think.
+const MIXED: ChatChunk[] = [
+  { type: 'thought_delta', text: 'launch' },
+  { type: 'text_delta', text: 'ready' },
+  { type: 'user_text', text: 'one' },
+  { type: 'thought_delta', text: 'hm' },
+  { type: 'text_delta', text: 'Hel' },
+  { type: 'text_delta', text: 'lo' },
+  { type: 'tool_call', tool_call: { toolCallId: 't1', title: 'Read' } },
+  { type: 'tool_call', tool_call: { toolCallId: 't2', title: 'Grep' } },
+  { type: 'tool_call_update', tool_call: { toolCallId: 't1', status: 'completed' } },
+  { type: 'plan', entries: [] },
+  { type: 'permission', request_id: 'p1', tool_call: { title: 'Delete' } },
+  { type: 'permission_answered', request_id: 'p1', allow: true },
+  { type: 'text_delta', text: 'done' },
+  { type: 'turn_end' },
+  { type: 'user_text', text: 'two' },
+  { type: 'user_text', text: 'three' },
+  { type: 'error', message: 'boom' },
+  { type: 'text_delta', text: 'after' },
+  { type: 'user_text', text: 'four' },
+  { type: 'permission', request_id: 'p2', tool_call: { title: 'Write' } },
+  { type: 'text_delta', text: 'waiting' },
+];
+
+test('block turns and turn state match a full rescan at every prefix', () => {
+  let state = emptyTranscript();
+  for (let n = 1; n <= MIXED.length; n++) {
+    state = applyChunk(state, MIXED[n - 1]!);
+    const prefix = MIXED.slice(0, n);
+    assert.deepEqual(
+      state.blocks.map((b) => b.turn),
+      turnStarts(state),
+      `turns after ${n}`,
+    );
+    assert.deepEqual(state.turn, prefix.reduce(stepTurn, emptyTurn()), `turn state after ${n}`);
+    const full = replaceTranscript(prefix);
+    assert.deepEqual(
+      full.blocks.map((b) => b.turn),
+      turnStarts(full),
+      `full turns after ${n}`,
+    );
+    assert.deepEqual(
+      state.blocks.map((b) => [b.role, b.turn, b.lines.map((l) => [l.chunk.type, l.text])]),
+      full.blocks.map((b) => [b.role, b.turn, b.lines.map((l) => [l.chunk.type, l.text])]),
+      `blocks after ${n}`,
+    );
+  }
+});
+
+function longThread(turns: number): ChatChunk[] {
+  const chunks: ChatChunk[] = [];
+  for (let n = 1; n <= turns; n++) {
+    chunks.push({ type: 'user_text', text: `prompt ${n}` });
+    chunks.push({ type: 'thought_delta', text: `thinking ${n}` });
+    chunks.push({ type: 'tool_call', tool_call: { toolCallId: `t${n}`, title: 'Read' } });
+    chunks.push({ type: 'text_delta', text: `reply ${n}` });
+    chunks.push({ type: 'turn_end' });
+  }
+  return chunks;
+}
+
+test('a delta at the end of a 500-turn thread leaves every block but the tip as it was', () => {
+  const before = applyChunks(replaceTranscript(longThread(500)), [
+    { type: 'user_text', text: 'last' },
+    { type: 'text_delta', text: 'Hel' },
+  ]);
+  const after = applyChunk(before, { type: 'text_delta', text: 'lo' });
+  assert.equal(after.blocks.length, before.blocks.length);
+  for (let i = 0; i < before.blocks.length - 1; i++) assert.equal(after.blocks[i], before.blocks[i], `block ${i}`);
+  assert.notEqual(after.blocks.at(-1), before.blocks.at(-1));
+  assert.equal(after.blocks.at(-1)?.lines.at(-1)?.text, 'Hello');
+  assert.equal(after.blocks.at(-1)?.turn, 501);
+  assert.equal(after.turn.thoughts, before.turn.thoughts);
+  assert.equal(after.turn, before.turn);
+});
+
+test('a tool update earlier in the tip block replaces only the tip block', () => {
+  const before = applyChunks(replaceTranscript(longThread(3)), [
+    { type: 'user_text', text: 'last' },
+    { type: 'tool_call', tool_call: { toolCallId: 'x', title: 'Read' } },
+    { type: 'text_delta', text: 'between' },
+  ]);
+  const after = applyChunk(before, { type: 'tool_call_update', tool_call: { toolCallId: 'x', status: 'completed' } });
+  const changed = after.blocks.flatMap((b, i) => (b === before.blocks[i] ? [] : [i]));
+  assert.deepEqual(changed, [after.blocks.length - 1]);
+  const tool = after.blocks.at(-1)?.lines[0]?.chunk.tool_call as { status?: string } | undefined;
+  assert.equal(tool?.status, 'completed');
 });
