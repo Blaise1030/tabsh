@@ -29,7 +29,7 @@ use tokio::sync::{broadcast, watch};
 
 use super::{
     acp::{AcpClient, AcpEvent},
-    models::{ConfigOptions, ModeConfig, ModelConfig},
+    models::{ConfigOptions, ModeConfig, ModelConfig, Role, SelectConfig},
     normalize::{UiChunk, to_chunks},
     transcript,
 };
@@ -41,13 +41,18 @@ pub(crate) enum ChatError {
     NotLive,
     /// The card's other agent surface (its PTY) holds the claim.
     Conflict(String),
+    /// A turn is open: the agent's settings wait for it to end.
+    TurnOpen(String),
     Failed(String),
 }
 
 impl std::fmt::Display for ChatError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ChatError::Invalid(m) | ChatError::Conflict(m) | ChatError::Failed(m) => {
+            ChatError::Invalid(m)
+            | ChatError::Conflict(m)
+            | ChatError::TurnOpen(m)
+            | ChatError::Failed(m) => {
                 write!(f, "{m}")
             }
             ChatError::NotLive => write!(f, "no live chat for this session"),
@@ -58,6 +63,14 @@ impl std::fmt::Display for ChatError {
 impl std::error::Error for ChatError {}
 
 type ChatResult<T> = std::result::Result<T, ChatError>;
+
+/// Which option a setter writes: the one with this id, or the one holding
+/// this role. `kind` is the word its errors use ("model", "setting").
+struct Target<'a> {
+    kind: &'a str,
+    config_id: Option<&'a str>,
+    role: Option<Role>,
+}
 
 /// How long an agent gets to answer `initialize` / `session/new`.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -937,14 +950,22 @@ impl ChatManager {
         .map_err(|e| ChatError::Failed(e.to_string()))
     }
 
+    /// Every select option the live session advertises, in the agent's order,
+    /// each with its role. `None` when not live.
+    pub(crate) fn config(&self, session_id: &str) -> Option<Vec<SelectConfig>> {
+        let live = self.live(session_id)?;
+        let options = live.config.lock().unwrap_or_else(|e| e.into_inner());
+        Some(options.0.clone())
+    }
+
     /// Models the live session advertises. `None` when not live or empty.
     pub(crate) fn models(&self, session_id: &str) -> Option<ModelConfig> {
         let live = self.live(session_id)?;
         live.config
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .model
-            .clone()
+            .model()
+            .cloned()
     }
 
     /// Session modes the live session advertises. `None` when not live or empty.
@@ -953,8 +974,8 @@ impl ChatManager {
         live.config
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .mode
-            .clone()
+            .mode()
+            .cloned()
     }
 
     /// Whether this card's live agent auto-approves permission requests.
@@ -981,45 +1002,96 @@ impl ChatManager {
         }
     }
 
+    /// Sets one of the live agent's select options: `config_id` and `value`
+    /// must be ones the agent advertised, and no turn may be open. Answers
+    /// the refreshed list.
+    pub(crate) async fn set_config(
+        &self,
+        session_id: &str,
+        config_id: &str,
+        value: &str,
+    ) -> ChatResult<Vec<SelectConfig>> {
+        let target = Target {
+            kind: "setting",
+            config_id: Some(config_id),
+            role: None,
+        };
+        self.set_select(session_id, target, value).await
+    }
+
     /// Selects a model on the live ACP session. Refused while a turn is open.
     pub(crate) async fn set_model(
         &self,
         session_id: &str,
         model_id: &str,
     ) -> ChatResult<ModelConfig> {
-        self.set_select(session_id, |c| c.model.as_ref(), "model", model_id)
+        self.set_role(session_id, Role::Model, "model", model_id)
             .await
     }
 
     /// Selects a session mode (how the agent asks permission) on the live
     /// ACP session. Refused while a turn is open.
     pub(crate) async fn set_mode(&self, session_id: &str, mode_id: &str) -> ChatResult<ModeConfig> {
-        self.set_select(session_id, |c| c.mode.as_ref(), "mode", mode_id)
+        self.set_role(session_id, Role::Mode, "mode", mode_id).await
+    }
+
+    /// The old per-role setters: the option is the one holding `role`, and a
+    /// refused turn is a 400 with its own wording, as before `set_config`.
+    async fn set_role(
+        &self,
+        session_id: &str,
+        role: Role,
+        kind: &str,
+        value: &str,
+    ) -> ChatResult<SelectConfig> {
+        let target = Target {
+            kind,
+            config_id: None,
+            role: Some(role),
+        };
+        let refreshed = self
+            .set_select(session_id, target, value)
             .await
+            .map_err(|e| match e {
+                ChatError::TurnOpen(m) => ChatError::Invalid(m),
+                other => other,
+            })?;
+        refreshed
+            .into_iter()
+            .find(|c| c.role == Some(role))
+            .ok_or_else(|| ChatError::Invalid(format!("This agent does not expose a {kind} list.")))
     }
 
     async fn set_select(
         &self,
         session_id: &str,
-        pick: fn(&ConfigOptions) -> Option<&super::models::SelectConfig>,
-        kind: &str,
+        target: Target<'_>,
         value: &str,
-    ) -> ChatResult<super::models::SelectConfig> {
+    ) -> ChatResult<Vec<SelectConfig>> {
+        let kind = target.kind;
         let live = self.live(session_id).ok_or(ChatError::NotLive)?;
         {
             let history = live.history.lock().unwrap_or_else(|e| e.into_inner());
             if transcript_turn_open(&history.chunks) {
-                return Err(ChatError::Invalid(format!(
+                return Err(ChatError::TurnOpen(format!(
                     "Wait for the current turn to finish before changing the {kind}."
                 )));
             }
         }
         let config_id = {
             let config = live.config.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(cfg) = pick(&config) else {
-                return Err(ChatError::Invalid(format!(
-                    "This agent does not expose a {kind} list."
-                )));
+            let found = match (target.config_id, target.role) {
+                (Some(id), _) => config.0.iter().find(|c| c.config_id == id),
+                (None, Some(role)) => config.by_role(role),
+                (None, None) => None,
+            };
+            let Some(cfg) = found else {
+                return Err(match target.config_id {
+                    Some(id) => ChatError::Invalid(format!("Unknown setting: {id}")),
+                    None => {
+                        ChatError::Invalid(format!("This agent does not expose a {kind} list."))
+                    }
+                });
             };
             if !cfg.options.iter().any(|o| o.id == value) {
                 return Err(ChatError::Invalid(format!("Unknown {kind}: {value}")));
@@ -1034,16 +1106,11 @@ impl ChatManager {
         let mut config = live.config.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(next) = refreshed {
             *config = next;
-        } else if let Some(cfg) = if kind == "model" {
-            config.model.as_mut()
-        } else {
-            config.mode.as_mut()
-        } {
+        } else if let Some(cfg) = config.0.iter_mut().find(|c| c.config_id == config_id) {
+            // The agent did not echo its options: take our own write as the truth.
             cfg.current = value.to_string();
         }
-        pick(&config)
-            .cloned()
-            .ok_or_else(|| ChatError::Invalid(format!("This agent does not expose a {kind} list.")))
+        Ok(config.0.clone())
     }
 
     /// Sets the stop latch on a live chat or a handshake still in

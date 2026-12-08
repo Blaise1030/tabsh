@@ -670,8 +670,15 @@ def update(session_id, upd):
     send({"jsonrpc": "2.0", "method": "session/update",
           "params": {"sessionId": session_id, "update": upd}})
 
+# `--profile <name>` picks the options the agent advertises: `full` (the
+# default), `models-only`, `mode-only` or `none`.
+PROFILE = "full"
+if "--profile" in sys.argv[1:-1]:
+    PROFILE = sys.argv[sys.argv.index("--profile") + 1]
+
 MODEL = {"current": "fast"}
 MODE = {"current": "ask"}
+SETS = {"count": 0}
 
 def model_options():
     return [{
@@ -696,7 +703,18 @@ def mode_options():
     }]
 
 def config_options():
+    if PROFILE == "models-only":
+        return model_options()
+    if PROFILE == "mode-only":
+        return mode_options()
+    if PROFILE == "none":
+        return []
     return mode_options() + model_options()
+
+def config_result():
+    # An agent with no options sends no `configOptions` at all.
+    options = config_options()
+    return {"configOptions": options} if options else {}
 
 while True:
     line = sys.stdin.readline()
@@ -715,16 +733,15 @@ while True:
             "agentInfo": {"name": "fake-agent", "version": "0.1.0"},
             "authMethods": []}})
     elif method == "session/new":
-        send({"jsonrpc": "2.0", "id": mid, "result": {
-            "sessionId": "fake-session-1",
-            "configOptions": config_options()}})
+        send({"jsonrpc": "2.0", "id": mid, "result": dict(
+            config_result(), sessionId="fake-session-1")})
     elif method == "session/set_config_option":
+        SETS["count"] += 1
         if params.get("configId") == "model":
             MODEL["current"] = params.get("value") or MODEL["current"]
         if params.get("configId") == "mode":
             MODE["current"] = params.get("value") or MODE["current"]
-        send({"jsonrpc": "2.0", "id": mid, "result": {
-            "configOptions": config_options()}})
+        send({"jsonrpc": "2.0", "id": mid, "result": config_result()})
     elif method == "session/prompt":
         sid = params.get("sessionId", "")
         text = "".join(c.get("text", "") for c in params.get("prompt", [])
@@ -745,6 +762,15 @@ while True:
             update(sid, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "holding"}})
             time.sleep(0.4)
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
+        if "which config" in text:
+            # The agent's own state: each option's current value in its order,
+            # and how many `set_config_option` calls it has taken.
+            state = " ".join("%s=%s" % (o["id"], o["currentValue"]) for o in config_options())
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text",
+                                     "text": "config: %s sets=%d" % (state, SETS["count"])}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
         if "report-env" in text:

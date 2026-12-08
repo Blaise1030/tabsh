@@ -1,6 +1,7 @@
 //! Select options from ACP `configOptions` (`session/new` /
-//! `set_config_option`): the model and the session mode (how the agent
-//! asks permission).
+//! `set_config_option`): every select the agent advertises, each tagged
+//! with the role tabsh uses it for (model, mode, reasoning effort, speed,
+//! ultracode).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,10 +14,31 @@ pub(crate) struct ModelChoice {
     pub description: Option<String>,
 }
 
+/// What tabsh uses a select option for. An option nobody claims has none
+/// and is not drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Role {
+    Model,
+    Effort,
+    Speed,
+    Ultracode,
+    Mode,
+}
+
+/// One select option, as the page reads it (`GET …/chat/config`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SelectConfig {
-    /// ACP `configOptions` id (usually `"model"` or `"mode"`).
+    /// ACP `configOptions` id (`"model"`, `"mode"`, `"effort"`, …).
+    #[serde(rename = "id")]
     pub config_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
     pub current: String,
     pub options: Vec<ModelChoice>,
 }
@@ -25,51 +47,99 @@ pub(crate) type ModelConfig = SelectConfig;
 pub(crate) type ModeConfig = SelectConfig;
 
 /// The select options an agent advertised at `session/new` or in a
-/// `session/set_config_option` reply. Both are refreshed together, since
-/// the reply always carries the complete configuration state.
+/// `session/set_config_option` reply, in the agent's order. Both are
+/// refreshed together, since the reply always carries the complete
+/// configuration state.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct ConfigOptions {
-    pub model: Option<ModelConfig>,
-    pub mode: Option<ModeConfig>,
+pub(crate) struct ConfigOptions(pub Vec<SelectConfig>);
+
+impl ConfigOptions {
+    pub(crate) fn by_role(&self, role: Role) -> Option<&SelectConfig> {
+        self.0.iter().find(|c| c.role == Some(role))
+    }
+
+    pub(crate) fn model(&self) -> Option<&ModelConfig> {
+        self.by_role(Role::Model)
+    }
+
+    pub(crate) fn mode(&self) -> Option<&ModeConfig> {
+        self.by_role(Role::Mode)
+    }
 }
 
+/// Reads every select option of an ACP `configOptions` array and assigns
+/// roles. Per option the first matching role wins, checked in the order
+/// model, mode, effort, speed, ultracode; a role belongs to the first
+/// option in the agent's order that matches it, and a later one gets none.
+/// Boolean options, and selects with no choices, are skipped.
 pub(crate) fn parse_config_options(config_options: &Value) -> ConfigOptions {
-    ConfigOptions {
-        model: parse_model_config(config_options),
-        mode: parse_mode_config(config_options),
+    let Some(list) = config_options.as_array() else {
+        return ConfigOptions::default();
+    };
+    let mut out: Vec<SelectConfig> = Vec::new();
+    for opt in list {
+        if opt.get("type").and_then(Value::as_str) == Some("boolean") {
+            continue;
+        }
+        let Some(config_id) = opt.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let mut options = Vec::new();
+        flatten_choices(opt.get("options"), &mut options);
+        if options.is_empty() {
+            continue;
+        }
+        let text = |key: &str| {
+            opt.get(key)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .filter(|s| !s.is_empty())
+        };
+        let current = opt
+            .get("currentValue")
+            .or_else(|| opt.get("value"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let role = role_of(opt, &options).filter(|r| !out.iter().any(|c| c.role == Some(*r)));
+        out.push(SelectConfig {
+            config_id: config_id.to_string(),
+            name: text("name").unwrap_or_else(|| config_id.to_string()),
+            description: text("description"),
+            category: text("category"),
+            role,
+            current,
+            options,
+        });
     }
+    ConfigOptions(out)
 }
 
-/// Finds the model select option in an ACP `configOptions` array.
-pub(crate) fn parse_model_config(config_options: &Value) -> Option<ModelConfig> {
-    select_config(config_options, is_model_option)
-}
-
-/// Finds the session-mode select option (how the agent asks permission).
-pub(crate) fn parse_mode_config(config_options: &Value) -> Option<ModeConfig> {
-    select_config(config_options, is_mode_option)
-}
-
-fn select_config(config_options: &Value, wanted: fn(&Value) -> bool) -> Option<SelectConfig> {
-    let list = config_options.as_array()?;
-    let opt = list.iter().find(|o| wanted(o))?;
-    let config_id = opt.get("id").and_then(Value::as_str)?.to_string();
-    let current = opt
-        .get("currentValue")
-        .or_else(|| opt.get("value"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let mut options = Vec::new();
-    flatten_choices(opt.get("options"), &mut options);
-    if options.is_empty() {
-        return None;
+/// The first role this option matches. `speed` and `ultracode` are on/off
+/// switches: an agent that cannot send booleans sends a select of exactly
+/// `off` and `on`, and anything else is not one.
+fn role_of(opt: &Value, choices: &[ModelChoice]) -> Option<Role> {
+    let id = opt.get("id").and_then(Value::as_str).unwrap_or("");
+    let category = opt.get("category").and_then(Value::as_str).unwrap_or("");
+    if is_option(opt, "model") {
+        return Some(Role::Model);
     }
-    Some(SelectConfig {
-        config_id,
-        current,
-        options,
-    })
+    if is_option(opt, "mode") {
+        return Some(Role::Mode);
+    }
+    if category == "thought_level" {
+        return Some(Role::Effort);
+    }
+    let on_off = choices.len() == 2
+        && choices.iter().any(|c| c.id == "off")
+        && choices.iter().any(|c| c.id == "on");
+    if (category == "speed" || id == "fast") && on_off {
+        return Some(Role::Speed);
+    }
+    if id == "ultracode" && on_off {
+        return Some(Role::Ultracode);
+    }
+    None
 }
 
 fn flatten_choices(node: Option<&Value>, out: &mut Vec<ModelChoice>) {
@@ -120,14 +190,6 @@ fn flatten_choices(node: Option<&Value>, out: &mut Vec<ModelChoice>) {
     }
 }
 
-fn is_model_option(opt: &Value) -> bool {
-    is_option(opt, "model")
-}
-
-fn is_mode_option(opt: &Value) -> bool {
-    is_option(opt, "mode")
-}
-
 fn is_option(opt: &Value, wanted: &str) -> bool {
     let id = opt.get("id").and_then(Value::as_str).unwrap_or("");
     let category = opt.get("category").and_then(Value::as_str).unwrap_or("");
@@ -142,9 +204,25 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn model(cfg: &Value) -> Option<SelectConfig> {
+        parse_config_options(cfg).model().cloned()
+    }
+
+    fn mode(cfg: &Value) -> Option<SelectConfig> {
+        parse_config_options(cfg).mode().cloned()
+    }
+
+    fn roles(cfg: &Value) -> Vec<(String, Option<Role>)> {
+        parse_config_options(cfg)
+            .0
+            .into_iter()
+            .map(|c| (c.config_id, c.role))
+            .collect()
+    }
+
     #[test]
-    fn parse_model_config_reads_id_model_options() {
-        let cfg = parse_model_config(&json!([
+    fn model_option_reads_id_model_options() {
+        let cfg = model(&json!([
             {
                 "id": "mode",
                 "category": "mode",
@@ -170,8 +248,8 @@ mod tests {
     }
 
     #[test]
-    fn parse_model_config_matches_category_when_id_differs() {
-        let cfg = parse_model_config(&json!([{
+    fn model_option_matches_category_when_id_differs() {
+        let cfg = model(&json!([{
             "id": "llm",
             "category": "model",
             "currentValue": "a",
@@ -184,22 +262,22 @@ mod tests {
     }
 
     #[test]
-    fn parse_model_config_returns_none_without_choices() {
-        assert!(parse_model_config(&json!([])).is_none());
+    fn no_model_option_without_choices() {
+        assert!(model(&json!([])).is_none());
         assert!(
-            parse_model_config(&json!([{
+            model(&json!([{
                 "id": "model",
                 "currentValue": "x",
                 "options": []
             }]))
             .is_none()
         );
-        assert!(parse_model_config(&json!({"not": "array"})).is_none());
+        assert!(model(&json!({"not": "array"})).is_none());
     }
 
     #[test]
-    fn parse_mode_config_reads_the_mode_category() {
-        let cfg = parse_mode_config(&json!([
+    fn mode_option_reads_the_mode_category() {
+        let cfg = mode(&json!([
             {
                 "id": "model",
                 "category": "model",
@@ -230,10 +308,10 @@ mod tests {
     }
 
     #[test]
-    fn parse_mode_config_needs_selectable_values() {
+    fn mode_option_needs_selectable_values() {
         // A boolean-style option is not a select the picker can render.
         assert!(
-            parse_mode_config(&json!([{
+            mode(&json!([{
                 "id": "mode",
                 "category": "mode",
                 "type": "boolean",
@@ -241,7 +319,7 @@ mod tests {
             }]))
             .is_none()
         );
-        assert!(parse_mode_config(&json!([{"id": "model"}])).is_none());
+        assert!(mode(&json!([{"id": "model"}])).is_none());
     }
 
     #[test]
@@ -260,13 +338,13 @@ mod tests {
                 "options": [{"value": "fast", "name": "Fast"}]
             }
         ]));
-        assert_eq!(cfg.model.expect("model").current, "fast");
-        assert_eq!(cfg.mode.expect("mode").current, "ask");
+        assert_eq!(cfg.model().expect("model").current, "fast");
+        assert_eq!(cfg.mode().expect("mode").current, "ask");
     }
 
     #[test]
-    fn parse_model_config_flattens_groups_and_string_entries() {
-        let cfg = parse_model_config(&json!([{
+    fn model_option_flattens_groups_and_string_entries() {
+        let cfg = model(&json!([{
             "id": "model",
             "name": "Model",
             "currentValue": "auto",
@@ -289,6 +367,149 @@ mod tests {
                 .map(|o| o.id.as_str())
                 .collect::<Vec<_>>(),
             ["auto", "opus", "sonnet"]
+        );
+    }
+
+    fn select(id: &str, category: Option<&str>, choices: &[&str]) -> Value {
+        let mut opt = json!({
+            "id": id,
+            "name": id,
+            "currentValue": choices[0],
+            "options": choices.iter().map(|c| json!({"value": c, "name": c})).collect::<Vec<_>>(),
+        });
+        if let Some(category) = category {
+            opt["category"] = json!(category);
+        }
+        opt
+    }
+
+    #[test]
+    fn roles_follow_the_agents_order_and_ids_and_categories() {
+        // Claude's list: model, effort, fast, ultracode, mode, and an agent
+        // select no role claims.
+        let list = json!([
+            select("model", Some("model"), &["opus", "sonnet"]),
+            select("effort", Some("thought_level"), &["low", "high"]),
+            select("fast", Some("speed"), &["off", "on"]),
+            select("ultracode", Some("model_config"), &["off", "on"]),
+            select("mode", Some("mode"), &["default", "plan"]),
+            select("agent", None, &["a", "b"]),
+        ]);
+        assert_eq!(
+            roles(&list),
+            [
+                ("model".to_string(), Some(Role::Model)),
+                ("effort".to_string(), Some(Role::Effort)),
+                ("fast".to_string(), Some(Role::Speed)),
+                ("ultracode".to_string(), Some(Role::Ultracode)),
+                ("mode".to_string(), Some(Role::Mode)),
+                ("agent".to_string(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn effort_and_speed_match_by_category_when_the_id_differs() {
+        // Codex names its effort option `reasoning_effort`.
+        let list = json!([
+            select("reasoning_effort", Some("thought_level"), &["low", "high"]),
+            select("tempo", Some("speed"), &["off", "on"]),
+        ]);
+        assert_eq!(
+            roles(&list),
+            [
+                ("reasoning_effort".to_string(), Some(Role::Effort)),
+                ("tempo".to_string(), Some(Role::Speed)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_later_option_for_a_claimed_role_gets_none() {
+        let list = json!([
+            select("model", Some("model"), &["a"]),
+            select("alt_model", Some("model"), &["b"]),
+            select("mode", Some("mode"), &["ask"]),
+            select("session_mode", Some("mode"), &["code"]),
+        ]);
+        assert_eq!(
+            roles(&list),
+            [
+                ("model".to_string(), Some(Role::Model)),
+                ("alt_model".to_string(), None),
+                ("mode".to_string(), Some(Role::Mode)),
+                ("session_mode".to_string(), None),
+            ]
+        );
+        // The first one is what `model()` and `mode()` answer.
+        let cfg = parse_config_options(&list);
+        assert_eq!(cfg.model().unwrap().config_id, "model");
+        assert_eq!(cfg.mode().unwrap().config_id, "mode");
+    }
+
+    #[test]
+    fn a_speed_or_ultracode_select_must_offer_exactly_off_and_on() {
+        let list = json!([
+            select("fast", Some("speed"), &["off", "on", "turbo"]),
+            select("ultracode", None, &["low", "high"]),
+        ]);
+        assert_eq!(
+            roles(&list),
+            [("fast".to_string(), None), ("ultracode".to_string(), None)]
+        );
+        // The invalid one does not hold the role: a later valid one gets it.
+        let list = json!([
+            select("fast", None, &["off", "on", "turbo"]),
+            select("speed", Some("speed"), &["on", "off"]),
+        ]);
+        assert_eq!(
+            roles(&list),
+            [
+                ("fast".to_string(), None),
+                ("speed".to_string(), Some(Role::Speed))
+            ]
+        );
+    }
+
+    #[test]
+    fn boolean_entries_are_skipped_and_the_rest_keep_their_order() {
+        let mut flag = select("ultracode", None, &["off", "on"]);
+        flag["type"] = json!("boolean");
+        flag["currentValue"] = json!(true);
+        let list = json!([
+            select("model", Some("model"), &["a"]),
+            flag,
+            select("mode", Some("mode"), &["ask"]),
+        ]);
+        assert_eq!(
+            roles(&list),
+            [
+                ("model".to_string(), Some(Role::Model)),
+                ("mode".to_string(), Some(Role::Mode)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_select_option_serialises_for_the_page() {
+        let mut effort = select("effort", Some("thought_level"), &["low", "high"]);
+        effort["description"] = json!("How hard it thinks");
+        effort["currentValue"] = json!("high");
+        let cfg = parse_config_options(&json!([effort]));
+        assert_eq!(
+            serde_json::to_value(&cfg.0).unwrap(),
+            json!([{
+                "id": "effort",
+                "name": "effort",
+                "description": "How hard it thinks",
+                "category": "thought_level",
+                "role": "effort",
+                "current": "high",
+                "options": [
+                    {"id": "low", "name": "low"},
+                    {"id": "high", "name": "high"}
+                ]
+            }])
         );
     }
 }
