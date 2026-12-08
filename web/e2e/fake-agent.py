@@ -29,6 +29,35 @@ if "--profile" in sys.argv[1:-1]:
 
 MODE = {"current": "ask"}
 MODEL = {"current": "fast"}
+# The agent reports reasoning levels for its current model only, so each model
+# has its own list ("smart" has other names) and its own current level.
+EFFORT = {"fast": "medium", "smart": "standard", "claude-sonnet-4-5": "medium", "gpt-5": "medium"}
+EFFORT_LEVELS = {
+    "smart": [
+        {"value": "standard", "name": "Standard"},
+        {"value": "extended", "name": "Extended"},
+    ],
+}
+DEFAULT_LEVELS = [
+    {"value": "low", "name": "Low"},
+    {"value": "medium", "name": "Medium"},
+    {"value": "high", "name": "High"},
+    {"value": "xhigh", "name": "Xhigh"},
+]
+
+
+def effort_options():
+    # Named as Codex names it, so a client that guessed the id would fail.
+    model = MODEL["current"]
+    return [
+        {
+            "id": "reasoning_effort",
+            "name": "Reasoning effort",
+            "category": "thought_level",
+            "currentValue": EFFORT[model],
+            "options": EFFORT_LEVELS.get(model, DEFAULT_LEVELS),
+        }
+    ]
 
 
 def mode_options():
@@ -71,7 +100,7 @@ def config_options():
         return mode_options()
     if PROFILE == "none":
         return []
-    return mode_options() + model_options()
+    return mode_options() + model_options() + effort_options()
 
 
 def config_result():
@@ -184,6 +213,8 @@ while True:
             MODE["current"] = params.get("value") or MODE["current"]
         if params.get("configId") == "model":
             MODEL["current"] = params.get("value") or MODEL["current"]
+        if params.get("configId") == "reasoning_effort":
+            EFFORT[MODEL["current"]] = params.get("value") or EFFORT[MODEL["current"]]
         send(
             {
                 "jsonrpc": "2.0",

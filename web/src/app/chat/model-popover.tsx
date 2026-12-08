@@ -3,6 +3,8 @@
 // list: the kit's Command in a popover, which opens on its search field, which
 // narrows the models by name or id; arrows and Enter pick, Esc closes. Only what
 // the agent advertises is drawn, and the button is disabled while a turn runs.
+// Beside the list, the agent's reasoning levels for that model are a radio
+// group; picking one changes the button's label and keeps the dialog open.
 // An older daemon with no `…/chat/config` gets its model and mode lists from the
 // routes it has.
 
@@ -13,6 +15,7 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '.
 import { InputGroupButton } from '../kit/input-group.tsx';
 import { listen } from '../kit/listen.ts';
 import { Popover, PopoverContent, PopoverTrigger } from '../kit/popover.tsx';
+import { SegmentedControl, SegmentedControlItem } from '../kit/segmented-control.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { icons, providerIcon } from '../ui/icons.tsx';
 import {
@@ -203,8 +206,15 @@ export function ModelPopover(props: Props): JSX.Element {
                     </InputGroupButton>
                   )}
                 />
-                <PopoverContent aria-label="Model" side="top" align="start" initialFocus="input" class="w-64 gap-0 p-0">
+                <PopoverContent
+                  aria-label="Model"
+                  side="top"
+                  align="start"
+                  initialFocus="input"
+                  class="w-auto flex-row gap-0 p-0"
+                >
                   <Command
+                    class="w-64"
                     filter={false}
                     query={query()}
                     onQueryChange={(next: string) => setQuery(next)}
@@ -250,6 +260,32 @@ export function ModelPopover(props: Props): JSX.Element {
                       </For>
                     </CommandList>
                   </Command>
+                  <Show when={roles().effort}>
+                    {(effort) => (
+                      <div class="flex w-40 flex-col gap-2 border-l p-2">
+                        <h3 class="flex items-baseline justify-between gap-2 px-1 text-xs">
+                          <span class="font-medium">Reasoning</span>
+                          <span class="truncate text-muted-foreground">{current()?.name ?? model().current}</span>
+                        </h3>
+                        <SegmentedControl
+                          aria-label="Reasoning"
+                          orientation="vertical"
+                          value={effort().current}
+                          onValueChange={(value: string | null) => {
+                            if (value) void agent.choose(effort(), value);
+                          }}
+                        >
+                          <For each={effort().options} keyed={(level) => level.id}>
+                            {(level) => (
+                              <SegmentedControlItem value={level().id} class="justify-start text-left">
+                                <span class="truncate">{level().name}</span>
+                              </SegmentedControlItem>
+                            )}
+                          </For>
+                        </SegmentedControl>
+                      </div>
+                    )}
+                  </Show>
                 </PopoverContent>
               </Popover>
             );

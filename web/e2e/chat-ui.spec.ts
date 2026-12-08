@@ -278,7 +278,7 @@ test('one Model button opens the model dialog and picks a model', async ({ page,
   // The card agent's mark, the label, the chevron.
   await expect(model.locator('svg')).toHaveCount(2);
   const agentMark = await markOf(model);
-  await expect(model.locator('span.truncate')).toHaveText('Fast');
+  await expect(model.locator('span.truncate')).toHaveText('Fast Medium');
 
   await model.click();
   const dialog = page.getByRole('dialog', { name: 'Model' });
@@ -919,4 +919,71 @@ test('a reply of many small deltas renders in full and is stored as a few merged
   expect(deltas.map((m) => m.text).join('')).toBe(`${words} long reply end`);
   expect(deltas.length).toBeGreaterThanOrEqual(2);
   expect(deltas.length).toBeLessThanOrEqual(30);
+});
+
+// F3.1, F3.2, F3.3, F3.5: the dialog has a "Reasoning" radio group beside the
+// model list, with the agent's own levels for the model it runs. The fake names
+// its effort option `reasoning_effort` (as Codex does), so a page that wrote to
+// a guessed id would fail. Picking a level changes the button, not the dialog.
+test('the Reasoning group lists the agent levels, sets one and follows the model', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const model = chat(page).getByRole('button', { name: 'Model', exact: true });
+  await expect(model).toContainText('Fast Medium');
+  await model.click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  const levels = dialog.getByRole('radiogroup', { name: 'Reasoning' });
+
+  // F3.1: the agent's levels, in its order and names, the current one checked;
+  // the heading says whose levels they are.
+  await expect(levels.getByRole('radio')).toHaveText(['Low', 'Medium', 'High', 'Xhigh']);
+  await expect(levels.getByRole('radio', { name: 'Medium', exact: true })).toBeChecked();
+  await expect(levels.getByRole('radio', { name: 'High', exact: true })).not.toBeChecked();
+  await expect(dialog.getByRole('heading', { name: /Reasoning/ })).toContainText('Fast');
+
+  // F3.2: the write names the effort option's own id and the level's value; the
+  // button shows the level's name; the dialog stays open on it.
+  const written = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/chat/config'));
+  await levels.getByRole('radio', { name: 'High', exact: true }).click();
+  expect((await written).postDataJSON()).toEqual({ configId: 'reasoning_effort', value: 'high' });
+  await expect(model).toContainText('Fast High');
+  await expect(levels.getByRole('radio', { name: 'High', exact: true })).toBeChecked();
+  await expect(dialog).toBeVisible();
+
+  // F3.5: ArrowDown moves focus to the next level and checks it.
+  await expect(levels.getByRole('radio', { name: 'High', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(levels.getByRole('radio', { name: 'Xhigh', exact: true })).toBeFocused();
+  await expect(levels.getByRole('radio', { name: 'Xhigh', exact: true })).toBeChecked();
+  await expect(model).toContainText('Fast Xhigh');
+
+  // The agent holds it.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('reasoning_effort=xhigh');
+
+  // F3.3: another model brings its own levels, and the heading names it.
+  await model.click();
+  await dialog.getByRole('option', { name: 'Smart' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(model).toContainText('Smart Standard');
+  await model.click();
+  await expect(levels.getByRole('radio')).toHaveText(['Standard', 'Extended']);
+  await expect(levels.getByRole('radio', { name: 'Standard', exact: true })).toBeChecked();
+  await expect(dialog.getByRole('heading', { name: /Reasoning/ })).toContainText('Smart');
+});
+
+// F3.4: an agent that advertises no effort option gets no Reasoning column.
+test('an agent with no effort option shows no Reasoning column', async ({ page, daemon, project }) => {
+  await openCardWith(page, daemon, project, 'Models only', 'fake-agent --profile models-only');
+  await chat(page).getByRole('button', { name: 'Model' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  await expect(dialog.getByRole('option').first()).toBeVisible();
+  await expect(dialog.getByRole('radiogroup')).toHaveCount(0);
+  await expect(dialog.getByText('Reasoning')).toHaveCount(0);
 });
