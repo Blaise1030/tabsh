@@ -60,8 +60,10 @@ export function ChatPanel(props: {
   const scroller = createMessageScrollerController();
   let posting = false;
   const isActive = () => props.active !== false;
-  // The latest turn, folded chunk by chunk as they arrive (thread.ts).
-  const turn = () => transcript().turn;
+  // The latest turn, folded chunk by chunk as they arrive (thread.ts). A text
+  // delta leaves it the same object, so what reads it below (every block's
+  // reasoning, Stop, Loading) doesn't run again.
+  const turn = createMemo(() => transcript().turn);
   // Server turn only — queued lines must not keep busy latched.
   const busy = createMemo(() => turn().open);
   // Loading only until the agent has produced a visible chunk this turn.
@@ -79,7 +81,9 @@ export function ChatPanel(props: {
   const lastIsAgent = createMemo(() => blockList().at(-1)?.role === 'agent');
   // What the agent thought in each turn; an agent block belongs to the turn
   // of the user lines before it (ChatBlock.turn).
-  const thoughts = () => turn().thoughts;
+  const thoughts = createMemo(() => turn().thoughts);
+  // Which block is last changes only when one is added, not on each delta.
+  const lastIndex = createMemo(() => blockList().length - 1);
 
   const scrollToBottom = () => requestAnimationFrame(() => scroller.scrollToEnd({ behavior: 'instant' }));
 
@@ -275,7 +279,7 @@ export function ChatPanel(props: {
                 the user opened in it (a tool group, a tool) stays open. */}
             <For each={blockList()} keyed={false}>
               {(block, i) => {
-                const last = () => i === blockList().length - 1;
+                const last = () => i === lastIndex();
                 return (
                   <MessageScrollerItem>
                     <Block

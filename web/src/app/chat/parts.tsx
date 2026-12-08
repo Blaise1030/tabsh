@@ -7,7 +7,7 @@
 // an error.
 
 import type { JSX } from '@solidjs/web';
-import { createEffect, For, Match, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, For, Match, Show, Switch } from 'solid-js';
 import { daemonFetch } from '../daemon/client.ts';
 import { rawBlobUrl } from '../files/api.ts';
 import { Bubble, BubbleContent } from '../kit/bubble.tsx';
@@ -186,9 +186,13 @@ export function ThinkingRow(props: { agentCommand?: string | null; thought?: str
 }
 
 function AgentAvatar(props: { agentCommand?: string | null }): JSX.Element {
+  // The card's command is read from its card, which a status change replaces:
+  // the mark is drawn again only when it is another mark, not for every
+  // message in the thread on each move.
+  const mark = createMemo(() => agentMark(props.agentCommand));
   return (
     <MessageAvatar class="size-7 min-w-7 self-start [&_svg]:size-4" aria-hidden="true">
-      {agentMark(props.agentCommand)()}
+      {mark()()}
     </MessageAvatar>
   );
 }
