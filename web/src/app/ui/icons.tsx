@@ -1,4 +1,4 @@
-// Every icon in the app, as SVG elements: Lucide icons (ISC), the agents' marks
+// Every icon in the app, as SVG elements: Hugeicons (MIT, kit/hugeicons.ts), the agents' marks
 // (Simple Icons, CC0) and the status glyphs. Each call returns a fresh <svg>, so one can sit in many places.
 // Functions only: nothing here touches the DOM until an icon is built.
 import type { JSX } from '@solidjs/web';

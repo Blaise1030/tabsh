@@ -43,3 +43,10 @@ test('C4 the licence notice ships with the drawings', () => {
   assert.match(notice, /Copyright \(c\) 2025 Hugeicons/);
   assert.match(notice, /Permission is hereby granted, free of charge/);
 });
+
+test('the file icons share one page outline (a sibling copied from a different drawing is flipped)', () => {
+  const outline = (parts: readonly Part[]) => parts[parts.length - 1]?.[1].d;
+  for (const key of ['fileText', 'fileCode', 'fileBraces', 'fileImage'] as const) {
+    assert.equal(outline(hugeicons[key]), outline(hugeicons.file), key);
+  }
+});

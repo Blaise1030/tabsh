@@ -1,4 +1,4 @@
-// A File tab's icon: a Lucide file glyph for its kind (file-kind.ts), in the tab's
+// A File tab's icon: a Hugeicons file glyph for its kind (file-kind.ts), in the tab's
 // text color.
 
 import type { JSX } from '@solidjs/web';

@@ -134,10 +134,10 @@ into it first, so the markup comes from components.
   panel corrects the place with a replace).
 - **Pure logic stays testable:** files that `node --test` loads don't touch
   the DOM when imported: `links.ts`, `files/api.ts`, `files/comments.ts`, `daemon/parse.ts`,
-  `chat/client.ts`, `chat/deliver.ts`, `chat/markdown.ts`, `chat/model-brand.ts`, `chat/model-search.ts`, `chat/reasoning.ts`, `kit/hugeicons.ts`, `chat/replay.ts`, `demo/chat.ts`,
+  `chat/client.ts`, `chat/deliver.ts`, `chat/markdown.ts`, `chat/model-brand.ts`, `chat/model-search.ts`, `chat/reasoning.ts`, `chat/replay.ts`, `demo/chat.ts`,
   `settings/catalog.ts`, `keys.ts`, `schema.ts`, `sessions/activity.ts`,
   `sessions/coalesce.ts`, `sessions/extra-keys.ts`, `sessions/gestures.ts`, `sessions/heartbeat.ts`, `sessions/labels.ts`, `sessions/order.ts`, `sessions/reconnect.ts`,
-  `explorer/listing.ts`, `explorer/changes.ts`, `board/model.ts`, `board/motion.ts`, `board/folders.ts`, `board/query.ts`, `board/views.ts`, `panel/model.ts`, `panel/file-kind.ts`, `palette/search.ts`, `welcome/steps.ts`, `remote/model.ts`, `pwa/register.ts`, `ui/drop-paths.ts`, `ui/presence.ts`, `ui/performance.ts`, `nav/place.ts`, and `ui/no-markup.test.ts`'s rule (it only reads files). Their tests sit beside them as `*.test.ts`.
+  `explorer/listing.ts`, `explorer/changes.ts`, `board/model.ts`, `board/motion.ts`, `board/folders.ts`, `board/query.ts`, `board/views.ts`, `panel/model.ts`, `panel/file-kind.ts`, `palette/search.ts`, `welcome/steps.ts`, `remote/model.ts`, `pwa/register.ts`, `kit/hugeicons.ts`, `ui/drop-paths.ts`, `ui/presence.ts`, `ui/performance.ts`, `nav/place.ts`, and `ui/no-markup.test.ts`'s rule (it only reads files). Their tests sit beside them as `*.test.ts`.
 - **Components (Solid 2):** a component is a function returning JSX in a
   `.tsx` file. Props are typed and not destructured. Lists and conditionals
   use `<For>` (`keyed={false}` for rows matched by position) and `<Show>`.
