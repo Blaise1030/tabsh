@@ -393,7 +393,7 @@ function Row(props: { session: Session; still?: boolean }): JSX.Element {
       session={s}
       item
       still={props.still}
-      class="board-card board-row min-h-10 flex-row flex-wrap content-center items-center gap-x-2.5 gap-y-0.5 rounded-md border-0 bg-transparent aria-[current=true]:bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))] aria-[current=true]:inset-ring-1 aria-[current=true]:inset-ring-ring py-1 pr-2 pl-[calc(.75rem+14px+.375rem)] text-[.8125rem] hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] [&.drop-before]:before:inset-x-0 [&.drop-before]:before:-top-px"
+      class="board-card board-row min-h-10 flex-row flex-wrap content-center items-center gap-x-2.5 gap-y-0.5 rounded-md border-0 bg-transparent aria-[current=true]:bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))] aria-[current=true]:inset-ring-1 aria-[current=true]:inset-ring-ring py-1 pr-2 pl-[calc(.75rem+14px+.375rem)] text-[.8125rem] hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] [&.drop-before]:before:inset-x-0 [&.drop-before]:before:top-[calc(-.125rem-1px)]"
       ref={(el) => {
         row = el;
         measures.set(el, fit);
@@ -869,7 +869,7 @@ function Column(props: { status: Status; name: string; columns: () => Columns; a
   const cardsClass = cn(
     "board-cards flex flex-col [&.drop-end]:after:block [&.drop-end]:after:h-0.5 [&.drop-end]:after:rounded-[1px] [&.drop-end]:after:bg-muted-foreground [&.drop-end]:after:content-['']",
     asList
-      ? 'min-h-0 flex-none gap-0 p-0'
+      ? 'min-h-0 flex-none gap-1 p-0'
       : 'fade-y min-h-12 flex-1 gap-2 overflow-y-auto rounded-lg p-0.5 [&.fade-bottom]:[--fade-b:4rem] [&.fade-top]:[--fade-t:4rem]',
   );
   const items = () => (
@@ -991,7 +991,7 @@ function FocusGroup(props: { status: Status; name: string; rows: () => Session[]
           ref={(el: HTMLDivElement) => {
             unbindList = bindScroller(el);
           }}
-          class="board-cards flex min-h-0 flex-none flex-col gap-0 p-0"
+          class="board-cards flex min-h-0 flex-none flex-col gap-1 p-0"
         >
           <For each={rows()}>{(s) => <Row session={s} still />}</For>
         </CollapsibleContent>
@@ -1022,7 +1022,7 @@ function FocusBoard(props: { places: () => FocusPlaces }): JSX.Element {
           top = el;
           unbind.push(bindScroller(el));
         }}
-        class="focus-top board-cards fade-y flex min-h-0 flex-1 flex-col gap-0 overflow-y-auto [&.fade-bottom]:[--fade-b:4rem] [&.fade-top]:[--fade-t:2.5rem]"
+        class="focus-top board-cards fade-y flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto [&.fade-bottom]:[--fade-b:4rem] [&.fade-top]:[--fade-t:2.5rem]"
       >
         <For
           each={places().top.map((x) => x.s)}
