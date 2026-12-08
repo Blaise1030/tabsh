@@ -1,6 +1,6 @@
 # Chat streaming performance (Phase A)
 
-- Status: approved (2026-12-08, revision 3)
+- Status: approved (2026-12-08, revision 4)
 - Tracker: #296
 - Areas:
   - `src/chat/` (manager, routes, transcript)
@@ -93,7 +93,7 @@ Acceptance criteria:
 
 Acceptance criteria:
 - F3.1: An e2e test, driven by `web/e2e/fake-agent.py`, streams the same reply twice: at the end of a 20-turn thread and at the end of a 500-turn thread. It measures main-thread time per flush as the sum of the CDP `Performance.getMetrics` `ScriptDuration`, `LayoutDuration` and `RecalcStyleDuration` over the whole stream, divided by the number of flushes, so it includes rendering. Then:
-  - at 500 turns that figure is within 2× of the 20-turn figure, or under 1 ms (the timer's noise floor);
+  - at 500 turns that figure is within 3× of the 20-turn figure, or under 5 ms (relaxed from 2× or 1 ms by the owner on 2026-12-08; #312 restores 2×);
   - the PR records both figures twice: once at a first commit that adds only the measurement, and once after the change.
 - F3.2: Given a streaming message with N top-level Markdown blocks, when a delta extends it, then:
   - the message's component stays mounted (the same DOM root before and after);
@@ -232,6 +232,7 @@ None. The owner decided the 50 ms window and "no paragraph pacing" on 2026-12-08
   - F3.1 adds layout and style time.
   - The idle tick also checks the file's size.
   - File writes happen under the history lock.
+- 2026-12-08, revision 4: F3.1 relaxed from 2× to 3× (or under 5 ms) by the owner. The remaining cost is page-level `:has()` style recalculation outside chat, tracked in #312.
 
 ## Release notes
 

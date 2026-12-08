@@ -105,7 +105,11 @@ jobs:
         working-directory: .
         run: cargo build --locked
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      # Timing specs (@timing) measure main-thread time, so they run after
+      # the rest, alone: a second worker on the same CPU skews the figures.
+      - run: |
+          npm run test:e2e -- --grep-invert @timing
+          npm run test:e2e -- --grep @timing --workers=1
         env:
           TABSH_BIN: ../target/debug/tabsh
 

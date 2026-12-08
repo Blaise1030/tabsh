@@ -42,24 +42,13 @@ import {
   lineSegments,
   operationsLabel,
   replaceTranscript,
-  stabilizeBlocks,
-  stabilizeSessionBlocks,
 } from './thread.ts';
 import { toolDetail, toolGroupStatus, toolStatus, toolSummary } from './tool.ts';
 import { type PermissionChoice, permissionChoices, permissionLabel, primaryChoice } from './turn.ts';
 import { splitAttachedImages } from './user-images.ts';
 
 export type { ChatBlock, ChatLine };
-export {
-  applyChunk,
-  applyChunks,
-  chatBlocks,
-  chatLines,
-  emptyTranscript,
-  replaceTranscript,
-  stabilizeBlocks,
-  stabilizeSessionBlocks,
-};
+export { applyChunk, applyChunks, chatBlocks, chatLines, emptyTranscript, replaceTranscript };
 
 /** Shared across remounts so streaming list churn does not flash screenshots. */
 const imageUrlCache = new Map<string, Promise<string>>();
@@ -125,6 +114,9 @@ export function Part(props: {
   );
 }
 
+// Lines are matched by position (`keyed={false}`): a streamed delta replaces
+// the tip line's object, and a keyed `For` would mount its Part, and its
+// Markdown, again on every flush.
 export function Block(props: {
   block: ChatBlock;
   sessionId: string;
@@ -146,8 +138,8 @@ export function Block(props: {
           <MessageContent>
             <Bubble align="end" variant="muted">
               <BubbleContent>
-                <For each={props.block.lines}>
-                  {(line) => <Part line={line} sessionId={props.sessionId} onError={props.onError} />}
+                <For each={props.block.lines} keyed={false}>
+                  {(line) => <Part line={line()} sessionId={props.sessionId} onError={props.onError} />}
                 </For>
               </BubbleContent>
             </Bubble>
@@ -164,8 +156,8 @@ export function Block(props: {
               <Show
                 when={seg().kind === 'tools'}
                 fallback={
-                  <For each={seg().lines}>
-                    {(line) => <Part line={line} sessionId={props.sessionId} onError={props.onError} />}
+                  <For each={seg().lines} keyed={false}>
+                    {(line) => <Part line={line()} sessionId={props.sessionId} onError={props.onError} />}
                   </For>
                 }
               >
@@ -204,9 +196,13 @@ export function ThinkingRow(props: { agentCommand?: string | null; thought?: str
 }
 
 function AgentAvatar(props: { agentCommand?: string | null }): JSX.Element {
+  // The card's command is read from its card, which a status change replaces:
+  // the mark is drawn again only when it is another mark, not for every
+  // message in the thread on each move.
+  const mark = createMemo(() => agentMark(props.agentCommand));
   return (
     <MessageAvatar class="size-7 min-w-7 self-start [&_svg]:size-4" aria-hidden="true">
-      {agentMark(props.agentCommand)()}
+      {mark()()}
     </MessageAvatar>
   );
 }
@@ -362,7 +358,10 @@ function Confirmation(props: {
   options?: unknown;
   onError?: (message: string | null) => void;
 }): JSX.Element {
-  const [done, setDone] = syncSignal(false);
+  // The request answered here, not a flag: rows are matched by position, so
+  // when an answered request's row goes, the next request moves into this one.
+  const [answered, setAnswered] = syncSignal<string | null>(null);
+  const done = () => answered() === props.requestId;
   const choices = createMemo(() => {
     const offered = permissionChoices(props.options);
     return offered.length ? offered : FALLBACK_CHOICES;
@@ -370,12 +369,13 @@ function Confirmation(props: {
   const primary = () => primaryChoice(choices());
   const answer = async (choice: PermissionChoice) => {
     if (done() || !props.sessionId || !props.requestId) return;
-    setDone(true);
+    const requestId = props.requestId;
+    setAnswered(requestId);
     try {
-      await postApprove(props.sessionId, props.requestId, choice.allow, choice.id || undefined);
+      await postApprove(props.sessionId, requestId, choice.allow, choice.id || undefined);
       props.onError?.(null);
     } catch (e) {
-      setDone(false);
+      setAnswered((id) => (id === requestId ? null : id));
       const { ApiError } = await import('../daemon/client.ts');
       props.onError?.(e instanceof ApiError ? e.message : 'Could not answer that permission.');
     }

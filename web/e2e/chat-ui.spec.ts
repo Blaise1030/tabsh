@@ -279,6 +279,24 @@ test('Allow in the Confirmation answers a permission request', async ({ page, da
   await expect(composer(page)).toBeEnabled();
 });
 
+// Rows are matched by position: answering the first of two requests removes
+// its row, and the second moves into its place. That row must show the
+// second request, still unanswered, not the first one's answered state.
+test('answering one of two permission requests leaves the other to answer', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await expect(chat(page)).toContainText('fake reply: Say hello');
+  await sendChat(page, 'two permissions please');
+  await expect(confirmation(page)).toHaveCount(2);
+  await expect(confirmation(page)).toContainText(['First tool', 'Second tool']);
+  await confirmation(page).first().getByRole('button', { name: 'Allow' }).click();
+  await expect(confirmation(page)).toHaveCount(1);
+  await expect(confirmation(page)).toContainText('Second tool');
+  await confirmation(page).getByRole('button', { name: 'Deny' }).click();
+  await expect(chat(page)).toContainText('permission outcomes: allow deny');
+  await expect(confirmation(page)).toHaveCount(0);
+});
+
 test('Deny in the Confirmation rejects a permission request', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await openUiCard(page, project, 'Say hello');
@@ -628,6 +646,59 @@ test('a long reply keeps the Chat at the bottom unless the user scrolled up', as
   // The scroll button takes them back to the bottom.
   await chat(page).getByRole('button', { name: 'Scroll to end' }).click();
   await expect.poll(gap).toBeLessThan(8);
+});
+
+// F3.2: a streaming reply grows in place. The message's root and the blocks
+// that are already finished keep their elements while later deltas arrive:
+// neither the message nor its Markdown is mounted again on each flush.
+test('a streaming Markdown reply keeps its message and finished blocks mounted', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  // The launch turn has ended, so its reply is not part of the next one.
+  await expect(chat(page)).toContainText('fake reply: Say hello');
+  await expect(chat(page).getByRole('button', { name: 'Stop' })).toBeHidden();
+  // Two sections, each a heading, a paragraph, a list and a fenced code
+  // block, in about 30 deltas 100 ms apart.
+  await sendChat(page, 'long please count=20 delay=100 md');
+  const reply = chat(page).locator('.chat-md').filter({ hasText: 'Section 1' });
+  const heading = reply.getByRole('heading', { level: 2, name: 'Section 1' });
+  await expect(heading).toBeVisible();
+  await expect(reply).not.toContainText('long reply end');
+  const list = reply.getByRole('list').first();
+  const code = reply.locator('pre').first();
+  await expect(code).toBeVisible();
+  await reply.evaluate((el) => el.setAttribute('data-probe', 'root'));
+  await heading.evaluate((el) => el.setAttribute('data-probe', 'heading'));
+  await list.evaluate((el) => el.setAttribute('data-probe', 'list'));
+  await code.evaluate((el) => el.setAttribute('data-probe', 'code'));
+  // Marked mid-stream: the reply is still coming.
+  await expect(chat(page).getByRole('button', { name: 'Stop' })).toBeVisible();
+  await expect(reply).not.toContainText('long reply end');
+
+  await expect(reply).toContainText('long reply end', { timeout: 15_000 });
+  await expect(reply).toHaveAttribute('data-probe', 'root');
+  await expect(heading).toHaveAttribute('data-probe', 'heading');
+  await expect(list).toHaveAttribute('data-probe', 'list');
+  await expect(code).toHaveAttribute('data-probe', 'code');
+  // And the whole reply rendered as Markdown.
+  await expect(reply.getByRole('heading', { level: 2 })).toHaveText(['Section 1', 'Section 2']);
+  await expect(reply.getByRole('listitem')).toHaveText([
+    'first point of 1',
+    'second point of 1',
+    'third point of 1',
+    'first point of 2',
+    'second point of 2',
+    'third point of 2',
+  ]);
+  await expect(reply.locator('pre code')).toHaveText([
+    'def section_1():\n    return 1\n\nprint(section_1())',
+    'def section_2():\n    return 2\n\nprint(section_2())',
+  ]);
+  await expect(reply.locator('strong').first()).toHaveText('bold');
 });
 
 // F2: the daemon merges an agent's deltas into 50 ms batches, so a reply of

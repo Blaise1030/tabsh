@@ -71,7 +71,7 @@ const Item = <T extends ValidComponent = 'div'>(rawProps: ItemProps<T>) => {
 };
 
 const itemMediaVariants = cva(
-  'gap-2 group-has-data-[slot=item-description]/item:translate-y-0.5 group-has-data-[slot=item-description]/item:self-start flex shrink-0 items-center justify-center [&_svg]:pointer-events-none',
+  'gap-2 in-[[data-slot=item]:has([data-slot=item-description])]:translate-y-0.5 in-[[data-slot=item]:has([data-slot=item-description])]:self-start flex shrink-0 items-center justify-center [&_svg]:pointer-events-none',
   {
     variants: {
       variant: {

@@ -34,14 +34,18 @@ import { ApprovalsToggle } from './approvals-toggle.tsx';
 import { isImageFile, type PendingImage, revokeImages } from './attach.tsx';
 import { openChatStream, postMessage, postStop } from './client.ts';
 import { Composer } from './composer.tsx';
-import { takePending, withOptimisticUser } from './optimistic.ts';
-import { Block, chatBlocks, chatLines, ThinkingRow } from './parts.tsx';
+import { loading, takePending } from './optimistic.ts';
+import { Block, chatBlocks, ThinkingRow } from './parts.tsx';
 import { loadQueue, saveQueue } from './queue.ts';
-import { turnThoughts } from './reasoning.ts';
 import { createReplay } from './replay.ts';
 import { ModelSelector, ModeSelect } from './select-picker.tsx';
 import { applyChunks, emptyTranscript, replaceTranscript, type Transcript } from './thread.ts';
-import { turnOpen, turnWaiting } from './turn.ts';
+
+// Dev build only: flushes so far, which e2e divides main-thread time by
+// (chat-long-thread.spec.ts). Absent from the production build, so the
+// spec knows to skip there.
+const flushCounter = globalThis as { __tabshChatFlushes?: number };
+if (import.meta.env.DEV) flushCounter.__tabshChatFlushes ??= 0;
 
 export function ChatPanel(props: {
   sessionId: string;
@@ -62,34 +66,30 @@ export function ChatPanel(props: {
   const scroller = createMessageScrollerController();
   let posting = false;
   const isActive = () => props.active !== false;
-  const chunks = () => transcript().chunks;
-  // Server turn only — queued optimistic lines must not keep busy latched.
-  const busy = createMemo(() => turnOpen(chunks()));
-  const viewChunks = createMemo(() => withOptimisticUser(chunks(), pendingUser(), queue()));
+  // The latest turn, folded chunk by chunk as they arrive (thread.ts). A text
+  // delta leaves it the same object, so what reads it below (every block's
+  // reasoning, Stop, Loading) doesn't run again.
+  const turn = createMemo(() => transcript().turn);
+  // Server turn only — queued lines must not keep busy latched.
+  const busy = createMemo(() => turn().open);
   // Loading only until the agent has produced a visible chunk this turn.
-  const waiting = createMemo(() => turnWaiting(viewChunks()));
-  // Server blocks grow via applyChunk; pending rows are a cheap tip overlay.
-  // Queued lines are not in the transcript: they wait in the Queue.
+  const waiting = createMemo(() => loading(turn(), pendingUser()));
+  // Server blocks grow via applyChunk; pending rows are a cheap tip overlay,
+  // in the turn after the transcript's last. Queued lines are not in the
+  // transcript: they wait in the Queue.
   const blockList = createMemo(() => {
     const base = transcript().blocks;
     const pending = pendingUser();
     if (!pending.length) return base;
-    return base.concat(chatBlocks(chatLines(withOptimisticUser([], pending, []))));
+    const lines = pending.map((text) => ({ chunk: { type: 'user_text', text }, text }));
+    return base.concat(chatBlocks(lines, turn().thoughts.length - 1));
   });
   const lastIsAgent = createMemo(() => blockList().at(-1)?.role === 'agent');
   // What the agent thought in each turn; an agent block belongs to the turn
-  // of the user lines before it.
-  const thoughts = createMemo(() => turnThoughts(chunks()));
-  // The turn each block belongs to, in one pass over the blocks.
-  const turnStarts = createMemo(() => {
-    let n = 0;
-    return blockList().map((b) => {
-      const at = n;
-      n += b.lines.filter((l) => l.chunk.type === 'user_text').length;
-      return at;
-    });
-  });
-  const turnOf = (index: number) => turnStarts()[index] ?? 0;
+  // of the user lines before it (ChatBlock.turn).
+  const thoughts = createMemo(() => turn().thoughts);
+  // Which block is last changes only when one is added, not on each delta.
+  const lastIndex = createMemo(() => blockList().length - 1);
 
   const scrollToBottom = () => requestAnimationFrame(() => scroller.scrollToEnd({ behavior: 'instant' }));
 
@@ -167,6 +167,7 @@ export function ChatPanel(props: {
         scheduled = false;
         const paint = replay.take();
         if (gone || !paint) return;
+        if (import.meta.env.DEV) flushCounter.__tabshChatFlushes! += 1;
         if (paint.replace) setTranscript(replaceTranscript(paint.chunks, paint.cursor));
         else setTranscript((t) => applyChunks(t, paint.chunks, paint.cursor));
       };
@@ -251,7 +252,7 @@ export function ChatPanel(props: {
                 the user opened in it (a tool group, a tool) stays open. */}
             <For each={blockList()} keyed={false}>
               {(block, i) => {
-                const last = () => i === blockList().length - 1;
+                const last = () => i === lastIndex();
                 return (
                   <MessageScrollerItem>
                     <Block
@@ -259,7 +260,7 @@ export function ChatPanel(props: {
                       sessionId={props.sessionId}
                       agentCommand={props.agentCommand}
                       thinking={waiting() && block().role === 'agent' && last()}
-                      reasoning={block().role === 'agent' ? thoughts()[turnOf(i)] : undefined}
+                      reasoning={block().role === 'agent' ? thoughts()[block().turn] : undefined}
                       running={busy() && last()}
                       onError={setNotice}
                     />
@@ -274,6 +275,7 @@ export function ChatPanel(props: {
                     block={{
                       role: 'error',
                       lines: [{ chunk: { type: 'error', message: message() }, text: message() }],
+                      turn: 0,
                     }}
                     sessionId={props.sessionId}
                     agentCommand={props.agentCommand}

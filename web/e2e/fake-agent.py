@@ -61,6 +61,73 @@ def config_options():
     return mode_options() + model_options()
 
 
+def markdown_section(n):
+    """One section of a Markdown reply: a heading, a paragraph, a list and a
+    fenced code block (with a blank line inside the fence)."""
+    return (
+        "## Section %d\n\n"
+        "This is paragraph %d of the reply, long enough to wrap over a line or two "
+        "in the chat, with `inline code` and **bold** words in it.\n\n"
+        "- first point of %d\n- second point of %d\n- third point of %d\n\n"
+        "```python\ndef section_%d():\n    return %d\n\nprint(section_%d())\n```\n\n"
+    ) % (n, n, n, n, n, n, n, n)
+
+
+def markdown_deltas(count):
+    """At least `count` deltas of a Markdown reply, a few words each, cut
+    mid-block as tokens are; whole sections, so the reply ends after a block."""
+    deltas = []
+    n = 0
+    while len(deltas) < count:
+        n += 1
+        words = markdown_section(n).split(" ")
+        for i in range(0, len(words), 3):
+            piece = " ".join(words[i:i + 3])
+            deltas.append(piece if i + 3 >= len(words) else piece + " ")
+    return deltas
+
+
+def long_options(text):
+    """`long please [count=N] [delay=MS] [unit=word] [md]`: how many deltas
+    (150), the milliseconds between them (30), and their shape: a numbered
+    line and a blank line, one word ("w<n> ") with `unit=word`, or Markdown
+    sections with `md`."""
+    opts = {"count": 150, "delay": 0.03, "unit": "line", "md": False}
+    for word in text.split():
+        if word.startswith("count="):
+            opts["count"] = int(word[len("count="):])
+        elif word.startswith("delay="):
+            opts["delay"] = int(word[len("delay="):]) / 1000
+        elif word.startswith("unit="):
+            opts["unit"] = word[len("unit="):]
+        elif word == "md":
+            opts["md"] = True
+    return opts
+
+
+def seed(path, turns):
+    """Write `turns` finished turns to the transcript JSONL at `path`, the
+    shape the daemon records (`src/chat/normalize.rs`), so a card opens on a
+    long thread without streaming it first."""
+    sid = "fake-session-1"
+    with open(path, "w") as out:
+        for n in range(1, turns + 1):
+            for chunk in (
+                {"type": "user_text", "session_id": sid, "text": "seeded prompt %d" % n},
+                {"type": "text_delta", "session_id": sid, "text": markdown_section(n)},
+                {"type": "text_delta", "session_id": sid, "text": "seeded reply %d end" % n},
+                {"type": "turn_end", "session_id": sid, "stop_reason": "end_turn"},
+            ):
+                out.write(json.dumps(chunk) + "\n")
+
+
+# `fake-agent seed <path> <turns>`: seed a transcript and exit (the e2e
+# specs run this before opening the card); otherwise speak ACP on stdio.
+if len(sys.argv) == 4 and sys.argv[1] == "seed":
+    seed(sys.argv[2], int(sys.argv[3]))
+    sys.exit(0)
+
+
 while True:
     line = sys.stdin.readline()
     if not line:
@@ -200,18 +267,17 @@ while True:
             sys.stdout.flush()
             sys.exit(0)
         if "long please" in text:
-            # A long reply, streamed delta by delta. `key=value` words in the
-            # prompt change it: `count` deltas (150), `delay` ms between them
-            # (30), and `unit=word` for one word per delta ("w<n> ") instead
-            # of a line ("long line <n>" and a blank line).
-            opts = dict(w.split("=", 1) for w in text.split() if "=" in w)
-            count = int(opts.get("count", 150))
-            delay = int(opts.get("delay", 30)) / 1000
-            piece = "w%d " if opts.get("unit") == "word" else "long line %d\n\n"
-            for n in range(1, count + 1):
+            # A long reply, streamed delta by delta (long_options).
+            opts = long_options(text)
+            if opts["md"]:
+                deltas = markdown_deltas(opts["count"])
+            else:
+                piece = "w%d " if opts["unit"] == "word" else "long line %d\n\n"
+                deltas = [piece % n for n in range(1, opts["count"] + 1)]
+            for delta in deltas:
                 update(sid, {"sessionUpdate": "agent_message_chunk",
-                             "content": {"type": "text", "text": piece % n}})
-                time.sleep(delay)
+                             "content": {"type": "text", "text": delta}})
+                time.sleep(opts["delay"])
             update(sid, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "long reply end"}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
@@ -246,6 +312,26 @@ while True:
                 sid,
                 {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}},
             )
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
+        if "two permissions" in text:
+            # Two requests at once, answered in any order: one outcome each.
+            for rid, title in ((9001, "First tool"), (9002, "Second tool")):
+                send({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission",
+                      "params": {"sessionId": sid,
+                                 "toolCall": {"toolCallId": "tc-%d" % rid, "title": title},
+                                 "options": [
+                                     {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                                     {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+                                 ]}})
+            outcomes = {}
+            while len(outcomes) < 2:
+                resp = json.loads(sys.stdin.readline() or "{}")
+                if resp.get("id") in (9001, 9002):
+                    picked = ((resp.get("result") or {}).get("outcome") or {}).get("optionId")
+                    outcomes[resp["id"]] = str(picked)
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text",
+                         "text": "permission outcomes: %s %s" % (outcomes[9001], outcomes[9002])}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
         if "permission" in text:

@@ -28,6 +28,11 @@ app, run it against the committed `src/app.html` / `src/app-assets/` (or a
 fresh `npm run build:dev`); the release build verifies that the committed
 assets match.
 
+A spec that measures main-thread time is tagged `@timing`
+(`chat-long-thread.spec.ts`). CI runs those after the others, with
+`--workers=1`, since a second worker on the same CPU skews the figures. They
+need the development build's flush counter and skip on a production build.
+
 ## The daemon fixture
 
 `daemon.ts` (`startDaemon()`) gives every worker its own daemon:

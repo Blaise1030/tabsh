@@ -168,10 +168,12 @@ test('switching cards resumes the chat stream; a reload replays it once', async 
   const replaced = await switchAwayAndBack(page, id, here, other);
   await page.unroute(/\/chat\/stream\?resume=/);
   expect(replaced.body.startsWith('event: reset')).toBe(true);
-  await expect(chat(page).locator('[data-probe]')).toHaveCount(0);
+  // Blocks are matched by position (`panel.tsx`), so the replaced transcript
+  // may keep the same elements; what it must not do is show the replay twice.
   await expect(chat(page).getByText(`fake reply: ${here}`)).toHaveCount(1);
   await expect(chat(page).getByText('fake reply: second prompt')).toHaveCount(1);
   await expect(chat(page).getByText('fake reply: while away')).toHaveCount(1);
+  await expect(chat(page).getByText('ACP agent exited')).toHaveCount(1);
 
   // 5. A reload has no cursor: `reset`, then the whole history, shown once.
   await page.reload();

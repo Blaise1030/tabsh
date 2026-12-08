@@ -34,6 +34,13 @@
   syntax: "*";
   inherits: false;
 }
+/* The gradient follows the animated --scroll-fade-t/b. Inherited, it changed
+   on every element under a scrolling list (the chat's whole transcript), and
+   each scroll step recalculated all their styles. */
+@property --scroll-fade-block {
+  syntax: "*";
+  inherits: false;
+}
 
 @keyframes scroll-fade-reveal-t {
   from {
