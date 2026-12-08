@@ -1069,7 +1069,9 @@ mod tests {
             [
                 ("mode", "mode"),
                 ("model", "model"),
-                ("reasoning_effort", "effort")
+                ("reasoning_effort", "effort"),
+                ("fast", "speed"),
+                ("ultracode", "ultracode")
             ]
         );
         assert_eq!(options[1]["name"], "Model");
@@ -1153,9 +1155,9 @@ mod tests {
         .await;
         assert_eq!(code, StatusCode::OK, "{body}");
         // The reply is the refreshed list: the new model, the mode untouched, and
-        // the levels the agent reports for the new model.
+        // the levels the agent reports for the new model; "smart" has no `fast`.
         let options = body["options"].as_array().expect("options");
-        assert_eq!(options.len(), 3);
+        assert_eq!(options.len(), 4);
         assert_eq!(options[1]["id"], "model");
         assert_eq!(options[1]["current"], "smart");
         assert_eq!(options[0]["current"], "ask");
@@ -1174,7 +1176,7 @@ mod tests {
         agent_config(
             &st,
             &id,
-            "config: mode=ask model=smart reasoning_effort=standard sets=1",
+            "config: mode=ask model=smart reasoning_effort=standard ultracode=off sets=1",
         )
         .await;
         st.chats.forget(&id);
@@ -1203,7 +1205,7 @@ mod tests {
         agent_config(
             &st,
             &id,
-            "config: mode=ask model=fast reasoning_effort=high sets=1",
+            "config: mode=ask model=fast reasoning_effort=high fast=off ultracode=off sets=1",
         )
         .await;
         st.chats.forget(&id);
@@ -1245,7 +1247,7 @@ mod tests {
         agent_config(
             &st,
             &id,
-            "config: mode=ask model=fast reasoning_effort=medium sets=0",
+            "config: mode=ask model=fast reasoning_effort=medium fast=off ultracode=off sets=0",
         )
         .await;
         st.chats.forget(&id);
@@ -1313,7 +1315,7 @@ mod tests {
         wait_for_text(
             &st,
             &id,
-            "config: mode=ask model=fast reasoning_effort=medium sets=0",
+            "config: mode=ask model=fast reasoning_effort=medium fast=off ultracode=off sets=0",
         )
         .await;
         st.chats.forget(&id);

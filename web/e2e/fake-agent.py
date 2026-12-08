@@ -60,6 +60,41 @@ def effort_options():
     ]
 
 
+# Claude's two on/off selects (`off` and `on`, as an agent sends a client that
+# has no boolean options). Speed belongs to a model: "smart" does not offer it.
+SPEED = {"current": "off"}
+ULTRACODE = {"current": "off"}
+ON_OFF = [{"value": "off", "name": "Off"}, {"value": "on", "name": "On"}]
+
+
+def speed_options():
+    if MODEL["current"] == "smart":
+        return []
+    return [
+        {
+            "id": "fast",
+            "name": "Fast mode",
+            "category": "speed",
+            "description": "About 2.5x faster output at a higher price",
+            "currentValue": SPEED["current"],
+            "options": ON_OFF,
+        }
+    ]
+
+
+def ultracode_options():
+    return [
+        {
+            "id": "ultracode",
+            "name": "Ultracode",
+            "category": "model_config",
+            "description": "Spends extra effort on hard problems",
+            "currentValue": ULTRACODE["current"],
+            "options": ON_OFF,
+        }
+    ]
+
+
 def mode_options():
     return [
         {
@@ -100,7 +135,7 @@ def config_options():
         return mode_options()
     if PROFILE == "none":
         return []
-    return mode_options() + model_options() + effort_options()
+    return mode_options() + model_options() + effort_options() + speed_options() + ultracode_options()
 
 
 def config_result():
@@ -215,6 +250,10 @@ while True:
             MODEL["current"] = params.get("value") or MODEL["current"]
         if params.get("configId") == "reasoning_effort":
             EFFORT[MODEL["current"]] = params.get("value") or EFFORT[MODEL["current"]]
+        if params.get("configId") == "fast":
+            SPEED["current"] = params.get("value") or SPEED["current"]
+        if params.get("configId") == "ultracode":
+            ULTRACODE["current"] = params.get("value") or ULTRACODE["current"]
         send(
             {
                 "jsonrpc": "2.0",

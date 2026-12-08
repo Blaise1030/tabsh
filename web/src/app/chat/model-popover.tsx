@@ -5,6 +5,8 @@
 // the agent advertises is drawn, and the button is disabled while a turn runs.
 // Beside the list, the agent's reasoning levels for that model are a radio
 // group; picking one changes the button's label and keeps the dialog open.
+// Under both, a bottom bar holds what an agent advertises for speed (Standard |
+// Fast, a radio group) and Ultracode (a switch); each is drawn only when offered.
 // An older daemon with no `…/chat/config` gets its model and mode lists from the
 // routes it has.
 
@@ -16,6 +18,7 @@ import { InputGroupButton } from '../kit/input-group.tsx';
 import { listen } from '../kit/listen.ts';
 import { Popover, PopoverContent, PopoverTrigger } from '../kit/popover.tsx';
 import { SegmentedControl, SegmentedControlItem } from '../kit/segmented-control.tsx';
+import { Switch } from '../kit/switch.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { icons, providerIcon } from '../ui/icons.tsx';
 import {
@@ -230,81 +233,125 @@ export function ModelPopover(props: Props): JSX.Element {
                   side="top"
                   align="start"
                   initialFocus="input"
-                  class="w-auto max-w-[calc(100vw-1rem)] flex-row gap-0 p-0"
+                  class="w-auto max-w-[calc(100vw-1rem)] gap-0 p-0"
                 >
-                  <Command
-                    class="w-64 min-w-0 shrink"
-                    filter={false}
-                    query={query()}
-                    onQueryChange={(next: string) => setQuery(next)}
-                    defaultValue={model().current}
-                    onAction={(id: string) => pick(id)}
-                    // Esc closes the dialog at once, rather than first clearing the search.
-                    ref={listen(
-                      'keydown',
-                      (e) => {
-                        if (e.key !== 'Escape' || e.isComposing) return;
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setOpen(false);
-                      },
-                      { capture: true },
-                    )}
-                  >
-                    <CommandInput
-                      aria-label="Search models"
-                      placeholder="Search models"
-                      autocomplete="off"
-                      spellcheck="false"
-                    />
-                    <CommandEmpty class="py-4">No matches</CommandEmpty>
-                    <CommandList class="max-h-64 p-1">
-                      <For each={searchChoices(model().options, query())}>
-                        {(opt) => (
-                          <CommandItem
-                            value={opt.id}
-                            label={opt.name}
-                            aria-current={opt.id === model().current ? 'true' : undefined}
+                  <div class="flex min-h-0">
+                    <Command
+                      class="w-64 min-w-0 shrink"
+                      filter={false}
+                      query={query()}
+                      onQueryChange={(next: string) => setQuery(next)}
+                      defaultValue={model().current}
+                      onAction={(id: string) => pick(id)}
+                      // Esc closes the dialog at once, rather than first clearing the search.
+                      ref={listen(
+                        'keydown',
+                        (e) => {
+                          if (e.key !== 'Escape' || e.isComposing) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setOpen(false);
+                        },
+                        { capture: true },
+                      )}
+                    >
+                      <CommandInput
+                        aria-label="Search models"
+                        placeholder="Search models"
+                        autocomplete="off"
+                        spellcheck="false"
+                      />
+                      <CommandEmpty class="py-4">No matches</CommandEmpty>
+                      <CommandList class="max-h-64 p-1">
+                        <For each={searchChoices(model().options, query())}>
+                          {(opt) => (
+                            <CommandItem
+                              value={opt.id}
+                              label={opt.name}
+                              aria-current={opt.id === model().current ? 'true' : undefined}
+                            >
+                              {mark(opt)}
+                              <span class="flex min-w-0 flex-1 flex-col">
+                                <span class="truncate">{opt.name}</span>
+                                <Show when={opt.description}>
+                                  <span class="truncate text-xs text-muted-foreground">{opt.description}</span>
+                                </Show>
+                              </span>
+                              <Show when={opt.id === model().current}>{icons.check()}</Show>
+                            </CommandItem>
+                          )}
+                        </For>
+                      </CommandList>
+                    </Command>
+                    <Show when={roles().effort}>
+                      {(effort) => (
+                        <div class="flex w-40 shrink-0 flex-col gap-2 border-l p-2">
+                          <h3 class="flex items-baseline justify-between gap-2 px-1 text-xs">
+                            <span class="font-medium">Reasoning</span>
+                            <span class="truncate text-muted-foreground">{current()?.name ?? model().current}</span>
+                          </h3>
+                          <SegmentedControl
+                            aria-label="Reasoning"
+                            orientation="vertical"
+                            disabled={props.busy}
+                            value={agent.target()?.id === effort().id ? agent.target()?.value : effort().current}
+                            onValueChange={(value: string | null) => {
+                              if (value) void agent.choose(effort(), value);
+                            }}
                           >
-                            {mark(opt)}
-                            <span class="flex min-w-0 flex-1 flex-col">
-                              <span class="truncate">{opt.name}</span>
-                              <Show when={opt.description}>
-                                <span class="truncate text-xs text-muted-foreground">{opt.description}</span>
-                              </Show>
-                            </span>
-                            <Show when={opt.id === model().current}>{icons.check()}</Show>
-                          </CommandItem>
+                            <For each={effort().options} keyed={(level) => level.id}>
+                              {(level) => (
+                                <SegmentedControlItem value={level().id} class="justify-start text-left">
+                                  <span class="truncate">{level().name}</span>
+                                </SegmentedControlItem>
+                              )}
+                            </For>
+                          </SegmentedControl>
+                        </div>
+                      )}
+                    </Show>
+                  </div>
+                  <Show when={roles().speed || roles().ultracode}>
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t p-2">
+                      <Show when={roles().speed}>
+                        {(speed) => (
+                          <SegmentedControl
+                            aria-label="Speed"
+                            title={speed().description}
+                            disabled={props.busy}
+                            value={agent.target()?.id === speed().id ? agent.target()?.value : speed().current}
+                            onValueChange={(value: string | null) => {
+                              if (value) void agent.choose(speed(), value);
+                            }}
+                          >
+                            <SegmentedControlItem value="off">Standard</SegmentedControlItem>
+                            <SegmentedControlItem value="on">Fast</SegmentedControlItem>
+                          </SegmentedControl>
                         )}
-                      </For>
-                    </CommandList>
-                  </Command>
-                  <Show when={roles().effort}>
-                    {(effort) => (
-                      <div class="flex w-40 shrink-0 flex-col gap-2 border-l p-2">
-                        <h3 class="flex items-baseline justify-between gap-2 px-1 text-xs">
-                          <span class="font-medium">Reasoning</span>
-                          <span class="truncate text-muted-foreground">{current()?.name ?? model().current}</span>
-                        </h3>
-                        <SegmentedControl
-                          aria-label="Reasoning"
-                          orientation="vertical"
-                          disabled={props.busy}
-                          value={agent.target()?.id === effort().id ? agent.target()?.value : effort().current}
-                          onValueChange={(value: string | null) => {
-                            if (value) void agent.choose(effort(), value);
-                          }}
-                        >
-                          <For each={effort().options} keyed={(level) => level.id}>
-                            {(level) => (
-                              <SegmentedControlItem value={level().id} class="justify-start text-left">
-                                <span class="truncate">{level().name}</span>
-                              </SegmentedControlItem>
-                            )}
-                          </For>
-                        </SegmentedControl>
-                      </div>
-                    )}
+                      </Show>
+                      <Show when={roles().ultracode}>
+                        {(ultracode) => (
+                          <label
+                            class="inline-flex cursor-pointer items-center gap-2 text-xs"
+                            title={ultracode().description}
+                          >
+                            <Switch
+                              size="sm"
+                              aria-label={ultracode().name}
+                              title={ultracode().description}
+                              disabled={props.busy}
+                              checked={
+                                (agent.target()?.id === ultracode().id
+                                  ? agent.target()?.value
+                                  : ultracode().current) === 'on'
+                              }
+                              onCheckedChange={(on: boolean) => void agent.choose(ultracode(), on ? 'on' : 'off')}
+                            />
+                            <span>{ultracode().name}</span>
+                          </label>
+                        )}
+                      </Show>
+                    </div>
                   </Show>
                 </PopoverContent>
               </Popover>
