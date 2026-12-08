@@ -336,15 +336,19 @@ function Confirmation(props: {
   tool: unknown;
   onError?: (message: string | null) => void;
 }): JSX.Element {
-  const [done, setDone] = syncSignal(false);
+  // The request answered here, not a flag: rows are matched by position, so
+  // when an answered request's row goes, the next request moves into this one.
+  const [answered, setAnswered] = syncSignal<string | null>(null);
+  const done = () => answered() === props.requestId;
   const answer = async (allow: boolean) => {
     if (done() || !props.sessionId || !props.requestId) return;
-    setDone(true);
+    const requestId = props.requestId;
+    setAnswered(requestId);
     try {
-      await postApprove(props.sessionId, props.requestId, allow);
+      await postApprove(props.sessionId, requestId, allow);
       props.onError?.(null);
     } catch (e) {
-      setDone(false);
+      setAnswered((id) => (id === requestId ? null : id));
       const { ApiError } = await import('../daemon/client.ts');
       props.onError?.(e instanceof ApiError ? e.message : 'Could not answer that permission.');
     }

@@ -98,9 +98,12 @@ jobs:
         env:
           E2E_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           E2E_HEAD: ${{ github.sha }}
+      # Timing specs (@timing) measure main-thread time, so they run after
+      # the rest, alone: a second worker on the same CPU skews the figures.
       - run: |
           read -r -a e2e_specs <<< "$E2E_SPECS"
-          npm run test:e2e -- "${e2e_specs[@]}"
+          npm run test:e2e -- --grep-invert @timing --pass-with-no-tests "${e2e_specs[@]}"
+          npm run test:e2e -- --grep @timing --workers=1 --pass-with-no-tests "${e2e_specs[@]}"
         env:
           TABSH_BIN: ../target/debug/tabsh
           E2E_SPECS: ${{ steps.select.outputs.specs }}

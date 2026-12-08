@@ -27,6 +27,11 @@ runs the full suite before publishing. Because e2e uses the daemon's embedded
 app, CI rejects app source changes that omit `src/app.html` or
 `src/app-assets/`. The release build verifies that the committed assets match.
 
+A spec that measures main-thread time is tagged `@timing`
+(`chat-long-thread.spec.ts`). CI runs those after the others, with
+`--workers=1`, since a second worker on the same CPU skews the figures. They
+need the development build's flush counter and skip on a production build.
+
 ## The daemon fixture
 
 `daemon.ts` (`startDaemon()`) gives every worker its own daemon:

@@ -292,6 +292,26 @@ while True:
             )
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
+        if "two permissions" in text:
+            # Two requests at once, answered in any order: one outcome each.
+            for rid, title in ((9001, "First tool"), (9002, "Second tool")):
+                send({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission",
+                      "params": {"sessionId": sid,
+                                 "toolCall": {"toolCallId": "tc-%d" % rid, "title": title},
+                                 "options": [
+                                     {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                                     {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+                                 ]}})
+            outcomes = {}
+            while len(outcomes) < 2:
+                resp = json.loads(sys.stdin.readline() or "{}")
+                if resp.get("id") in (9001, 9002):
+                    picked = ((resp.get("result") or {}).get("outcome") or {}).get("optionId")
+                    outcomes[resp["id"]] = str(picked)
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text",
+                         "text": "permission outcomes: %s %s" % (outcomes[9001], outcomes[9002])}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if "permission" in text:
             send(
                 {

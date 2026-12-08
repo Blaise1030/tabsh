@@ -276,6 +276,24 @@ test('Allow in the Confirmation answers a permission request', async ({ page, da
   await expect(composer(page)).toBeEnabled();
 });
 
+// Rows are matched by position: answering the first of two requests removes
+// its row, and the second moves into its place. That row must show the
+// second request, still unanswered, not the first one's answered state.
+test('answering one of two permission requests leaves the other to answer', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await expect(chat(page)).toContainText('fake reply: Say hello');
+  await sendChat(page, 'two permissions please');
+  await expect(confirmation(page)).toHaveCount(2);
+  await expect(confirmation(page)).toContainText(['First tool', 'Second tool']);
+  await confirmation(page).first().getByRole('button', { name: 'Allow' }).click();
+  await expect(confirmation(page)).toHaveCount(1);
+  await expect(confirmation(page)).toContainText('Second tool');
+  await confirmation(page).getByRole('button', { name: 'Deny' }).click();
+  await expect(chat(page)).toContainText('permission outcomes: allow deny');
+  await expect(confirmation(page)).toHaveCount(0);
+});
+
 test('Deny in the Confirmation rejects a permission request', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await openUiCard(page, project, 'Say hello');

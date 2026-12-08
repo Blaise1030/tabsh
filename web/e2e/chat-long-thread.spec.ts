@@ -67,6 +67,10 @@ async function openThread(page: Page, daemon: Daemon, name: string, turns: numbe
   await expect(chat(page)).toContainText('seeded reply 1 end');
   await expect(chat(page).getByText(/^seeded prompt \d+$/)).toHaveCount(turns);
   await expect(composer(page)).toBeEnabled();
+  // The flush counter is in the development build only (`npm run build:dev`,
+  // as CI's e2e job builds); the release job's production build has none.
+  const counted = await page.evaluate(() => '__tabshChatFlushes' in globalThis);
+  test.skip(!counted, 'needs the development build, which counts flushes');
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Performance.enable');
   let runs = 0;
@@ -91,7 +95,13 @@ async function openThread(page: Page, daemon: Daemon, name: string, turns: numbe
   };
 }
 
-test('a streamed reply costs as much per flush at 500 turns as at 20', async ({ page, browser, daemon, project }) => {
+// Tagged @timing: CI runs it after the other specs, with one worker.
+test('a streamed reply costs as much per flush at 500 turns as at 20', { tag: '@timing' }, async ({
+  page,
+  browser,
+  daemon,
+  project,
+}) => {
   test.setTimeout(240_000);
   const shortName = await seededCard(page, daemon, project, 20);
   const longName = await seededCard(page, daemon, project, 500);

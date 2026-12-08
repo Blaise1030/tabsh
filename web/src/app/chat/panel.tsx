@@ -41,6 +41,12 @@ import { replayFlushDelay } from './replay.ts';
 import { ModelSelector, ModeSelect } from './select-picker.tsx';
 import { applyChunks, emptyTranscript, replaceTranscript, type Transcript } from './thread.ts';
 
+// Dev build only: flushes so far, which e2e divides main-thread time by
+// (chat-long-thread.spec.ts). Absent from the production build, so the
+// spec knows to skip there.
+const flushCounter = globalThis as { __tabshChatFlushes?: number };
+if (import.meta.env.DEV) flushCounter.__tabshChatFlushes ??= 0;
+
 export function ChatPanel(props: {
   sessionId: string;
   agentCommand?: string | null;
@@ -175,12 +181,7 @@ export function ChatPanel(props: {
               replayTimer = null;
             }
             if (gone || !batch.length) return;
-            // Dev build only: e2e divides main-thread time by flushes
-            // (chat-long-thread.spec.ts).
-            if (import.meta.env.DEV) {
-              const w = globalThis as { __tabshChatFlushes?: number };
-              w.__tabshChatFlushes = (w.__tabshChatFlushes ?? 0) + 1;
-            }
+            if (import.meta.env.DEV) flushCounter.__tabshChatFlushes! += 1;
             const next = batch;
             batch = [];
             if (replacing) {
