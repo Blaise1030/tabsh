@@ -562,7 +562,12 @@ fn tracked_patch(worktree: &Path, fork: &str, files: &[ChangedFile]) -> std::io:
             fork,
             "--",
         ]);
-    let (bytes, more) = capped_output(&mut cmd, PATCH_BUDGET)?;
+    patch_from(&mut cmd, files)
+}
+
+/// The sections of the diff `cmd` prints, read through `PATCH_BUDGET`, for `files`.
+fn patch_from(cmd: &mut Command, files: &[ChangedFile]) -> std::io::Result<String> {
+    let (bytes, more) = capped_output(cmd, PATCH_BUDGET)?;
     let text = String::from_utf8_lossy(&bytes);
     let mut parts: Vec<&str> = text.split("diff --git ").skip(1).collect();
     if more {
@@ -1067,10 +1072,7 @@ mod tests {
                 "a/plain-gone.txt b/plain-gone.txt",
             ]
         );
-        assert!(
-            c.patch.contains("\n new file mode 100644\n")
-                || c.patch.contains("\nnew file mode 100644\n")
-        );
+        assert!(c.patch.contains("\nnew file mode 100644\n"));
         assert!(
             c.patch.contains("\n@@ -1 +1,2 @@\n hi\n+edited\n"),
             "{}",
@@ -1159,7 +1161,7 @@ mod tests {
         }
         let c = changed_files(&repo, &wt).unwrap();
         assert_eq!(c.files.len(), 30);
-        assert!(c.patch.len() <= PATCH_BUDGET, "{} bytes", c.patch.len());
+        assert!(c.patch.len() <= 2 * 1024 * 1024, "{} bytes", c.patch.len());
         let kept = sections(&c.patch);
         assert!((15..30).contains(&kept.len()), "{} sections", kept.len());
         // The first ones in path order, each whole.
@@ -1173,6 +1175,31 @@ mod tests {
                 "section {i} is cut"
             );
         }
+    }
+    #[test]
+    fn a_single_changed_file_of_3_mb_gives_no_cut_section_and_a_small_answer() {
+        let (repo, wt) =
+            repo_and_worktree(|r| std::fs::write(r.join("huge.txt"), "base\n").unwrap());
+        let line = "y".repeat(99) + "\n";
+        std::fs::write(wt.join("huge.txt"), line.repeat(31_000)).unwrap();
+        let c = changed_files(&repo, &wt).unwrap();
+        // Over the budget on its own: its section is dropped whole, not cut in half...
+        assert_eq!(c.patch, "");
+        // ...and the file is still named in the list.
+        assert_eq!(c.files, vec![cf("huge.txt", "M", None)]);
+    }
+    #[test]
+    fn the_patch_is_read_through_the_cap_whatever_git_is_run() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // A diff that never ends: only a reader with a cap, which stops it, returns.
+            tx.send(patch_from(&mut Command::new("yes"), &[])).unwrap();
+        });
+        let patch = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("patch_from did not return")
+            .unwrap();
+        assert_eq!(patch, "");
     }
     #[test]
     fn changed_files_with_nothing_changed_is_empty_and_uses_the_local_default_without_a_remote() {

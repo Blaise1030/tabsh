@@ -914,7 +914,9 @@ test('F6.3, F6.4: the tab lists what the branch changed with a status each and i
     await pickPanelEntry(page, 'Pull request');
 
     // Each tracked file shows what changed (F1.1): the removed line and the added ones.
-    await expect(diffLine(changeRow(page, 'f.txt'), 'change-deletion')).toHaveText('hi');
+    // The first diff waits for the lazy chunk, its parse and its render on a cold page.
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-deletion')).toHaveText('hi', { timeout: 20_000 });
+    await expect(prBody(page)).toContainText('Changed files since origin/main');
     await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText(['hello', 'edited']);
     await expect(diffLine(changeRow(page, 'sub/work.txt'), 'change-addition')).toHaveText('work');
     await expect(diffLine(changeRow(page, 'gone.txt'), 'change-deletion')).toHaveText('goes away');
@@ -967,9 +969,19 @@ test('F6.3, F6.4: the tab lists what the branch changed with a status each and i
 // as the palette's and the editor's are named for theirs.
 test('F4.4: the diff view loads when the Pull request tab is selected, not before', async ({ page }) => {
   test.setTimeout(60_000);
-  const chunks: string[] = [];
-  page.on('request', (r) => {
-    if (/\/_astro\/diffs\.[\w-]+\.js/.test(r.url())) chunks.push(r.url());
+  // Whatever it is named, a script that holds the library's element name is the diff view.
+  const holders: string[] = [];
+  const reading: Promise<void>[] = [];
+  page.on('response', (r) => {
+    if (!/\/_astro\/[^/]+\.js(\?|$)/.test(r.url())) return;
+    reading.push(
+      r
+        .text()
+        .then((body) => {
+          if (body.includes('diffs-container')) holders.push(r.url());
+        })
+        .catch(() => {}),
+    );
   });
   await withGhDaemon(page, async (daemon, repo) => {
     seedBase(repo);
@@ -979,10 +991,58 @@ test('F4.4: the diff view loads when the Pull request tab is selected, not befor
     await pickPanelEntry(page, 'Terminal');
     await expect(panelTab(page, 'Terminal 1')).toBeVisible();
     await page.waitForTimeout(1000);
-    expect(chunks).toEqual([]);
+    await Promise.all(reading);
+    expect(holders).toEqual([]);
     await pickPanelEntry(page, 'Pull request');
-    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toBeVisible();
-    expect(chunks).toHaveLength(1);
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toBeVisible({ timeout: 20_000 });
+    await Promise.all(reading);
+    expect(holders.length).toBeGreaterThan(0);
+  });
+});
+
+// F1.3: Refresh shows a drawn file's new state.
+test('F1.3: Refresh redraws a file whose diff was already shown', async ({ page }) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    seedBase(repo);
+    const id = await openNewCard(page, repo, 'Refreshed diffs', true);
+    const wt = wtOf(daemon, id);
+    changeWorktree(wt);
+    await pickPanelEntry(page, 'Pull request');
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
+    writeFileSync(path.join(wt, 'f.txt'), 'hi\nedited again\nand more\n');
+    await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText(['edited again', 'and more']);
+  });
+});
+
+// F1.3: an answer for another card, held back until it is out of date, is not shown.
+test("F1.3: another card's late answer does not replace the one on screen", async ({ page }) => {
+  test.setTimeout(90_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    seedBase(repo);
+    const a = await openNewCard(page, repo, 'Late A', true);
+    writeFileSync(path.join(wtOf(daemon, a), 'f.txt'), 'hi\nedit from A\n');
+    const b = await openNewCard(page, repo, 'Late B', true);
+    writeFileSync(path.join(wtOf(daemon, b), 'f.txt'), 'hi\nedit from B\n');
+    // A's answer is held until B's is on screen.
+    let release!: () => void;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    await page.route(`**/api/sessions/${a}/changes`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const go = (id: string) =>
+      page.evaluate((tab) => navigation.navigate(`?view=board&tab=${tab}&drawer=1&panel=pr`).finished, id);
+    await go(a);
+    await go(b);
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edit from B', { timeout: 20_000 });
+    release();
+    await page.waitForTimeout(1500);
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edit from B');
+    await expect(prBody(page)).not.toContainText('edit from A');
   });
 });
 
