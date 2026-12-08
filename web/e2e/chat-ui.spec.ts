@@ -136,7 +136,8 @@ async function sendChat(page: Page, text: string): Promise<void> {
 }
 
 // F6.5: the mode picker is a Solid UI Select, the model picker the Model
-// Selector (a menu of radio items), each with the agent's choices.
+// Selector (a search over the agent's models, the kit's Command in a popover),
+// each with the agent's choices.
 test('the mode Select and the Model Selector list the agent choices and change them', async ({
   page,
   daemon,
@@ -165,15 +166,66 @@ test('the mode Select and the Model Selector list the agent choices and change t
   const model = chat(page).getByRole('button', { name: 'Model' });
   await expect(model).toContainText('Fast');
   await model.click();
-  const models = page.getByRole('menu');
+  const models = page.getByRole('dialog', { name: 'Model' });
   await expectInViewport(page, models);
-  await expect(models.getByRole('menuitemradio')).toHaveText(['Fast', 'Smart', 'Claude Sonnet 4.5', 'GPT-5']);
-  await expect(models.getByRole('menuitemradio', { name: 'Fast' })).toHaveAttribute('aria-checked', 'true');
-  await models.getByRole('menuitemradio', { name: 'Smart' }).click();
+  await expect(models.getByRole('option')).toHaveText(['Fast', 'Smart', 'Claude Sonnet 4.5', 'GPT-5']);
+  await expect(models.getByRole('option', { name: 'Fast' })).toHaveAttribute('aria-current', 'true');
+  await expect(models.getByRole('option', { name: 'Smart' })).not.toHaveAttribute('aria-current', 'true');
+  await models.getByRole('option', { name: 'Smart' }).click();
   await expect(model).toContainText('Smart');
+  await expect(models).toBeHidden();
   // The agent itself is now on those choices.
   await sendChat(page, 'which config');
   await expect(chat(page)).toContainText('config: mode=code model=smart');
+});
+
+// #278: the Model Selector opens on its search field, which narrows the
+// models by name or id; arrows and Enter pick among those left.
+test('the Model Selector search narrows the models and picks one by keys', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const model = chat(page).getByRole('button', { name: 'Model' });
+  await expect(model).toContainText('Fast');
+  await model.click();
+  const models = page.getByRole('dialog', { name: 'Model' });
+  const search = models.getByRole('combobox', { name: 'Search models' });
+  await expect(search).toBeFocused();
+
+  // By id: only claude-sonnet-4-5 holds "4-5".
+  await search.pressSequentially('4-5');
+  await expect(models.getByRole('option')).toHaveText(['Claude Sonnet 4.5']);
+  await expect(models).not.toContainText('No matches');
+  // By name: only "Claude Sonnet 4.5" holds "4.5"; no id does.
+  await search.fill('');
+  await search.pressSequentially('4.5');
+  await expect(models.getByRole('option')).toHaveText(['Claude Sonnet 4.5']);
+  // "5" leaves Sonnet and GPT-5. The arrows move among those left, from the
+  // first match: ↑ wraps to GPT-5 (over the whole list it would be Smart).
+  await search.fill('');
+  await search.pressSequentially('5');
+  const left = models.getByRole('option');
+  await expect(left).toHaveText(['Claude Sonnet 4.5', 'GPT-5']);
+  await expect(left.first()).toHaveAttribute('aria-selected', 'true');
+  await search.press('ArrowUp');
+  await expect(left.last()).toHaveAttribute('aria-selected', 'true');
+  await search.press('Enter');
+  await expect(models).toBeHidden();
+  await expect(model).toContainText('GPT-5');
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('model=gpt-5');
+
+  // Nothing matches: the list says so.
+  await model.click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+  await search.pressSequentially('zzz');
+  await expect(models.getByRole('option')).toHaveCount(0);
+  await expect(models).toContainText('No matches');
+
+  // Esc closes it, focus back on the button.
+  await search.press('Escape');
+  await expect(models).toBeHidden();
+  await expect(model).toBeFocused();
 });
 
 // The whole popup is on screen: a chat edge or the dock never clips it.
