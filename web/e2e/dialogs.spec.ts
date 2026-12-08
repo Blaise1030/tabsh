@@ -27,7 +27,7 @@ test('New card: a folder that is not there shows the error, and reopening clears
   await dialog.locator('textarea[name="prompt"]').fill('Go');
   await dialog.locator('button[type="submit"]').click();
   await expect(error).toHaveText('No folder at /no/such/folder/here');
-  await dialog.locator('[value="cancel"]').click();
+  await dialog.getByRole('button', { name: 'Close' }).filter({ visible: true }).click();
   await expect(dialog).toBeHidden();
   await page.locator('[aria-label="New card in Backlog"]').click();
   await expect(error).toBeHidden();
@@ -42,7 +42,7 @@ test('the New card shortcut opens the dialog on Backlog', async ({ page, daemon,
   await page.keyboard.press(newCardKey);
   const dialog = page.locator('#new-card');
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByLabel('Search projects')).toBeFocused();
+  await expect(dialog.getByRole('combobox', { name: 'Search projects' })).toBeFocused();
   await dialog.getByRole('option', { name: 'Use a folder…' }).click();
   await dialog.locator('input[name="cwd"]').fill(project);
   await dialog.locator('input[name="cwd"]').press('Enter');
@@ -304,6 +304,6 @@ test("New card's chips open the kit's menu, select and popovers with today's cho
 
   // Folder chip returns to the project picker (F2.4); folder search lives there.
   await dialog.getByRole('button', { name: 'Folder' }).click();
-  await expect(dialog.getByLabel('Search projects')).toBeFocused();
+  await expect(dialog.getByRole('combobox', { name: 'Search projects' })).toBeFocused();
   await expect(dialog.getByRole('option', { name: 'Use a folder…' })).toBeVisible();
 });

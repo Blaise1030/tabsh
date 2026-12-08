@@ -218,6 +218,9 @@ export function openNewCard(status: Status): void {
   setProjectQuery('');
   setProjectHighlight(highlightFor(list));
   setStep('pick');
+  // Flush before open: JSX still reads the deferred Solid signal, so opening
+  // in the same turn as setStep('pick') would paint the compose step first.
+  flush();
   const names = current.saved.providers.map((p) => p.name);
   setProviders(names);
   const last = current.saved.agentProvider;
@@ -571,8 +574,10 @@ export function NewCard(): JSX.Element {
         }}
       >
         <DialogTitle class="sr-only">{editing() ? 'Edit card' : 'New card'}</DialogTitle>
-        <Show when={step() === 'pick' && !editing()}>
-          <div class="flex flex-col gap-2">
+        <span class="sr-only" data-testid="new-card-step">
+          {editing() ? 'compose' : step()}
+        </span>
+        <div class={cn('flex flex-col gap-2', (step() !== 'pick' || editing()) && 'hidden')}>
             <header class="flex items-center justify-between gap-2">
               <h2 class="m-0 text-sm font-medium">New card</h2>
               <Button variant="ghost" size="icon-sm" value="cancel" aria-label="Close" ref={listen('click', close)}>
@@ -598,9 +603,8 @@ export function NewCard(): JSX.Element {
                 if (projectHighlight() === `project:${path}`) setProjectHighlight(highlightFor(next));
               }}
             />
-          </div>
-        </Show>
-        <div class="flex flex-col gap-2" hidden={step() !== 'folder' || !!editing()}>
+        </div>
+        <div class={cn('flex flex-col gap-2', (step() !== 'folder' || editing()) && 'hidden')}>
           <header class="flex items-center gap-1">
             <Button variant="ghost" size="icon-sm" aria-label="Back" ref={listen('click', backToPicker)}>
               {icons.back()}
@@ -641,8 +645,7 @@ export function NewCard(): JSX.Element {
             formEl = el;
           }}
           id="new-card-form"
-          class="flex flex-col gap-3"
-          hidden={step() !== 'compose' && !editing()}
+          class={cn('flex flex-col gap-3', step() !== 'compose' && !editing() && 'hidden')}
           onSubmit={submit}
         >
           <header class="flex items-start gap-2">

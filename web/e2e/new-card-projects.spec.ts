@@ -36,7 +36,9 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
     await page.locator('[aria-label="New card in Backlog"]').click();
     const dialog = page.locator('#new-card');
     await expect(dialog).toBeVisible();
-    const search = dialog.getByLabel('Search projects');
+    await expect(dialog.getByTestId('new-card-step')).toHaveText('pick');
+    const search = dialog.getByPlaceholder('Search projects…');
+    await expect(search).toBeVisible();
     await expect(search).toBeFocused();
     await expect(dialog.getByText('↑↓ Navigate · Enter Select · Esc Close')).toBeVisible();
     // lastProject = b → highlighted
@@ -45,7 +47,7 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
       '',
     );
 
-    await search.fill(path.basename(a).slice(0, 4));
+    await search.fill('proj-a');
     await expect(dialog.getByRole('option', { name: path.basename(a) })).toBeVisible();
     await expect(dialog.getByRole('option', { name: path.basename(b) })).toHaveCount(0);
     await expect(dialog.getByRole('option', { name: 'Use a folder…' })).toBeVisible();
@@ -89,7 +91,7 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
     await dialog.locator('input[name="cwd"]').fill(added);
     await dialog.locator('input[name="cwd"]').press('Enter');
     await expect(dialog.getByRole('button', { name: 'Project' })).toContainText(path.basename(added));
-    await dialog.locator('[value="cancel"]').click();
+    await dialog.getByRole('button', { name: 'Close' }).filter({ visible: true }).click();
 
     await page.reload();
     await openApp(page, daemon);
