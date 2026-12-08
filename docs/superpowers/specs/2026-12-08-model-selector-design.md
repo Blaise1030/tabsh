@@ -1,6 +1,6 @@
 # The chat's model selector, redesigned
 
-- Status: draft
+- Status: approved (2026-12-08), all eight open questions answered "yes" as recommended
 - Tracker: none yet (the plan creates the slice issues)
 - Areas:
   - `src/chat/` (`models.rs`, `acp.rs`, `manager.rs`, `routes.rs`), `src/state.rs` (the guard's route list)
@@ -59,7 +59,7 @@ Labels: lists the agent owns (models, reasoning levels, modes) use the agent's n
 `user looks at the composer → sees one button with the model and its reasoning level; clicks it → sees the model list; picks one → the button shows it`
 
 Acceptance criteria:
-- F1.1: Given a live agent advertising a model option, when the composer renders, then the toolbar has one button named "Model" showing the vendor mark, the label and a chevron, and no "Agent mode" combobox and no "Approvals" button. (e2e, fake agent)
+- F1.1: Given a live agent advertising a model option, when the composer renders, then the toolbar has one button named "Model" showing the vendor mark, the label and a chevron. (e2e, fake agent)
 - F1.2: Given model name "Opus 5.5" and effort current name "High", when the label is computed, then it is "Opus 5.5 High". (unit: `triggerLabel`)
 - F1.3: Given the effort option's current id is `default` (Claude's sentinel), or there is no effort option, when the label is computed, then it is the model name alone. (unit)
 - F1.4: Given an agent with a mode option and no model option, when the label is computed, then it is the current mode's name. (unit; e2e with the `mode-only` fake profile)
@@ -76,7 +76,7 @@ Acceptance criteria:
 - F1.15: Given the existing `…/chat/models`, `…/model`, `…/modes`, `…/mode` and `…/approvals` routes, then their bodies and tests are unchanged. (Rust route tests, unchanged)
 - F1.16: Given an older daemon that answers 404 to `GET …/chat/config`, when the popover loads, then it builds model and mode from `…/chat/models` and `…/chat/modes` and shows those two roles only. (unit: `legacyOptions`; e2e with the config route stubbed to 404)
 - F1.17: Given `parse_config_options`, then it assigns roles by the rules above: the first match wins, a later duplicate gets no role, a `fast` select with choices other than `off`/`on` gets none, and `type: "boolean"` entries are skipped. (Rust unit)
-- F1.18: Given the landing-page demo, when its daemon is asked `GET` or `POST …/chat/config`, then it answers with its model list as a `model` role, so the demo keeps its button, and Allow all keeps working through its `approvals` answer. (test type to settle in the plan: no test drives the demo's chat routes today, `web/src/demo/chat.test.ts` covers only `chat.ts`)
+- F1.18: Given the landing-page demo, when its daemon is asked `GET` or `POST …/chat/config`, then it answers with its model list as a `model` role, so the demo keeps its button, and Allow all keeps working through its `approvals` answer. (unit, settled in the plan: the answer is built by a pure `demoConfig(models)` in `web/src/demo/chat.ts`, tested in `chat.test.ts`; `daemon.ts` only calls it)
 
 ### F2: Search and vendors
 
@@ -126,6 +126,7 @@ Acceptance criteria:
 - F5.5: Given Allow all is on, then the composer's trigger wears the shield-off icon and has `data-auto="true"` (the hook for the test), so the state shows in the toolbar without opening anything. (e2e)
 - F5.6: Given the Permissions popover is open inside the dialog, when the user presses Esc, then only the Permissions popover closes; when the user clicks inside it, then the dialog stays open. (e2e)
 - F5.7: Given a mode id or name matching `bypass`, `full` or `yolo` as a whole word, then `modeIcon` returns `shieldOff`; every other result is as today. (unit: `mode-icon.test.ts`)
+- F5.8: Given a live agent advertising a model option, when the composer renders, then the toolbar has no "Agent mode" combobox and no "Approvals" button. (e2e, fake agent) *Split from F1.1 by the plan: the old controls stay until the Permissions popover that replaces them exists.*
 
 ### F6: Busy turns and changes the agent makes
 
