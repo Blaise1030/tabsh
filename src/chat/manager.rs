@@ -191,6 +191,14 @@ impl LiveChat {
         });
     }
 
+    /// Records the pending delta, if any, now.
+    fn flush_pending(&self) {
+        let mut history = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = history.pending.take() {
+            self.commit(&mut history, p.chunk);
+        }
+    }
+
     /// Records the pending delta if it is still the one numbered `seq`.
     fn flush(&self, seq: u64) {
         let mut history = self.history.lock().unwrap_or_else(|e| e.into_inner());
@@ -215,11 +223,14 @@ impl LiveChat {
 }
 
 impl Drop for LiveChat {
-    /// A chat dropped mid-window (delete, archive) still writes its tail.
+    /// `forget` records the pending delta; this catches one recorded into
+    /// the chat after that, by a task still holding it.
     fn drop(&mut self) {
         let history = self.history.get_mut().unwrap_or_else(|e| e.into_inner());
-        if let Some(p) = history.pending.take() {
-            let _ = transcript::append(&self.data_dir, &self.card_id, &p.chunk);
+        if let Some(p) = history.pending.take()
+            && let Err(e) = transcript::append(&self.data_dir, &self.card_id, &p.chunk)
+        {
+            eprintln!("chat: failed to write transcript of {}: {e}", self.card_id);
         }
     }
 }
@@ -1004,16 +1015,43 @@ impl ChatManager {
             .unwrap_or_else(|e| e.into_inner());
         // A start in flight is not forgotten: it publishes (or clears)
         // its own reservation when its handshake settles.
-        if matches!(surfaces.chats.get(session_id), Some(Entry::Live(_))) {
-            surfaces.chats.remove(session_id);
-        }
+        let removed = if matches!(surfaces.chats.get(session_id), Some(Entry::Live(_))) {
+            surfaces.chats.remove(session_id)
+        } else {
+            None
+        };
         drop(surfaces);
+        // Its tail is recorded now, in order, not whenever the last holder
+        // drops it; and outside the surfaces lock, since it writes a file.
+        if let Some(Entry::Live(live)) = removed {
+            live.flush_pending();
+        }
         // A fresh agent process starts at Ask, not with the last card's choice.
         self.inner
             .approvals
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(session_id);
+    }
+
+    /// Records every live chat's pending delta. The daemon's shutdown
+    /// calls this: it exits the process, so no `LiveChat` is dropped.
+    pub(crate) fn flush_all(&self) {
+        let live: Vec<Arc<LiveChat>> = self
+            .inner
+            .surfaces
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .chats
+            .values()
+            .filter_map(|e| match e {
+                Entry::Live(live) => Some(live.clone()),
+                Entry::Starting(_) => None,
+            })
+            .collect();
+        for live in live {
+            live.flush_pending();
+        }
     }
 
     /// The assembled transcript: the live history when a chat is running,
@@ -1377,6 +1415,13 @@ mod tests {
         }
     }
 
+    fn text_for(t: &str) -> UiChunk {
+        UiChunk::TextDelta {
+            session_id: "fake-session-1".into(),
+            text: t.into(),
+        }
+    }
+
     fn thought(live: &LiveChat, t: &str) -> UiChunk {
         UiChunk::ThoughtDelta {
             session_id: live.acp_session_id.clone(),
@@ -1733,16 +1778,46 @@ mod tests {
         chats.forget("merge-7");
     }
 
-    // A chat dropped mid-window (delete, archive) still writes its tail.
+    // A chat forgotten mid-window (delete, archive) records its tail at
+    // once, in order, even while another task still holds the chat.
     #[tokio::test]
-    async fn a_chat_dropped_mid_window_still_writes_its_pending_delta() {
+    async fn forgetting_a_chat_records_its_pending_delta_first() {
         let chats = test_manager();
         let live = live_chat(&chats, "merge-8").await;
         tokio::time::pause();
+        let mut rx = live.tx.subscribe();
         live.record(text(&live, "tail"));
-        let want = vec![text(&live, "tail")];
         chats.forget("merge-8");
+        let want = [text(&live, "tail")];
+        assert_eq!(drain(&mut rx), want, "stream");
+        assert_eq!(file(&chats, "merge-8"), want, "file");
+        assert_eq!(*live.history.lock().unwrap().chunks, want, "history");
+
+        // A delta recorded into the forgotten chat still reaches the file
+        // when the last holder lets it go.
+        live.record(text(&live, "late"));
         drop(live);
-        assert_eq!(file(&chats, "merge-8"), want);
+        assert_eq!(
+            file(&chats, "merge-8"),
+            [text_for("tail"), text_for("late")]
+        );
+    }
+
+    // The daemon's shutdown exits the process, so no destructor runs: it
+    // records every live chat's pending delta first.
+    #[tokio::test]
+    async fn flush_all_records_every_pending_delta() {
+        let chats = test_manager();
+        let one = live_chat(&chats, "merge-11").await;
+        let two = live_chat(&chats, "merge-12").await;
+        tokio::time::pause();
+        one.record(text(&one, "one"));
+        two.record(thought(&two, "two"));
+        chats.flush_all();
+        assert_eq!(file(&chats, "merge-11"), [text(&one, "one")]);
+        assert_eq!(file(&chats, "merge-12"), [thought(&two, "two")]);
+        assert_eq!(chats.history("merge-11"), [text(&one, "one")]);
+        chats.forget("merge-11");
+        chats.forget("merge-12");
     }
 }
