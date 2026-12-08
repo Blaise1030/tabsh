@@ -294,6 +294,19 @@ test('the vendor rail narrows the model list, with the search narrowing it too',
   await model.click();
   await expect(rail('All')).toHaveAttribute('aria-pressed', 'true');
   await expect(rows).toHaveCount(4);
+
+  // A click on the rail leaves the focus in the search field: the keys, with no
+  // locator to focus the field for them, type, move and pick.
+  await rail('OpenAI').click();
+  await rail('All').click();
+  await expect(search).toBeFocused();
+  await page.keyboard.type('5');
+  await expect(rows).toHaveText(['Claude Sonnet 4.5', 'GPT-5']);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(model).toContainText('Claude Sonnet 4.5');
 });
 
 // F2.5: an agent whose models span fewer than two vendors gets the list and no rail.

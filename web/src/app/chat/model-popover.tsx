@@ -187,7 +187,8 @@ export function ModelPopover(props: Props): JSX.Element {
             const current = () => model().options.find((o) => o.id === model().current) ?? null;
             const rail = () => providers(model().options);
             // The models the rail shows; every one if its entry is gone (the agent sent another list).
-            const shown = () => (rail().find((p) => p.id === vendor()) ?? rail()[0])?.choices ?? model().options;
+            const active = () => rail().find((p) => p.id === vendor()) ?? rail()[0];
+            const shown = () => active()?.choices ?? model().options;
             return (
               <Popover
                 open={open()}
@@ -286,10 +287,10 @@ export function ModelPopover(props: Props): JSX.Element {
                               size="icon-sm"
                               aria-label={entry.label}
                               title={entry.label}
-                              aria-pressed={
-                                entry.id === (rail().find((p) => p.id === vendor()) ?? rail()[0])?.id ? 'true' : 'false'
-                              }
+                              aria-pressed={entry.id === active()?.id ? 'true' : 'false'}
                               class="aria-pressed:bg-foreground/10 aria-pressed:text-foreground"
+                              // A mouse click leaves focus in the search field, so the keys still move and pick.
+                              onMouseDown={(e: MouseEvent) => e.preventDefault()}
                               onClick={() => {
                                 setVendor(entry.id);
                               }}
