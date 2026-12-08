@@ -2,11 +2,16 @@
 // the agent runs ("Opus 5.5 High"); clicking it opens a dialog with the model
 // list: the kit's Command in a popover, which opens on its search field, which
 // narrows the models by name or id; arrows and Enter pick, Esc closes. Only what
-// the agent advertises is drawn, and the button is disabled while a turn runs.
+// the agent advertises is drawn. During a turn the dialog still opens: what
+// needs the agent is disabled with the reason, and Allow all, which is the
+// daemon's own flag, is not.
 // Beside the list, the agent's reasoning levels for that model are a radio
 // group; picking one changes the button's label and keeps the dialog open.
 // Under both, a bottom bar holds what an agent advertises for speed (Standard |
-// Fast, a radio group) and Ultracode (a switch); each is drawn only when offered.
+// Fast, a radio group), Ultracode (a switch) and its modes: a Permissions button
+// that opens a nested popover of the modes and the Allow all switch. An agent
+// with no mode has that switch in the bar itself; one that advertises nothing
+// has a dialog of the bar alone, so Allow all is reachable for every agent.
 // An older daemon with no `…/chat/config` gets its model and mode lists from the
 // routes it has.
 
@@ -16,7 +21,7 @@ import { ApiError } from '../daemon/client.ts';
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '../kit/command.tsx';
 import { InputGroupButton } from '../kit/input-group.tsx';
 import { listen } from '../kit/listen.ts';
-import { Popover, PopoverContent, PopoverTrigger } from '../kit/popover.tsx';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '../kit/popover.tsx';
 import { SegmentedControl, SegmentedControlItem } from '../kit/segmented-control.tsx';
 import { Switch } from '../kit/switch.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
@@ -25,14 +30,18 @@ import {
   type ChatConfigOption,
   type ChatSelectChoice,
   ensureChat,
+  fetchApprovals,
   fetchConfig,
   fetchModels,
   fetchModes,
   legacyOptions,
+  postApprovals,
   postConfig,
+  postMode,
   postModel,
 } from './client.ts';
 import { configRoles, triggerLabel } from './config-roles.ts';
+import { modeIcon } from './mode-icon.ts';
 import { modelBrand } from './model-brand.ts';
 import { searchChoices } from './model-search.ts';
 
@@ -138,7 +147,11 @@ function agentOptions(props: Props) {
     setPending(true);
     setTarget({ id: option.id, value });
     try {
-      if (legacy) {
+      if (legacy && option.role === 'mode') {
+        // The old mode route answers with the mode list alone: swap it in.
+        const next = await postMode(props.sessionId, value);
+        setOptions((all) => [...all.filter((o) => o.role !== 'mode'), ...legacyOptions(null, next)]);
+      } else if (legacy) {
         // The old route answers with that one list: swap it in.
         const next = await postModel(props.sessionId, value);
         setOptions((all) => [...legacyOptions(next, null), ...all.filter((o) => o.role !== 'model')]);
@@ -162,10 +175,59 @@ function agentOptions(props: Props) {
   return { options, pending, target, choose };
 }
 
+/** Allow all: the card's flag that answers permission requests as allow. It is the daemon's, not the agent's, so a turn does not lock it. */
+function allowAll(props: Props) {
+  const [auto, setAuto] = syncSignal(false);
+  const [pending, setPending] = syncSignal(false);
+
+  // A read answers late: one sent before a write must not overwrite what the write left.
+  let latest = 0;
+  const load = (id: string) => {
+    const mine = ++latest;
+    void fetchApprovals(id)
+      .then((next) => {
+        if (mine === latest && id === props.sessionId) setAuto(next.auto);
+      })
+      .catch(() => {
+        /* no chat yet: Ask is the safe default */
+      });
+  };
+
+  const set = async (on: boolean) => {
+    if (pending() || on === auto()) return;
+    setPending(true);
+    latest += 1;
+    try {
+      const next = await postApprovals(props.sessionId, on);
+      latest += 1;
+      setAuto(next.auto);
+      props.onError(null);
+    } catch (e) {
+      props.onError(e instanceof ApiError ? e.message : 'Could not change the Allow all setting.');
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return { auto, pending, load, set };
+}
+
+const WAIT = 'Wait for the current turn to finish';
+
+/** A mode's icon, named in `data-icon`; no current mode wears the neutral one. */
+function modeMark(choice: ChatSelectChoice | null): SVGSVGElement {
+  const name = choice ? modeIcon(choice.id, choice.name) : 'neutral';
+  const svg = (name === 'neutral' ? icons.circleDashed : icons[name])();
+  svg.dataset.icon = name;
+  return svg;
+}
+
 /** The composer's settings button, and the dialog behind it. */
 export function ModelPopover(props: Props): JSX.Element {
   const agent = agentOptions(props);
+  const approvals = allowAll(props);
   const [open, setOpen] = syncSignal(false);
+  const [permissionsOpen, setPermissionsOpen] = syncSignal(false);
   const [query, setQuery] = syncSignal('');
   const roles = () => configRoles(agent.options());
   const agentMark = () => providerIcon(props.agentCommand?.trim() || 'agent');
@@ -188,177 +250,262 @@ export function ModelPopover(props: Props): JSX.Element {
     setOpen(false);
     if (model) void agent.choose(model, id);
   };
-  return (
-    <Show when={triggerLabel(roles())}>
-      {(label) => (
-        // An agent with no model list has nothing to open yet: it shows its mode.
-        <Show
-          when={roles().model}
-          fallback={
-            <InputGroupButton size="sm" variant="ghost" aria-label="Permissions" title="Permissions" disabled>
-              {agentMark()()}
-              <span class="truncate">{label()}</span>
+  // The agent's own settings wait for an open turn; Allow all does not.
+  const wait = () => (props.busy ? WAIT : undefined);
+
+  // Allow all resets when the agent restarts: ask the daemon again as a turn starts or ends.
+  createEffect(
+    () => ({ id: props.sessionId, busy: props.busy }),
+    ({ id }) => approvals.load(id),
+  );
+
+  // Only read where `roles().model` is known to be there: inside its `Show`.
+  const model = () => roles().model as ChatConfigOption;
+  const current = () => {
+    const m = roles().model;
+    return m?.options.find((o) => o.id === m.current) ?? null;
+  };
+
+  /** The switch for Allow all, in the Permissions popover or, with no mode, in the bar. */
+  const allowAllSwitch = () => (
+    <label
+      class="flex cursor-pointer items-center justify-between gap-3 text-xs"
+      title={
+        approvals.auto()
+          ? 'Permission requests are approved automatically'
+          : 'Permission requests wait for you in the chat'
+      }
+    >
+      <span>Allow all permission requests</span>
+      <Switch
+        size="sm"
+        aria-label="Allow all permission requests"
+        disabled={approvals.pending()}
+        checked={approvals.auto()}
+        onCheckedChange={(on: boolean) => void approvals.set(on)}
+      />
+    </label>
+  );
+
+  /** The Permissions button, and the popover of the modes and Allow all behind it. */
+  const permissions = (mode: () => ChatConfigOption) => {
+    const currentMode = () => mode().options.find((o) => o.id === mode().current) ?? null;
+    const shown = () => (agent.target()?.id === mode().id ? agent.target()?.value : mode().current);
+    const caption = () => mode().options.find((o) => o.id === shown())?.description;
+    const captionId = () => `permissions-caption-${props.sessionId}`;
+    return (
+      <Popover open={permissionsOpen()} onOpenChange={(next: boolean) => setPermissionsOpen(next)}>
+        <PopoverTrigger
+          render={(trigger) => (
+            <InputGroupButton
+              {...trigger}
+              size="sm"
+              variant="ghost"
+              class="ml-auto rounded-md"
+              aria-label="Permissions"
+            >
+              {modeMark(currentMode())}
+              <span class="truncate">{currentMode()?.name ?? mode().current}</span>
             </InputGroupButton>
-          }
-        >
-          {(model) => {
-            const current = () => model().options.find((o) => o.id === model().current) ?? null;
-            return (
-              <Popover
-                open={open()}
-                onOpenChange={(next: boolean) => {
-                  if (next) setQuery('');
-                  setOpen(next);
+          )}
+        />
+        <PopoverContent aria-label="Permissions" side="top" align="end" class="w-80 gap-3">
+          <PopoverTitle class="text-sm">Permissions</PopoverTitle>
+          <SegmentedControl
+            aria-label="Mode"
+            aria-describedby={caption() ? captionId() : undefined}
+            title={wait()}
+            disabled={props.busy}
+            class="flex-wrap"
+            value={shown()}
+            onValueChange={(value: string | null) => {
+              if (value) void agent.choose(mode(), value);
+            }}
+          >
+            <For each={mode().options} keyed={(choice) => choice.id}>
+              {(choice) => (
+                <SegmentedControlItem value={choice().id} class="flex-1 gap-1.5 whitespace-nowrap">
+                  {modeMark(choice())}
+                  <span>{choice().name}</span>
+                </SegmentedControlItem>
+              )}
+            </For>
+          </SegmentedControl>
+          <Show when={caption()}>
+            <p id={captionId()} class="text-xs text-muted-foreground">
+              {caption()}
+            </p>
+          </Show>
+          {allowAllSwitch()}
+        </PopoverContent>
+      </Popover>
+    );
+  };
+
+  return (
+    <Popover
+      open={open()}
+      onOpenChange={(next: boolean) => {
+        if (next) setQuery('');
+        else setPermissionsOpen(false);
+        setOpen(next);
+      }}
+    >
+      <PopoverTrigger
+        render={(trigger) => (
+          <InputGroupButton
+            {...trigger}
+            size="sm"
+            variant="ghost"
+            class="rounded-md"
+            aria-label={roles().model ? 'Model' : 'Permissions'}
+            title={roles().model ? 'Model' : 'Permissions'}
+            data-auto={approvals.auto() ? 'true' : undefined}
+          >
+            {roles().model ? mark(current()) : agentMark()()}
+            <span class="truncate">{triggerLabel(roles()) ?? 'Permissions'}</span>
+            <Show when={approvals.auto()}>
+              {(() => {
+                // Allow all shows in the toolbar without opening anything.
+                const svg = icons.shieldOff();
+                svg.dataset.icon = 'shieldOff';
+                return svg;
+              })()}
+            </Show>
+            {icons.chevronDown()}
+          </InputGroupButton>
+        )}
+      />
+      <PopoverContent
+        aria-label={roles().model ? 'Model' : 'Settings'}
+        side="top"
+        align="start"
+        initialFocus={roles().model ? 'input' : 'auto'}
+        class="w-auto max-w-[calc(100vw-1rem)] gap-0 p-0"
+      >
+        <Show when={roles().model}>
+          <div class="flex min-h-0">
+            <Command
+              class="w-64 min-w-0 shrink"
+              filter={false}
+              query={query()}
+              onQueryChange={(next: string) => setQuery(next)}
+              defaultValue={model().current}
+              onAction={(id: string) => pick(id)}
+              // Esc closes the dialog at once, rather than first clearing the search.
+              ref={listen(
+                'keydown',
+                (e) => {
+                  if (e.key !== 'Escape' || e.isComposing) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setOpen(false);
+                },
+                { capture: true },
+              )}
+            >
+              <CommandInput
+                aria-label="Search models"
+                placeholder="Search models"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <CommandEmpty class="py-4">No matches</CommandEmpty>
+              <CommandList class="max-h-64 p-1">
+                <For each={searchChoices(model().options, query())}>
+                  {(opt) => (
+                    <CommandItem
+                      value={opt.id}
+                      label={opt.name}
+                      disabled={props.busy}
+                      title={wait()}
+                      aria-current={opt.id === model().current ? 'true' : undefined}
+                    >
+                      {mark(opt)}
+                      <span class="flex min-w-0 flex-1 flex-col">
+                        <span class="truncate">{opt.name}</span>
+                        <Show when={opt.description}>
+                          <span class="truncate text-xs text-muted-foreground">{opt.description}</span>
+                        </Show>
+                      </span>
+                      <Show when={opt.id === model().current}>{icons.check()}</Show>
+                    </CommandItem>
+                  )}
+                </For>
+              </CommandList>
+            </Command>
+            <Show when={roles().effort}>
+              {(effort) => (
+                <div class="flex w-40 shrink-0 flex-col gap-2 border-l p-2">
+                  <h3 class="flex items-baseline justify-between gap-2 px-1 text-xs">
+                    <span class="font-medium">Reasoning</span>
+                    <span class="truncate text-muted-foreground">{current()?.name ?? model().current}</span>
+                  </h3>
+                  <SegmentedControl
+                    aria-label="Reasoning"
+                    orientation="vertical"
+                    title={wait()}
+                    disabled={props.busy}
+                    value={agent.target()?.id === effort().id ? agent.target()?.value : effort().current}
+                    onValueChange={(value: string | null) => {
+                      if (value) void agent.choose(effort(), value);
+                    }}
+                  >
+                    <For each={effort().options} keyed={(level) => level.id}>
+                      {(level) => (
+                        <SegmentedControlItem value={level().id} class="justify-start text-left">
+                          <span class="truncate">{level().name}</span>
+                        </SegmentedControlItem>
+                      )}
+                    </For>
+                  </SegmentedControl>
+                </div>
+              )}
+            </Show>
+          </div>
+        </Show>
+        <div class={`flex flex-wrap items-center gap-x-4 gap-y-2 p-2 ${roles().model ? 'border-t' : ''}`}>
+          <Show when={roles().speed}>
+            {(speed) => (
+              <SegmentedControl
+                aria-label="Speed"
+                title={wait() ?? speed().description}
+                disabled={props.busy}
+                value={agent.target()?.id === speed().id ? agent.target()?.value : speed().current}
+                onValueChange={(value: string | null) => {
+                  if (value) void agent.choose(speed(), value);
                 }}
               >
-                <PopoverTrigger
-                  disabled={props.busy || (agent.pending() && !open())}
-                  render={(trigger) => (
-                    <InputGroupButton
-                      {...trigger}
-                      size="sm"
-                      variant="ghost"
-                      class="rounded-md"
-                      aria-label="Model"
-                      title={props.busy ? 'Wait for the current turn to finish' : 'Model'}
-                    >
-                      {mark(current())}
-                      <span class="truncate">{label()}</span>
-                      {icons.chevronDown()}
-                    </InputGroupButton>
-                  )}
+                <SegmentedControlItem value="off">Standard</SegmentedControlItem>
+                <SegmentedControlItem value="on">Fast</SegmentedControlItem>
+              </SegmentedControl>
+            )}
+          </Show>
+          <Show when={roles().ultracode}>
+            {(ultracode) => (
+              <label
+                class="inline-flex cursor-pointer items-center gap-2 text-xs"
+                title={wait() ?? ultracode().description}
+              >
+                <Switch
+                  size="sm"
+                  aria-label={ultracode().name}
+                  title={wait() ?? ultracode().description}
+                  disabled={props.busy}
+                  checked={
+                    (agent.target()?.id === ultracode().id ? agent.target()?.value : ultracode().current) === 'on'
+                  }
+                  onCheckedChange={(on: boolean) => void agent.choose(ultracode(), on ? 'on' : 'off')}
                 />
-                <PopoverContent
-                  aria-label="Model"
-                  side="top"
-                  align="start"
-                  initialFocus="input"
-                  class="w-auto max-w-[calc(100vw-1rem)] gap-0 p-0"
-                >
-                  <div class="flex min-h-0">
-                    <Command
-                      class="w-64 min-w-0 shrink"
-                      filter={false}
-                      query={query()}
-                      onQueryChange={(next: string) => setQuery(next)}
-                      defaultValue={model().current}
-                      onAction={(id: string) => pick(id)}
-                      // Esc closes the dialog at once, rather than first clearing the search.
-                      ref={listen(
-                        'keydown',
-                        (e) => {
-                          if (e.key !== 'Escape' || e.isComposing) return;
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setOpen(false);
-                        },
-                        { capture: true },
-                      )}
-                    >
-                      <CommandInput
-                        aria-label="Search models"
-                        placeholder="Search models"
-                        autocomplete="off"
-                        spellcheck="false"
-                      />
-                      <CommandEmpty class="py-4">No matches</CommandEmpty>
-                      <CommandList class="max-h-64 p-1">
-                        <For each={searchChoices(model().options, query())}>
-                          {(opt) => (
-                            <CommandItem
-                              value={opt.id}
-                              label={opt.name}
-                              aria-current={opt.id === model().current ? 'true' : undefined}
-                            >
-                              {mark(opt)}
-                              <span class="flex min-w-0 flex-1 flex-col">
-                                <span class="truncate">{opt.name}</span>
-                                <Show when={opt.description}>
-                                  <span class="truncate text-xs text-muted-foreground">{opt.description}</span>
-                                </Show>
-                              </span>
-                              <Show when={opt.id === model().current}>{icons.check()}</Show>
-                            </CommandItem>
-                          )}
-                        </For>
-                      </CommandList>
-                    </Command>
-                    <Show when={roles().effort}>
-                      {(effort) => (
-                        <div class="flex w-40 shrink-0 flex-col gap-2 border-l p-2">
-                          <h3 class="flex items-baseline justify-between gap-2 px-1 text-xs">
-                            <span class="font-medium">Reasoning</span>
-                            <span class="truncate text-muted-foreground">{current()?.name ?? model().current}</span>
-                          </h3>
-                          <SegmentedControl
-                            aria-label="Reasoning"
-                            orientation="vertical"
-                            disabled={props.busy}
-                            value={agent.target()?.id === effort().id ? agent.target()?.value : effort().current}
-                            onValueChange={(value: string | null) => {
-                              if (value) void agent.choose(effort(), value);
-                            }}
-                          >
-                            <For each={effort().options} keyed={(level) => level.id}>
-                              {(level) => (
-                                <SegmentedControlItem value={level().id} class="justify-start text-left">
-                                  <span class="truncate">{level().name}</span>
-                                </SegmentedControlItem>
-                              )}
-                            </For>
-                          </SegmentedControl>
-                        </div>
-                      )}
-                    </Show>
-                  </div>
-                  <Show when={roles().speed || roles().ultracode}>
-                    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t p-2">
-                      <Show when={roles().speed}>
-                        {(speed) => (
-                          <SegmentedControl
-                            aria-label="Speed"
-                            title={speed().description}
-                            disabled={props.busy}
-                            value={agent.target()?.id === speed().id ? agent.target()?.value : speed().current}
-                            onValueChange={(value: string | null) => {
-                              if (value) void agent.choose(speed(), value);
-                            }}
-                          >
-                            <SegmentedControlItem value="off">Standard</SegmentedControlItem>
-                            <SegmentedControlItem value="on">Fast</SegmentedControlItem>
-                          </SegmentedControl>
-                        )}
-                      </Show>
-                      <Show when={roles().ultracode}>
-                        {(ultracode) => (
-                          <label
-                            class="inline-flex cursor-pointer items-center gap-2 text-xs"
-                            title={ultracode().description}
-                          >
-                            <Switch
-                              size="sm"
-                              aria-label={ultracode().name}
-                              title={ultracode().description}
-                              disabled={props.busy}
-                              checked={
-                                (agent.target()?.id === ultracode().id
-                                  ? agent.target()?.value
-                                  : ultracode().current) === 'on'
-                              }
-                              onCheckedChange={(on: boolean) => void agent.choose(ultracode(), on ? 'on' : 'off')}
-                            />
-                            <span>{ultracode().name}</span>
-                          </label>
-                        )}
-                      </Show>
-                    </div>
-                  </Show>
-                </PopoverContent>
-              </Popover>
-            );
-          }}
-        </Show>
-      )}
-    </Show>
+                <span>{ultracode().name}</span>
+              </label>
+            )}
+          </Show>
+          <Show when={roles().mode} fallback={allowAllSwitch()}>
+            {(mode) => permissions(mode)}
+          </Show>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
