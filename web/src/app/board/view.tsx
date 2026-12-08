@@ -234,9 +234,10 @@ const PRESS_SLOP_PX = 8;
 // long press opens the menu, not the system's callout, and the card open in
 // the drawer is the current one: a fill of its own (stronger than the status
 // headings' and the hover's) and a solid border in the ring colour (a row has
-// no border, so it draws an inset ring in its place).
+// no border, so it draws an inset ring in its place), and darker note-grey
+// text, so the small text stays at 4.5:1 or more on the stronger fill.
 const FRAME =
-  "cursor-pointer text-[.8125rem] outline-none aria-[current=true]:bg-secondary aria-[current=true]:border-ring [&.dragging]:opacity-40 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] [&.drop-before]:relative [&.drop-before]:before:pointer-events-none [&.drop-before]:before:absolute [&.drop-before]:before:h-0.5 [&.drop-before]:before:rounded-[1px] [&.drop-before]:before:bg-muted-foreground [&.drop-before]:before:content-['']";
+  "cursor-pointer text-[.8125rem] outline-none aria-[current=true]:bg-secondary aria-[current=true]:border-ring aria-[current=true]:[--muted-foreground:color-mix(in_srgb,var(--foreground)_75%,var(--background))] [&.dragging]:opacity-40 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] [&.drop-before]:relative [&.drop-before]:before:pointer-events-none [&.drop-before]:before:absolute [&.drop-before]:before:h-0.5 [&.drop-before]:before:rounded-[1px] [&.drop-before]:before:bg-muted-foreground [&.drop-before]:before:content-['']";
 
 function CardFrame(props: {
   session: Session;

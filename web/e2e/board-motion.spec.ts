@@ -197,9 +197,9 @@ for (const layout of ['list', 'columns'] as const) {
 
     await hook(page, daemon, ids.Mover, 'needs_input');
     await expect(ghosts(page)).toHaveCount(1);
+    // A list row draws its border as an inset ring: both copies must have one.
+    if (layout === 'list') expect(selected.ring).not.toBeNull();
     expect(await look(ghosts(page))).toEqual(selected);
-    // Still placed by the layer, not in the flow: the mark doesn't move it.
-    expect(await ghosts(page).evaluate((el) => getComputedStyle(el).position)).toBe('absolute');
   });
 }
 

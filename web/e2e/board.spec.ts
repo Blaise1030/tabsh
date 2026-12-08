@@ -320,6 +320,29 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
     return color;
   });
   const edge = (name: string) => card(page, name).evaluate((el) => getComputedStyle(el).borderTopColor);
+  // The WCAG contrast of the card's note-grey text (the folder) on the card's
+  // own fill, so a stronger fill never takes the small text under 4.5:1.
+  const meta = (name: string) =>
+    card(page, name).evaluate((el) => {
+      const rgb = (c: string) => {
+        const cx = document.createElement('canvas').getContext('2d')!;
+        cx.fillStyle = '#000';
+        cx.fillStyle = c;
+        cx.fillRect(0, 0, 1, 1);
+        return [...cx.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => {
+          const x = v / 255;
+          return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+        });
+      };
+      const lum = (c: string) => {
+        const [r, g, b] = rgb(c);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const text = el.querySelector('.text-muted-foreground');
+      if (!text) throw new Error('no muted text in the card');
+      const [a, b] = [lum(getComputedStyle(text).color), lum(getComputedStyle(el).backgroundColor)];
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    });
   // Whether a row draws the selected border: a 1px inset ring (rows have no
   // border of their own, so the ring adds no size).
   const hasRing = (el: Element) => {
@@ -355,6 +378,7 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   expect(await bg('Pick A')).toBe(card0);
   await open('Pick A');
   await expect.poll(() => bg('Pick A')).toBe(picked);
+  expect(await meta('Pick A')).toBeGreaterThanOrEqual(4.5);
   expect(await bg('Pick B')).toBe(card0);
   expect(picked).not.toBe(card0);
   expect(await edge('Pick A')).toBe(ring);
@@ -384,6 +408,7 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   expect(await rings()).toEqual([]);
   await open('Pick A');
   await expect.poll(() => bg('Pick A')).toBe(picked);
+  expect(await meta('Pick A')).toBeGreaterThanOrEqual(4.5);
   expect(await bg('Pick B')).toBe(row0);
   // Only the open row has the border: not the others, not the headings.
   expect(await rings()).toEqual(['Pick A']);
