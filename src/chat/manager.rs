@@ -74,7 +74,7 @@ struct LiveChat {
     client: Arc<AcpClient>,
     acp_session_id: String,
     tx: broadcast::Sender<UiChunk>,
-    history: Mutex<Vec<UiChunk>>,
+    history: Mutex<History>,
     /// Select options from ACP `configOptions` (model, mode, …).
     config: Mutex<ConfigOptions>,
     data_dir: PathBuf,
@@ -89,19 +89,138 @@ struct LiveChat {
     exited: AtomicBool,
 }
 
+/// How long a text or thought delta waits for more of the same before it
+/// is recorded. The window starts at the first pending delta and is fixed.
+const MERGE_WINDOW: Duration = Duration::from_millis(50);
+
+/// A card's recorded chunks, plus the delta still being merged. Both live
+/// under one lock, so every task that records sees the pending delta.
+struct History {
+    chunks: Vec<UiChunk>,
+    pending: Option<Pending>,
+    /// Counts pending deltas, so a flush timer only flushes its own.
+    seq: u64,
+}
+
+impl History {
+    fn new(chunks: Vec<UiChunk>) -> History {
+        History {
+            chunks,
+            pending: None,
+            seq: 0,
+        }
+    }
+}
+
+struct Pending {
+    chunk: UiChunk,
+    since: tokio::time::Instant,
+    seq: u64,
+}
+
+/// Appends `next`'s text to `pending` when both are the same kind of
+/// delta from the same ACP session.
+fn merge_into(pending: &mut UiChunk, next: &UiChunk) -> bool {
+    match (pending, next) {
+        (
+            UiChunk::TextDelta {
+                session_id: a,
+                text,
+            },
+            UiChunk::TextDelta {
+                session_id: b,
+                text: more,
+            },
+        )
+        | (
+            UiChunk::ThoughtDelta {
+                session_id: a,
+                text,
+            },
+            UiChunk::ThoughtDelta {
+                session_id: b,
+                text: more,
+            },
+        ) if a == b => {
+            text.push_str(more);
+            true
+        }
+        _ => false,
+    }
+}
+
 impl LiveChat {
-    /// One chunk, in order: kept for SSE replay, written to the
-    /// transcript, then sent to live subscribers.
-    fn record(&self, chunk: UiChunk) {
+    /// One chunk, in order. A text or thought delta waits up to
+    /// `MERGE_WINDOW` for more of the same and is recorded as one merged
+    /// delta; any other chunk records the pending delta first.
+    fn record(self: &Arc<Self>, chunk: UiChunk) {
+        let mut history = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        let now = tokio::time::Instant::now();
+        if let Some(p) = &mut history.pending
+            && now < p.since + MERGE_WINDOW
+            && merge_into(&mut p.chunk, &chunk)
+        {
+            return;
+        }
+        if let Some(p) = history.pending.take() {
+            self.commit(&mut history, p.chunk);
+        }
+        let delta = matches!(
+            chunk,
+            UiChunk::TextDelta { .. } | UiChunk::ThoughtDelta { .. }
+        );
+        let runtime = tokio::runtime::Handle::try_current();
+        let Some(runtime) = runtime.ok().filter(|_| delta) else {
+            self.commit(&mut history, chunk);
+            return;
+        };
+        history.seq += 1;
+        let seq = history.seq;
+        history.pending = Some(Pending {
+            chunk,
+            since: now,
+            seq,
+        });
+        // A quiet tail: nothing else arrives to flush it.
+        let weak = Arc::downgrade(self);
+        runtime.spawn(async move {
+            tokio::time::sleep_until(now + MERGE_WINDOW).await;
+            if let Some(live) = weak.upgrade() {
+                live.flush(seq);
+            }
+        });
+    }
+
+    /// Records the pending delta if it is still the one numbered `seq`.
+    fn flush(&self, seq: u64) {
+        let mut history = self.history.lock().unwrap_or_else(|e| e.into_inner());
+        if history.pending.as_ref().is_some_and(|p| p.seq == seq)
+            && let Some(p) = history.pending.take()
+        {
+            self.commit(&mut history, p.chunk);
+        }
+    }
+
+    /// Writes the transcript, pushes and broadcasts, all under the history
+    /// lock: the file's order is the history's, and `subscribe` (which
+    /// clones and subscribes under the same lock) sees each chunk in
+    /// exactly one of its replay or live stream.
+    fn commit(&self, history: &mut History, chunk: UiChunk) {
         if let Err(e) = transcript::append(&self.data_dir, &self.card_id, &chunk) {
             eprintln!("chat: failed to write transcript of {}: {e}", self.card_id);
         }
-        // Push and broadcast under the history lock: `subscribe` clones
-        // the history and subscribes under the same lock, so a chunk is
-        // always in exactly one of a subscriber's replay or live stream.
-        let mut history = self.history.lock().unwrap_or_else(|e| e.into_inner());
-        history.push(chunk.clone());
+        history.chunks.push(chunk.clone());
         let _ = self.tx.send(chunk);
+    }
+}
+
+impl Drop for LiveChat {
+    /// A chat dropped mid-window (delete, archive) still writes its tail.
+    fn drop(&mut self) {
+        let history = self.history.get_mut().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = history.pending.take() {
+            let _ = transcript::append(&self.data_dir, &self.card_id, &p.chunk);
+        }
     }
 }
 
@@ -461,7 +580,10 @@ impl ChatManager {
             client,
             acp_session_id: created.session_id,
             tx: broadcast::channel(256).0,
-            history: Mutex::new(transcript::load(&self.inner.data_dir, session_id)),
+            history: Mutex::new(History::new(transcript::load(
+                &self.inner.data_dir,
+                session_id,
+            ))),
             config: Mutex::new(created.config),
             data_dir: self.inner.data_dir.clone(),
             card_id: session_id.to_string(),
@@ -818,7 +940,7 @@ impl ChatManager {
         let live = self.live(session_id).ok_or(ChatError::NotLive)?;
         {
             let history = live.history.lock().unwrap_or_else(|e| e.into_inner());
-            if transcript_turn_open(&history) {
+            if transcript_turn_open(&history.chunks) {
                 return Err(ChatError::Invalid(format!(
                     "Wait for the current turn to finish before changing the {kind}."
                 )));
@@ -902,6 +1024,7 @@ impl ChatManager {
                 .history
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
+                .chunks
                 .clone(),
             None => transcript::load(&self.inner.data_dir, session_id),
         }
@@ -919,7 +1042,7 @@ impl ChatManager {
                 // can fall between the replay snapshot and the receiver.
                 let history = live.history.lock().unwrap_or_else(|e| e.into_inner());
                 let rx = live.tx.subscribe();
-                (history.clone(), Some(rx))
+                (history.chunks.clone(), Some(rx))
             }
             None => (transcript::load(&self.inner.data_dir, session_id), None),
         }
@@ -1235,5 +1358,291 @@ mod tests {
             .unwrap();
         assert!(chats.is_live("card-x"));
         chats.forget("card-x");
+    }
+    // F2: deltas merge into 50 ms batches. These drive `LiveChat::record`
+    // on a live fake agent with tokio's clock paused after the handshake.
+
+    async fn live_chat(chats: &ChatManager, id: &str) -> Arc<LiveChat> {
+        chats
+            .start(id, &fake_acp_command(), Path::new("/tmp"), None)
+            .await
+            .unwrap();
+        chats.live(id).unwrap()
+    }
+
+    fn text(live: &LiveChat, t: &str) -> UiChunk {
+        UiChunk::TextDelta {
+            session_id: live.acp_session_id.clone(),
+            text: t.into(),
+        }
+    }
+
+    fn thought(live: &LiveChat, t: &str) -> UiChunk {
+        UiChunk::ThoughtDelta {
+            session_id: live.acp_session_id.clone(),
+            text: t.into(),
+        }
+    }
+
+    fn tool(live: &LiveChat, n: usize) -> UiChunk {
+        UiChunk::ToolCall {
+            session_id: live.acp_session_id.clone(),
+            tool_call: serde_json::json!({ "toolCallId": format!("t{n}") }),
+        }
+    }
+
+    /// The transcript file, line by line, as written (no sealing).
+    fn file(chats: &ChatManager, id: &str) -> Vec<UiChunk> {
+        std::fs::read_to_string(chats.transcript_path(id))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn drain(rx: &mut broadcast::Receiver<UiChunk>) -> Vec<UiChunk> {
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    async fn wait(ms: u64) {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
+
+    /// History, file and stream all hold exactly `want`.
+    fn assert_recorded(
+        chats: &ChatManager,
+        id: &str,
+        rx: &mut broadcast::Receiver<UiChunk>,
+        want: &[UiChunk],
+    ) {
+        assert_eq!(chats.history(id), want, "history");
+        assert_eq!(file(chats, id), want, "file");
+        assert_eq!(drain(rx), want, "stream");
+    }
+
+    #[tokio::test]
+    async fn deltas_within_the_window_are_recorded_as_one_merged_delta() {
+        let chats = test_manager();
+        let live = live_chat(&chats, "merge-1").await;
+        tokio::time::pause();
+        let mut rx = live.tx.subscribe();
+        live.record(text(&live, "a"));
+        wait(20).await;
+        live.record(text(&live, "b"));
+        wait(20).await;
+        live.record(text(&live, "c"));
+        // Sleeps round up to the next millisecond: keep clear of 50.
+        wait(5).await;
+        assert_recorded(&chats, "merge-1", &mut rx, &[]);
+        wait(15).await;
+        assert_recorded(&chats, "merge-1", &mut rx, &[text(&live, "abc")]);
+        chats.forget("merge-1");
+    }
+
+    // The window is fixed at the first pending delta: one that arrives
+    // after it closed starts the next batch rather than extending it.
+    #[tokio::test]
+    async fn the_window_starts_at_the_first_pending_delta() {
+        let chats = test_manager();
+        let live = live_chat(&chats, "merge-2").await;
+        tokio::time::pause();
+        let mut rx = live.tx.subscribe();
+        for t in ["a", "b", "c", "d"] {
+            live.record(text(&live, t));
+            wait(20).await;
+        }
+        wait(100).await;
+        assert_recorded(
+            &chats,
+            "merge-2",
+            &mut rx,
+            &[text(&live, "abc"), text(&live, "d")],
+        );
+        chats.forget("merge-2");
+    }
+
+    #[tokio::test]
+    async fn a_lone_delta_is_recorded_after_50_ms() {
+        let chats = test_manager();
+        let live = live_chat(&chats, "merge-3").await;
+        tokio::time::pause();
+        let mut rx = live.tx.subscribe();
+        live.record(text(&live, "alone"));
+        wait(45).await;
+        assert_recorded(&chats, "merge-3", &mut rx, &[]);
+        wait(10).await;
+        assert_recorded(&chats, "merge-3", &mut rx, &[text(&live, "alone")]);
+        chats.forget("merge-3");
+    }
+
+    #[tokio::test]
+    async fn text_and_thought_deltas_are_never_merged_together() {
+        let chats = test_manager();
+        let live = live_chat(&chats, "merge-4").await;
+        tokio::time::pause();
+        let mut rx = live.tx.subscribe();
+        live.record(thought(&live, "th"));
+        live.record(thought(&live, "ink"));
+        live.record(text(&live, "say"));
+        live.record(text(&live, "ing"));
+        live.record(thought(&live, "more"));
+        assert_recorded(
+            &chats,
+            "merge-4",
+            &mut rx,
+            &[thought(&live, "think"), text(&live, "saying")],
+        );
+        wait(60).await;
+        assert_eq!(drain(&mut rx), vec![thought(&live, "more")]);
+        assert_eq!(file(&chats, "merge-4").len(), 3);
+        chats.forget("merge-4");
+    }
+
+    // F2.2, from the event pump's own task: every other kind of chunk
+    // records the pending delta first.
+    #[tokio::test]
+    async fn any_other_chunk_records_the_pending_delta_first() {
+        let chats = test_manager();
+        let live = live_chat(&chats, "merge-5").await;
+        tokio::time::pause();
+        let sid = live.acp_session_id.clone();
+        let others = [
+            tool(&live, 1),
+            UiChunk::ToolCallUpdate {
+                session_id: sid.clone(),
+                tool_call: serde_json::json!({ "toolCallId": "t1" }),
+            },
+            UiChunk::Plan {
+                session_id: sid.clone(),
+                entries: serde_json::json!([]),
+            },
+            UiChunk::Permission {
+                session_id: sid.clone(),
+                request_id: "9".into(),
+                tool_call: serde_json::json!({}),
+                options: serde_json::json!([]),
+            },
+            UiChunk::Unknown {
+                session_id: sid.clone(),
+                update: serde_json::json!({}),
+            },
+            UiChunk::TurnEnd {
+                session_id: sid.clone(),
+                stop_reason: "end_turn".into(),
+            },
+            UiChunk::Error {
+                message: "boom".into(),
+            },
+        ];
+        let mut rx = live.tx.subscribe();
+        let mut want = Vec::new();
+        for (n, other) in others.into_iter().enumerate() {
+            live.record(text(&live, &format!("before {n}")));
+            live.record(other.clone());
+            let pair = [text(&live, &format!("before {n}")), other];
+            assert_eq!(drain(&mut rx), pair, "stream");
+            want.extend(pair);
+            assert_eq!(chats.history("merge-5"), want, "history");
+            assert_eq!(file(&chats, "merge-5"), want, "file");
+        }
+        chats.forget("merge-5");
+    }
+
+    // F2.2, from other tasks: `answer`, `dispatch` and `note_agent_exit`
+    // record their chunk behind the pending delta, never ahead of it.
+    #[tokio::test]
+    async fn chunks_from_other_tasks_follow_the_pending_delta() {
+        let chats = test_manager();
+        let live = live_chat(&chats, "merge-6").await;
+        tokio::time::pause();
+        let sid = live.acp_session_id.clone();
+
+        live.record(text(&live, "one"));
+        assert!(chats.history("merge-6").is_empty(), "\"one\" is pending");
+        chats
+            .answer("merge-6", "no-such-request", true)
+            .await
+            .unwrap();
+        live.record(text(&live, "two"));
+        assert_eq!(chats.history("merge-6").len(), 2, "\"two\" is pending");
+        chats.dispatch(&live, "hi");
+        let history = chats.history("merge-6");
+        assert_eq!(
+            history,
+            vec![
+                text(&live, "one"),
+                UiChunk::PermissionAnswered {
+                    session_id: sid.clone(),
+                    request_id: "no-such-request".into(),
+                    allow: true,
+                },
+                text(&live, "two"),
+                UiChunk::UserText {
+                    session_id: sid.clone(),
+                    text: "hi".into(),
+                },
+            ]
+        );
+
+        live.record(text(&live, "three"));
+        assert_eq!(file(&chats, "merge-6"), history, "\"three\" is pending");
+        chats.note_agent_exit("merge-6");
+        let file = file(&chats, "merge-6");
+        assert_eq!(file[..history.len()], history[..]);
+        assert_eq!(
+            file[history.len()..],
+            [
+                text(&live, "three"),
+                UiChunk::Error {
+                    message: "ACP agent exited".into(),
+                },
+            ]
+        );
+    }
+
+    // F2.2: with timer flushes and records racing on several threads, the
+    // file is written in the history's order.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_file_keeps_the_history_order_under_concurrent_records() {
+        let chats = test_manager();
+        let live = live_chat(&chats, "merge-7").await;
+        let tasks: Vec<_> = (0..8)
+            .map(|t| {
+                let live = live.clone();
+                tokio::spawn(async move {
+                    for n in 0..150 {
+                        if n % 3 == 0 {
+                            live.record(tool(&live, t * 1000 + n));
+                        } else {
+                            live.record(text(&live, &format!("{t}.{n} ")));
+                        }
+                        if n % 10 == 0 {
+                            tokio::time::sleep(Duration::from_millis(1)).await;
+                        }
+                    }
+                })
+            })
+            .collect();
+        for task in tasks {
+            task.await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let history = chats.history("merge-7");
+        assert!(!history.is_empty());
+        assert_eq!(file(&chats, "merge-7"), history);
+        chats.forget("merge-7");
+    }
+
+    // A chat dropped mid-window (delete, archive) still writes its tail.
+    #[tokio::test]
+    async fn a_chat_dropped_mid_window_still_writes_its_pending_delta() {
+        let chats = test_manager();
+        let live = live_chat(&chats, "merge-8").await;
+        tokio::time::pause();
+        live.record(text(&live, "tail"));
+        let want = vec![text(&live, "tail")];
+        chats.forget("merge-8");
+        drop(live);
+        assert_eq!(file(&chats, "merge-8"), want);
     }
 }
