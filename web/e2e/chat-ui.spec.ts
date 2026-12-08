@@ -1037,7 +1037,7 @@ test('the model dialog with a Reasoning column fits a phone screen', async ({ pa
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(390);
   await expect(dialog.getByRole('radio').last()).toBeInViewport();
-  await expect(dialog.getByRole('switch', { name: 'Ultracode' })).toBeInViewport();
+  await expect(dialog.getByRole('switch', { name: 'Ultracode' })).toBeInViewport({ ratio: 1 });
 });
 
 // F3.4: an agent that advertises no effort option gets no Reasoning column.
@@ -1103,6 +1103,17 @@ test('the bottom bar picks Standard or Fast and turns Ultracode on and off', asy
   await ultracode.click();
   expect((await written).postDataJSON()).toEqual({ configId: 'ultracode', value: 'off' });
   await expect(ultracode).not.toBeChecked();
+  // The agent holds both `off`s too, not only the page.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await sendChat(page, 'which config again');
+  await expect(chat(page)).toContainText('fast=off ultracode=off');
+  await model.click();
+
+  // The bar sits under the model list and the Reasoning column.
+  const list = (await dialog.getByRole('listbox').boundingBox())!;
+  const bar = (await speed.boundingBox())!;
+  expect(bar.y).toBeGreaterThanOrEqual(list.y + list.height);
 
   // F4.6: "Smart" has no `fast`: the Standard | Fast group is gone, Ultracode stays.
   await page.keyboard.press('Escape');
@@ -1128,5 +1139,6 @@ test('an agent with no speed or ultracode option shows neither in the bottom bar
   const dialog = page.getByRole('dialog', { name: 'Model' });
   await expect(dialog.getByRole('option').first()).toBeVisible();
   await expect(dialog.getByRole('radiogroup', { name: 'Speed' })).toHaveCount(0);
+  await expect(dialog.getByRole('radio', { name: 'Fast', exact: true })).toHaveCount(0);
   await expect(dialog.getByRole('switch')).toHaveCount(0);
 });
