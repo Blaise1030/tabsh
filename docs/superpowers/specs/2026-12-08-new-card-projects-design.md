@@ -1,6 +1,6 @@
 # New card: pick a project first, then agent, model and TUI | UI
 
-- Status: draft
+- Status: approved (2026-12-08)
 - Tracker: none yet (the plan creates the slice issues)
 - Areas:
   - `web/src/app/board/` (`new-card.tsx`, `folder-picker.ts`, `model.ts`; NEW `project-picker.tsx`, `projects.ts`)
@@ -51,7 +51,7 @@ What I found in the code:
 - F1.4: Given a project is chosen, then the dialog shows the compose step with focus in the prompt, and its first chip shows the project's badge and name, with its path as the tooltip. Create sends that path as `cwd`. (e2e: the created card's `cwd` is the project's path)
 - F1.5: Given the compose step, when the user clicks the project chip, then the dialog goes back to the picker step. The prompt text typed so far is kept. (e2e)
 - F1.6: Given the picker step, when the user presses Esc, then the dialog closes. The footer shows the hints "↑↓ Navigate · Enter Select · Esc Close". (e2e)
-- F1.7: Given no `projects` setting has ever been saved, when settings load, then `projects` is filled from the recent card folders (at most 8, newest first, skipping worktree cards, each named by the folder's last path segment, the same rule as F2.2) and saved. An empty but saved list stays empty. (unit: `seedProjects`)
+- F1.7: Given no `projects` setting has ever been saved, when New card first opens (settings and cards are loaded by then), then `projects` is filled from the recent card folders (at most 8, newest first, skipping worktree cards, each named by the folder's last path segment, the same rule as F2.2) and saved. An empty but saved list stays empty. (unit: `seedProjects`)
 - F1.8: Given Create more is on, when a card is created, then the dialog stays on the compose step in the same project. (e2e, as today)
 - F1.9: Given `lastProject` is a saved project's path, when New card next opens, then that project is highlighted. The list stays in saved order. Otherwise the first project is highlighted. (unit: `initialProject`; e2e)
 - F1.10: Given a project is chosen, when a card is created, then `lastProject` is set to its path. A one-off folder (F2.4) does not change `lastProject`. (unit; e2e)
@@ -85,13 +85,14 @@ What I found in the code:
 - F4.3: Given the Model chip, when clicked, then a popover lists "Default" first, then the agent's stored models in their stored order, with a search field. Given no stored models, it lists only "Default" and the note "Models appear after this agent has run once in UI mode". (e2e)
 - F4.4: Given a model is picked (not Default), when a card is created, then the create body has `acp_model: "<id>"` and the daemon stores it on the card. Given Default, `acp_model` is absent. (unit: `openTabCreateBody`; Rust: the stored card has `acp_model`)
 - F4.5: Given a card with `acp_model`, when its agent starts and `session/new` reports a model option offering that id, then the daemon sends `session/set_config_option` for that option and value before the first prompt is sent. (Rust: fake agent; the first prompt's echo has `config: model=<id>`)
-- F4.6: Given `acp_model` is not offered (the agent changed its list), then the daemon skips the set, logs one line to stderr (as `chat/` does today), and starts the agent on its own default. The prompt is still sent. (Rust)
+- F4.6: Given `acp_model` is not offered (the agent changed its list), or the agent answers the set with an error, then the daemon skips it, logs one line to stderr (as `chat/` does today), and starts the agent on its own default. The prompt is still sent. (Rust)
 - F4.7: Given the user changes agent, then the picked model resets to Default. Given the user switches back to TUI, the picked model is dropped and not sent. (unit: `createBody`)
 - F4.8: Given a TUI card, then nothing about models changes: no flag is added to its command. (unit)
+- F4.9: Given `acp_model` was applied or skipped once, then the daemon clears it from the card, so a later restart of the agent (which starts a new ACP session) does not set it again and the agent starts on its own default, as every card does today. (Rust: start, stop, start again → the second start sends no `set_config_option`)
 
 ## Approach
 
-**Chosen: one dialog with two steps, and settings in the existing settings blob.** `NewCard` keeps its single `Dialog` and gains a `step` signal (`'pick' | 'folder' | 'compose'`). The picker step uses the kit's `Command` (as the model popover does), so search, arrow keys and Enter come from it. Projects and stored models live in the settings JSON the daemon already keeps (`/api/settings`, `src/settings.rs`), cleaned in `schema.ts` like `providers`. So the daemon needs no new routes. The daemon gains only `acp_model` on a card, applied once after `session/new`.
+**Chosen: one dialog with two steps, and settings in the existing settings blob.** `NewCard` keeps its single `Dialog` and gains a `step` signal (`'pick' | 'folder' | 'compose'`). The picker step uses the kit's `Command` (as the model popover does), so search, arrow keys and Enter come from it. Projects and stored models live in the settings JSON the daemon already keeps (`/api/settings`, `src/settings.rs`), cleaned in `schema.ts` like `providers`. So the daemon needs no new routes. The daemon gains only `acp_model` on a card, applied once after `session/new` and then cleared (F4.9).
 
 Rejected:
 - *A separate picker dialog that opens the compose dialog:* two Dialogs means two focus traps and an awkward hand-off. One dialog keeps the prompt when you go back.
@@ -115,6 +116,8 @@ export function seedProjects(cards: { card: Pick<Card, 'cwd' | 'repo' | 'statusA
 export function filterProjects(list: Project[], query: string): Project[];
 export function initialProject(list: Project[], lastPath: string): Project | undefined;
 export function addProject(list: Project[], path: string): { list: Project[]; chosen: Project };
+
+// chat/provider-models.ts (NEW, pure)
 export function recordModels(stored: Settings['providerModels'], provider: string,
   options: ChatConfigOption[]): Settings['providerModels'] | null; // null: unchanged
 
@@ -131,9 +134,13 @@ pub(crate) acp_model: Option<String>,   // NEW, kept only when mode == "ui"
 if let Some(id) = card.acp_model.as_deref() {
     // NEW helper in chat/models.rs: the option holding the `model` role, if it offers `id`.
     match created.options.model_offering(id) {          // -> Option<&SelectConfig>
-        Some(opt) => client.set_config_option(&created.session_id, &opt.config_id, id).await?,
+        // An error is logged, never fails the start (F4.6). Inside the handshake timeout.
+        Some(opt) => if let Err(e) = client.set_config_option(&created.session_id, &opt.config_id, id).await {
+            eprintln!("acp_model {id}: {e}; agent default kept");
+        },
         None => eprintln!("acp_model {id} not offered; agent default kept"),
     }
+    store::clear_acp_model(&db, session_id); // NEW, one-shot (F4.9)
 }
 ```
 
@@ -149,6 +156,7 @@ New card now opens on the picker step. Eleven e2e specs open it (`board`, `dialo
 - Renaming or reordering projects. Remove only (F2.6). The name is the folder's name.
 - Remote (non-local) projects, pinning, ⌘-number shortcuts (decision 6), and a native folder dialog.
 - Changing Edit card (decision 5).
+- Settings writes from two tabs at once: `saveSettings` PUTs the whole object, so the last writer wins. This is true of every setting today (`agentProvider` is already saved on each create); a per-key PATCH is a separate change.
 - Using projects anywhere else, such as board filters or the palette.
 
 ## Open questions
