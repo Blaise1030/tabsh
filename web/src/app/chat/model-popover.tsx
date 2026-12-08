@@ -274,10 +274,9 @@ export function ModelPopover(props: Props): JSX.Element {
                       </CommandList>
                     </Command>
                     <Show when={rail().length}>
-                      <div
-                        role="group"
+                      <fieldset
                         aria-label="Vendor"
-                        class="flex w-11 shrink-0 flex-col items-center gap-1 p-1.5 pt-2.5"
+                        class="m-0 flex w-11 min-w-0 shrink-0 flex-col items-center gap-1 border-0 p-1.5 pt-2.5"
                       >
                         <For each={rail()}>
                           {(entry) => (
@@ -301,7 +300,7 @@ export function ModelPopover(props: Props): JSX.Element {
                             </Button>
                           )}
                         </For>
-                      </div>
+                      </fieldset>
                     </Show>
                   </div>
                 </PopoverContent>
