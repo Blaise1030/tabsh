@@ -232,10 +232,11 @@ const PRESS_SLOP_PX = 8;
 // What a card and a row look like where they're the same: a drop line in
 // the gap above while a drag hovers it, faded while dragged, on a phone a
 // long press opens the menu, not the system's callout, and the card open in
-// the drawer is the current one: a fill of its own (stronger than the status
-// headings' and the hover's) and a solid border in the ring colour (a row has
-// no border, so it draws an inset ring in its place), and darker note-grey
-// text, so the small text stays at 4.5:1 or more on the stronger fill.
+// the drawer is the current one: a fill of its own and a solid border in the
+// ring colour (a row has no border, so it draws an inset ring in its place),
+// and darker note-grey text, so the small text stays at 4.5:1 or more. A
+// card's fill is stronger than its hover's; a row's (see Row) is lighter than
+// the status headings', since its border marks it.
 const FRAME =
   "cursor-pointer text-[.8125rem] outline-none aria-[current=true]:bg-secondary aria-[current=true]:border-ring aria-[current=true]:[--muted-foreground:color-mix(in_srgb,var(--foreground)_75%,var(--background))] [&.dragging]:opacity-40 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] [&.drop-before]:relative [&.drop-before]:before:pointer-events-none [&.drop-before]:before:absolute [&.drop-before]:before:h-0.5 [&.drop-before]:before:rounded-[1px] [&.drop-before]:before:bg-muted-foreground [&.drop-before]:before:content-['']";
 
@@ -390,7 +391,7 @@ function Row(props: { session: Session; still?: boolean }): JSX.Element {
       session={s}
       item
       still={props.still}
-      class="board-card board-row min-h-10 flex-row flex-wrap content-center items-center gap-x-2.5 gap-y-0.5 rounded-md border-0 bg-transparent aria-[current=true]:inset-ring-1 aria-[current=true]:inset-ring-ring py-1 pr-2 pl-[calc(.75rem+14px+.375rem)] text-[.8125rem] hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] [&.drop-before]:before:inset-x-0 [&.drop-before]:before:-top-px"
+      class="board-card board-row min-h-10 flex-row flex-wrap content-center items-center gap-x-2.5 gap-y-0.5 rounded-md border-0 bg-transparent aria-[current=true]:bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))] aria-[current=true]:inset-ring-1 aria-[current=true]:inset-ring-ring py-1 pr-2 pl-[calc(.75rem+14px+.375rem)] text-[.8125rem] hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] [&.drop-before]:before:inset-x-0 [&.drop-before]:before:-top-px"
       ref={(el) => {
         row = el;
         measures.set(el, fit);

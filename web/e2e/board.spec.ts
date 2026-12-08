@@ -310,6 +310,8 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
       return color;
     }, token);
   const picked = await fillOf('bg-secondary');
+  // A list row's fill: between the hover's tint and a status heading's.
+  const rowPicked = await fillOf('bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))]');
   // The border colour of a card: the ring token marks the open one.
   const ring = await page.evaluate(() => {
     const probe = document.createElement('div');
@@ -397,31 +399,55 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   await close();
   await expect.poll(() => bg('Pick B')).toBe(card0);
 
-  // The list: the same, and the selected fill is not the hover's.
+  // The list: the same, but its fill is lighter than the status headings'
+  // (the border marks the open row), and not the hover's.
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toContainClass('list');
   await page.mouse.move(0, 0);
   await expect(current).toHaveCount(0);
   const row0 = await bg('Pick A');
   expect(await bg('Pick B')).toBe(row0);
-  expect(picked).not.toBe(row0);
+  expect(rowPicked).not.toBe(row0);
+  const heading = await col(page, 'backlog').locator('header').evaluate((el) => getComputedStyle(el).backgroundColor);
+  const page0 = await page.locator('#board').evaluate((el) => getComputedStyle(el).backgroundColor);
+  // How far a fill is from the page's: the open row's is less than a heading's.
+  const gap = (a: string, b: string) =>
+    page.evaluate(
+      ([x, y]) => {
+        const lum = (c: string) => {
+          const cx = document.createElement('canvas').getContext('2d')!;
+          cx.fillStyle = '#000';
+          cx.fillStyle = c;
+          cx.fillRect(0, 0, 1, 1);
+          const [r, g, b2] = [...cx.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => {
+            const u = v / 255;
+            return u <= 0.03928 ? u / 12.92 : ((u + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b2;
+        };
+        return Math.abs(lum(x) - lum(y));
+      },
+      [a, b],
+    );
+  expect(await gap(rowPicked, page0)).toBeGreaterThan(0);
+  expect(await gap(rowPicked, page0)).toBeLessThan(await gap(heading, page0));
   expect(await rings()).toEqual([]);
   await open('Pick A');
-  await expect.poll(() => bg('Pick A')).toBe(picked);
+  await expect.poll(() => bg('Pick A')).toBe(rowPicked);
   expect(await meta('Pick A')).toBeGreaterThanOrEqual(4.5);
   expect(await bg('Pick B')).toBe(row0);
   // Only the open row has the border: not the others, not the headings.
   expect(await rings()).toEqual(['Pick A']);
   await card(page, 'Pick A').hover();
-  expect(await bg('Pick A')).toBe(picked);
+  expect(await bg('Pick A')).toBe(rowPicked);
   await card(page, 'Pick B').hover();
   await expect.poll(() => bg('Pick B')).not.toBe(row0);
-  expect(await bg('Pick B')).not.toBe(picked);
+  expect(await bg('Pick B')).not.toBe(rowPicked);
 
   // Opening another card moves the mark and the fill to it.
   await open('Pick B');
   await expect(card(page, 'Pick A')).not.toHaveAttribute('aria-current', 'true');
-  await expect.poll(() => bg('Pick B')).toBe(picked);
+  await expect.poll(() => bg('Pick B')).toBe(rowPicked);
   expect(await bg('Pick A')).toBe(row0);
   expect(await rings()).toEqual(['Pick B']);
 
