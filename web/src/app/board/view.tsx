@@ -37,6 +37,7 @@ import { phone } from '../ui/dom.ts';
 import { glyph, icons, providerIcon } from '../ui/icons.tsx';
 import { openCardMenu, STATUS_GLYPH } from './card-menu.ts';
 import { closeFilterMenu, FilterControls, filterNode, initFilter } from './filter-menu.tsx';
+import { STATUS_NAMES } from './glyph.ts';
 import {
   asStatus,
   type Card as BoardCard,
@@ -74,6 +75,13 @@ export const [drawerExpanded, setDrawerExpanded] = syncSignal(false);
 export function toggleDrawerExpanded(): void {
   if (!drawer()) return;
   setDrawerExpanded(!drawerExpanded());
+}
+// Whether the drawer was expanded when its close button last shut it, so the
+// next card opened brings it back expanded.
+let reopenExpanded = false;
+export function closeDrawer(): void {
+  reopenExpanded = drawerExpanded();
+  go({ drawer: false });
 }
 // A new value each time the view or drawer step brings the terminal into
 // view: the board then fits and focuses it. Written by the last of those
@@ -240,7 +248,7 @@ const PRESS_SLOP_PX = 8;
 // card's fill is stronger than its hover's; a row's (see Row) is lighter than
 // the status headings', since its border marks it.
 const FRAME =
-  "cursor-pointer text-[.8125rem] outline-none aria-[current=true]:bg-secondary aria-[current=true]:border-ring aria-[current=true]:[--muted-foreground:color-mix(in_srgb,var(--foreground)_75%,var(--background))] [&.dragging]:opacity-40 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] [&.drop-before]:relative [&.drop-before]:before:pointer-events-none [&.drop-before]:before:absolute [&.drop-before]:before:h-0.5 [&.drop-before]:before:rounded-[1px] [&.drop-before]:before:bg-muted-foreground [&.drop-before]:before:content-['']";
+  "cursor-pointer text-[.8125rem] outline-none aria-[current=true]:bg-background aria-[current=true]:border-border aria-[current=true]:shadow-xs aria-[current=true]:[--muted-foreground:color-mix(in_srgb,var(--foreground)_75%,var(--background))] [&.dragging]:opacity-40 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] [&.drop-before]:relative [&.drop-before]:before:pointer-events-none [&.drop-before]:before:absolute [&.drop-before]:before:h-0.5 [&.drop-before]:before:rounded-[1px] [&.drop-before]:before:bg-muted-foreground [&.drop-before]:before:content-['']";
 
 function CardFrame(props: {
   session: Session;
@@ -654,8 +662,11 @@ function Card(props: { session: Session }): JSX.Element {
       <div class="card-head flex min-w-0 items-center gap-2 text-[.75rem] text-muted-foreground">
         <ProjectBadge name={project()} />
         <span class="card-project min-w-0 flex-1 truncate">{project()}</span>
-        <span class="card-since shrink-0 tabular-nums">{since(card().statusAt, time())}</span>
-        <StatusGlyph status={status()} />
+        <span class="card-status flex shrink-0 items-center gap-1.5">
+          <StatusGlyph status={status()} />
+          <span class="card-status-name">{STATUS_NAMES[status()]}</span>
+          <span class="card-since tabular-nums">{since(card().statusAt, time())}</span>
+        </span>
       </div>
       <span class="card-title line-clamp-2 min-w-0 wrap-anywhere in-[.expanded]:line-clamp-none">{name()}</span>
       <div class={META}>
@@ -1262,6 +1273,7 @@ export function initBoard(): void {
   onPlace('drawer', (to) => {
     setDrawer(to.drawer);
     if (!to.drawer) setDrawerExpanded(false);
+    else if (reopenExpanded && shown()) setDrawerExpanded(true);
     if (to.drawer || !shown()) setViewTurn({});
     flush(); // the terminals read the drawer as now open or shut
     syncTerminalVisibility();

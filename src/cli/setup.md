@@ -16,7 +16,7 @@ run from hooks that fire everywhere.
 | The user sends you a prompt | `{tabsh} status in_progress --hook` |
 | You need permission or input from the user | `{tabsh} status needs_input --hook --if-not completed` |
 | Your turn ends | `{tabsh} status needs_input --hook --if-not completed --note 'Agent finished its turn'` |
-| The user's task is done (you decide; not a hook) | `{tabsh} status completed --note '<one line: what you did>'` |
+| The user's task is done (you decide; not a hook; never from a subagent) | `{tabsh} status completed --note '<one line: what you did>'` |
 
 `--hook` reads JSON on stdin and uses its `message` field as the card's note when there is one,
 so a notification hook can pass its payload straight through. Its `session_id` field lets tabsh
@@ -44,7 +44,9 @@ Do not use a single quote (') inside a note; escape it as needed by your shell i
    or whatever you read at the start of every session) a short rule: when `TABSH_SESSION_ID` is
    set and the user's task is done (not paused, not waiting on them), run
    `{tabsh} status completed --note '<one line: what you did>'`; never set any other status
-   yourself, because hooks handle those and archiving is the user's. Add one more line: to hand
+   yourself, because hooks handle those and archiving is the user's. Say that the rule is only for
+   the agent the user talks to: a subagent shares its parent's `TABSH_SESSION_ID`, so it never
+   sets a status, because finishing its piece is not the user's task done. Add one more line: to hand
    work off as separate cards on the board, use `{tabsh} new` (see `{tabsh} new --help`).
 6. **Verify.** If `TABSH_SESSION_ID` is set, run `{tabsh} status needs_input --note 'setup test'`
    and ask the user to confirm the card moved, then `{tabsh} status in_progress`. In any case run

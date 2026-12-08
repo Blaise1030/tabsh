@@ -10,6 +10,7 @@ import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, For, Match, Show, Switch } from 'solid-js';
 import { daemonFetch } from '../daemon/client.ts';
 import { rawBlobUrl } from '../files/api.ts';
+import { Alert, AlertDescription, AlertTitle } from '../kit/alert.tsx';
 import { Bubble, BubbleContent } from '../kit/bubble.tsx';
 import { Button } from '../kit/button.tsx';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '../kit/item.tsx';
@@ -55,7 +56,7 @@ import {
   toolSummary,
 } from './tool.ts';
 import { type PermissionChoice, permissionChoices, permissionLabel, primaryChoice } from './turn.ts';
-import { splitAttachedImages } from './user-images.ts';
+import { splitAttachedImages, type UserMessageRow, userMessageRows } from './user-images.ts';
 
 export type { ChatBlock, ChatLine };
 export { applyChunk, applyChunks, chatBlocks, chatLines, emptyTranscript, replaceTranscript };
@@ -99,7 +100,7 @@ export function Part(props: {
         <ErrorLine message={text()} />
       </Match>
       <Match when={chunk().type === 'user_text'}>
-        <UserMessage text={text()} sessionId={props.sessionId} />
+        <Markdown text={splitAttachedImages(text()).body} sessionId={props.sessionId} />
       </Match>
       <Match when={chunk().type === 'text_delta'}>
         <Markdown text={text()} sessionId={props.sessionId} />
@@ -139,7 +140,7 @@ export function Block(props: {
   thinking?: boolean;
   /** What the agent thought in this turn, shown as Reasoning above its reply. */
   reasoning?: string;
-  /** The turn is still running, so its Reasoning is open and live. */
+  /** The turn is still running: Reasoning shows "Thinking" instead of "Thought". */
   running?: boolean;
   onError?: (message: string | null) => void;
 }): JSX.Element {
@@ -148,25 +149,15 @@ export function Block(props: {
     <Show
       when={props.block.role !== 'user'}
       fallback={
-        <Message align="end">
-          <MessageContent>
-            <Bubble align="end" variant="muted">
-              <BubbleContent>
-                <For each={props.block.lines} keyed={false}>
-                  {(line) => (
-                    <Part
-                      line={line()}
-                      sessionId={props.sessionId}
-                      outputs={props.outputs}
-                      kept={props.kept}
-                      onError={props.onError}
-                    />
-                  )}
-                </For>
-              </BubbleContent>
-            </Bubble>
-          </MessageContent>
-        </Message>
+        <div class="flex w-full min-w-0 flex-col gap-4">
+          <For each={props.block.lines} keyed={false}>
+            {(line) => (
+              <For each={userMessageRows(line().text)} keyed={false}>
+                {(row) => <UserRow row={row()} sessionId={props.sessionId} />}
+              </For>
+            )}
+          </For>
+        </div>
       }
     >
       <Message>
@@ -231,12 +222,12 @@ function LoadingLine(): JSX.Element {
   );
 }
 
-/** Reasoning: open while the turn thinks, folded to "Thought" once it's done. */
+/** Reasoning: folded by default; "Thinking" while the turn runs, then "Thought". */
 function Reasoning(props: { text: string; running: boolean }): JSX.Element {
-  const [open, setOpen] = syncSignal<boolean | null>(null);
+  const [open, setOpen] = syncSignal(false);
   return (
     <Trace>
-      <TraceCollapsible open={open() ?? props.running} onOpenChange={(next: boolean) => setOpen(next)}>
+      <TraceCollapsible open={open()} onOpenChange={(next: boolean) => setOpen(next)}>
         <TraceCollapsibleTrigger>
           <TraceLine status={props.running ? 'running' : undefined}>
             <TraceIcon>{icons.activity()}</TraceIcon>
@@ -295,17 +286,32 @@ function PlanRow(props: { entries: unknown }): JSX.Element {
   );
 }
 
-function UserMessage(props: { text: string; sessionId?: string }): JSX.Element {
-  const split = () => splitAttachedImages(props.text);
+function UserRow(props: { row: UserMessageRow; sessionId?: string }): JSX.Element {
   return (
-    <div class="flex w-full min-w-0 flex-col gap-2">
-      <Show when={split().body}>{(body) => <Markdown text={body()} sessionId={props.sessionId} />}</Show>
-      <Show when={split().images.length}>
-        <div class="flex flex-wrap gap-2">
-          <For each={split().images}>{(path) => <ChatImage path={path} />}</For>
-        </div>
-      </Show>
-    </div>
+    <Switch>
+      <Match when={props.row.kind === 'text' ? props.row : null}>
+        {(row) => (
+          <Message align="end">
+            <MessageContent>
+              <Bubble align="end" variant="muted">
+                <BubbleContent>
+                  <Markdown text={row().text} sessionId={props.sessionId} />
+                </BubbleContent>
+              </Bubble>
+            </MessageContent>
+          </Message>
+        )}
+      </Match>
+      <Match when={props.row.kind === 'image' ? props.row : null}>
+        {(row) => (
+          <Message align="end">
+            <MessageContent class="items-end">
+              <ChatImage path={row().path} />
+            </MessageContent>
+          </Message>
+        )}
+      </Match>
+    </Switch>
   );
 }
 
@@ -420,13 +426,20 @@ function Confirmation(props: {
   );
 }
 
+function errorIcon(): SVGSVGElement {
+  const icon = icons.circleX();
+  icon.setAttribute('aria-hidden', 'true');
+  return icon;
+}
+
 function ErrorLine(props: { message: string }): JSX.Element {
   const note = () => errorNotice(props.message);
   return (
-    <p class="m-0 flex flex-col gap-1 whitespace-pre-wrap text-destructive" role="alert">
-      <span>{note().text}</span>
-      <Show when={note().hint}>{(hint) => <span class="text-muted-foreground">{hint()}</span>}</Show>
-    </p>
+    <Alert variant="destructive">
+      {errorIcon()}
+      <AlertTitle>{note().text}</AlertTitle>
+      <Show when={note().hint}>{(hint) => <AlertDescription>{hint()}</AlertDescription>}</Show>
+    </Alert>
   );
 }
 

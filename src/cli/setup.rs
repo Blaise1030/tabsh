@@ -46,6 +46,10 @@ mod tests {
         ));
         assert!(g.contains("status completed --note '<one line: what you did>'"));
         assert!(
+            g.contains("a subagent shares its parent's `TABSH_SESSION_ID`, so it never"),
+            "a subagent finishing its piece must not complete the parent's card"
+        );
+        assert!(
             g.contains("'/opt/my tabsh/tabsh' new --help"),
             "the instructions point the agent at handing work off as cards"
         );

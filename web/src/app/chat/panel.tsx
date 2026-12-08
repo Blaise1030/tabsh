@@ -257,7 +257,7 @@ export function ChatPanel(props: {
     >
       <MessageScroller controller={scroller} class="min-h-0 flex-1">
         <MessageScrollerViewport class="scroll-fade-y">
-          <MessageScrollerContent class="mx-auto w-full max-w-5xl gap-4 px-4 pt-6 pb-4">
+          <MessageScrollerContent class="mx-auto min-w-full w-full max-w-5xl gap-4 px-4 pt-6 pb-4">
             {/* Matched by position: the streaming block grows in place, so what
                 the user opened in it (a tool group, a tool) stays open. */}
             <For each={blockList()} keyed={false}>

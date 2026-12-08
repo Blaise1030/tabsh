@@ -326,9 +326,9 @@ export function ModelPopover(props: Props): JSX.Element {
           <SegmentedControl
             aria-label="Mode"
             aria-describedby={caption() ? captionId() : undefined}
+            orientation="vertical"
             title={wait()}
             disabled={props.busy}
-            class="flex-wrap"
             value={shown()}
             onValueChange={(value: string | null) => {
               if (value) void agent.choose(mode(), value);
@@ -336,9 +336,9 @@ export function ModelPopover(props: Props): JSX.Element {
           >
             <For each={mode().options} keyed={(choice) => choice.id}>
               {(choice) => (
-                <SegmentedControlItem value={choice().id} class="flex-1 gap-1.5 whitespace-nowrap">
+                <SegmentedControlItem value={choice().id} class="justify-start gap-1.5 text-left">
                   {modeMark(choice())}
-                  <span>{choice().name}</span>
+                  <span class="truncate">{choice().name}</span>
                 </SegmentedControlItem>
               )}
             </For>

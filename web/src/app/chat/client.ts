@@ -61,17 +61,36 @@ export function feedSse(buffer: string, incoming: string): { events: ChatStreamE
   return { events, rest };
 }
 
+// An ACP JSON-RPC failure arrives as `ACP error: {"code","message","data"}`.
+// The `message` is what to show; the blob is not.
+function readableError(message: string): string {
+  const body = message.replace(/^ACP error:\s*/, '');
+  if (!body.startsWith('{')) return message;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (parsed && typeof parsed === 'object' && 'message' in parsed) {
+      const text = parsed.message;
+      if (typeof text === 'string' && text.trim()) return text.trim();
+    }
+  } catch {
+    // Not JSON. The line is shown as it arrived.
+  }
+  return message;
+}
+
 // What to show under a spawn or auth failure. `hint` is the recovery; null
-// when the message is enough on its own.
+// when the message is enough on its own. Classification uses the raw line,
+// so a hint still matches fields the title no longer shows.
 export function errorNotice(message: string): { text: string; hint: string | null } {
+  const text = readableError(message);
   const lower = message.toLowerCase();
   if (/auth|not logged|login|unauthor/.test(lower)) {
-    return { text: message, hint: "Log in with that agent's own CLI, then try again." };
+    return { text, hint: "Log in with that agent's own CLI, then try again." };
   }
   if (/spawn|not found|no such file|enoent/.test(lower)) {
-    return { text: message, hint: 'Install the agent, or switch this card to TUI.' };
+    return { text, hint: 'Install the agent, or switch this card to TUI.' };
   }
-  return { text: message, hint: null };
+  return { text, hint: null };
 }
 
 // A status with no body. 409 always uses this copy. 502 is the fallback
