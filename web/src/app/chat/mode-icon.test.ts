@@ -3,14 +3,27 @@ import test from 'node:test';
 import { modeIcon } from './mode-icon.ts';
 
 test('a mode that lets the agent act wears the bot', () => {
-  assert.equal(modeIcon('bypassPermissions', 'Bypass Permissions'), 'bot');
   assert.equal(modeIcon('acceptEdits', 'Accept Edits'), 'bot');
   assert.equal(modeIcon('auto', 'Auto'), 'bot');
   assert.equal(modeIcon('agent', 'Agent'), 'bot');
   assert.equal(modeIcon('build', 'Build'), 'bot');
   assert.equal(modeIcon('code', 'Code'), 'bot');
-  assert.equal(modeIcon('full-access', 'Full Access'), 'bot');
-  assert.equal(modeIcon('yolo', 'YOLO'), 'bot');
+});
+
+test('a mode that skips every permission check wears the open shield', () => {
+  assert.equal(modeIcon('bypassPermissions', 'Bypass Permissions'), 'shieldOff');
+  assert.equal(modeIcon('full-access', 'Full Access'), 'shieldOff');
+  assert.equal(modeIcon('yolo', 'YOLO'), 'shieldOff');
+  assert.equal(modeIcon('m1', 'Full access'), 'shieldOff');
+  assert.equal(modeIcon('bypass', 'X'), 'shieldOff');
+  // It wins over a milder word: the icon over-warns.
+  assert.equal(modeIcon('code-full', 'Code, full access'), 'shieldOff');
+  assert.equal(modeIcon('ask-yolo', 'Ask'), 'shieldOff');
+  assert.equal(modeIcon('plan-full', 'Plan'), 'shieldOff');
+  // Either the id or the name alone decides it.
+  assert.equal(modeIcon('full', 'X'), 'shieldOff');
+  assert.equal(modeIcon('x', 'Yolo'), 'shieldOff');
+  assert.equal(modeIcon('bypassPermissions', 'X'), 'shieldOff');
 });
 
 test('a mode that only reads or plans wears the map', () => {
@@ -41,6 +54,8 @@ test('a pattern matches whole words only', () => {
   assert.equal(modeIcon('planet', 'Planet'), 'neutral');
   assert.equal(modeIcon('task', 'Task'), 'neutral');
   assert.equal(modeIcon('reviewer', 'Reviewer'), 'neutral');
+  assert.equal(modeIcon('fullstack', 'Fullstack'), 'neutral');
+  assert.equal(modeIcon('bypassed', 'Bypassed'), 'neutral');
 });
 
 test('a mode matching two kinds wears the more permissive one, so the icon over-warns', () => {
