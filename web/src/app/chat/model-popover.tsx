@@ -522,8 +522,12 @@ export function ModelPopover(props: Props): JSX.Element {
                   if (value) void agent.choose(speed(), value);
                 }}
               >
-                <SegmentedControlItem value="off">Standard</SegmentedControlItem>
-                <SegmentedControlItem value="on">Fast</SegmentedControlItem>
+                <SegmentedControlItem value="off" class="px-4">
+                  Standard
+                </SegmentedControlItem>
+                <SegmentedControlItem value="on" class="px-4">
+                  Fast
+                </SegmentedControlItem>
               </SegmentedControl>
             )}
           </Show>
