@@ -1,7 +1,9 @@
 // The composer's one control for the agent's settings. Its button says what
 // the agent runs ("Opus 5.5 High"); clicking it opens a dialog with the model
 // list: the kit's Command in a popover, which opens on its search field, which
-// narrows the models by name or id; arrows and Enter pick, Esc closes. Only what
+// narrows the models by name or id; arrows and Enter pick, Esc closes. When the
+// models span two or more vendors, a rail beside the list narrows them to one
+// vendor too. Only what
 // the agent advertises is drawn, and the button is disabled while a turn runs.
 // An older daemon with no `…/chat/config` gets its model and mode lists from the
 // routes it has.
@@ -9,6 +11,7 @@
 import type { JSX } from '@solidjs/web';
 import { createEffect, For, Show } from 'solid-js';
 import { ApiError } from '../daemon/client.ts';
+import { Button } from '../kit/button.tsx';
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '../kit/command.tsx';
 import { InputGroupButton } from '../kit/input-group.tsx';
 import { listen } from '../kit/listen.ts';
@@ -26,8 +29,8 @@ import {
   postConfig,
   postModel,
 } from './client.ts';
-import { configRoles, triggerLabel } from './config-roles.ts';
-import { modelBrand } from './model-brand.ts';
+import { configRoles, providers, triggerLabel } from './config-roles.ts';
+import { type ModelBrand, modelBrand } from './model-brand.ts';
 import { searchChoices } from './model-search.ts';
 
 type Props = {
@@ -142,10 +145,13 @@ export function ModelPopover(props: Props): JSX.Element {
   const agent = agentOptions(props);
   const [open, setOpen] = syncSignal(false);
   const [query, setQuery] = syncSignal('');
+  // The rail's selected entry; "All" whenever the dialog opens.
+  const [vendor, setVendor] = syncSignal('all');
   const roles = () => configRoles(agent.options());
   const agentMark = () => providerIcon(props.agentCommand?.trim() || 'agent');
-  const mark = (choice: ChatSelectChoice | null) => {
-    switch (choice && modelBrand(choice.id, choice.name)) {
+  // A vendor's mark; the card agent's when there is none.
+  const brandMark = (brand: ModelBrand | null) => {
+    switch (brand) {
       case 'claude':
         return icons.claude();
       case 'openai':
@@ -158,6 +164,7 @@ export function ModelPopover(props: Props): JSX.Element {
         return agentMark()();
     }
   };
+  const mark = (choice: ChatSelectChoice | null) => brandMark(choice && modelBrand(choice.id, choice.name));
   const pick = (id: string) => {
     const model = roles().model;
     setOpen(false);
@@ -178,11 +185,17 @@ export function ModelPopover(props: Props): JSX.Element {
         >
           {(model) => {
             const current = () => model().options.find((o) => o.id === model().current) ?? null;
+            const rail = () => providers(model().options);
+            // The models the rail shows; every one if its entry is gone (the agent sent another list).
+            const shown = () => (rail().find((p) => p.id === vendor()) ?? rail()[0])?.choices ?? model().options;
             return (
               <Popover
                 open={open()}
                 onOpenChange={(next: boolean) => {
-                  if (next) setQuery('');
+                  if (next) {
+                    setQuery('');
+                    setVendor('all');
+                  }
                   setOpen(next);
                 }}
               >
@@ -203,53 +216,89 @@ export function ModelPopover(props: Props): JSX.Element {
                     </InputGroupButton>
                   )}
                 />
-                <PopoverContent aria-label="Model" side="top" align="start" initialFocus="input" class="w-64 gap-0 p-0">
-                  <Command
-                    filter={false}
-                    query={query()}
-                    onQueryChange={(next: string) => setQuery(next)}
-                    defaultValue={model().current}
-                    onAction={(id: string) => pick(id)}
-                    // Esc closes the dialog at once, rather than first clearing the search.
-                    ref={listen(
-                      'keydown',
-                      (e) => {
-                        if (e.key !== 'Escape' || e.isComposing) return;
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setOpen(false);
-                      },
-                      { capture: true },
-                    )}
-                  >
-                    <CommandInput
-                      aria-label="Search models"
-                      placeholder="Search models"
-                      autocomplete="off"
-                      spellcheck="false"
-                    />
-                    <CommandEmpty class="py-4">No matches</CommandEmpty>
-                    <CommandList class="max-h-64 p-1">
-                      <For each={searchChoices(model().options, query())}>
-                        {(opt) => (
-                          <CommandItem
-                            value={opt.id}
-                            label={opt.name}
-                            aria-current={opt.id === model().current ? 'true' : undefined}
-                          >
-                            {mark(opt)}
-                            <span class="flex min-w-0 flex-1 flex-col">
-                              <span class="truncate">{opt.name}</span>
-                              <Show when={opt.description}>
-                                <span class="truncate text-xs text-muted-foreground">{opt.description}</span>
+                <PopoverContent
+                  aria-label="Model"
+                  side="top"
+                  align="start"
+                  initialFocus="input"
+                  class={rail().length ? 'w-72 gap-0 p-0' : 'w-64 gap-0 p-0'}
+                >
+                  {/* The rail comes after the list in the DOM (the tab order) and before it on screen. */}
+                  <div class="flex flex-row-reverse">
+                    <Command
+                      class="min-w-0 flex-1"
+                      filter={false}
+                      query={query()}
+                      onQueryChange={(next: string) => setQuery(next)}
+                      defaultValue={model().current}
+                      onAction={(id: string) => pick(id)}
+                      // Esc closes the dialog at once, rather than first clearing the search.
+                      ref={listen(
+                        'keydown',
+                        (e) => {
+                          if (e.key !== 'Escape' || e.isComposing) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setOpen(false);
+                        },
+                        { capture: true },
+                      )}
+                    >
+                      <CommandInput
+                        aria-label="Search models"
+                        placeholder="Search models"
+                        autocomplete="off"
+                        spellcheck="false"
+                      />
+                      <CommandEmpty class="py-4">No matches</CommandEmpty>
+                      <CommandList class="max-h-64 p-1">
+                        <For each={searchChoices(shown(), query())}>
+                          {(opt) => (
+                            <CommandItem
+                              value={opt.id}
+                              label={opt.name}
+                              aria-current={opt.id === model().current ? 'true' : undefined}
+                            >
+                              {mark(opt)}
+                              <span class="flex min-w-0 flex-1 flex-col">
+                                <span class="truncate">{opt.name}</span>
+                                <Show when={opt.description}>
+                                  <span class="truncate text-xs text-muted-foreground">{opt.description}</span>
+                                </Show>
+                              </span>
+                              <Show when={opt.id === model().current}>{icons.check()}</Show>
+                            </CommandItem>
+                          )}
+                        </For>
+                      </CommandList>
+                    </Command>
+                    <Show when={rail().length}>
+                      <div class="flex w-11 shrink-0 flex-col items-center gap-1 p-1.5 pt-2.5">
+                        <For each={rail()}>
+                          {(entry) => (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={entry.label}
+                              title={entry.label}
+                              aria-pressed={
+                                entry.id === (rail().find((p) => p.id === vendor()) ?? rail()[0])?.id ? 'true' : 'false'
+                              }
+                              class="aria-pressed:bg-muted aria-pressed:text-foreground"
+                              onClick={() => {
+                                setVendor(entry.id);
+                              }}
+                            >
+                              <Show when={entry.id !== 'all'} fallback={<span class="text-xs">All</span>}>
+                                {brandMark(entry.brand)}
                               </Show>
-                            </span>
-                            <Show when={opt.id === model().current}>{icons.check()}</Show>
-                          </CommandItem>
-                        )}
-                      </For>
-                    </CommandList>
-                  </Command>
+                            </Button>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                  </div>
                 </PopoverContent>
               </Popover>
             );

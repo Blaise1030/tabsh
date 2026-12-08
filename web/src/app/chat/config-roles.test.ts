@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type ChatConfigOption, legacyOptions } from './client.ts';
-import { configRoles, triggerLabel } from './config-roles.ts';
+import { configRoles, providers, triggerLabel } from './config-roles.ts';
 
 const option = (
   id: string,
@@ -104,4 +104,47 @@ test('an older daemon with no list for a role gives no option for it', () => {
     ),
     ['mode'],
   );
+});
+
+// F2.4, F2.5: the vendor rail's entries.
+const choice = (id: string, name: string) => ({ id, name });
+const fast = choice('fast', 'Fast');
+const smart = choice('smart', 'Smart');
+const sonnet = choice('claude-sonnet-4-5', 'Claude Sonnet 4.5');
+const opusChoice = choice('claude-opus-5-5', 'Claude Opus 5.5');
+const gpt = choice('gpt-5', 'GPT-5');
+const gemini = choice('gemini-3', 'Gemini 3');
+
+test('providers lists All, then each vendor in first-seen order, then Other for what no rule matched', () => {
+  const rail = providers([fast, gpt, sonnet, smart, opusChoice, gemini]);
+  assert.deepEqual(
+    rail.map((p) => [p.id, p.label, p.brand]),
+    [
+      ['all', 'All', null],
+      ['openai', 'OpenAI', 'openai'],
+      ['claude', 'Claude', 'claude'],
+      ['gemini', 'Gemini', 'gemini'],
+      ['other', 'Other', null],
+    ],
+  );
+  // All holds every model; a vendor holds its own, in the agent's order; Other holds the unmatched ones.
+  assert.deepEqual(rail[0]?.choices, [fast, gpt, sonnet, smart, opusChoice, gemini]);
+  assert.deepEqual(rail[1]?.choices, [gpt]);
+  assert.deepEqual(rail[2]?.choices, [sonnet, opusChoice]);
+  assert.deepEqual(rail[4]?.choices, [fast, smart]);
+});
+
+test('providers leaves Other out when every model matched a vendor', () => {
+  assert.deepEqual(
+    providers([sonnet, gpt]).map((p) => p.id),
+    ['all', 'claude', 'openai'],
+  );
+});
+
+test('providers gives no rail for fewer than two vendors', () => {
+  assert.deepEqual(providers([]), []);
+  assert.deepEqual(providers([fast, smart]), []);
+  assert.deepEqual(providers([sonnet, opusChoice]), []);
+  // Unmatched models are not a second vendor.
+  assert.deepEqual(providers([sonnet, fast]), []);
 });

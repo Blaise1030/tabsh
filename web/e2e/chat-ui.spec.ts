@@ -232,6 +232,59 @@ test('the Model Selector search narrows the models and picks one by keys', async
   await expect(model).toBeFocused();
 });
 
+// F2.4, F2.6: the fake agent's models span Claude, OpenAI and unmatched ones, so
+// the dialog has a vendor rail: All first and selected; a vendor narrows the
+// list to its models, with the search text narrowing it further.
+test('the vendor rail narrows the model list, with the search narrowing it too', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const model = chat(page).getByRole('button', { name: 'Model' });
+  await expect(model).toContainText('Fast');
+  await model.click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  const rail = (name: string) => dialog.getByRole('button', { name, exact: true });
+  const rows = dialog.getByRole('option');
+
+  // All first, then each vendor in the agent's order, then Other; All is selected.
+  await expect
+    .poll(() => dialog.getByRole('button').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label'))))
+    .toEqual(['All', 'Claude', 'OpenAI', 'Other']);
+  await expect(rail('All')).toHaveAttribute('aria-pressed', 'true');
+  for (const name of ['Claude', 'OpenAI', 'Other']) await expect(rail(name)).toHaveAttribute('aria-pressed', 'false');
+  await expect(rows).toHaveText(['Fast', 'Smart', 'Claude Sonnet 4.5', 'GPT-5']);
+
+  // A vendor lists only its models; Other the ones no rule matched.
+  await rail('Claude').click();
+  await expect(rail('Claude')).toHaveAttribute('aria-pressed', 'true');
+  await expect(rail('All')).toHaveAttribute('aria-pressed', 'false');
+  await expect(rows).toHaveText(['Claude Sonnet 4.5']);
+  await rail('OpenAI').click();
+  await expect(rows).toHaveText(['GPT-5']);
+  await rail('Other').click();
+  await expect(rows).toHaveText(['Fast', 'Smart']);
+
+  // The search narrows within the vendor.
+  const search = dialog.getByRole('combobox', { name: 'Search models' });
+  await search.fill('smart');
+  await expect(rows).toHaveText(['Smart']);
+  await search.fill('gpt');
+  await expect(rows).toHaveCount(0);
+  await expect(dialog).toContainText('No matches');
+  await rail('All').click();
+  await expect(rows).toHaveText(['GPT-5']);
+
+  // Picking from a narrowed list works with the keys, and the dialog opens on All again.
+  await rail('OpenAI').click();
+  await search.fill('');
+  await search.press('ArrowDown');
+  await search.press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(model).toContainText('GPT-5');
+  await model.click();
+  await expect(rail('All')).toHaveAttribute('aria-pressed', 'true');
+  await expect(rows).toHaveCount(4);
+});
+
 // A UI card made through the API with its own agent command, so a test can
 // pick the fake agent's profile (`fake-agent --profile mode-only`), opened from the board.
 async function openCardWith(
