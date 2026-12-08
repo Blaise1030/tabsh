@@ -1,20 +1,14 @@
-// The file explorer: a sidebar left of the terminals that lists the active
-// tab's project. It opens from the tab bar's button, the palette or a
-// keybinding, and clicking a file opens it in the file pane. Whether it is
-// open is part of the place (the setting only follows it); how wide is a
-// setting. The tree's library loads on first use. The sidebar's chrome
-// (sidebar.tsx) follows the states below.
-import { flush } from 'solid-js';
+// The file explorer: the body of the panel's Explorer tab, which lists the
+// active tab's project. The tab is opened from the Panel menu, the palette or a
+// keybinding (panel/panel.tsx), which tells this module when the tab is on
+// screen (`showExplorer`); clicking a file opens it in a File tab. The tree's
+// library loads on first use. The tab's chrome (sidebar.tsx) follows the
+// states below.
 import { deliverAgentText, focusAgentSurface } from '../chat/deliver.ts';
 import { daemonFetch } from '../daemon/client.ts';
 import { openInPane } from '../files/open.tsx';
-import { modalOpen } from '../kit/modal.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
-import { go, here, onPlace } from '../nav/router.ts';
-import { isChatCard, newTabAt, onActivate, onScreen, store } from '../sessions/store.ts';
-import { matchesKey } from '../settings/keys.ts';
-import { EXPLORER_WIDTH } from '../settings/schema.ts';
-import { applySettings, current, keyHint, onApply, saveSetting } from '../settings/settings.ts';
+import { isChatCard, newTabAt, onActivate, store } from '../sessions/store.ts';
 import { fetchTree } from './api.ts';
 import { type Change, type Live, onMessage } from './changes.ts';
 import {
@@ -34,7 +28,8 @@ type View = typeof import('./view.tsx');
 // A listing's tree, ready for its host: fetch `mine` and its paths.
 type Draw = { mine: number; view: View; paths: string[] };
 
-// Whether the sidebar is open: assigned only by the router's explorer step.
+// Whether the Explorer tab is on screen (selected, in a panel that shows):
+// assigned only by `showExplorer`.
 export const [open, setOpen] = syncSignal(false);
 // The listed root, for the heading (its name, the path as its title).
 export const [root, setRoot] = syncSignal<{ name: string; path: string } | null>(null);
@@ -43,9 +38,6 @@ export const [note, setNote] = syncSignal(false);
 // A message in place of the tree; null while the tree shows. Before the
 // first listing it is '', so neither shows.
 export const [message, setMessage] = syncSignal<string | null>('');
-// The sidebar's width in px, from the settings or a drag; null until they apply.
-export const [width, setWidth] = syncSignal<number | null>(null);
-
 // The last listing's tree; sidebar.tsx draws it once its host shows.
 const [toDraw, setToDraw] = syncSignal<Draw | null>(null);
 export const treeToDraw = toDraw;
@@ -62,17 +54,13 @@ let seq = 0; // bumped by every fetch, so a slow answer to a superseded one is d
 const isOpen = () => open();
 const treeShown = () => !!ready && message() === null;
 
-export function toggleExplorer(): void {
-  go({ explorer: !here().explorer });
-}
-
-// Opens the sidebar if it is closed, then the tree's search field (once the
-// tree is there). The palette that calls this closes after and hands focus
-// back, so the field opens a moment later.
+// The Search files action's part here: the tree's search field opens as soon as
+// the tree is on screen (once the tab is selected and its tree drawn). The
+// caller selects the tab; the palette that calls it closes after and hands
+// focus back, so the field opens a moment later.
 export function searchFiles(): void {
   wantSearch = true;
-  if (!here().explorer) go({ explorer: true });
-  else if (treeShown()) openSearchSoon();
+  if (isOpen() && treeShown()) openSearchSoon();
 }
 
 function openSearchSoon(): void {
@@ -80,12 +68,25 @@ function openSearchSoon(): void {
   setTimeout(() => ready?.openSearch(), 0);
 }
 
+// The Explorer tab comes on screen or goes off it (the panel's step, and a close
+// of its tab). On screen, its listing is fetched and its socket opened; off, the
+// socket closes and the tree keeps its place for when it returns.
+export function showExplorer(on: boolean): void {
+  const was = open();
+  if (on === was) return;
+  // Hiding the tree under the keyboard would leave focus on <body>.
+  const heldFocus = was && !!document.getElementById('explorer')?.contains(document.activeElement);
+  setOpen(on);
+  // The search a Search files asked for opens once the fresh listing is drawn (drawTree), not on
+  // the tree an earlier card left, which the new root's listing would close again.
+  if (on) void refresh();
+  watch();
+  const agent = store.active;
+  if (heldFocus && agent) focusAgentSurface(isChatCard(agent), agent.id, agent.term);
+}
+
 export function initExplorer(): void {
   const mount = document.getElementById('explorer-tree') as HTMLElement;
-  const divider = document.getElementById('explorer-divider') as HTMLElement;
-  const button = document.getElementById('explorer-btn') as HTMLButtonElement;
-  button.onclick = toggleExplorer;
-  keyHint(button, 'Toggle file explorer', 'keyToggleExplorer');
   // `/` in the tree opens the search; anywhere else it is a plain key.
   mount.addEventListener(
     'keydown',
@@ -97,87 +98,16 @@ export function initExplorer(): void {
     },
     true,
   );
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      if (!matchesKey(e, current.saved.keyToggleExplorer) || modalOpen()) return;
-      e.preventDefault();
-      e.stopPropagation(); // capture phase: keep it away from the terminal
-      toggleExplorer();
-    },
-    true,
-  );
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      if (!matchesKey(e, current.saved.keySearchFiles) || modalOpen()) return;
-      e.preventDefault();
-      e.stopPropagation(); // capture phase: keep it away from the terminal
-      searchFiles();
-    },
-    true,
-  );
 
-  // Open or closed comes from the place; settings only give the width.
-  onPlace('explorer', (to) => {
-    const wasOpen = open();
-    // Hiding the sidebar under the keyboard would leave it on <body>.
-    const heldFocus =
-      wasOpen && !to.explorer && !!document.getElementById('explorer')?.contains(document.activeElement);
-    setOpen(to.explorer);
-    flush(); // refresh and watch read it
-    if (to.explorer && !wasOpen) void refresh();
-    watch();
-    const shownTerm = onScreen();
-    if (heldFocus && shownTerm) focusAgentSurface(isChatCard(shownTerm), shownTerm.id, shownTerm.term);
-    if (to.explorer !== current.saved.explorerOpen) saveSetting('explorerOpen', to.explorer);
-    return undefined;
-  });
-  onApply((s) => {
-    setWidth(s.explorerWidth);
-  });
   // A tab's project is fetched on opening and on switching tabs; after that
   // the socket keeps the tree current.
   onActivate(() => {
     void refresh();
     watch();
   });
-  initResize(divider);
 }
 
-// Drag the divider to resize; the width is live while dragging and saved
-// once on release. (main.ts refits the terminals when their area changes.)
-function initResize(divider: HTMLElement): void {
-  const aside = document.getElementById('explorer') as HTMLElement;
-  const ws = document.getElementById('workspace') as HTMLElement;
-  let dragged: number | null = null;
-  const widthAt = (x: number) =>
-    Math.round(Math.min(EXPLORER_WIDTH.max, Math.max(EXPLORER_WIDTH.min, aside.getBoundingClientRect().right - x)));
-  divider.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    divider.setPointerCapture(e.pointerId);
-    ws.classList.add('dragging');
-    dragged = widthAt(e.clientX);
-  });
-  divider.addEventListener('pointermove', (e) => {
-    if (dragged === null) return;
-    dragged = widthAt(e.clientX);
-    setWidth(dragged);
-  });
-  const end = (e: PointerEvent) => {
-    if (dragged === null) return;
-    const w = dragged;
-    dragged = null;
-    ws.classList.remove('dragging');
-    if (e.type === 'pointerup') saveSetting('explorerWidth', w);
-    else applySettings(current.saved); // cancelled: back to the stored width
-  };
-  divider.addEventListener('pointerup', end);
-  divider.addEventListener('pointercancel', end);
-}
-
-// The live socket is open while the sidebar is, for the active tab only.
+// The live socket is open while the Explorer tab is on screen, for the active card only.
 function watch(): void {
   const want = isOpen() ? (store.active?.id ?? null) : null;
   if (want === watched) return;
@@ -241,7 +171,7 @@ async function load(mine: number): Promise<void> {
   setToDraw({ mine, view: v, paths: s.paths });
 }
 
-// Draws `tree` into the sidebar's host, once, unless a later fetch has
+// Draws `tree` into the tab's host, once, unless a later fetch has
 // superseded it. sidebar.tsx calls this once the host shows.
 export function drawTree(host: HTMLElement, tree: Draw): void {
   if (tree === drawn || tree.mine !== seq) return;
@@ -269,7 +199,6 @@ function act(action: RowAction, path: string): void {
   }
   const text = action === 'cd' ? cdCommand(listing.root, path) : pastedPath(listing.root, path);
   deliverAgentText(isChatCard(t), t.id, text, t.term);
-  if (isChatCard(t) && onScreen() !== t) go({ term: null });
 }
 
 // A message in place of the tree (the tree keeps its place, hidden).

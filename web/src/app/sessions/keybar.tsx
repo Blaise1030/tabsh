@@ -12,7 +12,7 @@ import { Textarea } from '../kit/textarea.tsx';
 import { shellQuote } from '../ui/drop-paths.ts';
 import { icons } from '../ui/icons.tsx';
 import type { ExtraKey } from './extra-keys.ts';
-import { isChatCard, onScreen, type Session, screen } from './store.ts';
+import { focusedTerm, isChatCard, type Session } from './store.ts';
 import { ctrlHeld, setCtrlHeld, typeKey } from './terminal.tsx';
 
 const KEYS: [ExtraKey, string, string][] = [
@@ -41,16 +41,18 @@ const keep = (e: Event) => e.preventDefault();
 
 // The bar, and its paste sheet (outside it: the bar is display: none off
 // touch screens, and a hidden ancestor would hide the open sheet too).
-export function KeyBar(): JSX.Element {
+// One sits under the agent and one under the panel, and only the one under the
+// terminal with the keyboard shows (`under`).
+export function KeyBar(props: { under: 'agent' | 'panel' }): JSX.Element {
   const [esc, ...rest] = KEYS;
-  const shown = screen;
   const ctrl = ctrlHeld;
   const [pasteButton, sheet] = Paste();
   let bar!: HTMLDivElement;
   // The chat composer takes this row on a UI card. A side terminal keeps the keys.
+  // The keys type into the terminal with the keyboard, the agent's or the panel's.
   const pty = () => {
-    const s = shown();
-    return s !== null && !isChatCard(s);
+    const s = focusedTerm();
+    return s !== null && !isChatCard(s) && (s.parent !== null) === (props.under === 'panel');
   };
   const view = (
     <>
@@ -132,7 +134,7 @@ function Attach(): JSX.Element {
         onChange={async () => {
           const files = [...(picker.files ?? [])];
           picker.value = '';
-          const target = onScreen();
+          const target = focusedTerm();
           if (!target || !files.length) return;
           try {
             const paths = await Promise.all(files.map(uploadFile));
@@ -210,7 +212,7 @@ function Paste(): [JSX.Element, JSX.Element] {
     </Dialog>
   );
   const ask = async () => {
-    const s = onScreen();
+    const s = focusedTerm();
     if (!s) return;
     if (navigator.clipboard?.readText) {
       try {

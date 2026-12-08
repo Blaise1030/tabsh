@@ -42,16 +42,18 @@ test('reconnects wait while the page is hidden', () => {
   assert.equal(shouldDrainReconnects(false), true);
 });
 
-test('only the on-screen terminal is in view', () => {
+test('only the on-screen terminals, the agent and the selected panel terminal, are in view', () => {
   const base = {
     sessionId: 'a',
-    screenId: 'a',
+    screenIds: ['a', 'p'],
     view: 'terms' as const,
     drawer: false,
     documentHidden: false,
   };
   assert.equal(terminalInView(base), true);
-  assert.equal(terminalInView({ ...base, screenId: 'b' }), false);
+  assert.equal(terminalInView({ ...base, sessionId: 'p' }), true);
+  assert.equal(terminalInView({ ...base, sessionId: 'b' }), false);
+  assert.equal(terminalInView({ ...base, screenIds: [] }), false);
   assert.equal(terminalInView({ ...base, documentHidden: true }), false);
   assert.equal(terminalInView({ ...base, view: 'board', drawer: false }), false);
   assert.equal(terminalInView({ ...base, view: 'board', drawer: true }), true);

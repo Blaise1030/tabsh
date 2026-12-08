@@ -2,8 +2,8 @@
 // a focused row, typing filters to matches and their folders, Enter opens the
 // focused match in the pane, Escape restores the tree with its open folders,
 // live updates still reach a filtered tree, and the palette's "Search files"
-// opens the sidebar and the field.
-import { cdInTerminal, expect, openApp, test, typeInTerminal } from './fixture.ts';
+// opens the Explorer tab and the field.
+import { cdInTerminal, expect, newTab, openApp, openExplorer, test, typeInTerminal } from './fixture.ts';
 
 test('search filters the tree by name, opens a match and restores the tree', async ({ page, daemon, project }) => {
   const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
@@ -13,7 +13,7 @@ test('search filters the tree by name, opens a match and restores the tree', asy
 
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
-  await page.locator('#explorer-btn').click();
+  await openExplorer(page);
   // First listing after open can trail the cwd mark; wait for the repo root.
   await expect(row('README.md')).toBeVisible({ timeout: 10_000 });
   await expect(row('docs')).toBeVisible({ timeout: 10_000 });
@@ -37,11 +37,12 @@ test('search filters the tree by name, opens a match and restores the tree', asy
 
   await test.step('Enter opens the focused match in the pane', async () => {
     await page.keyboard.press('Enter');
-    await expect(page.locator('#pane')).toBeVisible();
-    await expect(page.locator('#pane .pane-head')).toContainText('main.rs');
+    await expect(page.locator('#panel')).toBeVisible();
+    await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('main.rs');
   });
 
   await test.step('Escape clears the search and keeps the open folders', async () => {
+    await page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true }).click(); // back from the File tab
     await row('src').focus();
     await page.keyboard.press('/');
     await expect(field).toBeFocused();
@@ -66,7 +67,7 @@ test('search filters the tree by name, opens a match and restores the tree', asy
     await page.keyboard.press('Escape');
   });
 
-  await test.step('the palette opens the sidebar with the field focused', async () => {
+  await test.step('the palette opens the Explorer tab with the field focused', async () => {
     await page.keyboard.press('ControlOrMeta+Shift+KeyE');
     await expect(page.locator('#explorer')).toBeHidden();
     await page.getByRole('button', { name: 'Settings' }).click();
@@ -74,15 +75,9 @@ test('search filters the tree by name, opens a match and restores the tree', asy
     await expect(page.locator('#explorer')).toBeVisible();
     await expect(field).toBeFocused();
   });
-
-  // The daemon is shared by the worker's specs, and the sidebar's state is a
-  // saved setting: leave it closed, as it starts.
-  const saved = page.waitForResponse((r) => r.url().includes('/api/settings') && r.request().method() === 'PUT');
-  await page.locator('#explorer-btn').click();
-  await saved;
 });
 
-test('the search shortcut focuses the field, opening the sidebar first if needed', async ({ page, daemon, project }) => {
+test('the search shortcut focuses the field, opening the Explorer tab first if needed', async ({ page, daemon, project }) => {
   const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
   const field = page.locator('#explorer').getByPlaceholder('Search…');
   const open = page.locator('#explorer [data-file-tree-search-container]');
@@ -90,10 +85,10 @@ test('the search shortcut focuses the field, opening the sidebar first if needed
 
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
-  await page.locator('#explorer-btn').click();
+  await openExplorer(page);
   await expect(row('README.md')).toBeVisible({ timeout: 10_000 });
 
-  await test.step('from the terminal, with the sidebar open', async () => {
+  await test.step('from the terminal, with the Explorer tab selected', async () => {
     await page.locator('.term.active').click();
     await page.keyboard.press('ControlOrMeta+Shift+KeyF');
     await expect(field).toBeFocused();
@@ -104,13 +99,48 @@ test('the search shortcut focuses the field, opening the sidebar first if needed
     await expect(open).toHaveAttribute('data-open', 'false');
   });
 
-  await test.step('with the sidebar closed, it opens first', async () => {
+  await test.step('with the Explorer tab closed, it opens first', async () => {
     await page.keyboard.press('ControlOrMeta+Shift+KeyE');
     await expect(page.locator('#explorer')).toBeHidden();
     await page.locator('.term.active').click();
     await page.keyboard.press('ControlOrMeta+Shift+KeyF');
     await expect(page.locator('#explorer')).toBeVisible();
     await expect(field).toBeFocused();
+    await page.keyboard.press('Escape');
+  });
+
+  await test.step('F2.7: with the Explorer tab open but another tab selected, it is selected and the field focused', async () => {
+    await row('README.md').click();
+    await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('README.md');
+    await expect(page.locator('#explorer')).toBeHidden();
+    await page.locator('.term.active').click();
+    await page.keyboard.press('ControlOrMeta+Shift+KeyF');
+    await expect(page.locator('#explorer')).toBeVisible();
+    await expect(page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.locator('#panel').getByRole('tab')).toHaveCount(2); // no second Explorer
+    expect(new URL(page.url()).searchParams.get('panel')).toBe('explorer');
+    await expect(field).toBeFocused();
+    await page.keyboard.press('Escape');
+  });
+
+  await test.step('F2.7: `/` on the tab strip, with another tab selected, selects Explorer and focuses the field', async () => {
+    await page.locator('#panel').getByRole('tab', { name: 'README.md', exact: true }).click();
+    await expect(page.locator('#explorer')).toBeHidden();
+    // An arrow moves the focus along the strip without picking: the Explorer's tab has it, unselected.
+    await page.locator('#panel').getByRole('tab', { name: 'README.md', exact: true }).focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true })).toBeFocused();
+    await page.keyboard.press('/');
+    await expect(page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(''); // the slash opened the field; it was not typed into it
+    await expect(page.locator('#panel').getByRole('tab')).toHaveCount(2);
     await page.keyboard.press('Escape');
   });
 
@@ -126,10 +156,27 @@ test('the search shortcut focuses the field, opening the sidebar first if needed
     await page.keyboard.press('Enter');
     await expect(tab).toHaveText('kept');
   });
+});
 
-  // The daemon is shared by the worker's specs, and the sidebar's state is a
-  // saved setting: leave it closed, as it starts.
-  const saved = page.waitForResponse((r) => r.url().includes('/api/settings') && r.request().method() === 'PUT');
-  await page.locator('#explorer-btn').click();
-  await saved;
+// F2.7 on a card that has no Explorer tab yet, while the page still holds the tree another
+// card's Explorer drew: the field opens on the new card's own listing, and stays open.
+test("the search shortcut on another card opens the field on that card's tree", async ({ page, daemon, twins }) => {
+  const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
+  const field = page.locator('#explorer').getByPlaceholder('Search…');
+
+  await openApp(page, daemon);
+  await cdInTerminal(page, twins.alpha, 'in-alpha');
+  await openExplorer(page);
+  await row('alpha.md').click(); // a File tab is selected; the first card's tree is out of sight
+  await expect(page.locator('#explorer')).toBeHidden();
+
+  await newTab(page);
+  await cdInTerminal(page, twins.beta, 'in-beta');
+  await page.locator('.term.active').click();
+  await page.keyboard.press('ControlOrMeta+Shift+KeyF');
+  await expect(row('beta.md')).toBeVisible();
+  await expect(row('alpha.md')).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await page.waitForTimeout(500); // a late close of the field would show by now
+  await expect(field).toBeFocused();
 });

@@ -8,7 +8,7 @@ import { missingEmbeddedAssets, selectE2e } from './select-e2e.mjs';
 test('selects the changed feature and always includes smoke', () => {
   assert.deepEqual(selectE2e(['web/src/app/board/model.ts']), {
     mode: 'selected',
-    specs: ['e2e/board.spec.ts', 'e2e/dialogs.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts', 'e2e/providers.spec.ts', 'e2e/smoke.spec.ts', 'e2e/tabs.spec.ts'],
+    specs: ['e2e/board-motion.spec.ts', 'e2e/board.spec.ts', 'e2e/dialogs.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts', 'e2e/providers.spec.ts', 'e2e/smoke.spec.ts', 'e2e/tabs.spec.ts'],
   });
 });
 
@@ -16,7 +16,7 @@ test('combines feature selections without duplicates', () => {
   assert.deepEqual(selectE2e(['web/src/app/board/model.ts', 'web/src/app/palette/pages.ts']), {
     mode: 'selected',
     specs: [
-      'e2e/board.spec.ts', 'e2e/dialogs.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts',
+      'e2e/board-motion.spec.ts', 'e2e/board.spec.ts', 'e2e/dialogs.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts',
       'e2e/palette.spec.ts', 'e2e/providers.spec.ts', 'e2e/smoke.spec.ts',
       'e2e/tab-groups.spec.ts', 'e2e/tabs.spec.ts', 'e2e/tooltips.spec.ts',
       'e2e/typing-sound.spec.ts', 'e2e/welcome.spec.ts',
@@ -42,6 +42,22 @@ test('explorer changes include file-opening flows', () => {
   assert.equal(result.mode, 'selected');
   assert.ok(result.specs.includes('e2e/editor-comments.spec.ts'));
   assert.ok(result.specs.includes('e2e/pane.spec.ts'));
+  // The explorer is a panel tab: its on and off screen, and its phone layout, run through the panel.
+  assert.ok(result.specs.includes('e2e/panel.spec.ts'));
+  assert.ok(result.specs.includes('e2e/touch.spec.ts'));
+});
+
+test('panel changes run the panel, the terminals, the files and the explorer it holds and its phone layout', () => {
+  assert.deepEqual(selectE2e(['web/src/app/panel/model.ts']), {
+    mode: 'selected',
+    specs: [
+      'e2e/editor-comments.spec.ts', 'e2e/explorer-actions.spec.ts', 'e2e/explorer-chrome.spec.ts',
+      'e2e/explorer-follow.spec.ts', 'e2e/explorer-live.spec.ts', 'e2e/explorer-search.spec.ts',
+      'e2e/explorer.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts', 'e2e/pane.spec.ts',
+      'e2e/panel.spec.ts', 'e2e/side-terminals.spec.ts', 'e2e/smoke.spec.ts', 'e2e/tabs.spec.ts',
+      'e2e/touch.spec.ts',
+    ],
+  });
 });
 
 test('a changed spec runs itself', () => {
@@ -85,7 +101,7 @@ test('every mapped spec exists', () => {
     'web/src/app/files/pane.ts', 'src/upload.rs',
     'web/src/app/palette/palette.ts', 'web/src/app/sound/typing.ts',
     'src/remote/listen.rs', 'web/src/app/remote/view.ts',
-    'web/src/app/chat/client.ts', 'src/chat/routes.rs',
+    'web/src/app/chat/client.ts', 'src/chat/routes.rs', 'web/src/app/panel/panel.tsx',
   ];
   const root = fileURLToPath(new URL('../../', import.meta.url));
   for (const source of sources) {
@@ -100,7 +116,7 @@ test('every mapped spec exists', () => {
 test('generated app assets do not broaden a mapped source change', () => {
   assert.deepEqual(selectE2e(['web/src/app/board/model.ts', 'src/app.html', 'src/app-assets/main.hash.js']), {
     mode: 'selected',
-    specs: ['e2e/board.spec.ts', 'e2e/dialogs.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts', 'e2e/providers.spec.ts', 'e2e/smoke.spec.ts', 'e2e/tabs.spec.ts'],
+    specs: ['e2e/board-motion.spec.ts', 'e2e/board.spec.ts', 'e2e/dialogs.spec.ts', 'e2e/kit.spec.ts', 'e2e/navigation.spec.ts', 'e2e/providers.spec.ts', 'e2e/smoke.spec.ts', 'e2e/tabs.spec.ts'],
   });
   assert.deepEqual(selectE2e(['src/app.html']), { mode: 'full', specs: [] });
   assert.deepEqual(selectE2e(['README.md', 'src/app.html']), { mode: 'full', specs: [] });

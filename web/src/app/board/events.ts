@@ -10,7 +10,7 @@
 import { boardEventsUrl } from '../daemon/client.ts';
 import { type ActivityKind, activityEffect } from '../sessions/activity.ts';
 import { ring } from '../sessions/bell.ts';
-import { findTerm, onScreen, type SessionInfo, store, sync } from '../sessions/store.ts';
+import { findTerm, isOnScreen, type SessionInfo, store, sync } from '../sessions/store.ts';
 import { orderTabs, setName } from '../sessions/tabs.ts';
 import { openSession, parkedMs } from '../sessions/terminal.tsx';
 import { asStatus, dropOrder } from './model.ts';
@@ -73,18 +73,29 @@ export function initBoardEvents(): void {
     if (!s) return;
     const before = s.card().status;
     const status = asStatus(ev.status);
-    if (ev.source === 'hook' && status !== before) {
-      const items = store.sessions.map((x) => ({ id: x.id, card: x.card() }));
-      orderTabs(dropOrder(items, s.id, status, null));
-    }
-    applyCard(s, {
-      ...s.card(),
-      status,
-      statusAt: ev.status_at,
-      note: ev.note,
-      cleanupNote: ev.cleanup_note !== undefined ? ev.cleanup_note : s.card().cleanupNote,
-    });
-    if (ev.source === 'hook' && status !== before) notifyStatus(s, status, ev.note);
+    const moved = ev.source === 'hook' && status !== before;
+    // A hook's move animates; it reorders the tabs inside what is drawn, so
+    // the card's old place is read before the reorder and its new one after.
+    applyCard(
+      s,
+      {
+        ...s.card(),
+        status,
+        statusAt: ev.status_at,
+        note: ev.note,
+        cleanupNote: ev.cleanup_note !== undefined ? ev.cleanup_note : s.card().cleanupNote,
+      },
+      moved
+        ? {
+            animate: true,
+            also: () => {
+              const items = store.sessions.map((x) => ({ id: x.id, card: x.card() }));
+              orderTabs(dropOrder(items, s.id, status, null));
+            },
+          }
+        : undefined,
+    );
+    if (moved) notifyStatus(s, status, ev.note);
   };
   ws.onclose = () => setTimeout(initBoardEvents, 1000);
 }
@@ -92,7 +103,7 @@ export function initBoardEvents(): void {
 function onActivity(ev: ActivityEvent): void {
   const s = findTerm(ev.session);
   if (!s) return;
-  const target = { closed: s.closed, parkedMs: parkedMs(s), active: s === onScreen() };
+  const target = { closed: s.closed, parkedMs: parkedMs(s), active: isOnScreen(s) };
   const effect = activityEffect(target, ev.activity, ev.age_ms ?? 0);
   if (effect.unread) s.setUnread(true);
   if (effect.ring) ring(s);
