@@ -273,7 +273,11 @@ export function ModelPopover(props: Props): JSX.Element {
                       </CommandList>
                     </Command>
                     <Show when={rail().length}>
-                      <div class="flex w-11 shrink-0 flex-col items-center gap-1 p-1.5 pt-2.5">
+                      <div
+                        role="group"
+                        aria-label="Vendor"
+                        class="flex w-11 shrink-0 flex-col items-center gap-1 p-1.5 pt-2.5"
+                      >
                         <For each={rail()}>
                           {(entry) => (
                             <Button
@@ -285,7 +289,7 @@ export function ModelPopover(props: Props): JSX.Element {
                               aria-pressed={
                                 entry.id === (rail().find((p) => p.id === vendor()) ?? rail()[0])?.id ? 'true' : 'false'
                               }
-                              class="aria-pressed:bg-muted aria-pressed:text-foreground"
+                              class="aria-pressed:bg-foreground/10 aria-pressed:text-foreground"
                               onClick={() => {
                                 setVendor(entry.id);
                               }}
