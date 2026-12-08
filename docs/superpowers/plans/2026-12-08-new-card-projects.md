@@ -6,11 +6,12 @@
 
 ```mermaid
 graph LR
-  S1["S1 project list, add/remove, use a folder (skeleton)"]
-  S2["S2 TUI | UI control"] --> S3["S3 model before start"]
+  S1["S1 project list, add/remove, use a folder (skeleton)"] --> S2["S2 TUI | UI control"] --> S3["S3 model before start"]
 ```
 
-**Order.** S1 and S2 run in parallel; S3 builds on S2. S1 carries all of F2 because F1.1 lists the "Use a folder…" and "Add project…" rows, and without "Use a folder…" merging S1 alone would leave no way to start a card in a folder that isn't a project. That folder search is also how the shared e2e helper reaches a temporary test folder.
+**Order.** S1, then S2, then S3, one after another: S1 changes how all 11 e2e specs open New card (the `openCompose` helper), and S2 and S3 edit those specs, so running them beside S1 would mean redoing their e2e flows. S1 carries all of F2 because F1.1 lists the "Use a folder…" and "Add project…" rows, and without "Use a folder…" merging S1 alone would leave no way to start a card in a folder that isn't a project. That folder search is also how the shared e2e helper reaches a temporary test folder.
+
+**Known risk (not fixed here):** settings are saved as one whole object, so two tabs writing at once can lose a `projects` change. Every setting has this today; see the spec's Out of scope.
 
 **Shared seams** (several slices edit them; whoever merges second rebases): `web/src/app/board/new-card.tsx`, `web/src/app/settings/schema.ts`, `web/e2e/dialogs.spec.ts`, `docs/architecture.md`.
 
@@ -47,7 +48,7 @@ graph LR
 ## Slice 2: TUI | UI is its own control
 
 - Tracker:
-- Depends on: none (runs beside S1)
+- Depends on: S1 (S1 rewrites how every e2e spec opens New card, including `dialogs.spec.ts`)
 - Flow: user looks at the compose header → sees a TUI | UI switch beside the agent; clicks UI → the card is created in UI mode
 - Acceptance criteria:
   - F3.1: Given the compose step, then the header reads `project › agent` followed by a segmented control "TUI | UI" (the kit's `SegmentedControl`), labelled "Interface". The Agent menu no longer holds the Mode switch. (e2e)
@@ -78,9 +79,9 @@ graph LR
   - F4.8: Given a TUI card, then nothing about models changes: no flag is added to its command. (unit)
   - F4.9: Given `acp_model` was applied or skipped once, then the daemon clears it from the card, so a later restart of the agent (which starts a new ACP session) does not set it again and the agent starts on its own default, as every card does today. (Rust: start, stop, start again → the second start sends no `set_config_option`)
 - End-to-end test: `web/e2e/chat-ui.spec.ts`: start a UI card on the fake agent (records its models) → open New card, UI → Model chip "Default" → pick "smart" → create In progress with a prompt → the agent's first reply echoes `config: model=smart`. A fresh agent with no stored models shows only "Default" and the note. TUI → no Model chip.
-- Unit tests: `recordModels` (F4.1) in NEW `web/src/app/chat/provider-models.test.ts`; `openTabCreateBody` with and without a model, TUI drops it (F4.4, F4.7, F4.8) in `new-card-mode.test.ts`; Rust: create stores `acp_model` (F4.4), set before first prompt (F4.5), not offered → skipped and prompt sent (F4.6) in `src/chat/routes.rs` tests; `model_offering` unit in `src/chat/models.rs`
-- Touches: `src/sessions/{mod,store}.rs`, `src/board/mod.rs` (column migration), `src/chat/{models,manager}.rs`, `web/src/app/settings/schema.ts`, `web/src/app/chat/model-popover.tsx` (calls `recordModels`), `web/src/app/board/{new-card.tsx,new-card-mode.ts}`, `web/e2e/chat-ui.spec.ts`, `docs/architecture.md`
-- Builds: `providerModels`, `recordModels`, `acp_model` (create body, column, card), `model_offering`, the Model chip
+- Unit tests: `recordModels` (F4.1) in NEW `web/src/app/chat/provider-models.test.ts`; F4.9 one-shot clear (start, stop, start → no second set); `openTabCreateBody` with and without a model, TUI drops it (F4.4, F4.7, F4.8) in `new-card-mode.test.ts`; Rust: create stores `acp_model` (F4.4), set before first prompt (F4.5), not offered, and set answered with an error → skipped and prompt sent (F4.6) in `src/chat/routes.rs` tests; `model_offering` unit in `src/chat/models.rs`
+- Touches: `src/sessions/{mod,store}.rs`, `src/board/mod.rs` (column migration), `src/chat/{models,manager}.rs`, `web/src/app/settings/schema.ts`, NEW `web/src/app/chat/provider-models.ts` (`recordModels`), `web/src/app/chat/model-popover.tsx` (calls it), `web/e2e/fake-agent.py` and the fake in `src/chat/acp.rs` (a profile that rejects `set_config_option`; the e2e asserts the exact echo line), `web/src/app/board/{new-card.tsx,new-card-mode.ts}`, `web/e2e/chat-ui.spec.ts`, `docs/architecture.md`
+- Builds: `providerModels`, `recordModels`, `acp_model` (create body, column, card), `model_offering`, `clear_acp_model`, the Model chip
 - Owner: the maintainer  ·  Shared seams: see above; security-review runs (process spawning path in `chat/manager.rs`, REVIEW.md item 5)
 - Not in this slice: models for TUI cards; reasoning, Fast, Ultracode before start
 - Done when: every criterion above has a passing test, the end-to-end test passes, the required checks are green, and the PR links this item
@@ -96,6 +97,6 @@ Merge only: merging into `main` updates the release PR, whose merge ships everyt
 | F1.1–F1.10 | S1 |
 | F2.1–F2.6 | S1 |
 | F3.1–F3.4 | S2 |
-| F4.1–F4.8 | S3 |
+| F4.1–F4.9 | S3 |
 
 Every spec criterion is in exactly one slice.
