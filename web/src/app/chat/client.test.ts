@@ -10,6 +10,7 @@ import {
   failureText,
   feedSse,
   postFailure,
+  settingFailure,
   toolOutputFields,
   toolOutputPath,
 } from './client.ts';
@@ -97,6 +98,17 @@ test('failureText keeps the daemon spawn string and the 409 copy', () => {
   assert.match(errorNotice(failureText(502, JSON.stringify({ message: raw }))).hint ?? '', /TUI/);
   assert.match(failureText(409, JSON.stringify({ message: 'a PTY is live for session x' })), /terminal/i);
   assert.match(failureText(502, ''), /TUI/);
+});
+
+// A setting refused because a turn is open is a 409 that says so; any other
+// 409 on a chat route is the terminal claim, whose copy the page owns.
+test('settingFailure shows the daemon reason for a turn-open 409, and the usual copy otherwise', () => {
+  const reason = 'Wait for the current turn to finish before changing the setting.';
+  assert.equal(settingFailure(409, JSON.stringify({ message: reason })), reason);
+  assert.equal(settingFailure(409, ''), postFailure(409));
+  assert.equal(settingFailure(409, '{"message":"  "}'), postFailure(409));
+  assert.equal(settingFailure(400, JSON.stringify({ message: 'Unknown setting: x' })), 'Unknown setting: x');
+  assert.equal(settingFailure(502, ''), failureText(502, ''));
 });
 
 // X2.1: one request per `at`, for the card in the path; the id and `at` are encoded.

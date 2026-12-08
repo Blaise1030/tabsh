@@ -19,6 +19,7 @@ import {
   termText,
   test,
 } from './fixture.ts';
+import { openCompose } from './helpers/new-card.ts';
 
 // Shells start, and the daemon spawns them, a little slower than the default
 // five seconds allows on a busy machine.
@@ -251,10 +252,8 @@ test('a chat draft survives opening and switching panel tabs', async ({ page, da
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
   await page.locator('#drawer-close').click();
-  await page.locator('#board .board-col[data-status="in_progress"] header [aria-label^="New card"]').click();
+  await openCompose(page, project, 'In progress');
   const dialog = page.locator('#new-card');
-  await dialog.locator('button[aria-label="Folder"]').click();
-  await dialog.locator('input[name="cwd"]').fill(project);
   await dialog.locator('textarea[name="prompt"]').fill('Draft card');
   await dialog.locator('button[aria-label="Agent"]').click();
   await dialog.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();

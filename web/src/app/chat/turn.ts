@@ -11,10 +11,12 @@ export interface TurnState {
   sawAgent: boolean;
   /** Thought text per turn; [0] is before the first user message (reasoning.ts). */
   thoughts: string[];
+  /** How many turn_end or error chunks came in. A fast turn opens and closes in one flush, so `open` never shows it; this does. */
+  ended: number;
 }
 
 export function emptyTurn(): TurnState {
-  return { open: false, sawAgent: false, thoughts: [''] };
+  return { open: false, sawAgent: false, thoughts: [''], ended: 0 };
 }
 
 const VISIBLE = new Set(['text_delta', 'tool_call', 'tool_call_update', 'plan', 'permission']);
@@ -23,11 +25,12 @@ const VISIBLE = new Set(['text_delta', 'tool_call', 'tool_call_update', 'plan', 
 export function stepTurn(state: TurnState, chunk: { type: string; text?: string; queued?: boolean }): TurnState {
   if (chunk.queued) return state;
   const thoughts = stepThoughts(state.thoughts, chunk);
-  if (chunk.type === 'user_text') return { open: true, sawAgent: false, thoughts };
-  if (chunk.type === 'turn_end' || chunk.type === 'error') return { open: false, sawAgent: false, thoughts };
+  if (chunk.type === 'user_text') return { open: true, sawAgent: false, thoughts, ended: state.ended };
+  if (chunk.type === 'turn_end' || chunk.type === 'error')
+    return { open: false, sawAgent: false, thoughts, ended: state.ended + 1 };
   const sawAgent = state.sawAgent || (state.open && VISIBLE.has(chunk.type));
   if (sawAgent === state.sawAgent && thoughts === state.thoughts) return state;
-  return { open: state.open, sawAgent, thoughts };
+  return { open: state.open, sawAgent, thoughts, ended: state.ended };
 }
 
 export function permissionLabel(tool: unknown): string {

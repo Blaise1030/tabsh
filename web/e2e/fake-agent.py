@@ -21,8 +21,80 @@ def update(session_id, upd):
     )
 
 
+# `fake-agent --profile <name>` picks the options the agent advertises: `full`
+# (the default), `models-only`, `mode-only`, `none` or `one-vendor` (the
+# model list without GPT: one vendor, so no rail). The embedded copy in
+# src/chat/acp.rs takes the first four; `one-vendor` is only here.
+PROFILE = "full"
+if "--profile" in sys.argv[1:-1]:
+    PROFILE = sys.argv[sys.argv.index("--profile") + 1]
+
 MODE = {"current": "ask"}
 MODEL = {"current": "fast"}
+# The agent reports reasoning levels for its current model only, so each model
+# has its own list ("smart" has other names) and its own current level.
+EFFORT = {"fast": "medium", "smart": "standard", "claude-sonnet-4-5": "medium", "gpt-5": "medium"}
+EFFORT_LEVELS = {
+    "smart": [
+        {"value": "standard", "name": "Standard"},
+        {"value": "extended", "name": "Extended thinking"},
+    ],
+}
+DEFAULT_LEVELS = [
+    {"value": "low", "name": "Low"},
+    {"value": "medium", "name": "Medium"},
+    {"value": "high", "name": "High"},
+    {"value": "xhigh", "name": "Extra high"},
+]
+
+
+def effort_options():
+    # Named as Codex names it, so a client that guessed the id would fail.
+    model = MODEL["current"]
+    return [
+        {
+            "id": "reasoning_effort",
+            "name": "Reasoning effort",
+            "category": "thought_level",
+            "currentValue": EFFORT[model],
+            "options": EFFORT_LEVELS.get(model, DEFAULT_LEVELS),
+        }
+    ]
+
+
+# Claude's two on/off selects (`off` and `on`, as an agent sends a client that
+# has no boolean options). Speed belongs to a model: "smart" does not offer it.
+SPEED = {"current": "off"}
+ULTRACODE = {"current": "off"}
+ON_OFF = [{"value": "off", "name": "Off"}, {"value": "on", "name": "On"}]
+
+
+def speed_options():
+    if MODEL["current"] == "smart":
+        return []
+    return [
+        {
+            "id": "fast",
+            "name": "Fast mode",
+            "category": "speed",
+            "description": "About 2.5x faster output at a higher price",
+            "currentValue": SPEED["current"],
+            "options": ON_OFF,
+        }
+    ]
+
+
+def ultracode_options():
+    return [
+        {
+            "id": "ultracode",
+            "name": "Ultracode",
+            "category": "model_config",
+            "description": "Spends extra effort on hard problems",
+            "currentValue": ULTRACODE["current"],
+            "options": ON_OFF,
+        }
+    ]
 
 
 def mode_options():
@@ -59,7 +131,24 @@ def model_options():
 
 
 def config_options():
-    return mode_options() + model_options()
+    if PROFILE == "one-vendor":
+        return [
+            {**o, "options": [c for c in o["options"] if c["value"] != "gpt-5"]}
+            for o in model_options()
+        ]
+    if PROFILE == "models-only":
+        return model_options()
+    if PROFILE == "mode-only":
+        return mode_options()
+    if PROFILE == "none":
+        return []
+    return mode_options() + model_options() + effort_options() + speed_options() + ultracode_options()
+
+
+def config_result():
+    # An agent with no options sends no `configOptions` at all.
+    options = config_options()
+    return {"configOptions": options} if options else {}
 
 
 def markdown_section(n):
@@ -158,7 +247,7 @@ while True:
             {
                 "jsonrpc": "2.0",
                 "id": mid,
-                "result": {"sessionId": "fake-session-1", "configOptions": config_options()},
+                "result": dict(config_result(), sessionId="fake-session-1"),
             }
         )
     elif method == "session/set_config_option":
@@ -166,11 +255,17 @@ while True:
             MODE["current"] = params.get("value") or MODE["current"]
         if params.get("configId") == "model":
             MODEL["current"] = params.get("value") or MODEL["current"]
+        if params.get("configId") == "reasoning_effort":
+            EFFORT[MODEL["current"]] = params.get("value") or EFFORT[MODEL["current"]]
+        if params.get("configId") == "fast":
+            SPEED["current"] = params.get("value") or SPEED["current"]
+        if params.get("configId") == "ultracode":
+            ULTRACODE["current"] = params.get("value") or ULTRACODE["current"]
         send(
             {
                 "jsonrpc": "2.0",
                 "id": mid,
-                "result": {"configOptions": config_options()},
+                "result": config_result(),
             }
         )
     elif method == "session/prompt":
@@ -263,9 +358,37 @@ while True:
                          "content": {"type": "text", "text": "\n\nops done"}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
+        if "flip mode" in text:
+            # The agent changes its own mode and says so. A subagent (another
+            # ACP session id) sends the same update, which is not this card's.
+            other = "code" if MODE["current"] == "ask" else "ask"
+            owner = "fake-subagent-1" if "subagent" in text else sid
+            if owner == sid:
+                MODE["current"] = other
+            options = config_options()
+            for o in options:
+                if o["id"] == "mode":
+                    o["currentValue"] = other
+            update(owner, {"sessionUpdate": "config_option_update", "configOptions": options})
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "fake reply: " + text}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if "which config" in text:
+            # The agent's own state: each option's current value, in its order.
+            state = " ".join("%s=%s" % (o["id"], o["currentValue"]) for o in config_options())
             update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text",
-                         "text": "config: mode=%s model=%s" % (MODE["current"], MODEL["current"])}})
+                         "text": "config: " + state}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
+        if "ponder awhile" in text:
+            # Eight thought chunks, spread out, so each one reaches the page on its own.
+            for n in range(8):
+                update(sid, {"sessionUpdate": "agent_thought_chunk",
+                             "content": {"type": "text", "text": "thought %d " % n}})
+                time.sleep(0.15)
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "pondered"}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
         if "think please" in text:

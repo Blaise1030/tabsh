@@ -30,16 +30,15 @@ import {
   TraceTitle,
 } from '../kit/trace.tsx';
 import { icons } from '../ui/icons.tsx';
-import { ApprovalsToggle } from './approvals-toggle.tsx';
 import { isImageFile, type PendingImage, revokeImages } from './attach.tsx';
 import { fetchToolOutput, openChatStream, postMessage, postStop } from './client.ts';
 import { Composer } from './composer.tsx';
+import { ModelPopover } from './model-popover.tsx';
 import { loading, takePending } from './optimistic.ts';
 import { createToolOutputs, type KeptTexts, type OutputFailures } from './outputs.ts';
 import { Block, chatBlocks, ThinkingRow } from './parts.tsx';
 import { loadQueue, saveQueue } from './queue.ts';
 import { createReplay } from './replay.ts';
-import { ModelSelector, ModeSelect } from './select-picker.tsx';
 import { applyChunks, emptyTranscript, replaceTranscript, type Transcript } from './thread.ts';
 
 // Dev build only: flushes so far, which e2e divides main-thread time by
@@ -85,6 +84,8 @@ export function ChatPanel(props: {
   const turn = createMemo(() => transcript().turn);
   // Server turn only — queued lines must not keep busy latched.
   const busy = createMemo(() => turn().open);
+  // A memo, like busy: the turn object changes on every thought, the count does not.
+  const turnsEnded = createMemo(() => turn().ended);
   // Loading only until the agent has produced a visible chunk this turn.
   const waiting = createMemo(() => loading(turn(), pendingUser()));
   // Server blocks grow via applyChunk; pending rows are a cheap tip overlay,
@@ -345,15 +346,14 @@ export function ChatPanel(props: {
             });
           }}
         >
-          <ModeSelect sessionId={props.sessionId} busy={busy()} active={isActive()} onError={setNotice} />
-          <ModelSelector
+          <ModelPopover
             sessionId={props.sessionId}
             agentCommand={props.agentCommand}
             busy={busy()}
+            ended={turnsEnded()}
             active={isActive()}
             onError={setNotice}
           />
-          <ApprovalsToggle sessionId={props.sessionId} onError={setNotice} />
         </Composer>
       </div>
     </section>

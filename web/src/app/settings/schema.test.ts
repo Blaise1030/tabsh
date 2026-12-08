@@ -257,3 +257,37 @@ test('the panel may show unless it was hidden with the Panel button', () => {
   assert.equal(cleanSettings({ panelOpen: false }, true).panelOpen, false);
   assert.equal(cleanSettings({ panelOpen: 'no' }, true).panelOpen, true);
 });
+
+test('projects is null until saved; an empty list stays empty; bad rows drop', () => {
+  assert.equal(defaults(true).projects, null);
+  assert.equal(cleanSettings({}, true).projects, null);
+  assert.equal(cleanSettings({ projects: null }, true).projects, null);
+  assert.deepEqual(cleanSettings({ projects: [] }, true).projects, []);
+  assert.deepEqual(
+    cleanSettings(
+      {
+        projects: [
+          { name: 'A', path: '/a' },
+          { name: '', path: '/b' },
+          { name: 'C', path: '  ' },
+          { name: ' Dup ', path: '/a' },
+          { name: ' D ', path: ' /d ' },
+          'nope',
+        ],
+      },
+      true,
+    ).projects,
+    [
+      { name: 'A', path: '/a' },
+      { name: 'D', path: '/d' },
+    ],
+  );
+});
+
+test('lastProject keeps a non-empty path string', () => {
+  assert.equal(defaults(true).lastProject, '');
+  assert.equal(cleanSettings({}, true).lastProject, '');
+  assert.equal(cleanSettings({ lastProject: '/a/b' }, true).lastProject, '/a/b');
+  assert.equal(cleanSettings({ lastProject: '  /a  ' }, true).lastProject, '/a');
+  assert.equal(cleanSettings({ lastProject: 3 }, true).lastProject, '');
+});

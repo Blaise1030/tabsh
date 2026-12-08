@@ -8,6 +8,7 @@
 import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
 import { cdInTerminal, dropSessions, expect, openApp, openExplorer, setOnboarded, TEST_PROVIDERS, test } from './fixture.ts';
+import { openCompose } from './helpers/new-card.ts';
 
 const BASECOAT = ['btn', 'badge', 'input', 'select', 'card', 'kbd', 'dropdown-menu', 'command', 'popover', 'tabs'];
 const BOARD_KEY = process.platform === 'darwin' ? 'Meta+KeyB' : 'Control+Shift+KeyB';
@@ -171,10 +172,8 @@ test('the chat is all kit controls', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
   await page.locator('#drawer-close').click();
-  await page.getByRole('button', { name: 'New card in In progress' }).click();
+  await openCompose(page, project, 'In progress');
   const dialog = page.locator('#new-card');
-  await dialog.getByRole('button', { name: 'Folder' }).click();
-  await dialog.locator('input[name="cwd"]').fill(project);
   await dialog.locator('textarea[name="prompt"]').fill('Kit chat');
   await dialog.getByRole('button', { name: 'Agent' }).click();
   await dialog.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();
@@ -185,6 +184,14 @@ test('the chat is all kit controls', async ({ page, daemon, project }) => {
   await page.locator('#board .board-card').filter({ hasText: 'Kit chat' }).click();
   const chat = page.getByRole('region', { name: 'Chat' });
   await expect(chat.getByRole('textbox', { name: 'Message' })).toBeEnabled();
+  await expectOnKit(page);
+  // The model dialog's Reasoning radios are the kit's segmented control: its
+  // root, each item and the indicator carry their slots, and the items are kit buttons.
+  await chat.getByRole('button', { name: 'Model' }).click();
+  const levels = page.getByRole('radiogroup', { name: 'Reasoning' });
+  await expect(levels).toHaveAttribute('data-slot', 'segmented-control');
+  await expect(levels.getByRole('radio').first()).toHaveAttribute('data-slot', 'segmented-control-item');
+  await expect(levels.locator('[data-slot=segmented-control-indicator]')).toHaveAttribute('data-visible', '');
   await expectOnKit(page);
   expect(requests).toEqual([]);
 });
@@ -258,10 +265,8 @@ test('a button and a menu row show focus and act from the keyboard', async ({ pa
 
   await test.step('a card to move', async () => {
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'New card in Backlog' }).click();
+    await openCompose(page, project, 'Backlog');
     await dialog.locator('textarea[name="prompt"]').fill('Keyboard card');
-    await dialog.getByRole('button', { name: 'Folder' }).click();
-    await dialog.locator('input[name="cwd"]').fill(project);
     await dialog.getByRole('button', { name: 'Create card' }).click();
     await expect(dialog).toBeHidden();
   });

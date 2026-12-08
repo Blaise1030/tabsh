@@ -123,7 +123,7 @@ function CardMenuRows(props: { session: Session; refocus?: boolean }): JSX.Eleme
         <StatusGlyph status={archived() ? 'backlog' : 'archived'} />
         <span>{archived() ? 'Restore' : 'Archive'}</span>
       </ContextMenuItem>
-      <ContextMenuItem variant="destructive" onSelect={() => void closeSession(s)}>
+      <ContextMenuItem variant="destructive" class="mt-1" onSelect={() => void closeSession(s)}>
         {icons.trash()}
         <span>Delete session</span>
       </ContextMenuItem>
