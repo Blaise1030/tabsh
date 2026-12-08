@@ -567,11 +567,7 @@ fn untracked_section(worktree: &Path, path: &str, room: usize) -> Untracked {
     if let Some(reason) = classify(&meta) {
         return Untracked::Skipped(reason);
     }
-    // A file longer than what is left of the budget is not opened.
-    if meta.len() > room as u64 {
-        return Untracked::Skipped(SkipReason::Budget);
-    }
-    let Ok(file) = std::fs::OpenOptions::new()
+    let Ok(mut file) = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&full)
@@ -584,21 +580,31 @@ fn untracked_section(worktree: &Path, path: &str, room: usize) -> Untracked {
     if let Some(reason) = classify(&opened) {
         return Untracked::Skipped(reason);
     }
+    // The head first: like git, a NUL byte in the first 8000 bytes makes it binary, whatever
+    // room is left, and a binary file is not read further.
     let mut bytes = Vec::new();
-    // One byte past the limit tells a file that grew since the check.
     if file
-        .take(PATCH_FILE_LIMIT as u64 + 1)
+        .by_ref()
+        .take(HEAD_BYTES)
         .read_to_end(&mut bytes)
         .is_err()
     {
         return Untracked::Nothing;
     }
+    if bytes.contains(&0) {
+        return Untracked::Skipped(SkipReason::Binary);
+    }
+    // A file longer than what is left of the budget is not read further.
+    if opened.len() > room as u64 {
+        return Untracked::Skipped(SkipReason::Budget);
+    }
+    // One byte past the limit tells a file that grew since the check.
+    let more = PATCH_FILE_LIMIT as u64 + 1 - bytes.len() as u64;
+    if file.take(more).read_to_end(&mut bytes).is_err() {
+        return Untracked::Nothing;
+    }
     if bytes.len() > PATCH_FILE_LIMIT {
         return Untracked::Skipped(SkipReason::TooLarge);
-    }
-    // Like git: a NUL byte in the first 8000 bytes makes it binary.
-    if bytes.iter().take(8000).any(|&b| b == 0) {
-        return Untracked::Skipped(SkipReason::Binary);
     }
     let mode = if opened.permissions().mode() & 0o111 != 0 {
         "100755"
@@ -607,6 +613,9 @@ fn untracked_section(worktree: &Path, path: &str, room: usize) -> Untracked {
     };
     Untracked::Section(added_section(path, mode, &String::from_utf8_lossy(&bytes)))
 }
+
+/// How much of a file is looked at for a NUL byte (git's own number).
+const HEAD_BYTES: u64 = 8000;
 
 /// A new file's section: its header, and each line of `text` added.
 fn added_section(path: &str, mode: &str, text: &str) -> String {
@@ -1889,6 +1898,7 @@ mod tests {
         let big = std::fs::File::create(wt.join("zz-big")).unwrap();
         big.set_len(300 * 1024).unwrap();
         std::fs::write(wt.join("zz-small.txt"), "s\n").unwrap();
+        std::fs::write(wt.join("zz-small.bin"), b"\0png").unwrap();
         let c = changed_files(&repo, &wt).unwrap();
         assert_eq!(
             reasons(&c),
@@ -1897,6 +1907,7 @@ mod tests {
                 ("u11.txt", SkipReason::Budget),
                 ("zz-big", SkipReason::TooLarge),
                 ("zz-link", SkipReason::NotAFile),
+                ("zz-small.bin", SkipReason::Binary),
                 ("zz-small.txt", SkipReason::Budget),
             ]
         );
@@ -1915,6 +1926,12 @@ mod tests {
             untracked_section(&dir, "t.txt", 12),
             Untracked::Section(_)
         ));
+        // A binary file costs the budget nothing, so no room left still names it binary.
+        std::fs::write(dir.join("b.bin"), b"\0\x01 plenty of bytes").unwrap();
+        assert_eq!(
+            untracked_section(&dir, "b.bin", 0),
+            Untracked::Skipped(SkipReason::Binary)
+        );
     }
     #[test]
     fn an_untracked_file_with_a_nul_byte_in_its_first_8000_bytes_is_binary() {
