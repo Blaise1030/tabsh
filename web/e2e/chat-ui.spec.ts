@@ -123,6 +123,9 @@ async function openUiCard(page: Page, project: string, name: string): Promise<vo
   await created.click();
   // Enter sends. The field is what a finished launch turn leaves usable.
   await expect(composer(page)).toBeEnabled();
+  // The field is enabled before the launch turn ends: wait for its reply, or
+  // its turn_end can land after the test's first message and close that turn.
+  await expect(chat(page)).toContainText(`fake reply: ${name}`);
 }
 
 // The chat panel and its Prompt Input's field, by role.
@@ -536,8 +539,6 @@ test('a reply of many small deltas renders in full and is stored as a few merged
 }) => {
   await openApp(page, daemon);
   await openUiCard(page, project, 'Say hello');
-  // The launch turn's reply first, so it can't land inside this reply.
-  await expect(chat(page)).toContainText('fake reply: Say hello');
   await sendChat(page, 'long please count=100 delay=5 unit=word');
   const words = Array.from({ length: 100 }, (_, n) => `w${n + 1}`).join(' ');
   await expect(chat(page)).toContainText(`${words} long reply end`, { timeout: 15_000 });

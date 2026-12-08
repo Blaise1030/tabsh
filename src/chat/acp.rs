@@ -711,6 +711,10 @@ while True:
         sid = params.get("sessionId", "")
         text = "".join(c.get("text", "") for c in params.get("prompt", [])
                        if c.get("type") == "text")
+        if "fail-prompt" in text:
+            send({"jsonrpc": "2.0", "id": mid,
+                  "error": {"code": -32000, "message": "prompt refused"}})
+            continue
         if "stuck" in text:
             update(sid, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "stuck started"}})

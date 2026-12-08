@@ -1444,21 +1444,52 @@ mod tests {
     #[tokio::test]
     async fn the_window_starts_at_the_first_pending_delta() {
         let chats = test_manager();
-        let live = live_chat(&chats, "merge-2").await;
+        let kinds: [fn(&LiveChat, &str) -> UiChunk; 2] = [text, thought];
+        for (n, kind) in kinds.into_iter().enumerate() {
+            let id = format!("merge-2-{n}");
+            let live = live_chat(&chats, &id).await;
+            tokio::time::pause();
+            let mut rx = live.tx.subscribe();
+            for t in ["a", "b", "c", "d"] {
+                live.record(kind(&live, t));
+                wait(20).await;
+            }
+            wait(100).await;
+            assert_recorded(
+                &chats,
+                &id,
+                &mut rx,
+                &[kind(&live, "abc"), kind(&live, "d")],
+            );
+            chats.forget(&id);
+            tokio::time::resume();
+        }
+    }
+
+    // A window closed early by another chunk leaves no timer behind that
+    // would cut the next delta's own window short.
+    #[tokio::test]
+    async fn a_window_closed_early_does_not_shorten_the_next_one() {
+        let chats = test_manager();
+        let live = live_chat(&chats, "merge-9").await;
         tokio::time::pause();
         let mut rx = live.tx.subscribe();
-        for t in ["a", "b", "c", "d"] {
-            live.record(text(&live, t));
-            wait(20).await;
-        }
-        wait(100).await;
+        live.record(text(&live, "a"));
+        wait(30).await;
+        live.record(tool(&live, 1));
+        wait(10).await;
+        live.record(text(&live, "b"));
+        wait(15).await;
         assert_recorded(
             &chats,
-            "merge-2",
+            "merge-9",
             &mut rx,
-            &[text(&live, "abc"), text(&live, "d")],
+            &[text(&live, "a"), tool(&live, 1)],
         );
-        chats.forget("merge-2");
+        wait(40).await;
+        assert_eq!(drain(&mut rx), [text(&live, "b")]);
+        assert_eq!(chats.history("merge-9").len(), 3);
+        chats.forget("merge-9");
     }
 
     #[tokio::test]
@@ -1493,8 +1524,14 @@ mod tests {
             &[thought(&live, "think"), text(&live, "saying")],
         );
         wait(60).await;
-        assert_eq!(drain(&mut rx), vec![thought(&live, "more")]);
-        assert_eq!(file(&chats, "merge-4").len(), 3);
+        assert_eq!(drain(&mut rx), [thought(&live, "more")], "stream");
+        let want = [
+            thought(&live, "think"),
+            text(&live, "saying"),
+            thought(&live, "more"),
+        ];
+        assert_eq!(chats.history("merge-4"), want, "history");
+        assert_eq!(file(&chats, "merge-4"), want, "file");
         chats.forget("merge-4");
     }
 
@@ -1536,14 +1573,17 @@ mod tests {
         ];
         let mut rx = live.tx.subscribe();
         let mut want = Vec::new();
-        for (n, other) in others.into_iter().enumerate() {
-            live.record(text(&live, &format!("before {n}")));
-            live.record(other.clone());
-            let pair = [text(&live, &format!("before {n}")), other];
-            assert_eq!(drain(&mut rx), pair, "stream");
-            want.extend(pair);
-            assert_eq!(chats.history("merge-5"), want, "history");
-            assert_eq!(file(&chats, "merge-5"), want, "file");
+        let kinds: [fn(&LiveChat, &str) -> UiChunk; 2] = [text, thought];
+        for kind in kinds {
+            for (n, other) in others.iter().enumerate() {
+                live.record(kind(&live, &format!("before {n}")));
+                live.record(other.clone());
+                let pair = [kind(&live, &format!("before {n}")), other.clone()];
+                assert_eq!(drain(&mut rx), pair, "stream");
+                want.extend(pair);
+                assert_eq!(chats.history("merge-5"), want, "history");
+                assert_eq!(file(&chats, "merge-5"), want, "file");
+            }
         }
         chats.forget("merge-5");
     }
@@ -1556,6 +1596,7 @@ mod tests {
         let live = live_chat(&chats, "merge-6").await;
         tokio::time::pause();
         let sid = live.acp_session_id.clone();
+        let mut rx = live.tx.subscribe();
 
         live.record(text(&live, "one"));
         assert!(chats.history("merge-6").is_empty(), "\"one\" is pending");
@@ -1598,27 +1639,55 @@ mod tests {
                 },
             ]
         );
+        assert_eq!(drain(&mut rx), file, "stream");
+    }
+
+    // F2.2: a prompt failure is recorded from the prompt's own task, behind
+    // a delta still pending when it arrives. Real time: the failure comes
+    // over the agent's stdio.
+    #[tokio::test]
+    async fn a_prompt_failure_follows_the_pending_delta() {
+        let chats = test_manager();
+        let live = live_chat(&chats, "merge-10").await;
+        chats.dispatch(&live, "fail-prompt");
+        live.record(text(&live, "pending"));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let history = loop {
+            let history = chats.history("merge-10");
+            if matches!(history.last(), Some(UiChunk::Error { .. })) {
+                break history;
+            }
+            assert!(std::time::Instant::now() < deadline, "history: {history:?}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        assert!(
+            matches!(&history[..], [UiChunk::UserText { .. }, d, UiChunk::Error { .. }] if *d == text(&live, "pending")),
+            "history: {history:?}"
+        );
+        assert_eq!(file(&chats, "merge-10"), history);
+        chats.forget("merge-10");
     }
 
     // F2.2: with timer flushes and records racing on several threads, the
-    // file is written in the history's order.
+    // file is written in the history's order and no task's chunk is lost,
+    // doubled or reordered. Half the tasks stream deltas a millisecond
+    // apart, so timers fire while the other half record tool calls.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn the_file_keeps_the_history_order_under_concurrent_records() {
         let chats = test_manager();
         let live = live_chat(&chats, "merge-7").await;
+        const EACH: usize = 150;
         let tasks: Vec<_> = (0..8)
             .map(|t| {
                 let live = live.clone();
                 tokio::spawn(async move {
-                    for n in 0..150 {
-                        if n % 3 == 0 {
-                            live.record(tool(&live, t * 1000 + n));
-                        } else {
+                    for n in 0..EACH {
+                        if t % 2 == 0 {
                             live.record(text(&live, &format!("{t}.{n} ")));
+                        } else {
+                            live.record(tool(&live, t * 1000 + n));
                         }
-                        if n % 10 == 0 {
-                            tokio::time::sleep(Duration::from_millis(1)).await;
-                        }
+                        tokio::time::sleep(Duration::from_millis(1)).await;
                     }
                 })
             })
@@ -1628,8 +1697,39 @@ mod tests {
         }
         tokio::time::sleep(Duration::from_millis(120)).await;
         let history = chats.history("merge-7");
-        assert!(!history.is_empty());
         assert_eq!(file(&chats, "merge-7"), history);
+        assert!(
+            history.len() < 8 * EACH,
+            "some deltas merged: {}",
+            history.len()
+        );
+        let words = all_text(&history);
+        let tools: Vec<usize> = history
+            .iter()
+            .filter_map(|c| match c {
+                UiChunk::ToolCall { tool_call, .. } => tool_call["toolCallId"]
+                    .as_str()
+                    .and_then(|id| id[1..].parse().ok()),
+                _ => None,
+            })
+            .collect();
+        let expected: Vec<usize> = (0..EACH).collect();
+        for t in 0..8usize {
+            let seen: Vec<usize> = if t % 2 == 0 {
+                let prefix = format!("{t}.");
+                words
+                    .split_whitespace()
+                    .filter_map(|w| w.strip_prefix(&prefix)?.parse().ok())
+                    .collect()
+            } else {
+                tools
+                    .iter()
+                    .filter(|id| *id / 1000 == t)
+                    .map(|id| id % 1000)
+                    .collect()
+            };
+            assert_eq!(seen, expected, "task {t}");
+        }
         chats.forget("merge-7");
     }
 
