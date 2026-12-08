@@ -8,6 +8,7 @@ import {
   chatLines,
   emptyTranscript,
   lineSegments,
+  operationsLabel,
   replaceTranscript,
   stabilizeBlocks,
   stabilizeSessionBlocks,
@@ -120,6 +121,39 @@ test('lineSegments folds consecutive tools and splits on text', () => {
       ['tools', 1],
     ],
   );
+});
+
+test('lineSegments gives each run of tool calls between text its own group', () => {
+  const segs = lineSegments(
+    lines(
+      { type: 'tool_call', tool_call: { toolCallId: 'a', title: 'Read' } },
+      { type: 'tool_call', tool_call: { toolCallId: 'b', title: 'grep' } },
+      { type: 'tool_call', tool_call: { toolCallId: 'c', title: 'ls' } },
+      { type: 'text_delta', text: 'between' },
+      { type: 'tool_call', tool_call: { toolCallId: 'd', title: 'Write' } },
+    ),
+  );
+  const groups = segs.filter((s) => s.kind === 'tools').map((s) => operationsLabel(s.lines.length));
+  assert.deepEqual(groups, ['3 operations', '1 operation']);
+});
+
+test('lineSegments keeps a call and its update as one operation', () => {
+  const segs = lineSegments(
+    lines(
+      { type: 'tool_call', tool_call: { toolCallId: 'a', title: 'Read', status: 'in_progress' } },
+      { type: 'tool_call_update', tool_call: { toolCallId: 'a', status: 'completed' } },
+    ),
+  );
+  assert.deepEqual(
+    segs.map((s) => [s.kind, s.lines.length]),
+    [['tools', 1]],
+  );
+});
+
+test('operationsLabel counts calls, singular for one', () => {
+  assert.equal(operationsLabel(1), '1 operation');
+  assert.equal(operationsLabel(2), '2 operations');
+  assert.equal(operationsLabel(3), '3 operations');
 });
 
 test('stabilizeBlocks keeps earlier block identity when the last text grows', () => {

@@ -38,11 +38,12 @@ import {
   chatLines,
   emptyTranscript,
   lineSegments,
+  operationsLabel,
   replaceTranscript,
   stabilizeBlocks,
   stabilizeSessionBlocks,
 } from './thread.ts';
-import { toolDetail, toolSummary } from './tool.ts';
+import { toolDetail, toolGroupStatus, toolStatus, toolSummary } from './tool.ts';
 import { permissionLabel } from './turn.ts';
 import { splitAttachedImages } from './user-images.ts';
 
@@ -155,18 +156,19 @@ export function Block(props: {
         <AgentAvatar agentCommand={props.agentCommand} />
         <MessageContent class="gap-3">
           <Show when={props.reasoning}>{(text) => <Reasoning text={text()} running={!!props.running} />}</Show>
-          <For each={segments()}>
-            {(seg) =>
-              seg.kind === 'tools' ? (
-                <Trace>
-                  <For each={seg.lines}>{(line) => <ToolRow tool={line.chunk.tool_call} />}</For>
-                </Trace>
-              ) : (
-                <For each={seg.lines}>
-                  {(line) => <Part line={line} sessionId={props.sessionId} onError={props.onError} />}
-                </For>
-              )
-            }
+          <For each={segments()} keyed={false}>
+            {(seg) => (
+              <Show
+                when={seg().kind === 'tools'}
+                fallback={
+                  <For each={seg().lines}>
+                    {(line) => <Part line={line} sessionId={props.sessionId} onError={props.onError} />}
+                  </For>
+                }
+              >
+                <ToolGroup lines={seg().lines} />
+              </Show>
+            )}
           </For>
           <Show when={props.thinking}>
             <LoadingLine />
@@ -384,9 +386,32 @@ function ErrorLine(props: { message: string }): JSX.Element {
   );
 }
 
-function toolStatus(tool: unknown): string | null {
-  const status = tool && typeof tool === 'object' ? (tool as { status?: unknown }).status : null;
-  return typeof status === 'string' && status.trim() ? status.replace('_', ' ') : null;
+/**
+ * A run of consecutive tool calls, folded to one "N operations" row; each
+ * call keeps its own collapsed Tool row inside. Matched by position, so the
+ * group stays open while its calls stream in.
+ */
+function ToolGroup(props: { lines: ChatLine[] }): JSX.Element {
+  const status = () => toolGroupStatus(props.lines.map((line) => line.chunk.tool_call));
+  return (
+    <Trace>
+      <TraceCollapsible>
+        <TraceCollapsibleTrigger>
+          <TraceLine status={status()}>
+            <TraceIcon>{icons.group()}</TraceIcon>
+            <TraceTitle>{operationsLabel(props.lines.length)}</TraceTitle>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>
+          <Trace>
+            <For each={props.lines} keyed={false}>
+              {(line) => <ToolRow tool={line().chunk.tool_call} />}
+            </For>
+          </Trace>
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
+  );
 }
 
 /** Tool: the call's name and status, collapsed; its command and output inside. */

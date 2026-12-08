@@ -242,6 +242,11 @@ export function lineSegments(lines: ChatLine[]): LineSegment[] {
   return out;
 }
 
+/** The label of a folded run of tool calls: "1 operation", "3 operations". */
+export function operationsLabel(count: number): string {
+  return count === 1 ? '1 operation' : `${count} operations`;
+}
+
 /** Keep prior block/line object identity when content is unchanged so Solid `<For>` does not remount. */
 export function stabilizeBlocks(prev: ChatBlock[] | undefined, next: ChatBlock[]): ChatBlock[] {
   if (!prev) return next;

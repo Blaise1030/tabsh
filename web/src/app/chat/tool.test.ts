@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mergeToolCall, toolCallId, toolDetail, toolSummary } from './tool.ts';
+import { mergeToolCall, toolCallId, toolDetail, toolGroupStatus, toolSummary } from './tool.ts';
 
 test('toolCallId reads ACP camelCase', () => {
   assert.equal(toolCallId({ toolCallId: 'tc-1' }), 'tc-1');
@@ -42,4 +42,15 @@ test('toolDetail shows command, cwd, and output', () => {
     }),
     'ls\n\ncwd: /tmp\n\na\nb',
   );
+});
+
+test('toolGroupStatus: running while any call runs, then error if one failed', () => {
+  const done = { status: 'completed' };
+  const failed = { status: 'failed' };
+  assert.equal(toolGroupStatus([done, done]), undefined);
+  assert.equal(toolGroupStatus([done, { status: 'in_progress' }]), 'running');
+  assert.equal(toolGroupStatus([{ status: 'pending' }]), 'running');
+  assert.equal(toolGroupStatus([failed, { status: 'in_progress' }]), 'running');
+  assert.equal(toolGroupStatus([done, failed]), 'error');
+  assert.equal(toolGroupStatus([{ title: 'no status' }]), undefined);
 });
