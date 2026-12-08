@@ -563,6 +563,40 @@ test('Allow all answers permission requests without asking', async ({ page, daem
   await expect(chat(page).getByText('permission outcome: selected:allow')).toHaveCount(2);
 });
 
+// A read of Allow all that was sent before the user flipped the switch and answers after
+// must not turn the switch, and the toolbar's shield-off, back off.
+test('a late read of Allow all does not undo a switch the user just flipped', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  let release: () => void = () => {};
+  const late = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/sessions/*/chat/approvals', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    await late;
+    await route.fulfill({ json: { auto: false } });
+  });
+  // A turn opening makes the page read Allow all again; that read waits.
+  await sendChat(page, 'slow please');
+  await expect(chat(page)).toContainText('slow started');
+  const model = chat(page).getByRole('button', { name: 'Model', exact: true });
+  await model.click();
+  await page.getByRole('dialog', { name: 'Model' }).getByRole('button', { name: 'Permissions' }).click();
+  const allow = page.getByRole('dialog', { name: 'Permissions' }).getByRole('switch', {
+    name: 'Allow all permission requests',
+  });
+  await allow.click();
+  await expect(allow).toBeChecked();
+  release();
+  // Give the late answer time to land, then look.
+  await page.waitForTimeout(500);
+  await expect(allow).toBeChecked();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(model).toHaveAttribute('data-auto', 'true');
+});
+
 // F5.1, F5.2, F5.3, F5.6, F5.8: the bottom bar's Permissions button shows the
 // mode and its icon; it opens a popover of one radio per mode and the mode's
 // caption; picking one writes the mode option; Esc closes only the popover and a

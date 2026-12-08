@@ -180,10 +180,13 @@ function allowAll(props: Props) {
   const [auto, setAuto] = syncSignal(false);
   const [pending, setPending] = syncSignal(false);
 
+  // A read answers late: one sent before a write must not overwrite what the write left.
+  let latest = 0;
   const load = (id: string) => {
+    const mine = ++latest;
     void fetchApprovals(id)
       .then((next) => {
-        if (id === props.sessionId) setAuto(next.auto);
+        if (mine === latest && id === props.sessionId) setAuto(next.auto);
       })
       .catch(() => {
         /* no chat yet: Ask is the safe default */
@@ -193,11 +196,14 @@ function allowAll(props: Props) {
   const set = async (on: boolean) => {
     if (pending() || on === auto()) return;
     setPending(true);
+    latest += 1;
     try {
-      setAuto((await postApprovals(props.sessionId, on)).auto);
+      const next = await postApprovals(props.sessionId, on);
+      latest += 1;
+      setAuto(next.auto);
       props.onError(null);
     } catch (e) {
-      props.onError(e instanceof ApiError ? e.message : 'Could not change the approvals setting.');
+      props.onError(e instanceof ApiError ? e.message : 'Could not change the Allow all setting.');
     } finally {
       setPending(false);
     }
