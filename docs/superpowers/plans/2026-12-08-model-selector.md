@@ -1,8 +1,8 @@
 # The chat's model selector: slice plan
 
-- Status: draft
+- Status: approved (2026-12-08)
 - Spec: docs/superpowers/specs/2026-12-08-model-selector-design.md (approved 2026-12-08, all eight open questions answered "yes" as recommended)
-- Parent: none yet (tracked after approval)
+- Parent: #323
 
 ```mermaid
 graph LR
@@ -19,7 +19,7 @@ graph LR
 
 ## Slice 1: Open the model popover and pick a model (walking skeleton)
 
-- Tracker: <filled in when tracked>
+- Tracker: #324
 - Depends on: none
 - Flow: user looks at the composer → sees one button with the model and its reasoning level; clicks it → sees the model list; picks one → the button shows it
 - Acceptance criteria:
@@ -50,7 +50,7 @@ graph LR
 
 ## Slice 2: Search models and filter them by vendor
 
-- Tracker: <filled in when tracked>
+- Tracker: #325
 - Depends on: S1
 - Flow: user types in the search field → sees fewer models; clicks a vendor in the left rail → sees that vendor's models
 - Acceptance criteria:
@@ -70,7 +70,7 @@ graph LR
 
 ## Slice 3: Pick a reasoning level
 
-- Tracker: <filled in when tracked>
+- Tracker: #326
 - Depends on: S1
 - Flow: user opens the popover → sees a "Reasoning" column with the current model's name and the agent's levels; picks one → the button's label changes
 - Acceptance criteria:
@@ -89,7 +89,7 @@ graph LR
 
 ## Slice 4: Pick Standard or Fast, and turn Ultracode on
 
-- Tracker: <filled in when tracked>
+- Tracker: #327
 - Depends on: S3 (the kit's segmented control; the per-model option sets of the fake agents)
 - Flow: user picks "Fast" → sees it selected; flips Ultracode → sees it on
 - Acceptance criteria:
@@ -110,7 +110,7 @@ graph LR
 
 ## Slice 5: Change permissions and Allow all from the popover, also during a turn
 
-- Tracker: <filled in when tracked>
+- Tracker: #328
 - Depends on: S4 (which is on S3 and S1)
 - Flow: user clicks the "Ask" button in the bottom bar → sees a "Permissions" popover with one icon segment per mode and the current mode's caption; picks one → the button and caption change
 - Acceptance criteria:
@@ -134,7 +134,7 @@ graph LR
 
 ## Slice 6: See the changes the agent makes itself
 
-- Tracker: <filled in when tracked>
+- Tracker: #329
 - Depends on: S5
 - Flow: the agent changes its own mode → sees it after the turn
 - Acceptance criteria:
