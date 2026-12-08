@@ -1,7 +1,7 @@
 # New card: pick a project first, then agent, model and TUI | UI
 
 - Status: approved (2026-12-08)
-- Tracker: none yet (the plan creates the slice issues)
+- Tracker: #344 (slices #345, #346, #347)
 - Areas:
   - `web/src/app/board/` (`new-card.tsx`, `folder-picker.ts`, `model.ts`; NEW `project-picker.tsx`, `projects.ts`)
   - `web/src/app/board/new-card-mode.ts` (the create body gains `acp_model`)

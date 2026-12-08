@@ -1,8 +1,8 @@
 # New card: projects first, then agent, model and TUI | UI: slice plan
 
-- Status: draft
+- Status: approved (2026-12-08)
 - Spec: docs/superpowers/specs/2026-12-08-new-card-projects-design.md (approved 2026-12-08)
-- Parent: (filled in when tracked)
+- Parent: #344
 
 ```mermaid
 graph LR
@@ -17,7 +17,7 @@ graph LR
 
 ## Slice 1: New card opens on the project list (walking skeleton, with add, remove and use a folder)
 
-- Tracker:
+- Tracker: #345
 - Depends on: none
 - Flow: user presses New card → sees the project list; picks, adds or removes a project, or uses a folder once → sees the compose step in that folder
 - Acceptance criteria:
@@ -47,7 +47,7 @@ graph LR
 
 ## Slice 2: TUI | UI is its own control
 
-- Tracker:
+- Tracker: #346
 - Depends on: S1 (S1 rewrites how every e2e spec opens New card, including `dialogs.spec.ts`)
 - Flow: user looks at the compose header → sees a TUI | UI switch beside the agent; clicks UI → the card is created in UI mode
 - Acceptance criteria:
@@ -65,7 +65,7 @@ graph LR
 
 ## Slice 3: Pick a model before the agent starts (UI mode)
 
-- Tracker:
+- Tracker: #347
 - Depends on: S2
 - Flow: user picks UI → sees a Model chip; picks a model → the card's agent starts on that model
 - Acceptance criteria:
