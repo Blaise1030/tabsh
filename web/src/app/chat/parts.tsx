@@ -122,6 +122,9 @@ export function Part(props: {
   );
 }
 
+// Lines are matched by position (`keyed={false}`): a streamed delta replaces
+// the tip line's object, and a keyed `For` would mount its Part, and its
+// Markdown, again on every flush.
 export function Block(props: {
   block: ChatBlock;
   sessionId: string;
@@ -143,8 +146,8 @@ export function Block(props: {
           <MessageContent>
             <Bubble align="end" variant="muted">
               <BubbleContent>
-                <For each={props.block.lines}>
-                  {(line) => <Part line={line} sessionId={props.sessionId} onError={props.onError} />}
+                <For each={props.block.lines} keyed={false}>
+                  {(line) => <Part line={line()} sessionId={props.sessionId} onError={props.onError} />}
                 </For>
               </BubbleContent>
             </Bubble>
@@ -161,8 +164,8 @@ export function Block(props: {
               <Show
                 when={seg().kind === 'tools'}
                 fallback={
-                  <For each={seg().lines}>
-                    {(line) => <Part line={line} sessionId={props.sessionId} onError={props.onError} />}
+                  <For each={seg().lines} keyed={false}>
+                    {(line) => <Part line={line()} sessionId={props.sessionId} onError={props.onError} />}
                   </For>
                 }
               >

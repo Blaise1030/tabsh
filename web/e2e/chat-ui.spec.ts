@@ -525,3 +525,46 @@ test('a long reply keeps the Chat at the bottom unless the user scrolled up', as
   await chat(page).getByRole('button', { name: 'Scroll to end' }).click();
   await expect.poll(gap).toBeLessThan(8);
 });
+
+// F3.2: a streaming reply grows in place. The message's root and the blocks
+// that are already finished keep their elements while later deltas arrive:
+// neither the message nor its Markdown is mounted again on each flush.
+test('a streaming Markdown reply keeps its message and finished blocks mounted', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  // The launch turn has ended, so its reply is not part of the next one.
+  await expect(chat(page)).toContainText('fake reply: Say hello');
+  await expect(chat(page).getByRole('button', { name: 'Stop' })).toBeHidden();
+  // Two sections, each a heading, a paragraph, a list and a fenced code
+  // block, in about 30 deltas 80 ms apart.
+  await sendChat(page, 'long please count=20 delay=0.08 md');
+  const reply = chat(page).locator('.chat-md').filter({ hasText: 'Section 1' });
+  const heading = reply.getByRole('heading', { level: 2, name: 'Section 1' });
+  await expect(heading).toBeVisible();
+  await expect(reply).not.toContainText('long reply end');
+  await reply.evaluate((el) => el.setAttribute('data-probe', 'root'));
+  await heading.evaluate((el) => el.setAttribute('data-probe', 'heading'));
+
+  await expect(reply).toContainText('long reply end', { timeout: 15_000 });
+  await expect(reply).toHaveAttribute('data-probe', 'root');
+  await expect(heading).toHaveAttribute('data-probe', 'heading');
+  // And the whole reply rendered as Markdown.
+  await expect(reply.getByRole('heading', { level: 2 })).toHaveText(['Section 1', 'Section 2']);
+  await expect(reply.getByRole('listitem')).toHaveText([
+    'first point of 1',
+    'second point of 1',
+    'third point of 1',
+    'first point of 2',
+    'second point of 2',
+    'third point of 2',
+  ]);
+  await expect(reply.locator('pre code')).toHaveText([
+    'def section_1():\n    return 1\n\nprint(section_1())',
+    'def section_2():\n    return 2\n\nprint(section_2())',
+  ]);
+  await expect(reply.locator('strong').first()).toHaveText('bold');
+});
