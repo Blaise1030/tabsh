@@ -28,3 +28,13 @@ test('a reply with no text has nothing to copy', () => {
   assert.equal(reply({ type: 'tool_call', tool_call: { title: 'Read' } }, { type: 'text_delta', text: '  ' }), '');
   assert.equal(reply(), '');
 });
+
+test('a text run that starts with an indented code block keeps its indent', () => {
+  assert.equal(
+    reply(
+      { type: 'tool_call', tool_call: { toolCallId: 't1', title: 'Read' } },
+      { type: 'text_delta', text: '\n    let x = 1;\n' },
+    ),
+    '    let x = 1;',
+  );
+});

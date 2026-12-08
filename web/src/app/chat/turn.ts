@@ -52,6 +52,8 @@ export function permissionLabel(tool: unknown): string {
 export interface PermissionChoice {
   id: string;
   name: string;
+  /** The ACP kind (`allow_once`, `allow_always`, `reject_once`…), or ''. */
+  kind: string;
   /** An `allow_*` kind; the rest reject. */
   allow: boolean;
 }
@@ -71,8 +73,19 @@ export function permissionChoices(options: unknown): PermissionChoice[] {
     choices.push({
       id: optionId,
       name: typeof name === 'string' && name.trim() ? name : optionId,
+      kind: typeof kind === 'string' ? kind : '',
       allow: typeof kind === 'string' && kind.startsWith('allow'),
     });
   }
   return choices;
+}
+
+/**
+ * The button to emphasise: the first `allow_once`, else the first allowing
+ * option. Like the daemon's own pick, a once-option wins whatever order the
+ * agent listed them, so a permanent grant is never the default-looking one
+ * just because it came first.
+ */
+export function primaryChoice(choices: PermissionChoice[]): PermissionChoice | undefined {
+  return choices.find((choice) => choice.kind === 'allow_once') ?? choices.find((choice) => choice.allow);
 }

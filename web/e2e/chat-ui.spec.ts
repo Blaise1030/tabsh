@@ -361,6 +361,17 @@ test('Copy puts an agent reply or a code block on the clipboard', async ({ page,
   expect(await clipboard()).not.toContain('hello there');
 });
 
+// #295: without the clipboard API (plain HTTP from another device) Copy
+// could do nothing, so it is not offered.
+test('without the clipboard API there are no Copy buttons', async ({ page, daemon, project }) => {
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'clipboard', { get: () => undefined }));
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await sendChat(page, `markdown ${project}/README.md`);
+  await expect(chat(page).locator('[data-slot="code-block"]')).toBeVisible();
+  await expect(chat(page).getByRole('button', { name: /^Copy/ })).toHaveCount(0);
+});
+
 test('Stop ends the running turn and the composer works again', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await openUiCard(page, project, 'Say hello');

@@ -3,8 +3,12 @@
 // are left out. Pure.
 
 export function replyText(lines: { chunk: { type: string }; text: string }[]): string {
-  return lines
-    .filter((line) => line.chunk.type === 'text_delta' && line.text.trim())
-    .map((line) => line.text.trim())
-    .join('\n\n');
+  return (
+    lines
+      .filter((line) => line.chunk.type === 'text_delta' && line.text.trim())
+      // Blank lines off the ends, but not the first line's indent: it may be
+      // an indented code block.
+      .map((line) => line.text.replace(/^(\s*\n)+/, '').trimEnd())
+      .join('\n\n')
+  );
 }

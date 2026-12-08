@@ -46,7 +46,7 @@ import {
   stabilizeSessionBlocks,
 } from './thread.ts';
 import { toolDetail, toolGroupStatus, toolStatus, toolSummary } from './tool.ts';
-import { type PermissionChoice, permissionChoices, permissionLabel } from './turn.ts';
+import { type PermissionChoice, permissionChoices, permissionLabel, primaryChoice } from './turn.ts';
 import { splitAttachedImages } from './user-images.ts';
 
 export type { ChatBlock, ChatLine };
@@ -345,14 +345,15 @@ function ChatImage(props: { path: string }): JSX.Element {
 
 /** Allow and Deny, for a request that carries no options of its own. */
 const FALLBACK_CHOICES: PermissionChoice[] = [
-  { id: '', name: 'Allow', allow: true },
-  { id: '', name: 'Deny', allow: false },
+  { id: '', name: 'Allow', kind: 'allow_once', allow: true },
+  { id: '', name: 'Deny', kind: 'reject_once', allow: false },
 ];
 
 /**
  * Confirmation: the agent asks to run a tool; one of the agent's own options
  * (Allow once, Allow always, Reject…) answers it, or Allow or Deny when it
- * sent none. The first allowing option is the primary button.
+ * sent none. The primary button is the first allow-once option, else the
+ * first allowing one.
  */
 function Confirmation(props: {
   sessionId: string;
@@ -366,7 +367,7 @@ function Confirmation(props: {
     const offered = permissionChoices(props.options);
     return offered.length ? offered : FALLBACK_CHOICES;
   });
-  const primary = () => choices().find((choice) => choice.allow);
+  const primary = () => primaryChoice(choices());
   const answer = async (choice: PermissionChoice) => {
     if (done() || !props.sessionId || !props.requestId) return;
     setDone(true);
