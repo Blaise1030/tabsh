@@ -153,6 +153,52 @@ async function fetchSelect(sessionId: string, action: string): Promise<ChatSelec
   return (await res.json()) as ChatSelect;
 }
 
+/** One select the agent advertises. `role` is what tabsh uses it for, if anything. */
+export interface ChatConfigOption {
+  id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  role?: 'model' | 'effort' | 'speed' | 'ultracode' | 'mode';
+  current: string;
+  options: ChatSelectChoice[];
+}
+
+/** Every select the live agent advertises, in its order. Empty until the agent is live. */
+export async function fetchConfig(sessionId: string): Promise<ChatConfigOption[]> {
+  const { ApiError, daemonFetch } = await import('../daemon/client.ts');
+  const res = await daemonFetch(`/api/sessions/${encodeURIComponent(sessionId)}/chat/config`);
+  if (!res.ok) throw new ApiError(failureText(res.status, await res.text()), res.status);
+  return ((await res.json()) as { options: ChatConfigOption[] }).options;
+}
+
+/** Set one option on the live agent; answers the refreshed list. */
+export async function postConfig(sessionId: string, configId: string, value: string): Promise<ChatConfigOption[]> {
+  const { ApiError, daemonFetch } = await import('../daemon/client.ts');
+  const res = await daemonFetch(`/api/sessions/${encodeURIComponent(sessionId)}/chat/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ configId, value }),
+  });
+  if (!res.ok) throw new ApiError(failureText(res.status, await res.text()), res.status);
+  return ((await res.json()) as { options: ChatConfigOption[] }).options;
+}
+
+/**
+ * What an older daemon, which has no `…/chat/config`, can tell: its model and
+ * mode lists, as the two options they are. Nothing else is known.
+ */
+export function legacyOptions(models: ChatSelect | null, modes: ChatSelect | null): ChatConfigOption[] {
+  const list: ChatConfigOption[] = [];
+  if (models?.options.length) {
+    list.push({ id: 'model', name: 'Model', role: 'model', current: models.current ?? '', options: models.options });
+  }
+  if (modes?.options.length) {
+    list.push({ id: 'mode', name: 'Mode', role: 'mode', current: modes.current ?? '', options: modes.options });
+  }
+  return list;
+}
+
 /** Start the ACP agent with no prompt so models become available. */
 export async function ensureChat(sessionId: string): Promise<void> {
   const { ApiError, daemonFetch } = await import('../daemon/client.ts');

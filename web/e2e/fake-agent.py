@@ -20,6 +20,13 @@ def update(session_id, upd):
     )
 
 
+# `fake-agent --profile <name>` picks the options the agent advertises: `full`
+# (the default), `models-only`, `mode-only` or `none`. The embedded copy in
+# src/chat/acp.rs takes the same argument.
+PROFILE = "full"
+if "--profile" in sys.argv[1:-1]:
+    PROFILE = sys.argv[sys.argv.index("--profile") + 1]
+
 MODE = {"current": "ask"}
 MODEL = {"current": "fast"}
 
@@ -58,7 +65,19 @@ def model_options():
 
 
 def config_options():
+    if PROFILE == "models-only":
+        return model_options()
+    if PROFILE == "mode-only":
+        return mode_options()
+    if PROFILE == "none":
+        return []
     return mode_options() + model_options()
+
+
+def config_result():
+    # An agent with no options sends no `configOptions` at all.
+    options = config_options()
+    return {"configOptions": options} if options else {}
 
 
 def markdown_section(n):
@@ -157,7 +176,7 @@ while True:
             {
                 "jsonrpc": "2.0",
                 "id": mid,
-                "result": {"sessionId": "fake-session-1", "configOptions": config_options()},
+                "result": dict(config_result(), sessionId="fake-session-1"),
             }
         )
     elif method == "session/set_config_option":
@@ -169,7 +188,7 @@ while True:
             {
                 "jsonrpc": "2.0",
                 "id": mid,
-                "result": {"configOptions": config_options()},
+                "result": config_result(),
             }
         )
     elif method == "session/prompt":
@@ -243,8 +262,10 @@ while True:
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
         if "which config" in text:
+            # The agent's own state: each option's current value, in its order.
+            state = " ".join("%s=%s" % (o["id"], o["currentValue"]) for o in config_options())
             update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text",
-                         "text": "config: mode=%s model=%s" % (MODE["current"], MODEL["current"])}})
+                         "text": "config: " + state}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
         if "think please" in text:
