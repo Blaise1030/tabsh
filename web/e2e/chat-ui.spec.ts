@@ -297,6 +297,10 @@ test("a permission request offers the agent's options and answers with the one p
   await sendChat(page, 'choose permission');
   const buttons = confirmation(page).getByRole('button');
   await expect(buttons).toHaveText(['Allow once', 'Allow always', 'Reject']);
+  // The first allowing option is the primary button; the rest are outlined.
+  await expect(buttons.nth(0)).toHaveAttribute('data-variant', 'default');
+  await expect(buttons.nth(1)).toHaveAttribute('data-variant', 'outline');
+  await expect(buttons.nth(2)).toHaveAttribute('data-variant', 'outline');
   await confirmation(page).getByRole('button', { name: 'Allow always' }).click();
   await expect(chat(page)).toContainText('permission outcome: selected:always');
   await expect(confirmation(page)).toHaveCount(0);

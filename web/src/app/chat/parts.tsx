@@ -7,7 +7,7 @@
 // an error.
 
 import type { JSX } from '@solidjs/web';
-import { createEffect, For, Match, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, For, Match, Show, Switch } from 'solid-js';
 import { daemonFetch } from '../daemon/client.ts';
 import { rawBlobUrl } from '../files/api.ts';
 import { Bubble, BubbleContent } from '../kit/bubble.tsx';
@@ -362,10 +362,10 @@ function Confirmation(props: {
   onError?: (message: string | null) => void;
 }): JSX.Element {
   const [done, setDone] = syncSignal(false);
-  const choices = () => {
+  const choices = createMemo(() => {
     const offered = permissionChoices(props.options);
     return offered.length ? offered : FALLBACK_CHOICES;
-  };
+  });
   const primary = () => choices().find((choice) => choice.allow);
   const answer = async (choice: PermissionChoice) => {
     if (done() || !props.sessionId || !props.requestId) return;
