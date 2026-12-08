@@ -1190,6 +1190,11 @@ mod tests {
         let unknown = unknown_chunks(&st, &id).await;
         assert_eq!(unknown.len(), 1, "{unknown:?}");
         assert_eq!(unknown[0]["session_id"], "fake-subagent-1");
+        // It said something other than the card's mode, so applying it would show.
+        assert_eq!(
+            unknown[0]["update"]["configOptions"][0]["currentValue"],
+            "code"
+        );
         let (mode, now) = mode_now(&st, &id).await;
         assert_eq!(mode, "ask", "{now}");
         assert_eq!(now, before);
