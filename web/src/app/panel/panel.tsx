@@ -34,7 +34,7 @@ import { syncSignal } from '../kit/sync-signal.ts';
 import { Tabs, TabsList, TabsTrigger } from '../kit/tabs.tsx';
 import { cn } from '../kit/utils.ts';
 import type { PanelKind } from '../nav/place.ts';
-import { go, here, onPlace } from '../nav/router.ts';
+import { go, here, navigationType, onPlace } from '../nav/router.ts';
 import { clearBell } from '../sessions/bell.ts';
 import { KeyBar } from '../sessions/keybar.tsx';
 import {
@@ -44,12 +44,14 @@ import {
   looked,
   onScreen,
   panelCovers,
+  panelOpen,
   panelTerm,
   type Session,
   type SessionInfo,
   sessionList,
   setPanelCovers,
   setPanelFocused,
+  setPanelOpenSignal,
   setPanelTerm,
   setPanelTurn,
   setShownTurn,
@@ -57,9 +59,10 @@ import {
 } from '../sessions/store.ts';
 import { openSession, sideSessions, syncTerminalVisibility, TermHost } from '../sessions/terminal.tsx';
 import { matchesKey } from '../settings/keys.ts';
-import { current } from '../settings/settings.ts';
+import { current, onApply, saveSetting } from '../settings/settings.ts';
 import { narrow } from '../ui/dom.ts';
 import { icons } from '../ui/icons.tsx';
+import { FileIcon } from './file-icon.tsx';
 import {
   createRegistry,
   isResolved,
@@ -69,6 +72,7 @@ import {
   menuEntries,
   type PanelItem,
   panelItems,
+  prLabel,
   reconcile,
   tabLabels,
 } from './model.ts';
@@ -113,15 +117,64 @@ const [panelPr, setPanelPr] = syncSignal(false);
 // The File tab selected (its path), set by the panel step: the strip follows it.
 const [panelFile, setPanelFile] = syncSignal<string | null>(null);
 
-// The panel shows while the active card has tabs (the Explorer, terminals, files
-// or the Pull request) and, under 800px, while it has the screen: a phone shows the agent
-// until a tab is opened.
+// How many tabs the card has open: the Explorer, terminals, files and the Pull request.
+const tabCount = (card: string | null): number => {
+  const sides = card === null ? 0 : (store.sessions.find((c) => c.id === card)?.sides().length ?? 0);
+  return (explorerOf(card) ? 1 : 0) + (prOf(card) ? 1 : 0) + sides + filesOf(card).length;
+};
+
+// Paths the daemon just resolved to another name, until the place follows: the tab is
+// already under the new name, so a place still on the old one is not a tab that is gone,
+// and the file step's own fix moves it (the tab-list effect must not "correct" it first).
+const renamed = new Set<string>();
+
+// Whether the page was loaded by a reload (not a link or a typed address).
+const reloaded = (): boolean =>
+  (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
+
+// The card the Panel button opened the panel for while it had no tab: its panel lists
+// what it can open. Cleared once a tab opens, or another card comes forward.
+const [openedEmpty, setOpenedEmpty] = syncSignal<string | null>(null);
+
+// 800px and wider, the panel shows while it is open (the Panel button toggles it) and the
+// card has tabs, or the button opened it on this card with none. Under 800px it shows
+// while the card has tabs and it has the screen: a phone shows the agent until a tab is opened.
 const shown = () => {
   const card = active()?.id ?? null;
-  const tabs =
-    (explorerOf(card) ? 1 : 0) + (prOf(card) ? 1 : 0) + (active()?.sides().length ?? 0) + filesOf(card).length;
-  return tabs > 0 && (!isNarrow() || panelCovers());
+  if (isNarrow()) return tabCount(card) > 0 && panelCovers();
+  return panelOpen() && (tabCount(card) > 0 || (card !== null && openedEmpty() === card));
 };
+
+// The Panel button (800px and wider): hides the panel on screen, or shows it.
+function togglePanel(): void {
+  if (shown()) {
+    setOpenedEmpty(null);
+    setOpen(false);
+    return;
+  }
+  const card = active()?.id ?? null;
+  if (tabCount(card) === 0) setOpenedEmpty(card);
+  setOpen(true);
+  syncPanel();
+}
+
+// Opens or closes the panel (800px and wider), and saves it. The terminal under it
+// attaches or parks as it comes and goes, and the Explorer and Pull request follow.
+function setOpen(on: boolean): void {
+  if (panelOpen() === on) return;
+  setPanelOpenSignal(on);
+  if (current.saved.panelOpen !== on) saveSetting('panelOpen', on);
+  syncPanel();
+}
+
+// What hangs on the panel being on screen: the terminal under it attaches or parks,
+// and the Explorer and Pull request follow.
+function syncPanel(): void {
+  syncTerminalVisibility();
+  lookAtScreen();
+  showExplorer(panelExplorer() && shown());
+  showPr(panelPr() && shown());
+}
 
 // Under 800px, whether the panel is on screen in the agent's place.
 export const coversAgent = () => isNarrow() && shown();
@@ -200,6 +253,8 @@ function showFile(path: string): void {
 function openOne(kind: 'explorer' | 'pr'): void {
   const was = kind === 'explorer' ? panelExplorer() : panelPr();
   if (narrow.matches) setPanelCovers(true);
+  // Already the selected tab, the place does not move, so the step won't open the panel.
+  else if (was) setOpen(true);
   // Already the selected tab, the place does not move: the terminals follow the screen here.
   if (narrow.matches && was) {
     syncTerminalVisibility();
@@ -219,8 +274,9 @@ function open(kind: PanelKind): void {
 // another tab).
 export function toggleExplorer(): void {
   const card = active()?.id ?? null;
-  if (card && explorerOf(card) && panelExplorer() && shown()) closeExplorerTab(card);
-  else openExplorer();
+  if (card && explorerOf(card) && panelExplorer() && shown()) {
+    closeExplorerTab(card);
+  } else openExplorer();
 }
 
 // Search files (its shortcut, the palette's row, `/` on the tab strip): the
@@ -237,6 +293,13 @@ const DOT =
 // The same dot, as a corner mark on the Panel button.
 const DOT_ON_BUTTON =
   "after:absolute after:top-1 after:right-1 after:size-1.5 after:rounded-full after:bg-muted-foreground after:content-[''] [&.bell]:after:bg-bell";
+
+const entryIcon = (kind: PanelKind): JSX.Element =>
+  kind === 'explorer' ? icons.explorer() : kind === 'pr' ? icons.gitPullRequest() : icons.terminal();
+
+// What a card's panel can open (a worktree card's Pull request too, and one whose
+// branch merge cleanup cleared while its tab is open).
+const entriesFor = () => menuEntries(isWorktree(active()?.card().branch) || prOf(active()?.id ?? null));
 
 // `tabs`: under 800px the strip is behind the agent, so the Panel button's menu
 // lists the open tabs too.
@@ -267,14 +330,10 @@ function Entries(props: { tabs?: boolean }): JSX.Element {
       </Show>
       {/* Under 800px this menu is how an open tab is reached: the Pull request, though its card
           has lost its branch (merge cleanup), stays on it while its tab is open. */}
-      <For each={menuEntries(isWorktree(active()?.card().branch) || prOf(active()?.id ?? null))}>
+      <For each={entriesFor()}>
         {(entry) => (
           <DropdownMenuItem onSelect={() => open(entry.kind)}>
-            {entry.kind === 'explorer'
-              ? icons.explorer()
-              : entry.kind === 'pr'
-                ? icons.gitPullRequest()
-                : icons.terminal()}
+            {entryIcon(entry.kind)}
             <span>{entry.label}</span>
           </DropdownMenuItem>
         )}
@@ -283,10 +342,35 @@ function Entries(props: { tabs?: boolean }): JSX.Element {
   );
 }
 
-// The Panel button of the tab bar and the drawer bar: a menu of what to open.
-// While the panel is out of sight it wears the dot of a terminal in it.
+// The Panel button of the tab bar and the drawer bar: 800px and wider it shows and
+// hides the panel; under 800px, where the panel takes the agent's place, it is a menu
+// of what to open. While the panel is out of sight it wears the dot of a terminal in it.
 export function PanelButton(): JSX.Element {
   const dot = () => (shown() ? null : mark());
+  return (
+    <Show
+      when={isNarrow()}
+      fallback={
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          class={cn('panel-btn relative aria-pressed:bg-muted', dot(), dot() && DOT_ON_BUTTON)}
+          aria-label="Panel"
+          aria-pressed={shown() ? 'true' : 'false'}
+          title={shown() ? 'Hide panel' : 'Show panel'}
+          onClick={togglePanel}
+        >
+          {icons.panel()}
+        </Button>
+      }
+    >
+      <PanelMenu dot={dot} />
+    </Show>
+  );
+}
+
+function PanelMenu(props: { dot: () => 'bell' | 'unread' | null }): JSX.Element {
+  const dot = props.dot;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -310,6 +394,12 @@ export function PanelButton(): JSX.Element {
   );
 }
 
+// A panel tab, drawn like the terminal strip's (the pill variant): its close button
+// in front (shown while hovered or selected), then its icon and name.
+const PANEL_TAB = "h-7 max-w-48 flex-none rounded-md pr-2.5 pl-6.5 [&_svg:not([class*='size-'])]:size-3.5";
+const TAB_CLOSE =
+  'absolute left-1 z-1 size-5 p-0 opacity-0 group-hover/panel-tab:opacity-100 focus-visible:opacity-100 group-[.selected]/panel-tab:opacity-100';
+
 // A terminal's tab: its name, and a close that kills its shell without asking.
 function TerminalTab(props: { side: Session }): JSX.Element {
   const side = props.side;
@@ -319,30 +409,26 @@ function TerminalTab(props: { side: Session }): JSX.Element {
       class={cn('panel-tab group/panel-tab relative flex flex-none items-center', { selected: selected() })}
       onAuxClick={(e) => e.button === 1 && void closeSession(side)}
     >
-      <TabsTrigger
-        value={itemKey({ kind: 'term', id: side.id })}
-        // The selected mark sits on the tab's own edge: the strip scrolls, so it would be cut off below.
-        class={cn(
-          'h-7 max-w-48 flex-none pr-6 group-data-[orientation=horizontal]/tabs:after:bottom-0',
-          { unread: side.unread(), bell: side.bell() },
-          DOT,
-        )}
-        // Picking the tab that is already selected gives its terminal the keyboard
-        // (a pick of another one does, through the place). Native: it runs before the
-        // tab's own focus handling, so the terminal has the last word.
-        ref={listen('click', () => selected() && requestAnimationFrame(() => side.term.focus()))}
-      >
-        <span class="overflow-hidden text-ellipsis">{side.name()}</span>
-      </TabsTrigger>
       <Button
         variant="ghost"
         size="icon-xs"
-        class="absolute right-0.5 size-5 p-0 opacity-0 group-hover/panel-tab:opacity-100 focus-visible:opacity-100 group-[.selected]/panel-tab:opacity-100"
+        class={TAB_CLOSE}
         aria-label={`Close ${side.name()}`}
         onClick={() => void closeSession(side)}
       >
         {icons.close()}
       </Button>
+      <TabsTrigger
+        value={itemKey({ kind: 'term', id: side.id })}
+        class={cn(PANEL_TAB, { unread: side.unread(), bell: side.bell() }, DOT)}
+        // Picking the tab that is already selected gives its terminal the keyboard
+        // (a pick of another one does, through the place). Native: it runs before the
+        // tab's own focus handling, so the terminal has the last word.
+        ref={listen('click', () => selected() && requestAnimationFrame(() => side.term.focus()))}
+      >
+        {icons.terminal()}
+        <span class="overflow-hidden text-ellipsis">{side.name()}</span>
+      </TabsTrigger>
     </div>
   );
 }
@@ -352,6 +438,8 @@ function TerminalTab(props: { side: Session }): JSX.Element {
 function OneTab(props: {
   kind: 'explorer' | 'pr';
   label: string;
+  // What a screen reader calls it, when the label is not its name (a pull request's number).
+  name?: string;
   selected: () => boolean;
   close: () => void;
 }): JSX.Element {
@@ -360,18 +448,19 @@ function OneTab(props: {
       class={cn('panel-tab group/panel-tab relative flex flex-none items-center', { selected: props.selected() })}
       onAuxClick={(e) => e.button === 1 && props.close()}
     >
-      <TabsTrigger value={itemKey({ kind: props.kind })} class="h-7 max-w-48 flex-none pr-6">
-        <span class="overflow-hidden text-ellipsis">{props.label}</span>
-      </TabsTrigger>
       <Button
         variant="ghost"
         size="icon-xs"
-        class="absolute right-0.5 size-5 p-0 opacity-0 group-hover/panel-tab:opacity-100 focus-visible:opacity-100 group-[.selected]/panel-tab:opacity-100"
-        aria-label={`Close ${props.label}`}
+        class={TAB_CLOSE}
+        aria-label={`Close ${props.name ?? props.label}`}
         onClick={props.close}
       >
         {icons.close()}
       </Button>
+      <TabsTrigger value={itemKey({ kind: props.kind })} aria-label={props.name} class={PANEL_TAB}>
+        {props.kind === 'explorer' ? icons.explorer() : icons.gitPullRequest()}
+        <span class="overflow-hidden text-ellipsis">{props.label}</span>
+      </TabsTrigger>
     </div>
   );
 }
@@ -391,21 +480,16 @@ function FileTab(props: { card: () => string | null; path: string; label: string
       class={cn('panel-tab group/panel-tab relative flex flex-none items-center', { selected: selected() })}
       onAuxClick={(e) => e.button === 1 && close()}
     >
-      <TabsTrigger value={key} title={props.path} class="h-7 max-w-48 flex-none pr-6">
+      <Button variant="ghost" size="icon-xs" class={TAB_CLOSE} aria-label={`Close ${props.label}`} onClick={close}>
+        {icons.close()}
+      </Button>
+      <TabsTrigger value={key} title={props.path} class={PANEL_TAB}>
+        <FileIcon path={props.path} />
         <span class="overflow-hidden text-ellipsis">{props.label}</span>
         <span class="tab-dot text-primary" aria-hidden="true" hidden={!dirty()}>
           ●
         </span>
       </TabsTrigger>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        class="absolute right-0.5 size-5 p-0 opacity-0 group-hover/panel-tab:opacity-100 focus-visible:opacity-100 group-[.selected]/panel-tab:opacity-100"
-        aria-label={`Close ${props.label}`}
-        onClick={close}
-      >
-        {icons.close()}
-      </Button>
     </div>
   );
 }
@@ -477,12 +561,7 @@ export function Panel(): JSX.Element {
   };
   return (
     <>
-      <div
-        id="panel-divider"
-        class={cn(DIVIDER, 'bg-foreground/10 max-[799px]:hidden')}
-        hidden={!shown()}
-        title="Drag to resize"
-      />
+      <div id="panel-divider" class={cn(DIVIDER, 'max-[799px]:hidden')} hidden={!shown()} title="Drag to resize" />
       {/* The share the divider sets (panelWidth) of the workspace; past what leaves the
           agent 20rem (and the divider's pixel) it gives way, so the agent never goes under.
           It also shrinks: the agent's min width (ui/app.tsx) holds, and the panel is what yields. */}
@@ -522,7 +601,7 @@ export function Panel(): JSX.Element {
             {/* Many tabs scroll the strip sideways: each keeps its width, and the arrow
               keys bring the focused one into view. */}
             <TabsList
-              variant="line"
+              variant="pill"
               aria-label="Panel tabs"
               // A mouse wheel, which turns up and down, walks the strip sideways.
               ref={listen('wheel', (e) => {
@@ -531,7 +610,7 @@ export function Panel(): JSX.Element {
                 e.preventDefault();
                 strip.scrollLeft += e.deltaY;
               })}
-              class="h-8 w-full justify-start gap-0.5 overflow-x-auto overflow-y-hidden p-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              class="h-8 w-full justify-start gap-1 overflow-x-auto overflow-y-hidden p-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               <Show when={explorerOf(card())}>
                 <OneTab
@@ -549,7 +628,8 @@ export function Panel(): JSX.Element {
               <Show when={prOf(card())}>
                 <OneTab
                   kind="pr"
-                  label="Pull request"
+                  label={prLabel(active()?.card().prUrl)}
+                  name={prLabel(active()?.card().prUrl).replace(/^#/, 'Pull request #')}
                   selected={panelPr}
                   close={() => {
                     const id = card();
@@ -584,6 +664,24 @@ export function Panel(): JSX.Element {
           tree is one, the active card's, and the files' views (files/pane.tsx)
           are drawn into #files, one shown. */}
         <div id="panel-body" class="relative min-h-0 flex-1 overflow-hidden">
+          {/* Open with no tab: what it can open, one under another. */}
+          <Show when={tabCount(card()) === 0}>
+            <nav aria-label="Open in panel" class="panel-empty absolute inset-0 flex flex-col gap-0.5 p-2">
+              <For each={entriesFor()}>
+                {(entry) => (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class="h-8 justify-start gap-2 px-2 font-normal"
+                    onClick={() => open(entry.kind)}
+                  >
+                    {entryIcon(entry.kind)}
+                    {entry.label}
+                  </Button>
+                )}
+              </For>
+            </nav>
+          </Show>
           {(() => {
             const Explorer = bodies.get('explorer');
             return Explorer ? <Explorer item={{ kind: 'explorer' }} /> : null;
@@ -650,6 +748,7 @@ function dropMissingFiles(card: string, selected: string | null): void {
 // one a switch of card brings, does not.
 export function initPanel(): void {
   bodies.register('term', TerminalBody);
+  onApply((s) => setOpen(s.panelOpen));
   narrow.addEventListener('change', () => setIsNarrow(narrow.matches));
   // The touch key bar, a drop and a paste go to the terminal with the keyboard.
   document.addEventListener('focusin', (e) =>
@@ -667,7 +766,10 @@ export function initPanel(): void {
     leaving = false;
   });
   onFileEvents({
-    resolved: renameFile,
+    resolved: (card, from, to) => {
+      renamed.add(from);
+      renameFile(card, from, to);
+    },
     dropped: (card, path) => {
       if (!leaving) dropFile(card, path);
     },
@@ -694,6 +796,7 @@ export function initPanel(): void {
   );
 
   onPlace('panel', (to, from, _signal, initial) => {
+    for (const old of renamed) if (to.file !== old) renamed.delete(old);
     const card = store.sessions.find((c) => c.id === to.tab) ?? null;
     const sides = card?.sides() ?? [];
     // A relative path is a tab once the daemon resolves it (renameFile); until then it
@@ -738,6 +841,17 @@ export function initPanel(): void {
     setPanelFile(file);
     setPanelExplorer(want.panel === 'explorer');
     setPanelPr(want.panel === 'pr');
+    // 800px and wider, a tab the user picks or opens on the card in front opens the panel
+    // (a push: not a correction, a switch of card or Back). So does a link that names one,
+    // as the page loads; a reload keeps the panel as it was saved. After the selection
+    // above, so only what comes on screen counts as looked at.
+    const userPick =
+      !initial &&
+      navigationType() === 'push' &&
+      from.tab === to.tab &&
+      (from.panel !== want.panel || from.term !== want.term || from.file !== want.file);
+    const linked = initial && to.panel !== null && !reloaded();
+    if (!narrow.matches && !fix && want.panel !== null && (userPick || linked)) setOpen(true);
     showExplorer(want.panel === 'explorer' && shown());
     showPr(want.panel === 'pr' && shown());
     if (card) {
@@ -763,6 +877,7 @@ export function initPanel(): void {
   // The card's side terminals or files change (made, closed or exited here, or
   // made in another browser): the selection follows. A switch of card is the step's.
   let lastCard: string | null = null;
+  let lastCount = 0;
   createEffect(
     () => ({
       card: active()?.id ?? null,
@@ -775,10 +890,19 @@ export function initPanel(): void {
       untrack(() => {
         const sameCard = card !== null && card === lastCard;
         lastCard = card;
+        const count = tabCount(card);
+        // A tab opened: the panel is no longer the empty one the button opened, so the
+        // last tab closing hides it again. Another card forward: the same.
+        if (count > 0 || !sameCard) setOpenedEmpty(null);
+        // 800px and wider, the card's last tab closing hides the panel (shown() follows):
+        // the terminals under it park.
+        if (sameCard && lastCount > 0 && count === 0) syncPanel();
+        lastCount = count;
         const place = here();
         if (!sameCard || place.tab !== card) return;
         // A link's path the daemon has not resolved yet is the step's to settle.
         if (place.panel === 'file' && place.file && !isResolved(place.file)) return;
+        if (place.panel === 'file' && place.file && renamed.has(place.file)) return;
         const fix = reconcile(panelItems(explorer, ids, files, pr), place, lastPick(card));
         if (fix) go(fix, 'replace');
       }),

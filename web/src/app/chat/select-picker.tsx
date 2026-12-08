@@ -164,6 +164,7 @@ export function ModelSelector(props: PickerProps & { agentCommand?: string | nul
                 {...trigger}
                 size="sm"
                 variant="ghost"
+                class="rounded-md"
                 aria-label="Model"
                 title={props.busy ? 'Wait for the current turn to finish' : 'Model'}
               >
@@ -253,7 +254,7 @@ export function ModeSelect(props: PickerProps): JSX.Element {
             size="sm"
             aria-label="Agent mode"
             title={props.busy ? 'Wait for the current turn to finish' : 'Agent mode'}
-            class="border-transparent bg-transparent shadow-none hover:bg-muted dark:bg-transparent"
+            class="rounded-md border-transparent bg-transparent shadow-none hover:bg-muted data-[size=sm]:rounded-md dark:bg-transparent"
           >
             {modeMark(modes.current())}
             <SelectValue />

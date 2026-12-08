@@ -12,6 +12,7 @@ import {
   dropSessions,
   expect as baseExpect,
   openApp,
+  openInPanel,
   setOnboarded,
   TEST_PROVIDERS,
   termScroll,
@@ -58,8 +59,7 @@ async function sideFor(page: Page, daemon: Daemon, card: string): Promise<string
 async function addTerminal(page: Page, { seen = true } = {}): Promise<void> {
   const tabs = panel(page).getByRole('tab');
   const before = (await panel(page).isVisible()) ? await tabs.count() : 0;
-  await panelMenuButton(page).click();
-  await page.getByRole('menuitem', { name: 'Terminal', exact: true }).click();
+  await openInPanel(page, 'Terminal');
   if (!seen) return;
   await expect(tabs).toHaveCount(before + 1);
   await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
@@ -113,6 +113,39 @@ test('a card with no panel tabs shows the agent alone, with no session bar', asy
   // The agent fills the workspace.
   const filled = (await width(agent(page))) / (await width(page.locator('#workspace')));
   expect(filled).toBeGreaterThan(0.95);
+});
+
+// The Panel button hides the panel, and hidden it stays: a switch of card (whose
+// reconciled tab is a correction, not a pick) and a reload don't bring it back.
+test('the Panel button hides the panel, and it stays hidden across a switch of card and a reload', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  const a = await cardIn(page, daemon, project);
+  await sideFor(page, daemon, a);
+  const b = await cardIn(page, daemon, project);
+  await sideFor(page, daemon, b);
+  await openApp(page, daemon);
+  const tab = (id: string) => page.locator(`#tabs .tab[data-id="${id}"]`);
+  await tab(a).click();
+  await expect(panel(page)).toBeVisible();
+  await expect(page.locator('#panel .term.active')).toBeVisible();
+
+  await panelMenuButton(page).click();
+  await expect(panel(page)).toBeHidden();
+  await expect(panelMenuButton(page)).toHaveAttribute('aria-pressed', 'false');
+  await tab(b).click();
+  await expect(panel(page)).toBeHidden();
+  await tab(a).click();
+  await expect(panel(page)).toBeHidden();
+  await page.reload();
+  await expect(page.locator('#tabs .tab').first()).toBeVisible();
+  await expect(panel(page)).toBeHidden();
+
+  // Shown again, its terminal is there.
+  await panelMenuButton(page).click();
+  await expect(page.locator('#panel .term.active')).toBeVisible();
 });
 
 // F2.1, F3.1: Panel, then Terminal opens the panel with Terminal 1 selected,

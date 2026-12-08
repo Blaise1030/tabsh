@@ -49,7 +49,9 @@ export function ApprovalsToggle(props: { sessionId: string; onError: (message: s
   return (
     <InputGroupButton
       size="sm"
-      variant={auto() ? 'secondary' : 'ghost'}
+      variant="ghost"
+      // On (Allow all), it is filled.
+      class="rounded-md aria-pressed:bg-muted aria-pressed:text-foreground dark:aria-pressed:bg-input/50"
       aria-label="Approvals"
       aria-pressed={auto() ? 'true' : 'false'}
       disabled={pending()}

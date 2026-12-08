@@ -7,7 +7,7 @@
 // merge cleanup has cleared keeps its PR link here until the tab closes, though
 // the Pull request is no longer offered for it, and has no files to list.
 
-import type { JSX } from '@solidjs/web';
+import { Dynamic, type JSX } from '@solidjs/web';
 import { createEffect, createMemo, For, Show } from 'solid-js';
 import { createPr, creatingPr } from '../board/create-pr.ts';
 import { PR_BADGE, prBadge } from '../board/worktree.ts';
@@ -17,7 +17,17 @@ import { Button } from '../kit/button.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { active, type Session } from '../sessions/store.ts';
 import { icons } from '../ui/icons.tsx';
-import { type ChangedFile, type Changes, changeFile, changeNote, statusLabel, unlisted } from './model.ts';
+import type { Section } from './diffs.tsx';
+import {
+  type ChangedFile,
+  type Changes,
+  changeFile,
+  changeNote,
+  type SkipReason,
+  skippedNote,
+  statusLabel,
+  unlisted,
+} from './model.ts';
 
 // Whether the tab is on screen (selected, in a panel that shows), set by the panel.
 const [shown, setShown] = syncSignal(false);
@@ -50,7 +60,32 @@ const LABEL = 'text-muted-foreground text-xs';
 const STATUS =
   'inline-block w-4 shrink-0 text-center font-mono text-xs font-semibold data-[status=A]:text-[#166534] data-[status=D]:text-[#9f1239] data-[status=M]:text-[#92400e] data-[status=R]:text-[#5b21b6]';
 
-function ChangeRow(props: { session: Session; root: string; file: ChangedFile }): JSX.Element {
+// The diff view's code, loaded when a card's changes first have a patch: it holds the
+// library, which the page doesn't carry (F4.4).
+type Diffs = typeof import('./diffs.tsx');
+const [diffs, setDiffs] = syncSignal<Diffs | null>(null);
+let diffsRequested = false;
+function loadDiffs(): void {
+  if (diffsRequested) return;
+  diffsRequested = true;
+  import('./diffs.tsx').then(
+    (m) => {
+      setDiffs(m);
+    },
+    (err) => {
+      console.error(err);
+      diffsRequested = false; // tried again the next time a card's list goes from no patch to one
+    },
+  );
+}
+
+function ChangeRow(props: {
+  session: Session;
+  root: string;
+  file: ChangedFile;
+  section: Section | undefined;
+  skipped: SkipReason | undefined;
+}): JSX.Element {
   const path = () => changeFile(props.root, props.file);
   const body = (
     <>
@@ -62,7 +97,7 @@ function ChangeRow(props: { session: Session; root: string; file: ChangedFile })
     </>
   );
   return (
-    <li data-status={props.file.status} class="change-row">
+    <li data-status={props.file.status} class="change-row flex flex-col">
       <Show
         when={path()}
         fallback={<div class="flex items-baseline gap-2 px-2 py-1 text-muted-foreground line-through">{body}</div>}
@@ -78,6 +113,12 @@ function ChangeRow(props: { session: Session; root: string; file: ChangedFile })
           </Button>
         )}
       </Show>
+      <Show when={props.skipped}>
+        {(reason) => <p class="change-skipped m-0 px-2 pb-1 text-muted-foreground text-xs">{skippedNote(reason())}</p>}
+      </Show>
+      <Show when={props.section}>
+        {(section) => <Show when={diffs()}>{(m) => <Dynamic component={m().DiffBody} section={section()} />}</Show>}
+      </Show>
     </li>
   );
 }
@@ -87,6 +128,20 @@ function ChangedFiles(props: { session: Session }): JSX.Element {
     const v = view();
     return v && v.id === props.session.id ? v : null;
   };
+  // The patch's sections, by path, once the diff view's code is here.
+  const sections = createMemo(() => {
+    const m = diffs();
+    const patch = mine()?.data?.patch;
+    return m && patch ? m.sectionsOf(patch) : new Map<string, Section>();
+  });
+  // The files the patch has no lines for, by path, with the reason.
+  const skippedBy = createMemo(() => new Map(mine()?.data?.skipped.map((s) => [s.path, s.reason])));
+  createEffect(
+    () => !!mine()?.data?.patch,
+    (has) => {
+      if (has) loadDiffs();
+    },
+  );
   return (
     <div class="flex flex-col gap-2">
       <div class="flex items-center justify-between gap-2">
@@ -95,12 +150,14 @@ function ChangedFiles(props: { session: Session }): JSX.Element {
           <Show when={mine()?.data}>{(data) => <>{` since ${data().base}`}</>}</Show>
         </span>
         <Button
-          variant="outline"
-          size="xs"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Refresh"
+          title="Refresh"
           disabled={mine()?.loading ?? true}
           onClick={() => void load(props.session.id)}
         >
-          Refresh
+          {icons.refresh()}
         </Button>
       </div>
       <Show when={mine()?.error}>
@@ -116,7 +173,15 @@ function ChangedFiles(props: { session: Session }): JSX.Element {
             <Show when={data().files.length} fallback={<p class={`${LABEL} m-0`}>No changes yet</p>}>
               <ul aria-label="Changed files" class="m-0 flex list-none flex-col p-0">
                 <For each={data().files}>
-                  {(file) => <ChangeRow session={props.session} root={data().root} file={file} />}
+                  {(file) => (
+                    <ChangeRow
+                      session={props.session}
+                      root={data().root}
+                      file={file}
+                      section={sections().get(file.path)}
+                      skipped={skippedBy().get(file.path)}
+                    />
+                  )}
                 </For>
               </ul>
             </Show>

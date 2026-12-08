@@ -10,6 +10,8 @@ import {
   folderName,
   foldersOf,
   group,
+  projectInitials,
+  projectOf,
   recentFolders,
   shortPath,
   since,
@@ -30,6 +32,7 @@ const card = (status: Card['status'], cwd: string | null = null, statusAt = 0): 
   prState: null,
   prError: null,
   cleanupNote: null,
+  repo: null,
 });
 const item = (id: string, status: Card['status'], cwd: string | null = null, statusAt = 0) => ({
   id,
@@ -179,4 +182,17 @@ test('focusRegions places only the cards it is given, so a filtered list counts 
   const r = focusRegions(filtered);
   assert.deepEqual(ids(r.top), ['n1']);
   assert.equal(r.working.length, 0);
+});
+
+test('a card names its project: a worktree card its repo, else its folder', () => {
+  assert.equal(projectOf({ repo: 'tabsh', cwd: '/x/.tabsh/worktrees/18ef2a' }), 'tabsh');
+  assert.equal(projectOf({ repo: null, cwd: '/Users/me/code/my-site/' }), 'my-site');
+  assert.equal(projectOf({ repo: null, cwd: null }), '~');
+});
+
+test('a project badge takes two letters', () => {
+  assert.equal(projectInitials('tabsh'), 'TH');
+  assert.equal(projectInitials('my-site'), 'MS');
+  assert.equal(projectInitials('x'), 'X');
+  assert.equal(projectInitials('~'), '~');
 });

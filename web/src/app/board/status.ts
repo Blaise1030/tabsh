@@ -2,6 +2,7 @@
 // strip, and a bell when a card starts needing you. The board follows `s.card`.
 import { api } from '../daemon/client.ts';
 import { ring } from '../sessions/bell.ts';
+import { repoName } from '../sessions/labels.ts';
 import type { Session, SessionInfo } from '../sessions/store.ts';
 import { asStatus, type Card, type Status } from './model.ts';
 import { dropMark, expectMove, type Marks, takeMark } from './motion.ts';
@@ -19,6 +20,7 @@ export const cardOf = (info: SessionInfo): Card => ({
   prState: info.pr_state ?? null,
   prError: null,
   cleanupNote: info.cleanup_note ?? null,
+  repo: info.repo_root ? repoName(info.repo_root) : null,
 });
 
 // Draws a status change. The board registers it (motion-layer.tsx); it calls

@@ -1,4 +1,3 @@
-// Inline SVG icons from Lucide (https://lucide.dev), ISC License, Copyright (c) Lucide Icons and Contributors.
 import type { ComponentProps } from '@solidjs/web';
 import {
   Dialog as SdkDialog,
@@ -12,6 +11,7 @@ import {
 import { type Component, omit, Show } from 'solid-js';
 import { Button } from '~/app/kit/button';
 import { cn } from '~/app/kit/utils';
+import { buildSvg, hugeicons } from './hugeicons.ts';
 
 type DialogProps = ComponentProps<typeof SdkDialog>;
 const Dialog: Component<DialogProps> = (props) => <SdkDialog {...props} />;
@@ -58,20 +58,7 @@ const DialogContent = (props: DialogContentProps) => {
             render={(partProps) => <Button {...partProps} variant="ghost" size="icon-sm" />}
             class="absolute top-2 right-2"
           >
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
+            {buildSvg(hugeicons.close, { hidden: true })}
             <span class="sr-only">Close</span>
           </SdkDialogClose>
         </Show>

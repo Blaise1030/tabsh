@@ -1,0 +1,1 @@
+var e=()=>{throw Error(`the WebAssembly regex engine is not bundled`)};export{e as createOnigurumaEngine};

@@ -23,6 +23,10 @@ let applied: Place = HOME;
 // The tab step ran but the file step didn't finish: `applied`'s file is the
 // previous tab's, so the next navigation works the file out again.
 let fileStale = false;
+// How the navigation the steps are running came about: `push` is the user's own move
+// (a pick, a link); `replace` is a fix or a setting-in-place; `traverse` is Back/Forward.
+let navType: NavigationType = 'push';
+export const navigationType = (): NavigationType => navType;
 const steps = new Map<Step, Apply>();
 const guards: ((to: Place, from: Place) => boolean)[] = [];
 // go() calls made before startRouter(); folded under its fallback and URL.
@@ -167,6 +171,7 @@ function onNavigate(e: NavigateEvent): void {
       const before = current;
       const from = appliedFrom();
       current = to;
+      navType = e.navigationType;
       if (e.navigationType === 'push' && !before.palette && to.palette) {
         paletteEntryKey = navigation.currentEntry?.key ?? null;
       }

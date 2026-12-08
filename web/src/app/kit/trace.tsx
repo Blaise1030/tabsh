@@ -1,8 +1,8 @@
-// Inline SVG icons from Lucide (https://lucide.dev), ISC License, Copyright (c) Lucide Icons and Contributors.
 import type { ComponentProps, JSX } from '@solidjs/web';
 import { merge, omit } from 'solid-js';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '~/app/kit/collapsible';
 import { cn } from '~/app/kit/utils';
+import { buildSvg, hugeicons } from './hugeicons.ts';
 
 export function Trace(props: Omit<ComponentProps<'div'>, 'class'> & { class?: string }) {
   return (
@@ -98,20 +98,7 @@ export function TraceCollapsibleTrigger(props: ComponentProps<typeof Collapsible
     >
       {props.children}
       <TraceIcon class="transition-transform group-aria-expanded/trace-collapsible-trigger:rotate-90">
-        <svg
-          width="24"
-          height="24"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-          class="size-4"
-        >
-          <path d="m9 18 6-6-6-6" />
-        </svg>
+        {buildSvg(hugeicons.chevronRight, { hidden: true, class: 'size-4' })}
       </TraceIcon>
     </CollapsibleTrigger>
   );

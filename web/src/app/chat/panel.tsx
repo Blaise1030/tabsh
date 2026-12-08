@@ -258,7 +258,6 @@ export function ChatPanel(props: {
                     <Block
                       block={block()}
                       sessionId={props.sessionId}
-                      agentCommand={props.agentCommand}
                       thinking={waiting() && block().role === 'agent' && last()}
                       reasoning={block().role === 'agent' ? thoughts()[block().turn] : undefined}
                       running={busy() && last()}
@@ -278,7 +277,6 @@ export function ChatPanel(props: {
                       turn: 0,
                     }}
                     sessionId={props.sessionId}
-                    agentCommand={props.agentCommand}
                     onError={setNotice}
                   />
                 </MessageScrollerItem>
@@ -286,7 +284,7 @@ export function ChatPanel(props: {
             </Show>
             <Show when={waiting() && !lastIsAgent()}>
               <MessageScrollerItem>
-                <ThinkingRow agentCommand={props.agentCommand} thought={thoughts().at(-1)} />
+                <ThinkingRow thought={thoughts().at(-1)} />
               </MessageScrollerItem>
             </Show>
           </MessageScrollerContent>

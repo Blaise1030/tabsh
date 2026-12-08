@@ -27,6 +27,13 @@ export function prItems(open: boolean): PanelItem[] {
   return open ? [{ kind: 'pr' }] : [];
 }
 
+// The Pull request tab's label: the pull request's number ("#304") once the card has one,
+// the tab's name until then.
+export function prLabel(prUrl: string | null | undefined): string {
+  const n = prUrl?.match(/\/pull\/(\d+)(?:[/?#]|$)/)?.[1];
+  return n ? `#${n}` : 'Pull request';
+}
+
 // A kind with one tab per card: picking it again selects that tab, never a second.
 export function isSingleton(kind: PanelKind): kind is 'explorer' | 'pr' {
   return kind === 'explorer' || kind === 'pr';
@@ -84,10 +91,24 @@ export interface Changes {
   files: ChangedFile[];
   // How many more changed files there were than the daemon lists.
   truncated: number;
+  // The unified diff of the files above, in path order, and the files it leaves out.
+  patch: string;
+  skipped: { path: string; reason: SkipReason }[];
 }
+// Why a changed file has no lines in the patch.
+export type SkipReason = 'binary' | 'too-large' | 'budget' | 'not-a-file';
 
 const STATUS_LABELS: Record<ChangeStatus, string> = { A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed' };
 export const statusLabel = (status: ChangeStatus): string => STATUS_LABELS[status];
+
+// What a section says in place of lines.
+const SKIP_NOTES: Record<SkipReason, string> = {
+  binary: 'Binary file',
+  'too-large': 'Too large to show',
+  budget: 'Not shown: too many changes',
+  'not-a-file': 'Not a regular file',
+};
+export const skippedNote = (reason: SkipReason): string => SKIP_NOTES[reason];
 
 // What a rename adds to its row: where the file was.
 export const changeNote = (f: ChangedFile): string | null => (f.status === 'R' && f.from ? `from ${f.from}` : null);

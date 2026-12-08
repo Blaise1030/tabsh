@@ -34,6 +34,17 @@
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
+  /* Code in a diff (panel/diffs-theme.ts). */
+  --syntax-comment: #6e7781;
+  --syntax-keyword: #cf222e;
+  --syntax-string: #0a3069;
+  --syntax-constant: #0550ae;
+  --syntax-function: #8250df;
+  --syntax-parameter: #953800;
+  --syntax-punctuation: #57606a;
+  --syntax-link: #0969da;
+  --syntax-inserted: #116329;
+  --syntax-deleted: #82071e;
 }
 .dark {
   --background: oklch(0.145 0 0);
@@ -54,6 +65,16 @@
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
+  --syntax-comment: #8b949e;
+  --syntax-keyword: #ff7b72;
+  --syntax-string: #a5d6ff;
+  --syntax-constant: #79c0ff;
+  --syntax-function: #d2a8ff;
+  --syntax-parameter: #ffa657;
+  --syntax-punctuation: #c9d1d9;
+  --syntax-link: #58a6ff;
+  --syntax-inserted: #7ee787;
+  --syntax-deleted: #ffa198;
   color-scheme: dark;
 }
 

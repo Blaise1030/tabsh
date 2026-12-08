@@ -31,6 +31,25 @@ export interface Card {
   prError: string | null;
   /** Why a worktree was kept, or a missing-repo/branch report. */
   cleanupNote: string | null;
+  // A worktree card's repo, by name (its folder is named for the card): null on a plain card.
+  repo: string | null;
+}
+
+// The project a card is in, for its badge: a worktree card's repo, else its folder's name.
+export function projectOf(card: Pick<Card, 'repo' | 'cwd'>): string {
+  if (card.repo) return card.repo;
+  const parts = (card.cwd ?? '').split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) ?? '~';
+}
+
+// A project's badge: two letters, the first of each of its first two words, or of a
+// one-word name its first and last (tabsh: TH).
+export function projectInitials(name: string): string {
+  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (words.length === 0) return '~';
+  const [a, b] = words;
+  const two = b ? a[0] + b[0] : a.length > 1 ? a[0] + a[a.length - 1] : a[0];
+  return two.toUpperCase();
 }
 
 export const asStatus = (v: unknown): Status => (STATUSES.includes(v as Status) ? (v as Status) : 'backlog');

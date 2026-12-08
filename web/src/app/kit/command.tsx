@@ -1,4 +1,3 @@
-// Inline SVG icons from Lucide (https://lucide.dev), ISC License, Copyright (c) Lucide Icons and Contributors.
 import type { ComponentProps, JSX } from '@solidjs/web';
 import {
   Command as SdkCommand,
@@ -16,6 +15,7 @@ import { omit } from 'solid-js';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '~/app/kit/dialog';
 import { InputGroup, InputGroupAddon } from '~/app/kit/input-group';
 import { cn } from '~/app/kit/utils';
+import { buildSvg, hugeicons } from './hugeicons.ts';
 
 const Command = (
   props: Omit<ComponentProps<typeof SdkCommand>, 'class' | 'children'> & {
@@ -46,22 +46,7 @@ const CommandInput = (
         class={cn('w-full text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50', props.class)}
       />
       <InputGroupAddon>
-        <svg
-          width="24"
-          height="24"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-          data-ui="command-input-icon"
-          class="size-4 shrink-0 opacity-50"
-        >
-          <path d="m21 21-4.34-4.34" />
-          <circle cx="11" cy="11" r="8" />
-        </svg>
+        {buildSvg(hugeicons.search, { hidden: true, class: 'size-4 shrink-0 opacity-50' })}
       </InputGroupAddon>
     </InputGroup>
   </div>

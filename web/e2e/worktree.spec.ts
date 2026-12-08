@@ -10,13 +10,14 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { startDaemon, type Daemon } from './daemon.ts';
-import { expect, openApp, setOnboarded, termText, TEST_PROVIDERS, test, typeInTerminal } from './fixture.ts';
+import { expect, openApp, openInPanel, setOnboarded, termText, TEST_PROVIDERS, test, typeInTerminal } from './fixture.ts';
 
 const PRINT = 'pwd; git branch --show-current; echo';
 const col = (page: Page, status: string) => page.locator(`#board .board-col[data-status="${status}"]`);
@@ -665,8 +666,7 @@ const panelMenuButton = (page: Page) =>
 const prBody = (page: Page) => page.locator('#pr');
 
 async function pickPanelEntry(page: Page, name: string): Promise<void> {
-  await panelMenuButton(page).click();
-  await page.getByRole('menuitem', { name, exact: true }).click();
+  await openInPanel(page, name);
 }
 
 // A worktree (or plain) card made in In progress, then opened in the drawer.
@@ -725,7 +725,7 @@ test('F6.1: a worktree card with a PR shows the PR state, a link to it and the b
 
     await card(page, 'Has a PR').click();
     await pickPanelEntry(page, 'Pull request');
-    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    await expect(panelTab(page, 'Pull request #42')).toHaveAttribute('aria-selected', 'true');
     await expect(prBody(page)).toBeVisible();
     await expect(prBody(page).getByText('Open', { exact: true })).toBeVisible();
     const link = prBody(page).getByRole('link', { name: /pull request/i });
@@ -782,21 +782,23 @@ test('F6.2: Create draft PR from the tab asks gh for a draft', async ({ page }) 
   });
 });
 
-test('F2.4: the Panel menu of a worktree card has a Pull request entry, that of a plain card none', async ({
+test('F2.4: the empty panel of a worktree card offers Pull request, that of a plain card does not', async ({
   page,
 }) => {
   test.setTimeout(60_000);
   await withGhDaemon(page, async (_daemon, repo) => {
+    const choices = page.locator('#panel').getByRole('navigation', { name: 'Open in panel' });
     await openNewCard(page, repo, 'Worktree one', true);
+    // The Panel button shows the panel; with no tab, it lists what it can open.
     await panelMenuButton(page).click();
-    await expect(page.getByRole('menuitem', { name: 'Pull request', exact: true })).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(choices.getByRole('button', { name: 'Pull request', exact: true })).toBeVisible();
 
+    // Another card with no tab hides it again: the button shows it.
     await openNewCard(page, repo, 'Plain one', false);
+    await expect(page.locator('#panel')).toBeHidden();
     await panelMenuButton(page).click();
-    await expect(page.getByRole('menuitem', { name: 'Terminal', exact: true })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Pull request', exact: true })).toHaveCount(0);
-    await page.keyboard.press('Escape');
+    await expect(choices.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible();
+    await expect(choices.getByRole('button', { name: 'Pull request', exact: true })).toHaveCount(0);
   });
 });
 
@@ -887,18 +889,44 @@ function changeWorktree(wt: string): void {
   writeFileSync(path.join(wt, 'loose.txt'), 'loose\n');
 }
 
-test('F6.3, F6.4: the tab lists what the branch changed with a status each, and a row opens its File tab but a deleted one does not', async ({
+// A diff line of a changed file's section: its code row, not the line number beside it.
+const diffLine = (row: Locator, type: 'change-addition' | 'change-deletion') =>
+  row.locator(`[data-line][data-line-type="${type}"]`);
+
+test('F6.3, F6.4: the tab lists what the branch changed with a status each and its diff, and a name opens its File tab but a deleted one does not', async ({
   page,
 }) => {
   test.setTimeout(60_000);
+  // Nothing the diff view does may raise a console error or break the page's CSP (F4.5).
+  const problems: string[] = [];
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (e) =>
+      console.error(`CSP ${e.violatedDirective} ${e.blockedURI}`),
+    );
+  });
+  page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+  page.on('pageerror', (e) => problems.push(String(e)));
   await withGhDaemon(page, async (daemon, repo) => {
     seedBase(repo);
     const id = await openNewCard(page, repo, 'Changed files', true);
     changeWorktree(wtOf(daemon, id));
+    // An edit that removes a line as well as adding two.
+    writeFileSync(path.join(wtOf(daemon, id), 'f.txt'), 'hello\nedited\n');
+    symlinkSync('/etc/hosts', path.join(wtOf(daemon, id), 'ln.txt'));
     await pickPanelEntry(page, 'Pull request');
 
-    await expect(changeList(page).getByRole('listitem')).toHaveCount(5);
+    // Each tracked file shows what changed (F1.1): the removed line and the added ones.
+    // The first diff waits for the lazy chunk, its parse and its render on a cold page.
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-deletion')).toHaveText('hi', { timeout: 20_000 });
+    await expect(prBody(page)).toContainText('Changed files since origin/main');
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText(['hello', 'edited']);
+    await expect(diffLine(changeRow(page, 'sub/work.txt'), 'change-addition')).toHaveText('work');
+    await expect(diffLine(changeRow(page, 'gone.txt'), 'change-deletion')).toHaveText('goes away');
+
+    // An untracked symlink to a file outside the worktree: named, never followed.
+    await expect(changeList(page).getByRole('listitem')).toHaveCount(6);
     const want: [string, string, string][] = [
+      ['ln.txt', 'A', 'Added'],
       ['sub/work.txt', 'A', 'Added'],
       ['f.txt', 'M', 'Modified'],
       ['gone.txt', 'D', 'Deleted'],
@@ -910,6 +938,28 @@ test('F6.3, F6.4: the tab lists what the branch changed with a status each, and 
       await expect(changeRow(page, file).getByLabel(label)).toBeVisible();
     }
     await expect(changeRow(page, 'moved.txt')).toContainText('from keep.txt');
+    // The sections are in path order (F1.5).
+    await expect(changeList(page).getByRole('listitem')).toContainText([
+      'f.txt',
+      'gone.txt',
+      'ln.txt',
+      'loose.txt',
+      'moved.txt',
+      'sub/work.txt',
+    ]);
+    // An added file and an untracked one show only added lines (F1.2).
+    for (const file of ['sub/work.txt', 'loose.txt']) {
+      await expect(diffLine(changeRow(page, file), 'change-addition')).toHaveCount(1);
+      await expect(diffLine(changeRow(page, file), 'change-deletion')).toHaveCount(0);
+    }
+    // A deleted file only removed ones.
+    await expect(diffLine(changeRow(page, 'gone.txt'), 'change-addition')).toHaveCount(0);
+    // A rename with no edits has its header and no lines; the link says why it has none (F3.4).
+    await changeRow(page, 'moved.txt').scrollIntoViewIfNeeded();
+    await expect(changeRow(page, 'moved.txt').locator('diffs-container')).toBeAttached();
+    await expect(changeRow(page, 'moved.txt').locator('[data-line]')).toHaveCount(0);
+    await expect(changeRow(page, 'ln.txt')).toContainText('Not a regular file');
+    await expect(changeRow(page, 'ln.txt').locator('[data-line]')).toHaveCount(0);
     // Nothing is claimed as left out when the daemon lists them all.
     await expect(prBody(page)).not.toContainText('not shown');
 
@@ -936,6 +986,110 @@ test('F6.3, F6.4: the tab lists what the branch changed with a status each, and 
     await changeRow(page, 'gone.txt').click();
     await expect(panelTab(page, 'gone.txt')).toHaveCount(0);
     await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    expect(problems).toEqual([]);
+  });
+});
+
+// F4.4: the diff view's code (the library, its grammars) comes with the Pull request tab,
+// not with the app. Its entry module is panel/diffs.tsx, so its chunk is `diffs.<hash>.js`,
+// as the palette's and the editor's are named for theirs.
+test('F4.4: the diff view loads when the Pull request tab is selected, not before', async ({ page }) => {
+  test.setTimeout(60_000);
+  // Whatever it is named, a script that holds the library's element name is the diff view.
+  const holders: string[] = [];
+  const reading: Promise<void>[] = [];
+  page.on('response', (r) => {
+    if (!/\/_astro\/[^/]+\.js(\?|$)/.test(r.url())) return;
+    reading.push(
+      r
+        .text()
+        .then((body) => {
+          if (body.includes('diffs-container')) holders.push(r.url());
+        })
+        .catch(() => {}),
+    );
+  });
+  await withGhDaemon(page, async (daemon, repo) => {
+    seedBase(repo);
+    const id = await openNewCard(page, repo, 'Lazy diffs', true);
+    changeWorktree(wtOf(daemon, id));
+    await pickPanelEntry(page, 'Explorer');
+    await pickPanelEntry(page, 'Terminal');
+    await expect(panelTab(page, 'Terminal 1')).toBeVisible();
+    await page.waitForTimeout(1000);
+    await Promise.all(reading);
+    expect(holders).toEqual([]);
+    await pickPanelEntry(page, 'Pull request');
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toBeVisible({ timeout: 20_000 });
+    await Promise.all(reading);
+    expect(holders.length).toBeGreaterThan(0);
+  });
+});
+
+// F1.3: Refresh shows a drawn file's new state.
+test('F1.3: Refresh redraws a file whose diff was already shown', async ({ page }) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    seedBase(repo);
+    const id = await openNewCard(page, repo, 'Refreshed diffs', true);
+    const wt = wtOf(daemon, id);
+    changeWorktree(wt);
+    await pickPanelEntry(page, 'Pull request');
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
+    writeFileSync(path.join(wt, 'f.txt'), 'hi\nedited again\nand more\n');
+    await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText(['edited again', 'and more']);
+  });
+});
+
+// Content and names are data: a changed line or a file name with markup in it is shown as
+// text, never run or built into elements (the app never puts file content through innerHTML).
+test('a changed line and a file name with markup are shown as text', async ({ page }) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    seedBase(repo);
+    writeFileSync(path.join(repo, 'tag<b>.txt'), 'safe\n');
+    runGit(repo, 'add', '.');
+    runGit(repo, 'commit', '-qm', 'a file named with markup');
+    runGit(repo, 'push', 'origin', 'main');
+    const id = await openNewCard(page, repo, 'Markup', true);
+    const payload = '</div><img src=x onerror="window.__pwned=1"><script>window.__pwned=1</script>';
+    writeFileSync(path.join(wtOf(daemon, id), 'tag<b>.txt'), `safe\n${payload}\n`);
+    await pickPanelEntry(page, 'Pull request');
+    const row = changeRow(page, 'tag<b>.txt');
+    await expect(diffLine(row, 'change-addition')).toHaveText(payload, { timeout: 20_000 });
+    expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+    await expect(row.locator('img, script, b')).toHaveCount(0);
+  });
+});
+
+// F1.3: an answer for another card, held back until it is out of date, is not shown.
+test("F1.3: another card's late answer does not replace the one on screen", async ({ page }) => {
+  test.setTimeout(90_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    seedBase(repo);
+    const a = await openNewCard(page, repo, 'Late A', true);
+    writeFileSync(path.join(wtOf(daemon, a), 'f.txt'), 'hi\nedit from A\n');
+    const b = await openNewCard(page, repo, 'Late B', true);
+    writeFileSync(path.join(wtOf(daemon, b), 'f.txt'), 'hi\nedit from B\n');
+    // A's answer is held until B's is on screen.
+    let release!: () => void;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    await page.route(`**/api/sessions/${a}/changes`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const go = (id: string) =>
+      page.evaluate((tab) => navigation.navigate(`?view=board&tab=${tab}&drawer=1&panel=pr`).finished, id);
+    await go(a);
+    await go(b);
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edit from B', { timeout: 20_000 });
+    release();
+    await page.waitForTimeout(1500);
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edit from B');
+    await expect(prBody(page)).not.toContainText('edit from A');
   });
 });
 
@@ -948,6 +1102,127 @@ test('F6.5: more than 500 changed files lists 500 and says how many are not show
     await pickPanelEntry(page, 'Pull request');
     await expect(changeList(page).getByRole('listitem')).toHaveCount(500);
     await expect(prBody(page)).toContainText('7 more files not shown');
+    // 500 headers, and bodies only for the ones near the screen (F1.5): a diff view is built
+    // as its row nears the viewport, not for the whole list.
+    await expect(prBody(page).locator('diffs-container').first()).toBeAttached({ timeout: 20_000 });
+    const drawn = await prBody(page).locator('diffs-container').count();
+    expect(drawn).toBeGreaterThan(0);
+    expect(drawn).toBeLessThan(150);
+  });
+});
+
+// F4.1, F4.2: code in the nine languages is coloured, anything else is one colour, and the
+// colours follow the app's theme. Inequality only: the exact colours are the theme's choice
+// (and theme.spec.ts's colour assertions are known flaky on CI, #289).
+const palette = (page: Page) => page.getByRole('dialog', { name: 'Command menu' });
+async function pickTheme(page: Page, name: string): Promise<void> {
+  await page.locator('#settings-btn').click();
+  await expect(palette(page)).toBeVisible();
+  await page.locator('#palette-input').fill('theme');
+  await expect(palette(page).locator('[data-slot="command-item"][data-highlighted]')).toHaveAttribute(
+    'data-filter',
+    'Theme…',
+  );
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#palette-input')).toHaveAttribute('placeholder', /Search themes/);
+  await page.locator('#palette-input').fill(name);
+  await expect(palette(page).locator('[data-slot="command-item"][data-highlighted]')).toHaveAttribute(
+    'data-filter',
+    name,
+  );
+  await page.keyboard.press('Enter');
+  if (await palette(page).isVisible()) await page.keyboard.press('Escape');
+  await expect(palette(page)).toBeHidden();
+}
+// The computed colour of each token (span) on the first added line of a file's section.
+const tokenColours = (row: Locator): Promise<string[]> =>
+  row
+    .locator('[data-line][data-line-type="change-addition"]')
+    .first()
+    .locator('span')
+    .evaluateAll((els) => els.map((e) => getComputedStyle(e).color));
+
+test('F4.1, F4.2: a .ts diff has token colours, a .txt one has a single colour, and the theme changes them without a reload', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    // The same line in both files, so only the kind of file can make the colours differ.
+    writeFileSync(path.join(repo, 'a.ts'), 'export const a = 1;\n');
+    writeFileSync(path.join(repo, 'notes.txt'), 'export const a = 1;\n');
+    runGit(repo, 'add', '.');
+    runGit(repo, 'commit', '-qm', 'base files');
+    runGit(repo, 'push', 'origin', 'main');
+    const id = await openNewCard(page, repo, 'Coloured diffs', true);
+    const wt = wtOf(daemon, id);
+    writeFileSync(path.join(wt, 'a.ts'), 'export const a = "two";\n');
+    writeFileSync(path.join(wt, 'notes.txt'), 'export const a = "two";\n');
+    await pickTheme(page, 'Nord');
+    await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+    await pickPanelEntry(page, 'Pull request');
+    await expect(diffLine(changeRow(page, 'a.ts'), 'change-addition')).toHaveText('export const a = "two";', {
+      timeout: 20_000,
+    });
+    await expect(diffLine(changeRow(page, 'notes.txt'), 'change-addition')).toHaveText('export const a = "two";');
+
+    // Two tokens of the .ts line differ (keyword, string, ...), once the grammar has loaded.
+    await expect.poll(async () => new Set(await tokenColours(changeRow(page, 'a.ts'))).size).toBeGreaterThan(1);
+    // Every token of the .txt line is one colour.
+    expect(new Set(await tokenColours(changeRow(page, 'notes.txt'))).size).toBeLessThanOrEqual(1);
+
+    // The colours are the app's own variables, read live: change one and its tokens change.
+    const keyword = (await tokenColours(changeRow(page, 'a.ts')))[0];
+    await page.evaluate(() => document.documentElement.style.setProperty('--syntax-keyword', 'rgb(1, 2, 3)'));
+    await expect.poll(async () => (await tokenColours(changeRow(page, 'a.ts')))[0]).toBe('rgb(1, 2, 3)');
+    expect(keyword).not.toBe('rgb(1, 2, 3)');
+    await page.evaluate(() => document.documentElement.style.removeProperty('--syntax-keyword'));
+    await expect.poll(async () => (await tokenColours(changeRow(page, 'a.ts')))[0]).toBe(keyword);
+
+    // The app goes light: the same tokens take other colours, and the page is not reloaded.
+    const dark = await tokenColours(changeRow(page, 'a.ts'));
+    await page.evaluate(() => {
+      (window as unknown as { __kept?: number }).__kept = 1;
+    });
+    await pickTheme(page, 'GitHub Light');
+    await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
+    await expect.poll(async () => JSON.stringify(await tokenColours(changeRow(page, 'a.ts')))).not.toBe(JSON.stringify(dark));
+    expect(await page.evaluate(() => (window as unknown as { __kept?: number }).__kept)).toBe(1);
+  });
+});
+
+// F3.1, F3.2: a file git can't show as text, or whose diff is too big, is named with a reason and
+// the rest still show. (The 2 MB budget, F3.3, is proved in the daemon's tests: about 2 MB of
+// diff in a browser is slow and shows nothing they don't.)
+test('F3.1, F3.2: a binary file and a 300 KB one are named with a reason, the other file shows its diff, and the big one still opens', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    writeFileSync(path.join(repo, 'a-bin.dat'), Buffer.from([1, 0, 2, 0, 3]));
+    writeFileSync(path.join(repo, 'b-big.txt'), 'base\n');
+    writeFileSync(path.join(repo, 'c-small.txt'), 'small\n');
+    runGit(repo, 'add', '.');
+    runGit(repo, 'commit', '-qm', 'base files');
+    runGit(repo, 'push', 'origin', 'main');
+    const id = await openNewCard(page, repo, 'Big and binary', true);
+    const wt = wtOf(daemon, id);
+    writeFileSync(path.join(wt, 'a-bin.dat'), Buffer.from([9, 0, 8, 0, 7, 0]));
+    writeFileSync(path.join(wt, 'b-big.txt'), `${'0123456789'.repeat(9)}\n`.repeat(3_400));
+    writeFileSync(path.join(wt, 'c-small.txt'), 'small\nedited\n');
+    await pickPanelEntry(page, 'Pull request');
+
+    await expect(diffLine(changeRow(page, 'c-small.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
+    await expect(changeRow(page, 'a-bin.dat')).toContainText('Binary file');
+    await expect(changeRow(page, 'b-big.txt')).toContainText('Too large to show');
+    for (const file of ['a-bin.dat', 'b-big.txt']) {
+      await expect(changeRow(page, file).locator('[data-line]')).toHaveCount(0);
+      await expect(changeRow(page, file).locator('diffs-container')).toHaveCount(0);
+    }
+    // The file that shows has no note, and the big one's name still opens its File tab (F2).
+    await expect(changeRow(page, 'c-small.txt')).not.toContainText('Too large');
+    await changeRow(page, 'b-big.txt').getByRole('button').click();
+    await expect(panelTab(page, 'b-big.txt')).toHaveAttribute('aria-selected', 'true');
+    await expect(panelTab(page, 'Pull request')).toBeVisible();
   });
 });
 
@@ -987,6 +1262,9 @@ test('F6.6: the tab loads its list when selected and again on Refresh, and a PR 
 
     // A PR made elsewhere (another browser, or `gh`) comes as the daemon's board event.
     await expect(prBody(page).getByRole('link', { name: /pull request/i })).toHaveCount(0);
+    // The tab is named for what it is until there is a pull request; Refresh is an icon button.
+    await expect(panel(page).getByRole('tab', { name: 'Pull request', exact: true })).toBeVisible();
+    await expect(prBody(page).getByRole('button', { name: 'Refresh', exact: true })).toHaveText('');
     runGit(wt, 'add', '.');
     runGit(wt, 'commit', '-qm', 'work');
     const made = await page.request.post(`${daemon.baseUrl}/api/sessions/${id}/pr`, {
@@ -996,6 +1274,9 @@ test('F6.6: the tab loads its list when selected and again on Refresh, and a PR 
     expect(made.ok()).toBe(true);
     await expect(prBody(page).getByRole('link', { name: /pull request/i })).toHaveAttribute('href', PR_URL);
     await expect(prBody(page).getByText('Open', { exact: true })).toBeVisible();
+    // The tab now carries the pull request's number.
+    const number = PR_URL.match(/\/pull\/(\d+)/)?.[1];
+    await expect(panel(page).getByRole('tab', { name: `Pull request #${number}`, exact: true })).toContainText(`#${number}`);
     await expect(changeRow(page, 'first.txt')).toBeVisible();
     // The event updates the PR line alone: the list is not asked for again.
     expect(asked).toBe(3);

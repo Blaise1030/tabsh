@@ -250,3 +250,10 @@ test('a provider name must be there and unique', () => {
   assert.equal(providerNameProblem(DEFAULT_PROVIDERS, -1, 'Codex'), 'Another provider has that name');
   assert.equal(providerNameProblem(DEFAULT_PROVIDERS, 1, '  '), 'A provider needs a name');
 });
+
+test('the panel may show unless it was hidden with the Panel button', () => {
+  assert.equal(defaults(true).panelOpen, true);
+  assert.equal(cleanSettings({}, true).panelOpen, true);
+  assert.equal(cleanSettings({ panelOpen: false }, true).panelOpen, false);
+  assert.equal(cleanSettings({ panelOpen: 'no' }, true).panelOpen, true);
+});

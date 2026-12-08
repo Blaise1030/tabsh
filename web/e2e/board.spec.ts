@@ -1899,7 +1899,7 @@ test('a card follows its terminal while the board is open', async ({ page, daemo
   const renamed = col(page, 'backlog').locator('.board-card').filter({ hasText: 'Renamed later' });
   await expect(renamed.locator('.card-title')).toHaveText('Renamed later', { timeout: 10_000 });
   await expect(page.locator('#board')).toBeVisible();
-  await expect(renamed.locator('.card-meta').last()).toHaveText('now'); // its time in status
+  await expect(renamed.locator('.card-since')).toHaveText('now'); // its time in status
 });
 
 test("an archived card's tab leaves the strip, grouped or not", async ({ page, daemon, project }) => {

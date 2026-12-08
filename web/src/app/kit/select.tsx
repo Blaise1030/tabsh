@@ -1,4 +1,3 @@
-// Inline SVG icons from Lucide (https://lucide.dev), ISC License, Copyright (c) Lucide Icons and Contributors.
 import type { ComponentProps, JSX } from '@solidjs/web';
 import {
   Select as SdkSelect,
@@ -16,6 +15,7 @@ import {
 import { omit } from 'solid-js';
 
 import { cn } from '~/app/kit/utils';
+import { buildSvg, hugeicons } from './hugeicons.ts';
 
 const Select = SdkSelect;
 const SelectGroup = (
@@ -51,20 +51,7 @@ const SelectTrigger = (props: SelectTriggerProps) => {
       )}
     >
       {props.children}
-      <svg
-        width="24"
-        height="24"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-        class="size-4 text-muted-foreground pointer-events-none"
-      >
-        <path d="m6 9 6 6 6-6" />
-      </svg>
+      {buildSvg(hugeicons.chevronDown, { hidden: true, class: 'size-4 text-muted-foreground pointer-events-none' })}
     </SdkSelectTrigger>
   );
 };
@@ -109,20 +96,7 @@ const SelectItem = (
       {props.icon}
       <SdkSelectItemText class="flex flex-1 gap-2 shrink-0 whitespace-nowrap">{props.children}</SdkSelectItemText>
       <SdkSelectItemIndicator class="pointer-events-none absolute right-2 flex size-4 items-center justify-center">
-        <svg
-          width="24"
-          height="24"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-          class="pointer-events-none"
-        >
-          <path d="M20 6 9 17l-5-5" />
-        </svg>
+        {buildSvg(hugeicons.check, { hidden: true, class: 'pointer-events-none' })}
       </SdkSelectItemIndicator>
     </SdkSelectItem>
   );

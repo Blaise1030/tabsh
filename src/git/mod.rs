@@ -386,6 +386,8 @@ fn changes_blocking(st: &AppState, id: &str) -> Result<Json<serde_json::Value>, 
         "branch": branch,
         "files": changes.files,
         "truncated": changes.truncated,
+        "patch": changes.patch,
+        "skipped": changes.skipped,
     })))
 }
 
@@ -474,9 +476,12 @@ mod tests {
         dir
     }
     async fn get_changes(st: &crate::AppState, id: &str) -> (StatusCode, serde_json::Value) {
+        get_changes_at(st, &format!("/api/sessions/{id}/changes")).await
+    }
+    async fn get_changes_at(st: &crate::AppState, uri: &str) -> (StatusCode, serde_json::Value) {
         let req = Request::builder()
             .method(Method::GET)
-            .uri(format!("/api/sessions/{id}/changes"))
+            .uri(uri)
             .header("Host", "127.0.0.1:7681")
             .header("Authorization", format!("Bearer {}", st.token))
             .extension(crate::test_support::loopback_peer())
@@ -541,6 +546,67 @@ mod tests {
                 {"path": "loose.txt", "status": "A"},
             ])
         );
+    }
+    #[tokio::test]
+    async fn changes_route_sends_the_patch_of_the_tracked_changes_and_no_skipped_files() {
+        let st = crate::test_support::test_state_at(
+            crate::test_support::scratch()
+                .join("state.db")
+                .to_str()
+                .unwrap(),
+        );
+        let (id, wt) = worktree_card(&st);
+        std::fs::write(wt.join("f"), "x\nedited\n").unwrap();
+        let (code, body) = get_changes(&st, &id).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let patch = body["patch"].as_str().expect("a patch string");
+        assert!(patch.starts_with("diff --git a/f b/f\n"), "{patch}");
+        assert!(patch.contains("\n x\n+edited\n"), "{patch}");
+        assert_eq!(body["skipped"], serde_json::json!([]));
+    }
+    #[tokio::test]
+    async fn changes_route_names_the_files_it_shows_no_lines_for_by_reason() {
+        let st = crate::test_support::test_state_at(
+            crate::test_support::scratch()
+                .join("state.db")
+                .to_str()
+                .unwrap(),
+        );
+        let (id, wt) = worktree_card(&st);
+        std::os::unix::fs::symlink("/etc/hosts", wt.join("link")).unwrap();
+        std::fs::File::create(wt.join("big"))
+            .unwrap()
+            .set_len(300 * 1024)
+            .unwrap();
+        let (code, body) = get_changes(&st, &id).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        // The reasons are the web's: kebab-case words.
+        assert_eq!(
+            body["skipped"],
+            serde_json::json!([
+                {"path": "big", "reason": "too-large"},
+                {"path": "link", "reason": "not-a-file"},
+            ])
+        );
+        assert_eq!(body["patch"], "");
+    }
+    #[tokio::test]
+    async fn changes_route_uses_nothing_the_request_carries_beyond_the_card_id() {
+        let st = crate::test_support::test_state_at(
+            crate::test_support::scratch()
+                .join("state.db")
+                .to_str()
+                .unwrap(),
+        );
+        let (id, wt) = worktree_card(&st);
+        std::fs::write(wt.join("f"), "x\nedited\n").unwrap();
+        let (_, plain) = get_changes(&st, &id).await;
+        let uri =
+            format!("/api/sessions/{id}/changes?path=../../etc/passwd&file=f&patch=0&budget=1");
+        let (code, asked) = get_changes_at(&st, &uri).await;
+        assert_eq!(code, StatusCode::OK, "{asked}");
+        assert_eq!(asked, plain);
+        assert!(!asked["patch"].as_str().unwrap().contains("passwd"));
     }
     #[tokio::test]
     async fn changes_route_caps_the_list_and_counts_the_rest() {
