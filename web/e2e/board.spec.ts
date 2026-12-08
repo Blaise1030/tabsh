@@ -333,6 +333,9 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   await expect.poll(() => bg('Pick A')).toBe(muted);
   expect(await bg('Pick B')).toBe(card0);
   expect(muted).not.toBe(card0);
+  // Hovering the open card keeps its fill.
+  await card(page, 'Pick A').hover();
+  expect(await bg('Pick A')).toBe(muted);
   await open('Pick B');
   await expect(card(page, 'Pick A')).not.toHaveAttribute('aria-current', 'true');
   await expect.poll(() => bg('Pick B')).toBe(muted);
@@ -344,11 +347,15 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toContainClass('list');
   await page.mouse.move(0, 0);
+  await expect(current).toHaveCount(0);
   const row0 = await bg('Pick A');
   expect(await bg('Pick B')).toBe(row0);
+  expect(muted).not.toBe(row0);
   await open('Pick A');
   await expect.poll(() => bg('Pick A')).toBe(muted);
   expect(await bg('Pick B')).toBe(row0);
+  await card(page, 'Pick A').hover();
+  expect(await bg('Pick A')).toBe(muted);
   await card(page, 'Pick B').hover();
   await expect.poll(() => bg('Pick B')).not.toBe(row0);
   expect(await bg('Pick B')).not.toBe(muted);

@@ -43,7 +43,9 @@ function clipOf(row: HTMLElement): Box {
 }
 
 // A copy of the row that nothing can reach: no ids, no focus, no drag, no
-// accessible name, and no pointer events (the layer's).
+// accessible name, and no pointer events (the layer's). It keeps
+// `aria-current`, so the card open in the drawer slides with its selected
+// fill and border; the copy is hidden from assistive tech either way.
 function ghostOf(row: HTMLElement): HTMLElement {
   const ghost = row.cloneNode(true) as HTMLElement;
   for (const e of [ghost, ...ghost.querySelectorAll<HTMLElement>('*')]) {
@@ -53,7 +55,7 @@ function ghostOf(row: HTMLElement): HTMLElement {
         a.name === 'data-id' ||
         a.name === 'tabindex' ||
         a.name === 'draggable' ||
-        a.name.startsWith('aria-')
+        (a.name.startsWith('aria-') && a.name !== 'aria-current')
       )
         e.removeAttribute(a.name);
     }
