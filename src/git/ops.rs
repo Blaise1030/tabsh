@@ -5,7 +5,7 @@ use std::{collections::HashMap, time::Instant};
 use std::{
     fmt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::Duration,
 };
 
@@ -482,6 +482,104 @@ pub(crate) struct Changes {
     pub(crate) files: Vec<ChangedFile>,
     /// How many more changed files than `CHANGES_LIMIT` there were.
     pub(crate) truncated: usize,
+    /// The unified diff of the tracked files' sections, in path order, for the files
+    /// above that fit `PATCH_BUDGET`.
+    pub(crate) patch: String,
+    /// Files the patch leaves out, and why (none yet: the readers that skip files come
+    /// with the untracked-file and size limits).
+    pub(crate) skipped: Vec<Skipped>,
+}
+
+/// A changed file with no lines in `patch`, and why.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct Skipped {
+    pub(crate) path: String,
+    pub(crate) reason: &'static str,
+}
+
+/// The most bytes of diff the Pull request tab is sent (and of git's output the
+/// daemon reads for it).
+pub(crate) const PATCH_BUDGET: usize = 2 * 1024 * 1024;
+
+/// Reads `cmd`'s stdout, at most `cap` bytes, and stops the command if it has more
+/// (closing its pipe, then killing it, and waiting for it): the bytes read, and whether
+/// there was more. A command that fails on its own gives an error.
+pub(crate) fn capped_output(cmd: &mut Command, cap: usize) -> std::io::Result<(Vec<u8>, bool)> {
+    use std::io::Read;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut out = Vec::new();
+    let mut pipe = child.stdout.take().expect("stdout is piped");
+    // One byte past the cap tells "exactly the cap" from "more".
+    let read = (&mut pipe).take(cap as u64 + 1).read_to_end(&mut out);
+    drop(pipe);
+    let more = out.len() > cap;
+    if more {
+        out.truncate(cap);
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    read?;
+    if !more && !status.success() {
+        return Err(std::io::Error::other(format!(
+            "{cmd:?} exited with {status}"
+        )));
+    }
+    Ok((out, more))
+}
+
+/// The path a patch section is for, from the text after its `diff --git `: the new name
+/// of a rename, else the name both sides share. `None` for a name git quoted.
+fn section_path(section: &str) -> Option<String> {
+    let head = section.lines().next()?;
+    if let Some(to) = section.lines().find_map(|l| l.strip_prefix("rename to ")) {
+        return Some(to.to_owned());
+    }
+    let rest = head.strip_prefix("a/")?;
+    let n = rest.len().checked_sub(3)? / 2;
+    let (left, right) = (rest.get(..n)?, rest.get(n..)?);
+    (right.strip_prefix(" b/") == Some(left)).then(|| left.to_owned())
+}
+
+/// The unified diff of the tracked changes since `fork`, for the files in `files`, in
+/// path order. Git is read through `PATCH_BUDGET`; a section the cap cuts is dropped,
+/// and so is every later one. No driver the repo names (`diff.external`, `textconv`) and
+/// no `fsmonitor` runs.
+fn tracked_patch(worktree: &Path, fork: &str, files: &[ChangedFile]) -> std::io::Result<String> {
+    let mut cmd = Command::new("git");
+    cmd.args(["--no-pager", "--no-optional-locks", "-C"])
+        .arg(worktree)
+        .args(["-c", "core.fsmonitor=false", "-c", "core.quotePath=false"])
+        .args([
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "-M",
+            fork,
+            "--",
+        ]);
+    let (bytes, more) = capped_output(&mut cmd, PATCH_BUDGET)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut parts: Vec<&str> = text.split("diff --git ").skip(1).collect();
+    if more {
+        parts.pop();
+    }
+    let wanted: std::collections::HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    let mut kept: Vec<(String, &str)> = parts
+        .into_iter()
+        .filter_map(|s| Some((section_path(s)?, s)))
+        .filter(|(p, _)| wanted.contains(p.as_str()))
+        .collect();
+    kept.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(kept.iter().fold(String::new(), |mut acc, (_, s)| {
+        acc.push_str("diff --git ");
+        acc.push_str(s);
+        acc
+    }))
 }
 
 /// `git diff --name-status -z -M` as files. A rename is `R`; a copy, a type
@@ -553,6 +651,8 @@ pub(crate) fn changed_files(repo_root: &Path, worktree: &Path) -> Result<Changes
         "--no-optional-locks",
         "-C",
         &wt_s,
+        "-c",
+        "core.fsmonitor=false",
         "merge-base",
         "HEAD",
         &base,
@@ -561,6 +661,8 @@ pub(crate) fn changed_files(repo_root: &Path, worktree: &Path) -> Result<Changes
         "--no-optional-locks",
         "-C",
         &wt_s,
+        "-c",
+        "core.fsmonitor=false",
         "diff",
         "--name-status",
         "-z",
@@ -572,6 +674,8 @@ pub(crate) fn changed_files(repo_root: &Path, worktree: &Path) -> Result<Changes
         "--no-optional-locks",
         "-C",
         &wt_s,
+        "-c",
+        "core.fsmonitor=false",
         "ls-files",
         "-z",
         "--others",
@@ -580,10 +684,13 @@ pub(crate) fn changed_files(repo_root: &Path, worktree: &Path) -> Result<Changes
     let mut files = parse_name_status(&diff);
     files.extend(parse_untracked(&untracked));
     let (files, truncated) = cap_changes(files);
+    let patch = tracked_patch(worktree, &fork, &files).map_err(|e| GitError(e.to_string()))?;
     Ok(Changes {
         base,
         files,
         truncated,
+        patch,
+        skipped: Vec::new(),
     })
 }
 
@@ -913,6 +1020,159 @@ mod tests {
                 cf("staged-gone.txt", "D", None),
             ]
         );
+    }
+    /// A repo with a branch worktree `wt` (made from `main` with `origin/main` set), for
+    /// the patch tests.
+    fn repo_and_worktree(prep: impl FnOnce(&Path)) -> (PathBuf, PathBuf) {
+        let repo = make_repo();
+        prep(&repo);
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-qm", "base", "--allow-empty"]);
+        git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        let wt = crate::test_support::scratch().join("wt");
+        create_worktree(&repo, &wt, "tabsh/p", "main").unwrap();
+        (repo, wt)
+    }
+    /// The sections of a patch, each without its leading `diff --git `.
+    fn sections(patch: &str) -> Vec<&str> {
+        patch
+            .split("diff --git ")
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+    #[test]
+    fn the_patch_holds_each_tracked_files_diff_in_path_order() {
+        let (repo, wt) = repo_and_worktree(|r| {
+            std::fs::write(r.join("plain-gone.txt"), "p\n").unwrap();
+            std::fs::write(r.join("old.txt"), "a long enough body\nto be a rename\n").unwrap();
+        });
+        std::fs::write(wt.join("committed.txt"), "c\n").unwrap();
+        git(&wt, &["add", "committed.txt"]);
+        git(&wt, &["commit", "-qm", "c"]);
+        std::fs::write(wt.join("f.txt"), "hi\nedited\n").unwrap();
+        std::fs::remove_file(wt.join("plain-gone.txt")).unwrap();
+        git(&wt, &["mv", "old.txt", "new.txt"]);
+        std::fs::write(wt.join("loose.txt"), "u\n").unwrap();
+        let c = changed_files(&repo, &wt).unwrap();
+        let heads: Vec<&str> = sections(&c.patch)
+            .into_iter()
+            .map(|s| s.lines().next().unwrap())
+            .collect();
+        assert_eq!(
+            heads,
+            vec![
+                "a/committed.txt b/committed.txt",
+                "a/f.txt b/f.txt",
+                "a/old.txt b/new.txt",
+                "a/plain-gone.txt b/plain-gone.txt",
+            ]
+        );
+        assert!(
+            c.patch.contains("\n new file mode 100644\n")
+                || c.patch.contains("\nnew file mode 100644\n")
+        );
+        assert!(
+            c.patch.contains("\n@@ -1 +1,2 @@\n hi\n+edited\n"),
+            "{}",
+            c.patch
+        );
+        assert!(
+            c.patch
+                .contains("\nrename from old.txt\nrename to new.txt\n")
+        );
+        assert!(c.patch.contains("\ndeleted file mode 100644\n"));
+        // Untracked files have no section here (the file list still names them).
+        assert!(!c.patch.contains("loose.txt"));
+        assert!(c.files.iter().any(|f| f.path == "loose.txt"));
+    }
+    #[test]
+    fn git_runs_no_driver_the_repo_names_to_make_the_patch() {
+        use std::os::unix::fs::PermissionsExt;
+        let (repo, wt) = repo_and_worktree(|_| {});
+        let dir = crate::test_support::scratch();
+        let script = |name: &str| {
+            let marker = dir.join(format!("{name}.ran"));
+            let path = dir.join(format!("{name}.sh"));
+            std::fs::write(
+                &path,
+                format!(
+                    "#!/bin/sh\ntouch {}\ncat \"$1\" 2>/dev/null\n",
+                    marker.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            (path, marker)
+        };
+        let (ext, ext_ran) = script("ext");
+        let (conv, conv_ran) = script("textconv");
+        let (fsm, fsm_ran) = script("fsmonitor");
+        git(&repo, &["config", "diff.external", ext.to_str().unwrap()]);
+        git(
+            &repo,
+            &["config", "diff.marker.textconv", conv.to_str().unwrap()],
+        );
+        git(&repo, &["config", "core.fsmonitor", fsm.to_str().unwrap()]);
+        std::fs::write(wt.join(".gitattributes"), "*.txt diff=marker\n").unwrap();
+        std::fs::write(wt.join("f.txt"), "hi\nedited\n").unwrap();
+        let c = changed_files(&repo, &wt).unwrap();
+        // The diff is made (so the drivers had their chance to run)...
+        assert!(c.patch.contains("\n+edited\n"), "{}", c.patch);
+        // ...and none of them did.
+        for ran in [ext_ran, conv_ran, fsm_ran] {
+            assert!(!ran.exists(), "{} ran", ran.display());
+        }
+    }
+    #[test]
+    fn capped_output_returns_what_a_short_command_printed_whole() {
+        let (bytes, more) = capped_output(Command::new("echo").arg("hi"), 1000).unwrap();
+        assert_eq!((bytes.as_slice(), more), (&b"hi\n"[..], false));
+    }
+    #[test]
+    fn capped_output_stops_a_command_that_never_ends() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            tx.send(capped_output(&mut Command::new("yes"), 1000))
+                .unwrap();
+        });
+        // `yes` prints forever: only a reader that stops it (and waits for it) returns.
+        let (bytes, more) = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("capped_output did not return")
+            .unwrap();
+        assert_eq!((bytes.len(), more), (1000, true));
+    }
+    #[test]
+    fn a_patch_over_the_budget_keeps_the_whole_sections_that_fit_and_no_more() {
+        let (repo, wt) = repo_and_worktree(|r| {
+            for i in 0..30 {
+                std::fs::write(r.join(format!("big{i:02}.txt")), "base\n").unwrap();
+            }
+        });
+        // About 100 KB of new lines in each of 30 files: 3 MB in all, none over a file's own limit.
+        let body = "x".repeat(79) + "\n";
+        for i in 0..30 {
+            let mut text = String::from("base\n");
+            text.push_str(&body.repeat(1300));
+            text.push_str(&format!("END big{i:02}\n"));
+            std::fs::write(wt.join(format!("big{i:02}.txt")), text).unwrap();
+        }
+        let c = changed_files(&repo, &wt).unwrap();
+        assert_eq!(c.files.len(), 30);
+        assert!(c.patch.len() <= PATCH_BUDGET, "{} bytes", c.patch.len());
+        let kept = sections(&c.patch);
+        assert!((15..30).contains(&kept.len()), "{} sections", kept.len());
+        // The first ones in path order, each whole.
+        for (i, s) in kept.iter().enumerate() {
+            assert!(
+                s.starts_with(&format!("a/big{i:02}.txt b/big{i:02}.txt\n")),
+                "section {i}"
+            );
+            assert!(
+                s.trim_end().ends_with(&format!("+END big{i:02}")),
+                "section {i} is cut"
+            );
+        }
     }
     #[test]
     fn changed_files_with_nothing_changed_is_empty_and_uses_the_local_default_without_a_remote() {
