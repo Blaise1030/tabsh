@@ -420,6 +420,10 @@ struct Approve {
     #[serde(rename = "requestId", alias = "request_id")]
     request_id: String,
     allow: bool,
+    /// The agent's option the user picked. `allow` still says which way it
+    /// went, for the transcript and for an id the agent did not offer.
+    #[serde(default, rename = "optionId", alias = "option_id")]
+    option_id: Option<String>,
 }
 
 /// Answers the pending `session/request_permission`. An unknown id still
@@ -434,7 +438,7 @@ async fn approve(
         return Err(StatusCode::NOT_FOUND.into_response());
     }
     st.chats
-        .answer(&id, &body.request_id, body.allow)
+        .answer(&id, &body.request_id, body.allow, body.option_id.as_deref())
         .await
         .map_err(chat_error)?;
     Ok(StatusCode::NO_CONTENT)
@@ -1880,6 +1884,62 @@ mod tests {
             Method::POST,
             &format!("/api/sessions/{id}/chat/approve"),
             serde_json::json!({"requestId": "9000", "allow": false}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        let msgs = wait_messages(&st, &id, |m| chunk_text(m).contains("permission outcome")).await;
+        assert!(
+            chunk_text(&msgs).contains("permission outcome: selected:no-once"),
+            "messages: {msgs:?}"
+        );
+        st.chats.forget(&id);
+    }
+
+    /// The option the user clicked is the one the agent receives, even an
+    /// `allow_always` the bool alone would never pick.
+    #[tokio::test]
+    async fn approve_with_option_id_selects_that_option() {
+        let st = test_state();
+        let id = create_ui_card(&st, "ordered permission").await;
+        move_in_progress(&st, &id).await;
+        wait_messages(&st, &id, |m| {
+            m.iter()
+                .any(|c| c["type"] == "permission" && c["request_id"] == "9000")
+        })
+        .await;
+        let (code, _) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/approve"),
+            serde_json::json!({"requestId": "9000", "allow": true, "optionId": "always"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        let msgs = wait_messages(&st, &id, |m| chunk_text(m).contains("permission outcome")).await;
+        assert!(
+            chunk_text(&msgs).contains("permission outcome: selected:always"),
+            "messages: {msgs:?}"
+        );
+        st.chats.forget(&id);
+    }
+
+    /// An `optionId` the agent never offered is not forwarded: the answer
+    /// falls back to `allow`, here the reject option.
+    #[tokio::test]
+    async fn approve_with_unknown_option_id_falls_back_to_allow() {
+        let st = test_state();
+        let id = create_ui_card(&st, "ordered permission").await;
+        move_in_progress(&st, &id).await;
+        wait_messages(&st, &id, |m| {
+            m.iter()
+                .any(|c| c["type"] == "permission" && c["request_id"] == "9000")
+        })
+        .await;
+        let (code, _) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/approve"),
+            serde_json::json!({"requestId": "9000", "allow": false, "optionId": "made-up"}),
         )
         .await;
         assert_eq!(code, StatusCode::NO_CONTENT);

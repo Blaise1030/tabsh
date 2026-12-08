@@ -762,10 +762,11 @@ impl ChatManager {
         session_id: &str,
         request_id: &str,
         allow: bool,
+        option_id: Option<&str>,
     ) -> ChatResult<()> {
         if let Some(live) = self.live(session_id) {
             live.client
-                .answer_permission(request_id, allow)
+                .answer_permission(request_id, allow, option_id)
                 .await
                 .map_err(|e| ChatError::Failed(e.to_string()))?;
             live.record(UiChunk::PermissionAnswered {
