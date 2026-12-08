@@ -10,6 +10,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -911,6 +912,7 @@ test('F6.3, F6.4: the tab lists what the branch changed with a status each and i
     changeWorktree(wtOf(daemon, id));
     // An edit that removes a line as well as adding two.
     writeFileSync(path.join(wtOf(daemon, id), 'f.txt'), 'hello\nedited\n');
+    symlinkSync('/etc/hosts', path.join(wtOf(daemon, id), 'ln.txt'));
     await pickPanelEntry(page, 'Pull request');
 
     // Each tracked file shows what changed (F1.1): the removed line and the added ones.
@@ -921,8 +923,10 @@ test('F6.3, F6.4: the tab lists what the branch changed with a status each and i
     await expect(diffLine(changeRow(page, 'sub/work.txt'), 'change-addition')).toHaveText('work');
     await expect(diffLine(changeRow(page, 'gone.txt'), 'change-deletion')).toHaveText('goes away');
 
-    await expect(changeList(page).getByRole('listitem')).toHaveCount(5);
+    // An untracked symlink to a file outside the worktree: named, never followed.
+    await expect(changeList(page).getByRole('listitem')).toHaveCount(6);
     const want: [string, string, string][] = [
+      ['ln.txt', 'A', 'Added'],
       ['sub/work.txt', 'A', 'Added'],
       ['f.txt', 'M', 'Modified'],
       ['gone.txt', 'D', 'Deleted'],
@@ -934,6 +938,28 @@ test('F6.3, F6.4: the tab lists what the branch changed with a status each and i
       await expect(changeRow(page, file).getByLabel(label)).toBeVisible();
     }
     await expect(changeRow(page, 'moved.txt')).toContainText('from keep.txt');
+    // The sections are in path order (F1.5).
+    await expect(changeList(page).getByRole('listitem')).toContainText([
+      'f.txt',
+      'gone.txt',
+      'ln.txt',
+      'loose.txt',
+      'moved.txt',
+      'sub/work.txt',
+    ]);
+    // An added file and an untracked one show only added lines (F1.2).
+    for (const file of ['sub/work.txt', 'loose.txt']) {
+      await expect(diffLine(changeRow(page, file), 'change-addition')).toHaveCount(1);
+      await expect(diffLine(changeRow(page, file), 'change-deletion')).toHaveCount(0);
+    }
+    // A deleted file only removed ones.
+    await expect(diffLine(changeRow(page, 'gone.txt'), 'change-addition')).toHaveCount(0);
+    // A rename with no edits has its header and no lines; the link says why it has none (F3.4).
+    await changeRow(page, 'moved.txt').scrollIntoViewIfNeeded();
+    await expect(changeRow(page, 'moved.txt').locator('diffs-container')).toBeAttached();
+    await expect(changeRow(page, 'moved.txt').locator('[data-line]')).toHaveCount(0);
+    await expect(changeRow(page, 'ln.txt')).toContainText('Not a regular file');
+    await expect(changeRow(page, 'ln.txt').locator('[data-line]')).toHaveCount(0);
     // Nothing is claimed as left out when the daemon lists them all.
     await expect(prBody(page)).not.toContainText('not shown');
 
@@ -1076,6 +1102,12 @@ test('F6.5: more than 500 changed files lists 500 and says how many are not show
     await pickPanelEntry(page, 'Pull request');
     await expect(changeList(page).getByRole('listitem')).toHaveCount(500);
     await expect(prBody(page)).toContainText('7 more files not shown');
+    // 500 headers, and bodies only for the ones near the screen (F1.5): a diff view is built
+    // as its row nears the viewport, not for the whole list.
+    await expect(prBody(page).locator('diffs-container').first()).toBeAttached({ timeout: 20_000 });
+    const drawn = await prBody(page).locator('diffs-container').count();
+    expect(drawn).toBeGreaterThan(0);
+    expect(drawn).toBeLessThan(150);
   });
 });
 

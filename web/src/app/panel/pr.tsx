@@ -18,7 +18,16 @@ import { syncSignal } from '../kit/sync-signal.ts';
 import { active, type Session } from '../sessions/store.ts';
 import { icons } from '../ui/icons.tsx';
 import type { Section } from './diffs.tsx';
-import { type ChangedFile, type Changes, changeFile, changeNote, statusLabel, unlisted } from './model.ts';
+import {
+  type ChangedFile,
+  type Changes,
+  changeFile,
+  changeNote,
+  type SkipReason,
+  skippedNote,
+  statusLabel,
+  unlisted,
+} from './model.ts';
 
 // Whether the tab is on screen (selected, in a panel that shows), set by the panel.
 const [shown, setShown] = syncSignal(false);
@@ -75,6 +84,7 @@ function ChangeRow(props: {
   root: string;
   file: ChangedFile;
   section: Section | undefined;
+  skipped: SkipReason | undefined;
 }): JSX.Element {
   const path = () => changeFile(props.root, props.file);
   const body = (
@@ -103,6 +113,9 @@ function ChangeRow(props: {
           </Button>
         )}
       </Show>
+      <Show when={props.skipped}>
+        {(reason) => <p class="change-skipped m-0 px-2 pb-1 text-muted-foreground text-xs">{skippedNote(reason())}</p>}
+      </Show>
       <Show when={props.section}>
         {(section) => <Show when={diffs()}>{(m) => <Dynamic component={m().DiffBody} section={section()} />}</Show>}
       </Show>
@@ -121,6 +134,8 @@ function ChangedFiles(props: { session: Session }): JSX.Element {
     const patch = mine()?.data?.patch;
     return m && patch ? m.sectionsOf(patch) : new Map<string, Section>();
   });
+  // The files the patch has no lines for, by path, with the reason.
+  const skippedBy = createMemo(() => new Map(mine()?.data?.skipped.map((s) => [s.path, s.reason])));
   createEffect(
     () => !!mine()?.data?.patch,
     (has) => {
@@ -162,6 +177,7 @@ function ChangedFiles(props: { session: Session }): JSX.Element {
                       root={data().root}
                       file={file}
                       section={sections().get(file.path)}
+                      skipped={skippedBy().get(file.path)}
                     />
                   )}
                 </For>

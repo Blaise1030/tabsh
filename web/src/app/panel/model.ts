@@ -84,13 +84,19 @@ export interface Changes {
   files: ChangedFile[];
   // How many more changed files there were than the daemon lists.
   truncated: number;
-  // The unified diff of the tracked files above, in path order, and the files it leaves out.
+  // The unified diff of the files above, in path order, and the files it leaves out.
   patch: string;
-  skipped: { path: string; reason: string }[];
+  skipped: { path: string; reason: SkipReason }[];
 }
+// Why a changed file has no lines in the patch.
+export type SkipReason = 'too-large' | 'not-a-file';
 
 const STATUS_LABELS: Record<ChangeStatus, string> = { A: 'Added', M: 'Modified', D: 'Deleted', R: 'Renamed' };
 export const statusLabel = (status: ChangeStatus): string => STATUS_LABELS[status];
+
+// What a section says in place of lines.
+const SKIP_NOTES: Record<SkipReason, string> = { 'too-large': 'Too large to show', 'not-a-file': 'Not a regular file' };
+export const skippedNote = (reason: SkipReason): string => SKIP_NOTES[reason];
 
 // What a rename adds to its row: where the file was.
 export const changeNote = (f: ChangedFile): string | null => (f.status === 'R' && f.from ? `from ${f.from}` : null);

@@ -17,6 +17,7 @@ import {
   readStored,
   reconcile,
   renamePath,
+  skippedNote,
   statusLabel,
   tabLabels,
   termItems,
@@ -341,4 +342,9 @@ test('F6.3: a status reads as added, modified, deleted or renamed, and a rename 
   assert.deepEqual((['A', 'M', 'D', 'R'] as const).map(statusLabel), ['Added', 'Modified', 'Deleted', 'Renamed']);
   assert.equal(changeNote({ path: 'b', status: 'R', from: 'a' }), 'from a');
   assert.equal(changeNote({ path: 'b', status: 'M' }), null);
+});
+
+test('skippedNote says in a few words why a changed file has no lines', () => {
+  assert.equal(skippedNote('not-a-file'), 'Not a regular file');
+  assert.equal(skippedNote('too-large'), 'Too large to show');
 });
