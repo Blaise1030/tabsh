@@ -148,6 +148,20 @@ while True:
                          "content": {"type": "text", "text": "tools done"}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
+        if "ops please" in text:
+            # Three tool calls in a row, text, then one more call.
+            for n, title in enumerate(["Read", "Grep", "List"], start=1):
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": "op-%d" % n, "title": title,
+                             "kind": "read", "status": "completed",
+                             "rawInput": {"command": "op %d input" % n}, "rawOutput": "op %d output" % n})
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "between calls"}})
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "op-4", "title": "Write",
+                         "kind": "edit", "status": "completed", "rawOutput": "op 4 output"})
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "\n\nops done"}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if "which config" in text:
             update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text",
                          "text": "config: mode=%s model=%s" % (MODE["current"], MODEL["current"])}})

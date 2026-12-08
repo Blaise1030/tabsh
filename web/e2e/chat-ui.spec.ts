@@ -414,16 +414,55 @@ test('a tool call shows as a collapsed Tool with name, status and output', async
   await openApp(page, daemon);
   await openUiCard(page, project, 'Say hello');
   await sendChat(page, 'tools please');
+  const group = chat(page).getByRole('button', { name: '1 operation', exact: true });
+  const groupLine = group.locator('[data-slot="trace-line"]');
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  // Collapsed, the group still shows that a call is running.
+  await expect(groupLine).toHaveAttribute('data-status', 'running');
+  await group.click();
   const tool = chat(page).getByRole('button', { name: /Read/ });
   await expect(tool).toContainText('in progress');
   await expect(chat(page)).toContainText('tools done');
   await expect(tool).toContainText('completed');
   await expect(tool).not.toContainText('in progress');
+  // The update is the same call: still one operation, no longer running.
+  await expect(group).toHaveAttribute('aria-expanded', 'true');
+  await expect(groupLine).not.toHaveAttribute('data-status', 'running');
   await expect(tool).toHaveAttribute('aria-expanded', 'false');
   await expect(chat(page).getByText('tool output text')).toBeHidden();
   await tool.click();
   await expect(chat(page).getByText('tool output text')).toBeVisible();
   await expect(chat(page).getByText('cat notes.txt')).toBeVisible();
+});
+
+// #279: consecutive tool calls fold into one "N operations" row, and text
+// between calls starts a new group. Each call keeps its own collapsed row.
+test('consecutive tool calls fold into an N operations group', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await sendChat(page, 'ops please');
+  await expect(chat(page)).toContainText('ops done');
+  const three = chat(page).getByRole('button', { name: '3 operations', exact: true });
+  const one = chat(page).getByRole('button', { name: '1 operation', exact: true });
+  const row = (name: string) => chat(page).getByRole('button', { name: new RegExp(`^${name}`) });
+  await expect(three).toHaveAttribute('aria-expanded', 'false');
+  await expect(one).toHaveAttribute('aria-expanded', 'false');
+  for (const name of ['Read', 'Grep', 'List', 'Write']) await expect(row(name)).toHaveCount(0);
+
+  await three.click();
+  await expect(three).toHaveAttribute('aria-expanded', 'true');
+  await expect(row('Write')).toHaveCount(0);
+  for (const [n, name] of ['Read', 'Grep', 'List'].entries()) {
+    const output = chat(page).getByText(`op ${n + 1} output`);
+    await expect(row(name)).toHaveAttribute('aria-expanded', 'false');
+    await expect(output).toBeHidden();
+    await row(name).click();
+    await expect(output).toBeVisible();
+  }
+
+  await one.click();
+  await row('Write').click();
+  await expect(chat(page).getByText('op 4 output')).toBeVisible();
 });
 
 // F6.6: thinking is a Reasoning element and a plan update a Plan.
