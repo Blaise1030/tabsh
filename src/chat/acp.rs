@@ -799,6 +799,16 @@ while True:
         if "show-pid" in text:
             update(sid, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "pid:" + str(os.getpid())}})
+        if "big-tools" in text:
+            # `big-tools-<n>`: n completed calls, each with 3000 bytes of output.
+            count = int(text.split("big-tools-")[1].split()[0]) if "big-tools-" in text else 1
+            for n in range(count):
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": "b%d" % n,
+                             "title": "big %d" % n, "status": "completed",
+                             "content": [{"type": "content",
+                                          "content": {"type": "text", "text": "o" * 3000}}]})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
         if "many-tools" in text:
             for n in range(300):
                 update(sid, {"sessionUpdate": "tool_call", "toolCallId": "t%d" % n,

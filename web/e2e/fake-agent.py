@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Minimal ACP agent for e2e. Same stdio shape as src/chat/acp.rs's fake agent."""
 import json
+import os
 import sys
 import time
 
@@ -264,6 +265,26 @@ while True:
                          "status": "completed", "rawOutput": "tool output text"})
             update(sid, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "tools done"}})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+            continue
+        if "big tool please" in text:
+            # `big tool please <path>`: one tool call with output over 2 KiB, held
+            # running until the file at <path> exists, then finished with other
+            # output over 2 KiB. Lets a spec reload or leave the card meanwhile.
+            release = text.split("big tool please", 1)[1].strip()
+            big = lambda word: word + " " + "filler " * 500 + word + " end"
+            call = {"toolCallId": "big-1", "title": "Big", "kind": "read", "status": "in_progress",
+                    "rawInput": {"command": "cat big.txt"},
+                    "content": [{"type": "content", "content": {"type": "text", "text": big("first")}}]}
+            update(sid, dict(call, sessionUpdate="tool_call"))
+            for _ in range(600):
+                if os.path.exists(release):
+                    break
+                time.sleep(0.05)
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "big-1", "status": "completed",
+                         "content": [{"type": "content", "content": {"type": "text", "text": big("second")}}]})
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "big tool done"}})
             send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
             continue
         if "streamed tool please" in text:
