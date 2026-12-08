@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { startDaemon, type Daemon } from './daemon.ts';
 import { expect, openApp, openInPanel, setOnboarded, termText, TEST_PROVIDERS, test, typeInTerminal } from './fixture.ts';
 
@@ -888,15 +888,36 @@ function changeWorktree(wt: string): void {
   writeFileSync(path.join(wt, 'loose.txt'), 'loose\n');
 }
 
-test('F6.3, F6.4: the tab lists what the branch changed with a status each, and a row opens its File tab but a deleted one does not', async ({
+// A diff line of a changed file's section: its code row, not the line number beside it.
+const diffLine = (row: Locator, type: 'change-addition' | 'change-deletion') =>
+  row.locator(`[data-line][data-line-type="${type}"]`);
+
+test('F6.3, F6.4: the tab lists what the branch changed with a status each and its diff, and a name opens its File tab but a deleted one does not', async ({
   page,
 }) => {
   test.setTimeout(60_000);
+  // Nothing the diff view does may raise a console error or break the page's CSP (F4.5).
+  const problems: string[] = [];
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (e) =>
+      console.error(`CSP ${e.violatedDirective} ${e.blockedURI}`),
+    );
+  });
+  page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+  page.on('pageerror', (e) => problems.push(String(e)));
   await withGhDaemon(page, async (daemon, repo) => {
     seedBase(repo);
     const id = await openNewCard(page, repo, 'Changed files', true);
     changeWorktree(wtOf(daemon, id));
+    // An edit that removes a line as well as adding two.
+    writeFileSync(path.join(wtOf(daemon, id), 'f.txt'), 'hello\nedited\n');
     await pickPanelEntry(page, 'Pull request');
+
+    // Each tracked file shows what changed (F1.1): the removed line and the added ones.
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-deletion')).toHaveText('hi');
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText(['hello', 'edited']);
+    await expect(diffLine(changeRow(page, 'sub/work.txt'), 'change-addition')).toHaveText('work');
+    await expect(diffLine(changeRow(page, 'gone.txt'), 'change-deletion')).toHaveText('goes away');
 
     await expect(changeList(page).getByRole('listitem')).toHaveCount(5);
     const want: [string, string, string][] = [
@@ -937,6 +958,31 @@ test('F6.3, F6.4: the tab lists what the branch changed with a status each, and 
     await changeRow(page, 'gone.txt').click();
     await expect(panelTab(page, 'gone.txt')).toHaveCount(0);
     await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    expect(problems).toEqual([]);
+  });
+});
+
+// F4.4: the diff view's code (the library, its grammars) comes with the Pull request tab,
+// not with the app. Its entry module is panel/diffs.tsx, so its chunk is `diffs.<hash>.js`,
+// as the palette's and the editor's are named for theirs.
+test('F4.4: the diff view loads when the Pull request tab is selected, not before', async ({ page }) => {
+  test.setTimeout(60_000);
+  const chunks: string[] = [];
+  page.on('request', (r) => {
+    if (/\/_astro\/diffs\.[\w-]+\.js/.test(r.url())) chunks.push(r.url());
+  });
+  await withGhDaemon(page, async (daemon, repo) => {
+    seedBase(repo);
+    const id = await openNewCard(page, repo, 'Lazy diffs', true);
+    changeWorktree(wtOf(daemon, id));
+    await pickPanelEntry(page, 'Explorer');
+    await pickPanelEntry(page, 'Terminal');
+    await expect(panelTab(page, 'Terminal 1')).toBeVisible();
+    await page.waitForTimeout(1000);
+    expect(chunks).toEqual([]);
+    await pickPanelEntry(page, 'Pull request');
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toBeVisible();
+    expect(chunks).toHaveLength(1);
   });
 });
 

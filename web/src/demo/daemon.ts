@@ -325,6 +325,43 @@ const FILES: Record<string, Record<string, string>> = {
       'pub fn refund(order: &Order) -> Result<Refund> {\n    ensure!(order.is_paid(), "not paid");\n    Ok(Refund::of(order))\n}\n',
   },
 };
+// What the refund fix's Pull request tab shows as diffs: the files `changes` lists, in path order.
+const REFUND_PATCH = [
+  'diff --git a/src/legacy-refund.ts b/src/legacy-refund.ts',
+  'deleted file mode 100644',
+  'index 3f2a1c4..0000000',
+  '--- a/src/legacy-refund.ts',
+  '+++ /dev/null',
+  '@@ -1,3 +0,0 @@',
+  '-export function legacyRefund(amount: number) {',
+  '-  return amount;',
+  '-}',
+  'diff --git a/src/index.tsx b/src/main.tsx',
+  'similarity index 100%',
+  'rename from src/index.tsx',
+  'rename to src/main.tsx',
+  'diff --git a/src/refund.test.ts b/src/refund.test.ts',
+  'new file mode 100644',
+  'index 0000000..9a1b2c3',
+  '--- /dev/null',
+  '+++ b/src/refund.test.ts',
+  '@@ -0,0 +1,3 @@',
+  "+import { refund } from './refund';",
+  '+',
+  "+test('refunds the whole amount', () => expect(refund(5)).toBe(5));",
+  'diff --git a/src/refund.ts b/src/refund.ts',
+  'index 7d3e9a1..c41b2f0 100644',
+  '--- a/src/refund.ts',
+  '+++ b/src/refund.ts',
+  '@@ -1,3 +1,4 @@',
+  ' export function refund(amount: number) {',
+  '-  return amount * 0.9;',
+  '+  // A refund returns what was paid, fees included.',
+  '+  return amount;',
+  ' }',
+  '',
+].join('\n');
+
 const rootOf = (sh: Shell | undefined) => (sh?.info.cwd && FILES[sh.info.cwd] ? sh.info.cwd : SHOP);
 function listing(root: string): string[] {
   const out = new Set<string>();
@@ -804,6 +841,8 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
           { path: 'src/refund.ts', status: 'M' },
         ],
         truncated: 0,
+        patch: REFUND_PATCH,
+        skipped: [],
       });
     }
     if (method === 'PATCH' && action === 'status') {

@@ -1,6 +1,7 @@
 import solid from '@astrojs/solid-js';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'astro/config';
+import { DIFFS_ALIASES, diffsStubs } from './src/vendor/aliases.mjs';
 
 export default defineConfig({
   output: 'static',
@@ -8,7 +9,9 @@ export default defineConfig({
   devToolbar: { enabled: false },
   integrations: [solid()],
   vite: {
-    plugins: [tailwindcss()],
+    plugins: [tailwindcss(), diffsStubs()],
+    // The diff view's library, without its grammar and theme catalogs (src/vendor/aliases.mjs).
+    resolve: { alias: DIFFS_ALIASES },
     // `npm run build:dev` (`astro build --devOutput`) keeps names, so Solid's
     // dev diagnostics name the component they are about.
     build: process.env.NODE_ENV === 'development' ? { minify: false } : {},
