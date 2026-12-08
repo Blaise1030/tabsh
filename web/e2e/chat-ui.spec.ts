@@ -2,6 +2,7 @@
 // The agent is the fake ACP binary (`fake-agent` on PATH). `TABSH_TEST_ACP=1`
 // makes the daemon store that command instead of the provider's real one.
 import type { Page } from '@playwright/test';
+import type { Daemon } from './daemon.ts';
 import { dropSessions, expect, openApp, setOnboarded, TEST_PROVIDERS, test } from './fixture.ts';
 
 const card = (page: Page, name: string) => page.locator('#board .board-card').filter({ hasText: name });
@@ -229,6 +230,199 @@ test('the Model Selector search narrows the models and picks one by keys', async
   await search.press('Escape');
   await expect(models).toBeHidden();
   await expect(model).toBeFocused();
+});
+
+// A UI card made through the API with its own agent command, so a test can
+// pick the fake agent's profile (`fake-agent --profile mode-only`), opened from the board.
+async function openCardWith(
+  page: Page,
+  daemon: Daemon,
+  project: string,
+  name: string,
+  acpCommand: string,
+): Promise<void> {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers,
+    data: { cwd: project, mode: 'ui', prompt: name, acp_command: acpCommand },
+  });
+  expect(made.status()).toBe(200);
+  const { id, acp_command } = (await made.json()) as { id: string; acp_command: string };
+  // The test override keeps a command that starts with `fake-agent`.
+  expect(acp_command).toBe(acpCommand);
+  const moved = await page.request.patch(`${daemon.baseUrl}/api/sessions/${id}/status`, {
+    headers,
+    data: { status: 'in_progress', source: 'user' },
+  });
+  expect(moved.status()).toBe(200);
+  await openApp(page, daemon);
+  if (!(await card(page, name).isVisible())) await page.locator('#board-btn').click();
+  await card(page, name).click();
+  await expect(chat(page)).toContainText(`fake reply: ${name}`);
+}
+
+// A mark is compared with the other marks on screen, not with its artwork: the
+// card agent's mark is every unbranded row's, and each vendor's differs from it.
+const markOf = (el: ReturnType<Page['locator']>) => el.locator('svg').first().evaluate((svg) => svg.outerHTML);
+
+// F1.1, F1.6, F1.7, F1.8, F1.9: one button, "Model", wears the mark, the model
+// and a chevron; it opens a dialog on the search field with every model, the
+// current one checked; picking one closes it and the button shows it.
+test('one Model button opens the model dialog and picks a model', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const buttons = chat(page).getByRole('button', { name: 'Model', exact: true });
+  await expect(buttons).toHaveCount(1);
+  const model = buttons;
+  await expect(model).toContainText('Fast');
+  // The card agent's mark, the label, the chevron.
+  await expect(model.locator('svg')).toHaveCount(2);
+  const agentMark = await markOf(model);
+  await expect(model.locator('span.truncate')).toHaveText('Fast');
+
+  await model.click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  await expect(dialog.getByRole('combobox', { name: 'Search models' })).toBeFocused();
+  const rows = dialog.getByRole('option');
+  await expect(rows).toHaveText(['Fast', 'Smart', 'Claude Sonnet 4.5', 'GPT-5']);
+  // The current one is marked and checked: its mark and a check; the others have the mark only.
+  await expect(rows.nth(0)).toHaveAttribute('aria-current', 'true');
+  await expect(rows.nth(0).locator('svg')).toHaveCount(2);
+  for (const n of [1, 2, 3]) {
+    await expect(rows.nth(n)).not.toHaveAttribute('aria-current', 'true');
+    await expect(rows.nth(n).locator('svg')).toHaveCount(1);
+  }
+  // Each row wears its vendor's mark, else the card agent's.
+  const claudeMark = await markOf(rows.nth(2));
+  const openaiMark = await markOf(rows.nth(3));
+  expect(await markOf(rows.nth(0))).toBe(agentMark);
+  expect(await markOf(rows.nth(1))).toBe(agentMark);
+  expect(new Set([agentMark, claudeMark, openaiMark]).size).toBe(3);
+
+  // Esc closes it, focus back on the button.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(model).toBeFocused();
+
+  // Picking sets the model on the agent, closes the dialog and the button shows it.
+  // The page sends the option's id and the value to the config route, nothing else.
+  await model.click();
+  const written = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/chat/config'));
+  await dialog.getByRole('option', { name: 'Claude Sonnet 4.5' }).click();
+  expect((await written).postDataJSON()).toEqual({ configId: 'model', value: 'claude-sonnet-4-5' });
+  await expect(dialog).toBeHidden();
+  await expect(model).toContainText('Claude Sonnet 4.5');
+  expect(await markOf(model)).toBe(claudeMark);
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('config: mode=ask model=claude-sonnet-4-5');
+  await model.click();
+  await expect(dialog.getByRole('option', { name: 'Claude Sonnet 4.5' })).toHaveAttribute('aria-current', 'true');
+  await expect(dialog.getByRole('option', { name: 'Fast' })).not.toHaveAttribute('aria-current', 'true');
+});
+
+// A write the daemon refuses because a turn opened since the page last looked
+// says why, not "This card already has a terminal running."
+test('a model pick refused for an open turn shows the daemon reason', async ({ page, daemon, project }) => {
+  const reason = 'Wait for the current turn to finish before changing the setting.';
+  await page.route('**/api/sessions/*/chat/config', (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 409, json: { message: reason } })
+      : route.continue(),
+  );
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await chat(page).getByRole('button', { name: 'Model' }).click();
+  await page.getByRole('dialog', { name: 'Model' }).getByRole('option', { name: 'Smart' }).click();
+  await expect(chat(page)).toContainText(reason);
+  await expect(chat(page)).not.toContainText('already has a terminal');
+  await expect(chat(page).getByRole('button', { name: 'Model' })).toContainText('Fast');
+});
+
+// F1.9: a model row shows the agent's description when it sent one.
+test('a model row shows the description the agent sent', async ({ page, daemon, project }) => {
+  await page.route('**/api/sessions/*/chat/config', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { options: { role?: string; options: { id: string; description?: string }[] }[] };
+    const models = body.options.find((o) => o.role === 'model');
+    const smart = models?.options.find((o) => o.id === 'smart');
+    if (smart) smart.description = 'Slower, more careful';
+    await route.fulfill({ response: res, json: body });
+  });
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await chat(page).getByRole('button', { name: 'Model' }).click();
+  const rows = page.getByRole('dialog', { name: 'Model' }).getByRole('option');
+  await expect(rows.nth(1)).toContainText('Smart');
+  await expect(rows.nth(1)).toContainText('Slower, more careful');
+  await expect(rows.nth(0)).not.toContainText('Slower');
+});
+
+// F1.4: an agent with a mode and no model shows the mode's name. Opening that
+// button is the permissions slice's; the old mode Select still changes the mode.
+test('an agent with only a mode shows the mode on the button', async ({ page, daemon, project }) => {
+  await openCardWith(page, daemon, project, 'Mode only', 'fake-agent --profile mode-only');
+  // With no model to open, the button is named for what it will hold ("Permissions") and says the mode.
+  const trigger = chat(page).getByRole('button', { name: 'Permissions' });
+  await expect(trigger).toHaveText('Ask');
+  await expect(chat(page).getByRole('button', { name: 'Model' })).toHaveCount(0);
+  await chat(page).getByRole('combobox', { name: 'Agent mode' }).click();
+  await page.getByRole('option', { name: 'Code' }).click();
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('config: mode=code');
+});
+
+test('an agent with only models shows the model button and no mode', async ({ page, daemon, project }) => {
+  await openCardWith(page, daemon, project, 'Models only', 'fake-agent --profile models-only');
+  await expect(chat(page).getByRole('button', { name: 'Model' })).toContainText('Fast');
+  await expect(chat(page).getByRole('combobox', { name: 'Agent mode' })).toHaveCount(0);
+});
+
+// An agent that advertises nothing gets no new button. (Its Allow all stays
+// the old Approvals button until the permissions slice.)
+test('an agent with no options shows no model button', async ({ page, daemon, project }) => {
+  await openCardWith(page, daemon, project, 'No options', 'fake-agent --profile none');
+  await sendChat(page, 'which config');
+  // The agent has no options: its echo is empty.
+  await expect(chat(page)).toContainText('config:');
+  await expect(chat(page)).not.toContainText(/mode=|model=/);
+  await expect(chat(page).getByRole('button', { name: 'Model' })).toHaveCount(0);
+  await expect(chat(page).getByRole('button', { name: 'Permissions' })).toHaveCount(0);
+  await expect(chat(page).getByRole('button', { name: 'Approvals' })).toBeVisible();
+});
+
+// F1.16: a daemon older than this app answers 404 to `…/chat/config`. The
+// button still lists the model from `…/chat/models` and sets it through `…/chat/model`.
+test('an older daemon without the config route still lists and sets the model', async ({ page, daemon, project }) => {
+  const seen: string[] = [];
+  page.on('request', (r) => {
+    if (/\/chat\/(config|models|modes|model|mode)$/.test(r.url())) seen.push(`${r.method()} ${r.url().split('/chat/')[1]}`);
+  });
+  await page.route('**/api/sessions/*/chat/config', (route) => route.fulfill({ status: 404, body: '' }));
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  const model = chat(page).getByRole('button', { name: 'Model' });
+  await expect(model).toContainText('Fast');
+  await model.click();
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  await expect(dialog.getByRole('option')).toHaveText(['Fast', 'Smart', 'Claude Sonnet 4.5', 'GPT-5']);
+  await dialog.getByRole('option', { name: 'Smart' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(model).toContainText('Smart');
+  await sendChat(page, 'which config');
+  await expect(chat(page)).toContainText('config: mode=ask model=smart');
+  // It asked the new route first, fell back to the old lists, and wrote through the old route.
+  expect(seen).toContain('GET config');
+  expect(seen).toContain('GET models');
+  expect(seen).toContain('POST model');
+  expect(seen).not.toContain('POST config');
+});
+
+// F1.16: the older daemon's mode list is the other role the button can show.
+test('an older daemon gives the button the mode of an agent with no model', async ({ page, daemon, project }) => {
+  await page.route('**/api/sessions/*/chat/config', (route) => route.fulfill({ status: 404, body: '' }));
+  await openCardWith(page, daemon, project, 'Old daemon mode', 'fake-agent --profile mode-only');
+  await expect(chat(page).getByRole('button', { name: 'Permissions' })).toHaveText('Ask');
+  await expect(chat(page).getByRole('button', { name: 'Model' })).toHaveCount(0);
 });
 
 // The whole popup is on screen: a chat edge or the dock never clips it.

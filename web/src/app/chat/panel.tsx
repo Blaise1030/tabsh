@@ -34,12 +34,13 @@ import { ApprovalsToggle } from './approvals-toggle.tsx';
 import { isImageFile, type PendingImage, revokeImages } from './attach.tsx';
 import { fetchToolOutput, openChatStream, postMessage, postStop } from './client.ts';
 import { Composer } from './composer.tsx';
+import { ModelPopover } from './model-popover.tsx';
 import { loading, takePending } from './optimistic.ts';
 import { createToolOutputs, type KeptTexts } from './outputs.ts';
 import { Block, chatBlocks, ThinkingRow } from './parts.tsx';
 import { loadQueue, saveQueue } from './queue.ts';
 import { createReplay } from './replay.ts';
-import { ModelSelector, ModeSelect } from './select-picker.tsx';
+import { ModeSelect } from './select-picker.tsx';
 import { applyChunks, emptyTranscript, replaceTranscript, type Transcript } from './thread.ts';
 
 // Dev build only: flushes so far, which e2e divides main-thread time by
@@ -338,7 +339,7 @@ export function ChatPanel(props: {
           }}
         >
           <ModeSelect sessionId={props.sessionId} busy={busy()} active={isActive()} onError={setNotice} />
-          <ModelSelector
+          <ModelPopover
             sessionId={props.sessionId}
             agentCommand={props.agentCommand}
             busy={busy()}

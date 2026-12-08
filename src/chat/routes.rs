@@ -36,6 +36,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/sessions/{id}/chat/approve", post(approve))
         .route("/api/sessions/{id}/chat/models", get(models))
         .route("/api/sessions/{id}/chat/model", post(set_model))
+        .route(
+            "/api/sessions/{id}/chat/config",
+            get(config).post(set_config),
+        )
         .route("/api/sessions/{id}/chat/modes", get(modes))
         .route("/api/sessions/{id}/chat/mode", post(set_mode))
         .route(
@@ -94,6 +98,12 @@ fn chat_error(err: ChatError) -> Response {
         // 409 keeps its status and an empty body. The page's own copy
         // ("This card already has a terminal running.") is the message.
         ChatError::NotLive | ChatError::Conflict(_) => StatusCode::CONFLICT.into_response(),
+        // A turn is open: 409 with the reason, which the page can show.
+        ChatError::TurnOpen(e) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"message": e})),
+        )
+            .into_response(),
         ChatError::Failed(e) => {
             eprintln!("chat error: {e}");
             (
@@ -527,6 +537,51 @@ async fn models(
     }))
 }
 
+#[derive(Serialize)]
+struct ConfigBody {
+    options: Vec<super::models::SelectConfig>,
+}
+
+/// Every select option the live agent advertises, in its order, each with
+/// its role. Empty when the chat is not live.
+async fn config(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<ConfigBody>, StatusCode> {
+    if card_row(&st, &id).is_none() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(Json(ConfigBody {
+        options: st.chats.config(&id).unwrap_or_default(),
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetConfig {
+    config_id: String,
+    value: String,
+}
+
+/// Sets one advertised option through ACP `session/set_config_option`.
+/// 409 when a turn is open; 400 when the option or its value is not one
+/// the agent advertised, so a client string never reaches the agent.
+async fn set_config(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<SetConfig>,
+) -> Result<Json<ConfigBody>, Response> {
+    if card_row(&st, &id).is_none() {
+        return Err(StatusCode::NOT_FOUND.into_response());
+    }
+    let options = st
+        .chats
+        .set_config(&id, &body.config_id, &body.value)
+        .await
+        .map_err(chat_error)?;
+    Ok(Json(ConfigBody { options }))
+}
+
 #[derive(Deserialize)]
 struct SetModel {
     id: String,
@@ -665,13 +720,27 @@ mod tests {
     }
 
     async fn create_ui_card(st: &AppState, prompt: &str) -> String {
+        create_ui_card_with(st, prompt, &fake_acp_command()).await
+    }
+
+    /// The fake agent started with `--profile <profile>`.
+    async fn create_profile_card(st: &AppState, profile: &str) -> String {
+        create_ui_card_with(
+            st,
+            "",
+            &format!("{} --profile {profile}", fake_acp_command()),
+        )
+        .await
+    }
+
+    async fn create_ui_card_with(st: &AppState, prompt: &str, acp_command: &str) -> String {
         let (code, body) = req(
             st,
             Method::POST,
             "/api/sessions",
             serde_json::json!({
                 "cwd": "/tmp", "mode": "ui", "prompt": prompt,
-                "acp_command": fake_acp_command(),
+                "acp_command": acp_command,
             }),
         )
         .await;
@@ -1015,6 +1084,286 @@ mod tests {
         .await;
         assert_eq!(code, StatusCode::BAD_REQUEST);
         st.chats.forget(&id);
+    }
+
+    /// The agent's own view of its options, by way of its "which config" echo.
+    async fn agent_config(st: &AppState, id: &str, echo: &str) {
+        let (code, _) = req(
+            st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/message"),
+            serde_json::json!({"text": "which config"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::ACCEPTED);
+        wait_for_text(st, id, echo).await;
+    }
+
+    #[tokio::test]
+    async fn chat_config_lists_every_select_in_the_agents_order_with_its_role() {
+        let st = test_state();
+        let id = create_ui_card(&st, "hi").await;
+        move_in_progress(&st, &id).await;
+        wait_live(&st, &id).await;
+        wait_for_text(&st, &id, "fake reply: hi").await;
+
+        let (code, body) = req(
+            &st,
+            Method::GET,
+            &format!("/api/sessions/{id}/chat/config"),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let options = body["options"].as_array().expect("options");
+        let seen: Vec<_> = options
+            .iter()
+            .map(|o| (o["id"].as_str().unwrap(), o["role"].as_str().unwrap()))
+            .collect();
+        assert_eq!(seen, [("mode", "mode"), ("model", "model")]);
+        assert_eq!(options[1]["name"], "Model");
+        assert_eq!(options[1]["current"], "fast");
+        assert_eq!(options[1]["options"][1]["id"], "smart");
+        assert_eq!(options[0]["current"], "ask");
+        assert_eq!(
+            options[0]["options"][0]["description"],
+            "Request permission before making changes"
+        );
+        st.chats.forget(&id);
+    }
+
+    #[tokio::test]
+    async fn chat_config_is_empty_when_not_live_and_404_for_an_unknown_card() {
+        let st = test_state();
+        let id = create_ui_card(&st, "hi").await;
+        let (code, body) = req(
+            &st,
+            Method::GET,
+            &format!("/api/sessions/{id}/chat/config"),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body, serde_json::json!({"options": []}));
+
+        for method in [Method::GET, Method::POST] {
+            let (code, _) = req(
+                &st,
+                method,
+                "/api/sessions/nope/chat/config",
+                serde_json::json!({"configId": "model", "value": "smart"}),
+            )
+            .await;
+            assert_eq!(code, StatusCode::NOT_FOUND);
+        }
+
+        // A card not live answers a write as the model route does: 409.
+        let (code, _) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/config"),
+            serde_json::json!({"configId": "model", "value": "smart"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::CONFLICT);
+        let (code, _) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/model"),
+            serde_json::json!({"id": "smart"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn chat_config_post_sends_the_agent_exactly_the_option_and_value() {
+        let st = test_state();
+        let id = create_ui_card(&st, "hi").await;
+        move_in_progress(&st, &id).await;
+        wait_live(&st, &id).await;
+        wait_for_text(&st, &id, "fake reply: hi").await;
+
+        let (code, body) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/config"),
+            serde_json::json!({"configId": "model", "value": "smart"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        // The reply is the refreshed list: the new model, the mode untouched.
+        let options = body["options"].as_array().expect("options");
+        assert_eq!(options.len(), 2);
+        assert_eq!(options[1]["id"], "model");
+        assert_eq!(options[1]["current"], "smart");
+        assert_eq!(options[0]["current"], "ask");
+
+        let (_, body) = req(
+            &st,
+            Method::GET,
+            &format!("/api/sessions/{id}/chat/config"),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(body["options"][1]["current"], "smart");
+        // One call reached the agent, and it took exactly model=smart.
+        agent_config(&st, &id, "config: mode=ask model=smart sets=1").await;
+        st.chats.forget(&id);
+    }
+
+    #[tokio::test]
+    async fn chat_config_post_rejects_an_unadvertised_option_or_value_and_sends_nothing() {
+        let st = test_state();
+        let id = create_ui_card(&st, "hi").await;
+        move_in_progress(&st, &id).await;
+        wait_live(&st, &id).await;
+        wait_for_text(&st, &id, "fake reply: hi").await;
+
+        for body in [
+            serde_json::json!({"configId": "nope", "value": "smart"}),
+            serde_json::json!({"configId": "model", "value": "nope"}),
+            // A value of another option is not this option's choice.
+            serde_json::json!({"configId": "model", "value": "code"}),
+        ] {
+            let (code, res) = req(
+                &st,
+                Method::POST,
+                &format!("/api/sessions/{id}/chat/config"),
+                body.clone(),
+            )
+            .await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{body}: {res}");
+            // The message names what was wrong: the option, or the value for a real option.
+            let want = if body["configId"] == "nope" {
+                "Unknown setting: nope"
+            } else {
+                "Unknown value for model: "
+            };
+            assert!(
+                res["message"].as_str().is_some_and(|m| m.starts_with(want)),
+                "{body}: {res}"
+            );
+        }
+        agent_config(&st, &id, "config: mode=ask model=fast sets=0").await;
+        st.chats.forget(&id);
+    }
+
+    #[tokio::test]
+    async fn chat_config_post_is_409_while_a_turn_is_open() {
+        let st = test_state();
+        let id = create_ui_card(&st, "slow please").await;
+        move_in_progress(&st, &id).await;
+        wait_live(&st, &id).await;
+        wait_for_text(&st, &id, "slow started").await;
+
+        let (code, body) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/config"),
+            serde_json::json!({"configId": "model", "value": "smart"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::CONFLICT, "{body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .is_some_and(|m| m.starts_with("Wait for the current turn to finish")),
+            "{body}"
+        );
+        // The old routes keep their own answer for the same state.
+        let (code, body) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/model"),
+            serde_json::json!({"id": "smart"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(
+            body["message"],
+            "Wait for the current turn to finish before changing the model."
+        );
+        // Neither write reached the agent: end the turn and ask it.
+        let (code, _) = req(
+            &st,
+            Method::POST,
+            &format!("/api/sessions/{id}/chat/stop"),
+            serde_json::Value::Null,
+        )
+        .await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            let (code, _) = req(
+                &st,
+                Method::POST,
+                &format!("/api/sessions/{id}/chat/message"),
+                serde_json::json!({"text": "which config"}),
+            )
+            .await;
+            if code == StatusCode::ACCEPTED {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the turn never ended");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        wait_for_text(&st, &id, "config: mode=ask model=fast sets=0").await;
+        st.chats.forget(&id);
+    }
+
+    #[tokio::test]
+    async fn chat_config_routes_refuse_a_foreign_origin_even_with_the_token() {
+        let st = test_state();
+        for method in [Method::GET, Method::POST] {
+            let request = Request::builder()
+                .method(method.clone())
+                .uri("/api/sessions/x/chat/config")
+                .header("Host", "127.0.0.1:7681")
+                .header("Origin", "https://evil.example")
+                .header("Authorization", format!("Bearer {}", st.token))
+                .header("Content-Type", "application/json")
+                .extension(crate::test_support::loopback_peer())
+                .body(axum::body::Body::from(
+                    serde_json::json!({"configId": "model", "value": "smart"}).to_string(),
+                ))
+                .unwrap();
+            let res = crate::state::router(st.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{method}");
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_config_follows_the_agents_profile() {
+        let st = test_state();
+        for (profile, want) in [
+            ("models-only", vec!["model"]),
+            ("mode-only", vec!["mode"]),
+            ("none", vec![]),
+        ] {
+            let id = create_profile_card(&st, profile).await;
+            move_in_progress(&st, &id).await;
+            wait_live(&st, &id).await;
+            let (code, body) = req(
+                &st,
+                Method::GET,
+                &format!("/api/sessions/{id}/chat/config"),
+                serde_json::Value::Null,
+            )
+            .await;
+            assert_eq!(code, StatusCode::OK, "{profile}: {body}");
+            let roles: Vec<_> = body["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|o| o["role"].as_str().unwrap().to_string())
+                .collect();
+            assert_eq!(roles, want, "{profile}");
+            st.chats.forget(&id);
+        }
     }
 
     #[tokio::test]

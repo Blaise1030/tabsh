@@ -106,6 +106,8 @@ mod tests {
             (Method::POST, "/api/sessions/x/chat/model"),
             (Method::GET, "/api/sessions/x/chat/modes"),
             (Method::POST, "/api/sessions/x/chat/mode"),
+            (Method::GET, "/api/sessions/x/chat/config"),
+            (Method::POST, "/api/sessions/x/chat/config"),
             (Method::GET, "/api/sessions/x/chat/approvals"),
             (Method::POST, "/api/sessions/x/chat/approvals"),
             (Method::POST, "/api/sessions/x/chat/start"),

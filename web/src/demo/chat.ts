@@ -4,7 +4,22 @@
 // gets the chunks after n; anything else gets `event: reset` with the
 // history's length, then all of it. Pure.
 
+import type { ChatConfigOption, ChatSelect } from '../app/chat/client.ts';
+
 export type DemoChunk = Record<string, unknown>;
+
+/** `GET` and `POST …/chat/config`: the demo's agent has its model list, as the `model` role. */
+export function demoConfig(models: ChatSelect): { options: ChatConfigOption[] } {
+  return {
+    options: [{ id: 'model', name: 'Model', role: 'model', current: models.current ?? '', options: models.options }],
+  };
+}
+
+/** `POST …/chat/config`: a model the list offers becomes the current one; answers the refreshed config. */
+export function demoSetConfig(models: ChatSelect, configId: unknown, value: unknown): { options: ChatConfigOption[] } {
+  if (configId === 'model' && models.options.some((o) => o.id === value)) models.current = value as string;
+  return demoConfig(models);
+}
 
 /** The position a `resume` asks for, or null when it can't be honoured. */
 function resumeAt(resume: string | null, epoch: string, length: number): number | null {

@@ -278,17 +278,39 @@ async fn list_sessions(State(st): State<AppState>) -> Result<Json<Vec<SessionInf
 /// When `TABSH_TEST_ACP=1`, a UI card's stored ACP command is
 /// `TABSH_CHAT_ACP` if that is non-empty, otherwise `fake-agent` on `PATH`.
 /// The page can still send the provider's real command; end-to-end tests
-/// never launch it.
-fn ui_test_acp_override(mode: &str) -> Option<String> {
-    if mode != "ui" || std::env::var("TABSH_TEST_ACP").ok().as_deref() != Some("1") {
+/// never launch it. A page-sent command that starts with `fake-agent`
+/// (`fake-agent --profile mode-only`) is kept, so a test picks a profile.
+fn ui_test_acp_override(mode: &str, given: Option<&str>) -> Option<String> {
+    test_acp_command(
+        mode,
+        given,
+        std::env::var("TABSH_TEST_ACP").ok().as_deref() == Some("1"),
+        std::env::var("TABSH_CHAT_ACP").ok().as_deref(),
+    )
+}
+
+fn test_acp_command(
+    mode: &str,
+    given: Option<&str>,
+    test_acp: bool,
+    chat_acp: Option<&str>,
+) -> Option<String> {
+    if mode != "ui" || !test_acp {
         return None;
     }
+    // A test picks the fake agent's profile through its arguments, so a
+    // command that is the fake agent, `fake-agent --profile mode-only`, stands.
+    if let Some(given) = given.map(str::trim)
+        && given.split_whitespace().next() == Some("fake-agent")
+    {
+        return Some(given.to_string());
+    }
     Some(
-        std::env::var("TABSH_CHAT_ACP")
-            .ok()
-            .map(|s| s.trim().to_string())
+        chat_acp
+            .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "fake-agent".to_string()),
+            .unwrap_or("fake-agent")
+            .to_string(),
     )
 }
 
@@ -387,13 +409,15 @@ fn create_card(st: &AppState, body: NewSession) -> Result<SessionInfo, ApiErr> {
         .as_deref()
         .and_then(|s| crate::board::resume_line(resume.as_deref(), None, Some(s)));
     // E2E sets `TABSH_TEST_ACP=1` so a UI card stores `fake-agent` (or
-    // `TABSH_CHAT_ACP`) instead of the provider command the page sent.
-    let test_acp = ui_test_acp_override(mode);
+    // `TABSH_CHAT_ACP`) instead of the provider command the page sent, unless
+    // that command is `fake-agent` with arguments, which a test uses to pick a
+    // profile and which stands (even over `TABSH_CHAT_ACP`).
     let given_acp = body
         .acp_command
         .as_deref()
         .map(str::trim)
         .filter(|c| !c.is_empty());
+    let test_acp = ui_test_acp_override(mode, given_acp);
     let acp_command = test_acp.as_deref().or(given_acp);
     let card = store::NewCard {
         cwd: body.cwd.as_deref(),
@@ -768,6 +792,49 @@ fn close(st: &AppState, id: &str) -> Result<Json<serde_json::Value>, StatusCode>
 mod tests {
     use super::*;
     use crate::test_support::test_state;
+
+    // Under `TABSH_TEST_ACP=1` a test picks the fake agent's profile through
+    // the command it sends (`fake-agent --profile mode-only`); any other
+    // command a page sends is still replaced, so no test launches a real agent.
+    #[test]
+    fn a_page_sent_fake_agent_command_survives_the_test_override() {
+        let swap = |given: Option<&str>, on: bool, mode: &str, chat_acp: Option<&str>| {
+            test_acp_command(mode, given, on, chat_acp)
+        };
+        // Kept, arguments and all.
+        assert_eq!(
+            swap(Some("fake-agent --profile mode-only"), true, "ui", None).as_deref(),
+            Some("fake-agent --profile mode-only")
+        );
+        assert_eq!(
+            swap(Some("  fake-agent  "), true, "ui", None).as_deref(),
+            Some("fake-agent")
+        );
+        // Replaced: a real agent, and a path or name that only looks like it.
+        for given in [
+            "npx --yes @agentclientprotocol/claude-agent-acp",
+            "fake-agentx --profile none",
+            "/tmp/fake-agent",
+            "sh -c fake-agent",
+            "fake-agent; touch /tmp/pwned",
+            "",
+        ] {
+            assert_eq!(
+                swap(Some(given), true, "ui", None).as_deref(),
+                Some("fake-agent"),
+                "{given:?}"
+            );
+        }
+        assert_eq!(swap(None, true, "ui", None).as_deref(), Some("fake-agent"));
+        // `TABSH_CHAT_ACP` still stands in for a command that is not the fake's.
+        assert_eq!(
+            swap(Some("npx claude"), true, "ui", Some(" my-fake ")).as_deref(),
+            Some("my-fake")
+        );
+        // Off, or not a UI card: the page's command stands.
+        assert_eq!(swap(Some("fake-agent"), false, "ui", None), None);
+        assert_eq!(swap(Some("fake-agent"), true, "tui", None), None);
+    }
 
     // Closing a tab waits out a start of its shell: on the blocking pool, so
     // the worker that took the request moves on.
