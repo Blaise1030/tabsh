@@ -74,6 +74,8 @@ jobs:
           name: binary-${{ matrix.target }}
           path: tabsh-*.tar.gz*
 
+  # The only CI e2e run: PRs run e2e locally instead. The full suite gates
+  # publishing — `publish` needs this job — so a failure stops the release.
   e2e:
     name: Full E2E before release
     needs: check
@@ -86,15 +88,22 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build the daemon
-        working-directory: .
-        run: cargo build --locked
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      # The daemon embeds the app it serves. The specs drive a development
+      # build of it, which prints Solid's dev diagnostics (the fixture fails a
+      # spec on one); the committed embedded app stays the production build.
+      - name: Build the app with Solid's development build
+        run: npm run build:dev
+      # The spec drives the real daemon, so build it next — at the repo root,
+      # not the job's web/ default.
+      - name: Build the daemon
+        working-directory: .
+        run: cargo build --locked
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
         env:
@@ -121,7 +130,6 @@ jobs:
       - run: npm run check
       - run: npm run lint
       - run: npm test
-      - run: node --test ../.github/scripts/select-e2e.test.mjs
       - run: npm run build
       # The build also writes the daemon's embedded copy of the app.
       - name: Check the daemon's copy of the app page
