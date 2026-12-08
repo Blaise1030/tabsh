@@ -236,7 +236,7 @@ Nesting is the riskiest part (outer dismiss, Esc order); F5.6 makes it a test. F
 
 ### Fake agents and profiles
 
-Both fakes (`web/e2e/fake-agent.py`, and the copy in `src/chat/acp.rs:690-810`) gain the options below, chosen by an argument in the stored ACP command (`fake-agent --profile models-only`, which `TABSH_CHAT_ACP` already allows). `full` is the default.
+Both fakes (`web/e2e/fake-agent.py`, and the copy in `src/chat/acp.rs:690-810`) gain the options below, chosen by an argument in the stored ACP command (`fake-agent --profile models-only`). Today `ui_test_acp_override` (`src/sessions/mod.rs:282`) replaces any command the page sends under `TABSH_TEST_ACP=1`, so it changes to keep a page-sent command that starts with `fake-agent` (test-only). `full` is the default.
 
 | Profile | Options |
 |---|---|

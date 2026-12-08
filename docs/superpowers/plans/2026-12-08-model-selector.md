@@ -7,14 +7,13 @@
 ```mermaid
 graph LR
   S1["S1 model popover (skeleton)"] --> S2["S2 search and vendors"]
-  S1 --> S3["S3 reasoning"]
-  S1 --> S4["S4 Fast and Ultracode"]
-  S4 --> S5["S5 permissions and Allow all"]
-  S3 --> S6["S6 busy turns, agent changes"]
-  S5 --> S6
+  S1 --> S3["S3 reasoning (+ kit wrapper)"]
+  S3 --> S4["S4 Fast and Ultracode"]
+  S4 --> S5["S5 permissions, Allow all, busy turns"]
+  S5 --> S6["S6 the agent's own changes"]
 ```
 
-**Order.** S1 first. S2, S3 and S4 then run in parallel (each stacked on S1's branch). S5 follows S4, S6 follows S3 and S5. S1 keeps the old mode Select and Approvals button, so nothing is lost between merges; S5 removes them when the Permissions popover that replaces them exists. Two changes to the spec's criteria, made when planning: F1.1's "and no Agent mode combobox and no Approvals button" became its own criterion **F5.8** (in S5), and **F1.5** (the Permissions-only button) is built in S5, which owns the bottom bar's Permissions button. F1.18's test is settled: a unit test of a pure `demoConfig`.
+**Order.** S1 first. S2 and S3 then run in parallel off S1 (S2 touches the rail only; S3 creates the kit wrapper the later slices use). Then S4 on S3, S5 on S4, S6 on S5. S1 keeps the old mode Select and Approvals button, and the new trigger stays disabled while a turn is open, as the old Model button is, so nothing is lost between merges; S5 removes the old controls and, in the same slice, makes the popover open during a turn with Allow all working (F6.1), so Allow all is never unreachable mid-turn. Changes made to the spec's criteria while planning (reviewed by a fresh reader, see the review notes at the end): F1.1's "and no Agent mode combobox and no Approvals button" became its own criterion **F5.8**; **F1.5** (the Permissions-only button) is built in S5; **F6.1** moved to S5; F1.18's test is a unit test of a pure `demoConfig`. The fake agents' echo of the agent's current options is one line listing every option (`config: model=…; effort=…`), built in S1 and extended by the slice that adds an option.
 
 **Shared seams** (several slices edit them; whoever merges second rebases): `web/src/app/chat/model-popover.tsx`, `web/e2e/chat-ui.spec.ts`, `web/e2e/fake-agent.py` and the fake agent in `src/chat/acp.rs` (each slice adds its own options), `docs/architecture.md`.
 
@@ -43,10 +42,10 @@ graph LR
   - F1.18: Given the landing-page demo, when its daemon is asked `GET` or `POST …/chat/config`, then it answers with its model list as a `model` role, so the demo keeps its button, and Allow all keeps working through its `approvals` answer. (unit, settled in the plan: the answer is built by a pure `demoConfig(models)` in `web/src/demo/chat.ts`, tested in `chat.test.ts`; `daemon.ts` only calls it)
 - End-to-end test: web/e2e/chat-ui.spec.ts: open a UI card on the fake agent (`full` profile) → one button "Model" with the mark, label and chevron → click: dialog "Model", focus in "Search models", four models, current checked → pick "smart" → dialog closes, button shows it, next prompt echoes `config: model=smart`. Then the `mode-only` profile (button shows the mode name) and the config route stubbed to 404 (model list still works).
 - Unit tests: `triggerLabel` (F1.2, F1.3, F1.4) and `legacyOptions` (F1.16) in `config-roles.test.ts`; `demoConfig` (F1.18) in `demo/chat.test.ts`; Rust: `parse_config_options` roles (F1.17), the `GET`/`POST …/chat/config` route tests (F1.10–F1.13), the guard list (F1.14), the unchanged old-route tests (F1.15)
-- Touches: `src/chat/{models,acp,manager,routes}.rs` (config list, `config`, `set_config`, the two routes; old setters become wrappers; the embedded fake gains profiles), `src/state.rs`, `web/src/app/chat/{client,panel}.ts(x)`, NEW `config-roles.ts`, NEW `model-popover.tsx` (model list part; replaces the Model popover of `select-picker.tsx`, whose mode Select stays), `web/src/demo/{chat,daemon}.ts`, `web/e2e/{chat-ui.spec.ts,fake-agent.py}`, `docs/architecture.md`
+- Touches: `src/chat/{models,acp,manager,routes}.rs` (config list, `config`, `set_config`, the two routes; old setters become wrappers; the embedded fake gains profiles), `src/state.rs`, `src/sessions/mod.rs` (`ui_test_acp_override`: under `TABSH_TEST_ACP=1` a page-sent command that starts with `fake-agent` is kept, so a test picks a profile with `fake-agent --profile mode-only`; one Rust unit test), `web/src/app/chat/{client,panel}.ts(x)`, NEW `config-roles.ts`, NEW `model-popover.tsx` (model list part; replaces the Model popover of `select-picker.tsx`, whose mode Select stays), `web/src/demo/{chat,daemon}.ts`, `web/e2e/{chat-ui.spec.ts,fake-agent.py}`, `docs/architecture.md`
 - Builds: Daemon shapes (all but the `ConfigOptions` agent event); `ChatConfigOption`, `fetchConfig`, `postConfig`, `legacyOptions`, `configRoles`, `triggerLabel`; `ModelPopover` (trigger and model list); fake profiles `full`, `models-only`, `mode-only`, `none`
 - Owner: the maintainer  ·  Shared seams: the list above
-- Not in this slice: The vendor rail, reasoning, Standard | Fast, Ultracode, Permissions and the retirement of the old mode Select and Approvals button (S2 to S5); the agent's own `config_option_update` (S6)
+- Not in this slice: The vendor rail, reasoning, Standard | Fast, Ultracode, Permissions and the retirement of the old mode Select and Approvals button (S2 to S5); opening the popover during a turn (S5: until then the trigger is disabled during a turn, as the old Model button is); the agent's own `config_option_update` (S6)
 - Done when: every criterion above has a passing test, the end-to-end test passes, the required checks are green (each PR states the committed build's file count and bytes before and after), and the PR links this item
 
 ## Slice 2: Search models and filter them by vendor
@@ -91,7 +90,7 @@ graph LR
 ## Slice 4: Pick Standard or Fast, and turn Ultracode on
 
 - Tracker: <filled in when tracked>
-- Depends on: S1
+- Depends on: S3 (the kit's segmented control; the per-model option sets of the fake agents)
 - Flow: user picks "Fast" → sees it selected; flips Ultracode → sees it on
 - Acceptance criteria:
   - F4.1: Given a speed option, when the dialog is open, then the bottom bar shows radios "Standard" and "Fast" with the agent's current value checked. (e2e)
@@ -109,10 +108,10 @@ graph LR
 - Not in this slice: the Permissions button that shares the bar (S5)
 - Done when: every criterion above has a passing test, the end-to-end test passes, the required checks are green (each PR states the committed build's file count and bytes before and after), and the PR links this item
 
-## Slice 5: Change permissions and Allow all from the popover
+## Slice 5: Change permissions and Allow all from the popover, also during a turn
 
 - Tracker: <filled in when tracked>
-- Depends on: S1, S4 (the bottom bar)
+- Depends on: S4 (which is on S3 and S1)
 - Flow: user clicks the "Ask" button in the bottom bar → sees a "Permissions" popover with one icon segment per mode and the current mode's caption; picks one → the button and caption change
 - Acceptance criteria:
   - F1.5: Given an agent that advertises neither model nor mode, or a chat not live yet, when the composer renders, then the button shows, labelled "Permissions", and its dialog holds only the bottom bar with the Allow all switch. (e2e, `none` profile) *This keeps Allow all reachable for every agent, as the Approvals button is today.*
@@ -124,29 +123,29 @@ graph LR
   - F5.6: Given the Permissions popover is open inside the dialog, when the user presses Esc, then only the Permissions popover closes; when the user clicks inside it, then the dialog stays open. (e2e)
   - F5.7: Given a mode id or name matching `bypass`, `full` or `yolo` as a whole word, then `modeIcon` returns `shieldOff`; every other result is as today. (unit: `mode-icon.test.ts`)
   - F5.8: Given a live agent advertising a model option, when the composer renders, then the toolbar has no "Agent mode" combobox and no "Approvals" button. (e2e, fake agent) *Split from F1.1 by the plan: the old controls stay until the Permissions popover that replaces them exists.*
-- End-to-end test: web/e2e/chat-ui.spec.ts: `full` profile → bottom-bar button "Permissions" shows the mode name and icon → click: popover with Ask/Code/Plan radios and the caption → pick Plan → agent receives the mode option's id, button and caption change → Esc closes only the popover; a click inside keeps the dialog → switch "Allow all permission requests" on → the trigger wears shield-off with `data-auto="true"` and a permission request is answered without asking (the existing flow, moved) → the old "Agent mode" combobox and "Approvals" button are gone → `none` profile: trigger "Permissions" with only the switch.
+  - F6.1: Given a turn is open, when the user clicks the button, then the dialog opens; the model rows, reasoning radios, Standard | Fast, Ultracode and mode segments are disabled with the hint "Wait for the current turn to finish"; the Allow all switch is enabled. (e2e: a `slow` prompt, as the fake agent has today)
+- End-to-end test: web/e2e/chat-ui.spec.ts: `full` profile → bottom-bar button "Permissions" shows the mode name and icon → click: popover with Ask/Code/Plan radios and the caption → pick Plan → agent receives the mode option's id, button and caption change → Esc closes only the popover; a click inside keeps the dialog → switch "Allow all permission requests" on → the trigger wears shield-off with `data-auto="true"` and a permission request is answered without asking (the existing flow, moved) → send the `slow` prompt and open the popover: model rows, reasoning, Standard | Fast, Ultracode and mode segments are disabled with the hint, Allow all is enabled → the old "Agent mode" combobox and "Approvals" button are gone → `none` profile: trigger "Permissions" with only the switch.
 - Unit tests: `modeIcon` (F5.7) in `mode-icon.test.ts`, whose three expectations change from `bot` to `shieldOff`
 - Touches: `web/src/app/chat/{model-popover.tsx,panel.tsx,mode-icon.ts}`; DELETES `select-picker.tsx` and `approvals-toggle.tsx`; `web/e2e/chat-ui.spec.ts` (the mode and Approvals tests move), `docs/architecture.md`
 - Builds: the Permissions button and nested popover, Allow all inside it, `shieldOff` in `ModeIcon`
 - Owner: the maintainer  ·  Shared seams: the list above
-- Not in this slice: busy-turn disabling and the agent's own mode changes (S6)
+- Not in this slice: the agent's own mode changes (S6)
 - Done when: every criterion above has a passing test, the end-to-end test passes, the required checks are green (each PR states the committed build's file count and bytes before and after), and the PR links this item
 
-## Slice 6: See the controls wait during a turn, and see the agent's own changes
+## Slice 6: See the changes the agent makes itself
 
 - Tracker: <filled in when tracked>
-- Depends on: S1, S3, S4, S5
-- Flow: user opens the popover during a turn → sees the agent-backed controls disabled and Allow all working; the agent changes its own mode → sees it after the turn
+- Depends on: S5
+- Flow: the agent changes its own mode → sees it after the turn
 - Acceptance criteria:
-  - F6.1: Given a turn is open, when the user clicks the button, then the dialog opens; the model rows, reasoning radios, Standard | Fast, Ultracode and mode segments are disabled with the hint "Wait for the current turn to finish"; the Allow all switch is enabled. (e2e: a `slow` prompt, as the fake agent has today)
   - F6.2: Given the agent sends `config_option_update` with the card's ACP session id, when `GET …/chat/config` is called, then it reflects the update. (Rust route test, embedded fake agent)
   - F6.3: Given the agent sends `config_option_update` with another ACP session id (a subagent's), when `GET …/chat/config` is called, then it is unchanged. (Rust route test)
   - F6.4: Given a turn ends, when the client reloads the config, then the button and the Permissions caption show what the agent now reports. (e2e: the fake prompt `flip mode` changes the mode and sends the update)
   - F6.5: Given a `config_option_update`, then the transcript holds the same `unknown` chunk it holds today. (Rust unit)
-- End-to-end test: web/e2e/chat-ui.spec.ts: send the `slow` prompt → open the popover: model rows, reasoning, Standard | Fast, Ultracode and mode segments disabled with the hint, Allow all enabled → turn ends → send `flip mode` → the button and the Permissions caption show the agent's new mode.
+- End-to-end test: web/e2e/chat-ui.spec.ts: send the `flip mode` prompt → when the turn ends the button and the Permissions caption show the agent's new mode.
 - Unit tests: Rust: `config_option_update` for the card's session updates `GET …/chat/config` (F6.2), for another session id leaves it unchanged (F6.3), and the transcript still holds the `unknown` chunk (F6.5)
-- Touches: `src/chat/{acp,manager}.rs` (`AcpEvent::ConfigOptions`, `apply_event`), `web/src/app/chat/model-popover.tsx`, `web/e2e/{chat-ui.spec.ts,fake-agent.py}`, `src/chat/acp.rs` (embedded fake: `flip mode`, a foreign-session update)
-- Builds: `AcpEvent::ConfigOptions`, the busy state of every agent-backed control
+- Touches: `src/chat/{acp,manager}.rs` (`AcpEvent::ConfigOptions`, `apply_event`), `web/src/app/chat/model-popover.tsx` (reload when a turn ends), `web/e2e/{chat-ui.spec.ts,fake-agent.py}`, `src/chat/acp.rs` (embedded fake: `flip mode`, a foreign-session update)
+- Builds: `AcpEvent::ConfigOptions`
 - Owner: the maintainer  ·  Shared seams: the list above
 - Not in this slice: nothing: last slice
 - Done when: every criterion above has a passing test, the end-to-end test passes, the required checks are green (each PR states the committed build's file count and bytes before and after), and the PR links this item
@@ -203,8 +202,12 @@ Merge only: merging updates the release PR, and the release workflow publishes e
 | F5.6 | S5 |
 | F5.7 | S5 |
 | F5.8 | S5 |
-| F6.1 | S6 |
+| F6.1 | S5 |
 | F6.2 | S6 |
 | F6.3 | S6 |
 | F6.4 | S6 |
 | F6.5 | S6 |
+
+## Review notes
+
+A reader with no context read this plan against the spec and the code. Fixed: Allow all could have been unreachable mid-turn between S5 and S6 (F6.1 moved into S5, and S1 keeps its trigger disabled during a turn); the e2e profiles could not be chosen per test because `ui_test_acp_override` replaces the page's command (S1 changes it); S4 and S5 needed the kit wrapper S3 builds (the chain is now S1, S3, S4, S5, S6); the fake agents' echo line is defined in S1. Confirmed in code: the old Model popover and the mode Select are separate components (`ModelSelector`, `ModeSelect`, sharing only `chatSelect`), so S1 can replace one and keep the other. **Left for the owner:** S1 is large (Rust roles and two routes, the client, the popover, the demo, the legacy fallback, the fake profiles). The reader's smaller split is S1a (the new popover on the old `…/chat/models` routes, web only) then S1b (the config route, roles and the label with reasoning); it costs a throwaway wiring in S1a. Recommended: keep S1 as one slice.
