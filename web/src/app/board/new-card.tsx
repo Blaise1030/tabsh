@@ -584,8 +584,7 @@ export function NewCard(): JSX.Element {
           {editing() ? 'compose' : step()}
         </span>
         <div class={cn('flex min-w-0 flex-col gap-1.5', (step() !== 'pick' || editing()) && 'hidden')}>
-          <header class="flex items-center justify-between gap-2">
-            <h2 class="m-0 text-sm font-medium">New card</h2>
+          <header class="flex items-center justify-end">
             <Button variant="ghost" size="icon-sm" value="cancel" aria-label="Close" ref={listen('click', close)}>
               {icons.close()}
             </Button>

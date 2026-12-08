@@ -98,8 +98,8 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
                     </span>
                     <Button
                       variant="ghost"
-                      size="sm"
-                      class="h-6 shrink-0 px-1.5 text-xs opacity-0 group-hover:opacity-100 group-data-highlighted/command-item:opacity-100"
+                      size="icon-xs"
+                      class="shrink-0 opacity-0 group-hover:opacity-100 group-data-highlighted/command-item:opacity-100"
                       aria-label={`Remove ${project.name}`}
                       ref={listen('click', (e) => {
                         e.preventDefault();
@@ -107,7 +107,7 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
                         props.onRemove(project.path);
                       })}
                     >
-                      Remove
+                      {icons.trash()}
                     </Button>
                   </CommandItem>
                 )}
