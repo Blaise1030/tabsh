@@ -4,7 +4,18 @@
 // is lost, or an error stays silent.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type ChatChunk, errorNotice, failureText, feedSse, postFailure, settingFailure } from './client.ts';
+import {
+  type ChatChunk,
+  errorNotice,
+  failureText,
+  feedSse,
+  postFailure,
+  settingFailure,
+  toolOutputFields,
+  toolOutputPath,
+} from './client.ts';
+import { applyChunks, emptyTranscript } from './thread.ts';
+import { outputText, standInAts } from './tool.ts';
 
 const chunks = (fed: ReturnType<typeof feedSse>): ChatChunk[] =>
   fed.events.flatMap((e) => (e.kind === 'chunk' ? [e.chunk] : []));
@@ -98,4 +109,44 @@ test('settingFailure shows the daemon reason for a turn-open 409, and the usual 
   assert.equal(settingFailure(409, '{"message":"  "}'), postFailure(409));
   assert.equal(settingFailure(400, JSON.stringify({ message: 'Unknown setting: x' })), 'Unknown setting: x');
   assert.equal(settingFailure(502, ''), failureText(502, ''));
+});
+
+// X2.1: one request per `at`, for the card in the path; the id and `at` are encoded.
+test('toolOutputPath asks the card for one position', () => {
+  assert.equal(toolOutputPath('card-1', '7f3a-2:1042'), '/api/sessions/card-1/chat/output?at=7f3a-2%3A1042');
+  assert.equal(toolOutputPath('a/b', 'x&y=1'), '/api/sessions/a%2Fb/chat/output?at=x%26y%3D1');
+});
+
+// X2.6: the answer holds only `content` and `rawOutput`, whichever were recorded.
+test('toolOutputFields keeps only the output fields of an answer', () => {
+  assert.deepEqual(toolOutputFields({ content: [1], rawOutput: 'r', extra: 'x' }), { content: [1], rawOutput: 'r' });
+  assert.deepEqual(toolOutputFields({ rawOutput: 'r' }), { rawOutput: 'r' });
+  assert.deepEqual(toolOutputFields({}), {});
+  assert.deepEqual(toolOutputFields({ content: null }), {});
+  assert.throws(() => toolOutputFields(null));
+  assert.throws(() => toolOutputFields([]));
+  assert.throws(() => toolOutputFields('text'));
+});
+
+// X3.3: a stream that dropped and came back is sent what it missed as a
+// replay. The row held that field inline, so the stand-in replaces it: the row
+// has output to fetch, and holds no old text beside it.
+test('a resumed stream whose missed chunks are stand-ins replaces the inline field of an open row', () => {
+  const live = feedSse(
+    '',
+    'id: e-1:2\ndata: {"type":"tool_call","session_id":"s","tool_call":{"toolCallId":"t","title":"Run","status":"in_progress","content":[{"type":"content","content":{"type":"text","text":"first text"}}]}}\n\n',
+  );
+  const before = applyChunks(emptyTranscript(), chunks(live), 'e-1:2');
+  assert.equal(outputText(before.lines[0]!.chunk.tool_call), 'first text');
+  assert.deepEqual(standInAts(before.lines[0]!.chunk.tool_call), []);
+
+  const resumed = feedSse(
+    '',
+    'id: e-1:3\ndata: {"type":"tool_call_update","session_id":"s","tool_call":{"toolCallId":"t","status":"completed","content":{"tabsh_elided":{"at":"e-1:3"}}}}\n\n',
+  );
+  const after = applyChunks(before, chunks(resumed), 'e-1:3');
+  const row = after.lines[0]!.chunk.tool_call;
+  assert.deepEqual(standInAts(row), ['e-1:3']);
+  assert.equal(outputText(row), null, 'the first text is gone, not shown beside the new');
+  assert.equal(after.lines.length, 1, 'one row, merged');
 });
