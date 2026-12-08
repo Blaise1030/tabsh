@@ -65,7 +65,7 @@ function loadDiffs(): void {
     },
     (err) => {
       console.error(err);
-      diffsRequested = false; // a later list tries again
+      diffsRequested = false; // tried again the next time a card's list goes from no patch to one
     },
   );
 }

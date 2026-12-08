@@ -1016,6 +1016,27 @@ test('F1.3: Refresh redraws a file whose diff was already shown', async ({ page 
   });
 });
 
+// Content and names are data: a changed line or a file name with markup in it is shown as
+// text, never run or built into elements (the app never puts file content through innerHTML).
+test('a changed line and a file name with markup are shown as text', async ({ page }) => {
+  test.setTimeout(60_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    seedBase(repo);
+    writeFileSync(path.join(repo, 'tag<b>.txt'), 'safe\n');
+    runGit(repo, 'add', '.');
+    runGit(repo, 'commit', '-qm', 'a file named with markup');
+    runGit(repo, 'push', 'origin', 'main');
+    const id = await openNewCard(page, repo, 'Markup', true);
+    const payload = '</div><img src=x onerror="window.__pwned=1"><script>window.__pwned=1</script>';
+    writeFileSync(path.join(wtOf(daemon, id), 'tag<b>.txt'), `safe\n${payload}\n`);
+    await pickPanelEntry(page, 'Pull request');
+    const row = changeRow(page, 'tag<b>.txt');
+    await expect(diffLine(row, 'change-addition')).toHaveText(payload, { timeout: 20_000 });
+    expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+    await expect(row.locator('img, script, b')).toHaveCount(0);
+  });
+});
+
 // F1.3: an answer for another card, held back until it is out of date, is not shown.
 test("F1.3: another card's late answer does not replace the one on screen", async ({ page }) => {
   test.setTimeout(90_000);

@@ -531,6 +531,23 @@ pub(crate) fn capped_output(cmd: &mut Command, cap: usize) -> std::io::Result<(V
     Ok((out, more))
 }
 
+/// A diff cut into its files' sections, each from its `diff --git ` line. Only a line that
+/// starts with that text begins one: a changed line holding it starts with ` `, `+` or `-`.
+fn split_sections(text: &str) -> Vec<&str> {
+    let mut starts: Vec<usize> = Vec::new();
+    if text.starts_with("diff --git ") {
+        starts.push(0);
+    }
+    starts.extend(text.match_indices("\ndiff --git ").map(|(i, _)| i + 1));
+    let ends = starts.iter().skip(1).copied().chain([text.len()]);
+    starts
+        .iter()
+        .copied()
+        .zip(ends)
+        .map(|(s, e)| &text[s..e])
+        .collect()
+}
+
 /// The path a patch section is for, from the text after its `diff --git `: the new name
 /// of a rename, else the name both sides share. `None` for a name git quoted.
 fn section_path(section: &str) -> Option<String> {
@@ -546,18 +563,29 @@ fn section_path(section: &str) -> Option<String> {
 
 /// The unified diff of the tracked changes since `fork`, for the files in `files`, in
 /// path order. Git is read through `PATCH_BUDGET`; a section the cap cuts is dropped,
-/// and so is every later one. No driver the repo names (`diff.external`, `textconv`) and
-/// no `fsmonitor` runs.
+/// and so is every later one. Git is told not to run an external diff, a `textconv` or
+/// `fsmonitor` command, and to ignore the user's prefix and blank-line diff settings. A
+/// clean or smudge filter a repo's config names is not disabled (as for the calls above),
+/// and a path git quotes (a tab, a `"`, a `\`) has no section here.
 fn tracked_patch(worktree: &Path, fork: &str, files: &[ChangedFile]) -> std::io::Result<String> {
     let mut cmd = Command::new("git");
     cmd.args(["--no-pager", "--no-optional-locks", "-C"])
         .arg(worktree)
         .args(["-c", "core.fsmonitor=false", "-c", "core.quotePath=false"])
+        // Whatever the user's config says about prefixes and blank context lines.
+        .args([
+            "-c",
+            "diff.suppressBlankEmpty=false",
+            "-c",
+            "diff.mnemonicPrefix=false",
+        ])
         .args([
             "diff",
             "--no-ext-diff",
             "--no-textconv",
             "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             "-M",
             fork,
             "--",
@@ -569,22 +597,18 @@ fn tracked_patch(worktree: &Path, fork: &str, files: &[ChangedFile]) -> std::io:
 fn patch_from(cmd: &mut Command, files: &[ChangedFile]) -> std::io::Result<String> {
     let (bytes, more) = capped_output(cmd, PATCH_BUDGET)?;
     let text = String::from_utf8_lossy(&bytes);
-    let mut parts: Vec<&str> = text.split("diff --git ").skip(1).collect();
+    let mut parts = split_sections(&text);
     if more {
         parts.pop();
     }
     let wanted: std::collections::HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
     let mut kept: Vec<(String, &str)> = parts
         .into_iter()
-        .filter_map(|s| Some((section_path(s)?, s)))
+        .filter_map(|s| Some((section_path(s.strip_prefix("diff --git ")?)?, s)))
         .filter(|(p, _)| wanted.contains(p.as_str()))
         .collect();
     kept.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(kept.iter().fold(String::new(), |mut acc, (_, s)| {
-        acc.push_str("diff --git ");
-        acc.push_str(s);
-        acc
-    }))
+    Ok(kept.iter().map(|(_, s)| *s).collect())
 }
 
 /// `git diff --name-status -z -M` as files. A rename is `R`; a copy, a type
@@ -1040,9 +1064,15 @@ mod tests {
     }
     /// The sections of a patch, each without its leading `diff --git `.
     fn sections(patch: &str) -> Vec<&str> {
-        patch
-            .split("diff --git ")
-            .filter(|s| !s.is_empty())
+        let mut starts: Vec<usize> = patch
+            .match_indices("diff --git ")
+            .map(|(i, _)| i)
+            .filter(|&i| i == 0 || patch.as_bytes()[i - 1] == b'\n')
+            .collect();
+        starts.push(patch.len());
+        starts
+            .windows(2)
+            .map(|w| &patch[w[0] + "diff --git ".len()..w[1]])
             .collect()
     }
     #[test]
@@ -1086,6 +1116,55 @@ mod tests {
         // Untracked files have no section here (the file list still names them).
         assert!(!c.patch.contains("loose.txt"));
         assert!(c.files.iter().any(|f| f.path == "loose.txt"));
+    }
+    #[test]
+    fn a_changed_line_that_mentions_a_diff_header_does_not_split_its_file() {
+        let (repo, wt) = repo_and_worktree(|r| {
+            std::fs::write(r.join("doc.txt"), "x\n").unwrap();
+            std::fs::write(r.join("zzz.txt"), "z\n").unwrap();
+        });
+        // Added lines holding the header text, mid-line and as a whole line.
+        std::fs::write(
+            wt.join("doc.txt"),
+            "x\nsee diff --git a/zzz.txt b/zzz.txt now\ndiff --git a/forged b/forged\nlast\n",
+        )
+        .unwrap();
+        std::fs::write(wt.join("zzz.txt"), "z\nmore\n").unwrap();
+        let c = changed_files(&repo, &wt).unwrap();
+        let parts = sections(&c.patch);
+        let heads: Vec<&str> = parts.iter().map(|s| s.lines().next().unwrap()).collect();
+        assert_eq!(
+            heads,
+            vec!["a/doc.txt b/doc.txt", "a/zzz.txt b/zzz.txt"],
+            "{}",
+            c.patch
+        );
+        // doc.txt's section keeps every added line, to its last.
+        assert!(parts[0].contains("\n+see diff --git a/zzz.txt b/zzz.txt now\n"));
+        assert!(parts[0].contains("\n+diff --git a/forged b/forged\n"));
+        assert!(parts[0].trim_end().ends_with("+last"), "{}", parts[0]);
+        assert!(parts[1].trim_end().ends_with("+more"));
+    }
+    #[test]
+    fn the_patch_does_not_depend_on_the_users_diff_config() {
+        let (repo, wt) =
+            repo_and_worktree(|r| std::fs::write(r.join("f.txt"), "a\n\nb\n").unwrap());
+        for (key, value) in [
+            ("diff.noprefix", "true"),
+            ("diff.mnemonicPrefix", "true"),
+            ("diff.suppressBlankEmpty", "true"),
+        ] {
+            git(&repo, &["config", key, value]);
+        }
+        std::fs::write(wt.join("f.txt"), "a\n\nb\nc\n").unwrap();
+        let c = changed_files(&repo, &wt).unwrap();
+        // The a/ and b/ prefixes, and a blank context line written as a lone space.
+        assert!(
+            c.patch.starts_with("diff --git a/f.txt b/f.txt\n"),
+            "{}",
+            c.patch
+        );
+        assert!(c.patch.contains("\n a\n \n b\n+c\n"), "{:?}", c.patch);
     }
     #[test]
     fn git_runs_no_driver_the_repo_names_to_make_the_patch() {
