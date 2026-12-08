@@ -305,7 +305,7 @@ export function ChatPanel(props: {
         </MessageScrollerViewport>
         <MessageScrollerButton />
       </MessageScroller>
-      <div class="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pb-[max(.75rem,env(safe-area-inset-bottom))]">
+      <div class="mx-auto flex w-full max-w-4xl flex-col gap-2 px-4 pb-[max(.75rem,env(safe-area-inset-bottom))]">
         <Show when={queue().length}>
           <Queue items={queue()} />
         </Show>
