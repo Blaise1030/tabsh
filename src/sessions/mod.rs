@@ -409,7 +409,9 @@ fn create_card(st: &AppState, body: NewSession) -> Result<SessionInfo, ApiErr> {
         .as_deref()
         .and_then(|s| crate::board::resume_line(resume.as_deref(), None, Some(s)));
     // E2E sets `TABSH_TEST_ACP=1` so a UI card stores `fake-agent` (or
-    // `TABSH_CHAT_ACP`) instead of the provider command the page sent.
+    // `TABSH_CHAT_ACP`) instead of the provider command the page sent, unless
+    // that command is `fake-agent` with arguments, which a test uses to pick a
+    // profile and which stands (even over `TABSH_CHAT_ACP`).
     let given_acp = body
         .acp_command
         .as_deref()

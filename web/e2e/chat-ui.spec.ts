@@ -320,6 +320,24 @@ test('one Model button opens the model dialog and picks a model', async ({ page,
   await expect(dialog.getByRole('option', { name: 'Fast' })).not.toHaveAttribute('aria-current', 'true');
 });
 
+// A write the daemon refuses because a turn opened since the page last looked
+// says why, not "This card already has a terminal running."
+test('a model pick refused for an open turn shows the daemon reason', async ({ page, daemon, project }) => {
+  const reason = 'Wait for the current turn to finish before changing the setting.';
+  await page.route('**/api/sessions/*/chat/config', (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 409, json: { message: reason } })
+      : route.continue(),
+  );
+  await openApp(page, daemon);
+  await openUiCard(page, project, 'Say hello');
+  await chat(page).getByRole('button', { name: 'Model' }).click();
+  await page.getByRole('dialog', { name: 'Model' }).getByRole('option', { name: 'Smart' }).click();
+  await expect(chat(page)).toContainText(reason);
+  await expect(chat(page)).not.toContainText('already has a terminal');
+  await expect(chat(page).getByRole('button', { name: 'Model' })).toContainText('Fast');
+});
+
 // F1.9: a model row shows the agent's description when it sent one.
 test('a model row shows the description the agent sent', async ({ page, daemon, project }) => {
   await page.route('**/api/sessions/*/chat/config', async (route) => {

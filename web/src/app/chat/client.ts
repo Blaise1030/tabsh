@@ -101,6 +101,20 @@ export function failureText(status: number, body: string): string {
   return postFailure(status);
 }
 
+// What to show when a settings call fails. A 409 whose body names a reason
+// (a turn is open) shows it; a bare 409 is the terminal claim, with its own copy.
+export function settingFailure(status: number, body: string): string {
+  if (status === 409) {
+    try {
+      const message = (JSON.parse(body) as { message?: unknown }).message;
+      if (typeof message === 'string' && message.trim()) return message;
+    } catch {
+      // No JSON body: the terminal claim.
+    }
+  }
+  return failureText(status, body);
+}
+
 export async function postMessage(sessionId: string, text: string): Promise<void> {
   await postChat(sessionId, 'message', { text });
 }
@@ -180,7 +194,7 @@ export async function postConfig(sessionId: string, configId: string, value: str
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ configId, value }),
   });
-  if (!res.ok) throw new ApiError(failureText(res.status, await res.text()), res.status);
+  if (!res.ok) throw new ApiError(settingFailure(res.status, await res.text()), res.status);
   return ((await res.json()) as { options: ChatConfigOption[] }).options;
 }
 

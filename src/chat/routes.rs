@@ -1178,6 +1178,16 @@ mod tests {
             )
             .await;
             assert_eq!(code, StatusCode::BAD_REQUEST, "{body}: {res}");
+            // The message names what was wrong: the option, or the value for a real option.
+            let want = if body["configId"] == "nope" {
+                "Unknown setting: nope"
+            } else {
+                "Unknown value for model: "
+            };
+            assert!(
+                res["message"].as_str().is_some_and(|m| m.starts_with(want)),
+                "{body}: {res}"
+            );
         }
         agent_config(&st, &id, "config: mode=ask model=fast sets=0").await;
         st.chats.forget(&id);

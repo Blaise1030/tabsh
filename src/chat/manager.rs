@@ -1094,7 +1094,10 @@ impl ChatManager {
                 });
             };
             if !cfg.options.iter().any(|o| o.id == value) {
-                return Err(ChatError::Invalid(format!("Unknown {kind}: {value}")));
+                return Err(ChatError::Invalid(match target.config_id {
+                    Some(id) => format!("Unknown value for {id}: {value}"),
+                    None => format!("Unknown {kind}: {value}"),
+                }));
             }
             cfg.config_id.clone()
         };
