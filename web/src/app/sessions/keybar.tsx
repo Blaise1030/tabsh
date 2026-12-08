@@ -59,7 +59,7 @@ export function KeyBar(props: { under: 'agent' | 'panel' }): JSX.Element {
       <div
         ref={bar}
         // Touch screens only; an edge fades while keys are scrolled past it.
-        class="keybar no-scrollbar fade-x hidden flex-none gap-1.5 overflow-x-auto px-2 py-1.5 pointer-coarse:flex [&.fade-left]:[--fade-l:2.5rem] [&.fade-right]:[--fade-r:2.5rem]"
+        class="keybar no-scrollbar fade-x hidden flex-none gap-1.5 overflow-x-auto px-2 pt-1.5 pb-[calc(.375rem+max(0px,env(safe-area-inset-bottom)-var(--keyboard,0px)))] pointer-coarse:flex [&.fade-left]:[--fade-l:2.5rem] [&.fade-right]:[--fade-r:2.5rem]"
         role="toolbar"
         aria-label="Terminal keys"
         hidden={!pty()}

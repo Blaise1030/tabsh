@@ -32,7 +32,11 @@ file-tree-container {
    cells and doesn't fill that padded box, so the uncovered edge shows as a
    black frame. Leave the viewport clear and let the theme show through. */
 .term .xterm .xterm-viewport { background-color: transparent; }
-/* On touch screens a scroll past the scrollback's end doesn't move the page. */
+/* On touch screens the terminal owns every touch: its own gestures scroll
+   the scrollback (sessions/touch.ts), so the browser must not pan, bounce
+   or pull-to-refresh over it, and a scroll past the scrollback's end must
+   not chain to the page. */
 @media (pointer: coarse) {
-  .term .xterm-viewport { overscroll-behavior: contain; }
+  .term { touch-action: none; overscroll-behavior: none; }
+  .term .xterm-viewport { overscroll-behavior: none; }
 }

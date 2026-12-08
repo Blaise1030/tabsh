@@ -95,6 +95,9 @@
   /* UI chat: the home-indicator inset lives under the Prompt Input
      (chat/panel.tsx), closer to the screen edge than body padding. */
   body:has(.chat) { padding-bottom: 0; }
+  /* A terminal's key bar likewise carries the inset (keybar.tsx), so while
+     it shows, the body's inset would only stack blank space under it. */
+  body:has(#frame:not([hidden]) .keybar:not([hidden])) { padding-bottom: 0; }
   /* A wide window with the board's drawer open: the page is a grid, the tab
      bar over the board in the first column, the drawer the full height of
      the second (the `split` variant places them). */
