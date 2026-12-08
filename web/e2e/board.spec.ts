@@ -51,8 +51,8 @@ async function boardAlone(page: Page): Promise<void> {
 // Fills in and submits the New card dialog, by default with an agent that
 // exits at once (`command` names one of the providers `setOnboarded` sets).
 async function newCard(page: Page, prompt: string, cwd: string, command = 'true'): Promise<void> {
-  await page.locator('#new-card button[aria-label="Folder"]').click();
-  await page.locator('#new-card input[name="cwd"]').fill(cwd);
+  const { openCompose } = await import('./helpers/new-card.ts');
+  await openCompose(page, cwd);
   await page.locator('#new-card textarea[name="prompt"]').fill(prompt);
   await page.locator('#new-card button[aria-label="Agent"]').click();
   await page.locator('#new-card').getByRole('menuitemradio', { name: command, exact: true }).click();
@@ -1506,9 +1506,8 @@ test('tags ticked in the Tags panel show on the card, and are offered next time'
   const rows = page.locator('#new-card .tags-submenu .menu-check');
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
-  await page.locator('#new-card button[aria-label="Folder"]').click();
-  await page.locator('#new-card input[name="cwd"]').fill(project);
+  const { openCompose } = await import('./helpers/new-card.ts');
+  await openCompose(page, project);
   await page.locator('#new-card textarea[name="prompt"]').fill('Tag me');
   await expect(chip).toHaveText('Tags');
   await chip.click();
@@ -1531,7 +1530,7 @@ test('tags ticked in the Tags panel show on the card, and are offered next time'
   await page.locator('#new-card button[type="submit"]').click();
 
   await expect(card(page, 'Tag me').locator('.tag-badge')).toHaveText(['ui', 'perf']);
-  await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
+  await openCompose(page, project);
   await expect(chip).toHaveText('Tags');
   // The tags in use, offered to tick several.
   await chip.click();
@@ -1560,7 +1559,7 @@ test('the folder is searched as it is typed, and Tab goes into the highlighted o
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
   await col(page, 'backlog').locator('header [aria-label^="New card"]').click();
-  await page.locator('#new-card button[aria-label="Folder"]').click();
+  await page.locator('#new-card').getByRole('option', { name: 'Use a folder…' }).click();
   await folder.fill(`${project}/`);
   // Its folders, not its files, nor `.git` until a `.` is typed.
   await expect(options).toHaveText(['docs', 'src', 'target'].map((d) => `${project}/${d}`));
@@ -1569,15 +1568,14 @@ test('the folder is searched as it is typed, and Tab goes into the highlighted o
   await folder.press('Tab');
   await expect(folder).toHaveValue(`${project}/src/`);
   await expect(options).toHaveText([`${project}/src/app`]);
-  await folder.press('Escape'); // the popover closes, not the dialog
+  await folder.press('Escape'); // the list closes, not the dialog
   await expect(page.locator('#new-card-folders')).toBeHidden();
-  await expect(folder).toBeHidden();
-  await expect(page.locator('#new-card-form')).toBeVisible();
-  await page.locator('#new-card button[aria-label="Folder"]').click(); // opens it again, listing what's typed
+  await expect(page.locator('#new-card')).toBeVisible();
+  await folder.focus();
+  await folder.press('ArrowDown'); // reopen the list for what's typed
   await expect(options).toHaveText([`${project}/src/app`]);
-  await folder.press('Enter'); // picks it, doesn't create the card
-  await expect(folder).toHaveValue(`${project}/src/app`);
-  await expect(page.locator('#new-card-folders')).toBeHidden();
+  await folder.press('Enter'); // picks it, opens compose
+  await expect(page.locator('#new-card textarea[name="prompt"]')).toBeVisible();
   await expect(page.locator('#new-card button[aria-label="Folder"]')).toHaveText(`${project}/src/app`);
   await page.locator('#new-card textarea[name="prompt"]').fill('In app');
   await page.locator('#new-card button[type="submit"]').click();
@@ -1614,8 +1612,16 @@ test("the group's tag starts as a chip, and taking it off leaves the card untagg
   await expect(deploy).toBeChecked();
   await deploy.click();
   await expect(chips).toHaveCount(0);
-  await page.locator('#new-card button[aria-label="Folder"]').click();
-  await page.locator('#new-card input[name="cwd"]').fill(project);
+  {
+    const { openCompose } = await import('./helpers/new-card.ts');
+    // Dialog already open from above; go through Use a folder if still on picker.
+    const dialog = page.locator('#new-card');
+    if (await dialog.getByRole('option', { name: 'Use a folder…' }).isVisible()) {
+      await dialog.getByRole('option', { name: 'Use a folder…' }).click();
+      await dialog.locator('input[name="cwd"]').fill(project);
+      await dialog.locator('input[name="cwd"]').press('Enter');
+    }
+  }
   await page.locator('#new-card textarea[name="prompt"]').fill('No group');
   await page.locator('#new-card button[type="submit"]').click();
   await expect(card(page, 'No group')).toBeVisible();

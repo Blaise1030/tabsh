@@ -39,8 +39,8 @@ import { newTabGroup } from '../sessions/groups.tsx';
 import { openTab, type Session, type SessionInfo, store } from '../sessions/store.ts';
 import { setName } from '../sessions/tabs.ts';
 import { setTags, tagBadge } from '../sessions/tags.tsx';
-import type { AgentMode } from '../settings/schema.ts';
-import { current, saveSetting } from '../settings/settings.ts';
+import type { AgentMode, Project } from '../settings/schema.ts';
+import { current, saveSetting, saveSettings } from '../settings/settings.ts';
 import { isMac } from '../ui/dom.ts';
 import { glyph, icons, providerIcon } from '../ui/icons.tsx';
 import { setEditCard } from './card-menu.ts';
@@ -48,10 +48,15 @@ import { type FolderPicker, initFolderPicker } from './folder-picker.ts';
 import { STATUS_NAMES } from './glyph.ts';
 import { recentFolders, type Status, withImages } from './model.ts';
 import { canUseUi, openTabCreateBody } from './new-card-mode.ts';
+import { ProjectBadge, ProjectPicker } from './project-picker.tsx';
+import { addProject, initialProject, nextLastProject, removeProject, seedProjects } from './projects.ts';
 import { applyCard, cardOf } from './status.ts';
 import { TagsPanel } from './tags-submenu.tsx';
 import { moveToTop, setNewCard } from './view.tsx';
 import { type RepoAnswer, worktreeBody, worktreeToggle } from './worktree.ts';
+
+type Step = 'pick' | 'folder' | 'compose';
+type FolderMode = 'add' | 'use';
 
 // The columns a new card can go in.
 type Start = 'backlog' | 'in_progress';
@@ -72,7 +77,6 @@ const [provider, setProvider] = syncSignal('');
 const [agentMode, setAgentMode] = syncSignal<AgentMode>('tui');
 const [error, setError] = syncSignal<string | null>(null);
 const [open, setOpen] = syncSignal(false); // the dialog
-const [folderOpen, setFolderOpen] = syncSignal(false); // the chips' popovers
 const [tagsOpen, setTagsOpen] = syncSignal(false);
 const [start, setStart] = syncSignal<Start>('backlog');
 const [images, setImages] = syncSignal<Image[]>([]);
@@ -87,6 +91,15 @@ const [pickedTags, setPickedTags] = syncSignal<string[]>([]);
 // The card being edited (null: a new one), and the agent it had.
 const [editing, setEditing] = syncSignal<Session | null>(null);
 let editedProvider = '';
+// New card steps: project list → optional folder search → compose.
+const [step, setStep] = syncSignal<Step>('compose');
+const [folderMode, setFolderMode] = syncSignal<FolderMode>('use');
+const [projects, setProjects] = syncSignal<Project[]>([]);
+const [chosenProject, setChosenProject] = syncSignal<Project | null>(null);
+const [oneOff, setOneOff] = syncSignal(false);
+const [projectQuery, setProjectQuery] = syncSignal('');
+const [projectHighlight, setProjectHighlight] = syncSignal('');
+let searchEl: HTMLInputElement | null = null;
 
 // The home folder as seen in other cards' paths, until the folder search
 // hears the daemon's.
@@ -113,10 +126,77 @@ function clearImages(): void {
 
 function close(): void {
   setOpen(false);
-  setFolderOpen(false);
   setTagsOpen(false);
   setDragging(false);
   clearImages();
+  setStep('compose');
+}
+
+function ensureProjects(): Project[] {
+  const saved = current.saved.projects;
+  if (saved !== null) {
+    setProjects(saved);
+    return saved;
+  }
+  const seeded = seedProjects(store.sessions.map((s) => ({ card: s.card() })));
+  setProjects(seeded);
+  saveSettings({ projects: seeded });
+  return seeded;
+}
+
+function highlightFor(list: Project[]): string {
+  const initial = initialProject(list, current.saved.lastProject);
+  return initial ? `project:${initial.path}` : 'action:use';
+}
+
+function enterCompose(cwd: string, project: Project | null, asOneOff: boolean): void {
+  cwdEl.value = cwd;
+  setFolderText(cwd);
+  setChosenProject(project);
+  setOneOff(asOneOff);
+  setStep('compose');
+  flush();
+  requestAnimationFrame(() => promptEl.focus());
+}
+
+function backToPicker(): void {
+  setProjectQuery('');
+  setProjectHighlight(highlightFor(projects()));
+  setStep('pick');
+  flush();
+  requestAnimationFrame(() => searchEl?.focus());
+}
+
+function openFolderStep(mode: FolderMode): void {
+  setFolderMode(mode);
+  const recent = recentFolders(store.sessions.map((s) => ({ card: s.card() })));
+  folder.reset(recent, cardsHome());
+  cwdEl.value = '';
+  setFolderText('');
+  setStep('folder');
+  flush();
+  requestAnimationFrame(() => {
+    cwdEl.focus();
+    folder.open();
+  });
+}
+
+function pickProject(project: Project): void {
+  enterCompose(project.path, project, false);
+}
+
+function onFolderPicked(): void {
+  const path = folder.value();
+  setFolderText(cwdEl.value);
+  if (!path) return;
+  if (folderMode() === 'add') {
+    const { list, chosen } = addProject(projects(), path);
+    setProjects(list);
+    saveSettings({ projects: list });
+    pickProject(chosen);
+    return;
+  }
+  enterCompose(path, null, true);
 }
 
 export function openNewCard(status: Status): void {
@@ -128,10 +208,16 @@ export function openNewCard(status: Status): void {
   setError(null);
   setBusy(false);
   clearImages();
+  setChosenProject(null);
+  setOneOff(false);
   const recent = recentFolders(store.sessions.map((s) => ({ card: s.card() })));
   folder.reset(recent, cardsHome());
-  cwdEl.value = recent[0] ?? '';
-  setFolderText(recent[0] ?? '');
+  cwdEl.value = '';
+  setFolderText('');
+  const list = ensureProjects();
+  setProjectQuery('');
+  setProjectHighlight(highlightFor(list));
+  setStep('pick');
   const names = current.saved.providers.map((p) => p.name);
   setProviders(names);
   const last = current.saved.agentProvider;
@@ -144,11 +230,16 @@ export function openNewCard(status: Status): void {
   setPickedTags(tag ? [tag] : []);
   tagsPanel.field.value = '';
   setOpen(true);
+  flush();
+  requestAnimationFrame(() => searchEl?.focus());
 }
 
 // A Backlog card that hasn't started: its prompt, agent and tags.
 export function openEditCard(s: Session): void {
   setEditing(s);
+  setStep('compose');
+  setChosenProject(null);
+  setOneOff(false);
   formEl.reset();
   setError(null);
   setBusy(false);
@@ -246,8 +337,10 @@ async function submit(e: Event): Promise<void> {
   // The next card offers it first.
   saveSetting('agentProvider', chosen.name);
   saveSetting('agentMode', agentMode());
+  const nextLast = nextLastProject(current.saved.lastProject, cwd, oneOff());
+  if (nextLast !== current.saved.lastProject) saveSetting('lastProject', nextLast);
   if (more) {
-    // Same folder, agent, column and tags; a fresh prompt.
+    // Same project, agent, column and tags; a fresh prompt (F1.8).
     promptEl.value = '';
     clearImages();
     promptEl.focus();
@@ -280,51 +373,23 @@ function Thumb(props: { image: Image }): JSX.Element {
   );
 }
 
-// The folder chip: a Popover holding the folder search and its list. Esc, or
-// Enter with no list showing, closes the popover (not just the list, nor the
-// dialog), rather than creating the card.
-function FolderChip(props: { cwd: HTMLInputElement; list: HTMLUListElement }): JSX.Element {
+// Compose's first chip: a saved project (badge + name) or a one-off folder.
+// Clicking it goes back to the picker (F1.5, F2.4).
+function ProjectOrFolderChip(): JSX.Element {
+  const project = () => chosenProject();
   return (
-    <Popover
-      open={folderOpen()}
-      onOpenChange={(next) => {
-        setFolderOpen(next);
-        if (!next) return;
-        // Once it shows: the search lists the folders for what's typed.
-        flush();
-        requestAnimationFrame(() => {
-          props.cwd.focus();
-          folder.open();
-        });
-      }}
+    <Button
+      variant="ghost"
+      aria-label={project() ? 'Project' : 'Folder'}
+      class={cn(CHIP, 'hover:bg-accent')}
+      title={folderText()}
+      ref={listen('click', backToPicker)}
     >
-      <PopoverTrigger aria-label="Folder" class={CHIP}>
-        {icons.folder()}
-        <span class="truncate" title={folderText()}>
-          {folderText() || 'Folder'}
-        </span>
-      </PopoverTrigger>
-      <PopoverContent
-        aria-label="Folder"
-        align="start"
-        keepMounted
-        initialFocus={() => props.cwd}
-        class="w-96 max-w-[calc(100vw-2rem)] gap-1 p-1"
-        ref={listen(
-          'keydown',
-          (e) => {
-            if (e.key !== 'Escape' && !(e.key === 'Enter' && !e.isComposing && props.list.hidden)) return;
-            e.preventDefault();
-            e.stopPropagation();
-            setFolderOpen(false);
-          },
-          { capture: true },
-        )}
-      >
-        {props.cwd}
-        {props.list}
-      </PopoverContent>
-    </Popover>
+      <Show when={project()} fallback={icons.folder()}>
+        {(p) => <ProjectBadge name={p().name} />}
+      </Show>
+      <span class="truncate">{project()?.name ?? (folderText() || 'Folder')}</span>
+    </Button>
   );
 }
 
@@ -470,10 +535,10 @@ export function NewCard(): JSX.Element {
         // Kept on the page while closed: its fields are filled before it opens.
         keepMounted
         showCloseButton={false}
-        initialFocus={() => promptEl}
+        initialFocus={() => (step() === 'compose' || editing() ? promptEl : step() === 'folder' ? cwdEl : searchEl)}
         class={cn(
           'w-[min(44rem,100%-2rem)] max-w-none gap-3 overflow-visible rounded-[calc(var(--radius)+6px)] px-4 pt-3.5 pb-4 sm:max-w-none',
-          big() && 'w-[min(64rem,100%-2rem)]',
+          big() && step() === 'compose' && 'w-[min(64rem,100%-2rem)]',
           // On a phone it rises from the bottom as a sheet, in thumb reach,
           // with a grab bar on top, clear of the home indicator unless the
           // keyboard is up and covers it.
@@ -506,12 +571,78 @@ export function NewCard(): JSX.Element {
         }}
       >
         <DialogTitle class="sr-only">{editing() ? 'Edit card' : 'New card'}</DialogTitle>
+        <Show when={step() === 'pick' && !editing()}>
+          <div class="flex flex-col gap-2">
+            <header class="flex items-center justify-between gap-2">
+              <h2 class="m-0 text-sm font-medium">New card</h2>
+              <Button variant="ghost" size="icon-sm" value="cancel" aria-label="Close" ref={listen('click', close)}>
+                {icons.close()}
+              </Button>
+            </header>
+            <ProjectPicker
+              projects={projects()}
+              query={projectQuery()}
+              onQueryChange={setProjectQuery}
+              highlight={projectHighlight()}
+              onHighlightChange={setProjectHighlight}
+              onPickProject={pickProject}
+              onUseFolder={() => openFolderStep('use')}
+              onAddProject={() => openFolderStep('add')}
+              searchRef={(el) => {
+                searchEl = el;
+              }}
+              onRemove={(path) => {
+                const next = removeProject(projects(), path);
+                setProjects(next);
+                saveSettings({ projects: next });
+                if (projectHighlight() === `project:${path}`) setProjectHighlight(highlightFor(next));
+              }}
+            />
+          </div>
+        </Show>
+        <div class="flex flex-col gap-2" hidden={step() !== 'folder' || !!editing()}>
+          <header class="flex items-center gap-1">
+            <Button variant="ghost" size="icon-sm" aria-label="Back" ref={listen('click', backToPicker)}>
+              {icons.back()}
+            </Button>
+            <h2 class="m-0 flex-1 text-sm font-medium">{folderMode() === 'add' ? 'Add project' : 'Use a folder'}</h2>
+            <Button variant="ghost" size="icon-sm" value="cancel" aria-label="Close" ref={listen('click', close)}>
+              {icons.close()}
+            </Button>
+          </header>
+          <div
+            class="flex flex-col gap-1"
+            ref={listen('keydown', (e) => {
+              if (e.key === 'Backspace' && !e.isComposing && cwdEl.value === '') {
+                e.preventDefault();
+                backToPicker();
+                return;
+              }
+              // Enter with the list closed confirms the typed path (e2e and
+              // a full path the user already knows).
+              if (
+                e.key === 'Enter' &&
+                !e.isComposing &&
+                folderList.hidden &&
+                cwdEl.value.trim() &&
+                document.activeElement === cwdEl
+              ) {
+                e.preventDefault();
+                onFolderPicked();
+              }
+            })}
+          >
+            {cwd}
+            {folderList}
+          </div>
+        </div>
         <form
           ref={(el) => {
             formEl = el;
           }}
           id="new-card-form"
           class="flex flex-col gap-3"
+          hidden={step() !== 'compose' && !editing()}
           onSubmit={submit}
         >
           <header class="flex items-start gap-2">
@@ -529,7 +660,7 @@ export function NewCard(): JSX.Element {
                   </span>
                 }
               >
-                <FolderChip cwd={cwd} list={folderList} />
+                <ProjectOrFolderChip />
               </Show>
               <span class="inline-flex text-muted-foreground [&_svg]:size-3.5" aria-hidden="true">
                 {icons.chevronRight()}
@@ -683,10 +814,7 @@ export function NewCard(): JSX.Element {
       if (!worktreeToggle(repoAnswer()).enabled) setWorktreeOn(false);
     }, 250);
   });
-  folder = initFolderPicker(cwd, folderList, () => {
-    setFolderText(cwd.value);
-    setFolderOpen(false);
-  });
+  folder = initFolderPicker(cwd, folderList, onFolderPicked);
   setNewCard(openNewCard);
   setEditCard(openEditCard);
   return dialog;

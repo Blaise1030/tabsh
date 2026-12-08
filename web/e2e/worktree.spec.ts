@@ -18,6 +18,7 @@ import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { startDaemon, type Daemon } from './daemon.ts';
 import { expect, openApp, openInPanel, setOnboarded, termText, TEST_PROVIDERS, test, typeInTerminal } from './fixture.ts';
+import { openCompose } from './helpers/new-card.ts';
 
 const PRINT = 'pwd; git branch --show-current; echo';
 const col = (page: Page, status: string) => page.locator(`#board .board-col[data-status="${status}"]`);
@@ -60,8 +61,7 @@ async function boardAlone(page: Page): Promise<void> {
 }
 
 async function fillDialog(page: Page, prompt: string, repo: string, worktree: boolean): Promise<void> {
-  await page.locator('#new-card button[aria-label="Folder"]').click();
-  await page.locator('#new-card input[name="cwd"]').fill(repo);
+  await openCompose(page, repo);
   await page.locator('#new-card textarea[name="prompt"]').fill(prompt);
   const toggle = page.locator('#new-card').getByRole('switch', { name: 'Worktree' });
   if (worktree) {
