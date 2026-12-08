@@ -2,7 +2,7 @@
 // deleted from the shell show up in the open tree within a moment, open
 // folders stay open, ignored paths never appear, and a huge change or a
 // .gitignore edit re-fetches the whole tree.
-import { cdInTerminal, expect, openApp, test, typeInTerminal } from './fixture.ts';
+import { cdInTerminal, expect, openApp, openExplorer, test, typeInTerminal } from './fixture.ts';
 
 test('the tree stays current as files change on disk', async ({ page, daemon, project }) => {
   const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
@@ -14,7 +14,7 @@ test('the tree stays current as files change on disk', async ({ page, daemon, pr
 
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
-  await page.locator('#explorer-btn').click();
+  await openExplorer(page);
   await expect(row('src')).toBeVisible();
   await row('src').click();
   await expect(row('main.rs')).toBeVisible();
@@ -74,7 +74,4 @@ test('the tree stays current as files change on disk', async ({ page, daemon, pr
     await expect(row('main.rs')).toBeVisible();
   });
 
-  // The sidebar's state is a saved setting, shared with the next spec.
-  await page.locator('#explorer-btn').click();
-  await expect(page.locator('#explorer')).toBeHidden();
 });

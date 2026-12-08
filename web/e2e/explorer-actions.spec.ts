@@ -1,7 +1,7 @@
 // Acting on an explorer row, end to end: its menu pastes the row's quoted path
 // at the prompt, pastes a `cd` for a folder (never pressing Enter), and opens a
 // terminal in the folder. The menu opens from the keyboard too.
-import { cdInTerminal, expect, openApp, test, typeInTerminal } from './fixture.ts';
+import { cdInTerminal, expect, openApp, openExplorer, test, typeInTerminal } from './fixture.ts';
 
 test("a row's menu inserts its path, cds there and opens a tab there", async ({ page, daemon, project }) => {
   const row = (name: string) => page.locator('#explorer').getByRole('treeitem', { name, exact: true });
@@ -13,7 +13,7 @@ test("a row's menu inserts its path, cds there and opens a tab there", async ({ 
 
   await openApp(page, daemon);
   await cdInTerminal(page, project, 'in-project');
-  await page.locator('#explorer-btn').click();
+  await openExplorer(page);
   await expect(row("my file's notes.md")).toBeVisible();
 
   await test.step('Insert path pastes the quoted path of a file', async () => {
@@ -54,6 +54,7 @@ test("a row's menu inserts its path, cds there and opens a tab there", async ({ 
   });
 
   await test.step('the menu opens from the keyboard and Escape returns to the row', async () => {
+    await openExplorer(page); // the new tab is a card of its own, and has no Explorer yet
     await row('src').click();
     await expect(row('src')).toBeFocused();
     await page.keyboard.press('Shift+F10');
@@ -83,10 +84,4 @@ test("a row's menu inserts its path, cds there and opens a tab there", async ({ 
     await page.keyboard.press('Enter');
     await expect(label).toHaveText('src');
   });
-
-  // The daemon is shared by the worker's specs, and the sidebar's state is a
-  // saved setting: leave it closed, as it starts.
-  const saved = page.waitForResponse((r) => r.url().includes('/api/settings') && r.request().method() === 'PUT');
-  await page.locator('#explorer-btn').click();
-  await saved;
 });

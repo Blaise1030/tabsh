@@ -9,8 +9,6 @@ import { activeViewId, applyView, boardViews } from '../board/filter-menu.tsx';
 import { setBoardLayout, toggleBoard } from '../board/view.tsx';
 import { focusAgentSurface } from '../chat/deliver.ts';
 import { daemonFetch } from '../daemon/client.ts';
-import { searchFiles, toggleExplorer } from '../explorer/explorer.ts';
-import { loadedPane } from '../files/open.tsx';
 import {
   Command,
   CommandEmpty,
@@ -23,6 +21,7 @@ import {
 import { Dialog, DialogContent, DialogTitle } from '../kit/dialog.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { back, backPastPalette, go, here, isLeavingPalette, isPaletteEntry } from '../nav/router.ts';
+import { closeSelectedFile, searchFiles, toggleExplorer } from '../panel/panel.tsx';
 import {
   addRemoteDevice,
   forgetRemote,
@@ -32,7 +31,7 @@ import {
   revokeRemoteDevice,
   toggleSharing,
 } from '../remote/share.ts';
-import { isChatCard, onScreen, store } from '../sessions/store.ts';
+import { isChatCard, store } from '../sessions/store.ts';
 import { comboFromEvent, comboProblem, type KeyId } from '../settings/keys.ts';
 import type { Settings } from '../settings/schema.ts';
 import { applySettings, current, saveSetting, setPreviewing } from '../settings/settings.ts';
@@ -88,8 +87,8 @@ function paletteSessions(): PaletteSession[] {
 function palettePages(): ReturnType<typeof pages> {
   const active = store.active;
   return pages({
-    hasFile: !!active && !!loadedPane()?.hasFile(active.id),
-    closeFile: () => go({ file: null }),
+    hasFile: !!active && here().panel === 'file',
+    closeFile: closeSelectedFile,
     about: aboutRows,
     performance: performanceView,
     toggleExplorer,
@@ -452,7 +451,7 @@ export function closePalette(): void {
   editing = null;
   setPreviewing(false);
   applySettings(current.saved);
-  const shown = onScreen();
+  const shown = store.active;
   if (shown) focusAgentSurface(isChatCard(shown), shown.id, shown.term);
   if (!here().palette || isLeavingPalette()) return;
   if (isPaletteEntry()) back();

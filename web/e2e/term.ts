@@ -1,8 +1,9 @@
 // A test-only reader for xterm's buffer. The app page is CSP-locked and has no
 // debug API, so the reader intercepts the UMD global before it opens a
 // terminal: the CDN script assigns window.Terminal, and open() receives the
-// `.term` element (whose class says whether that terminal is the one on
-// screen). Nothing here is loaded by the app.
+// `.term` element (whose class says whether that terminal is on screen: the
+// agent's, and the selected panel terminal beside it, which lives in `#panel`).
+// Nothing here is loaded by the app.
 import type { Page } from '@playwright/test';
 
 type Captured = {
@@ -12,6 +13,7 @@ type Captured = {
     buffer: {
       active: {
         viewportY: number;
+        baseY: number;
         getLine(y: number): { translateToString(trimRight?: boolean): string } | undefined;
       };
     };
@@ -44,9 +46,12 @@ export function installTerminalSpy(): void {
   });
 }
 
-export function termText(page: Page): Promise<string> {
-  return page.evaluate(() => {
-    const state = window.__terms?.find((t) => t.el.classList.contains('active'));
+// Which of the two on-screen terminals a reader or typist means.
+export type Where = 'agent' | 'panel';
+
+export function termText(page: Page, where: Where = 'agent'): Promise<string> {
+  return page.evaluate((where) => {
+    const state = window.__terms?.find((t) => t.el.classList.contains('active') && !!t.el.closest('#panel') === (where === 'panel'));
     if (!state) return '';
     const buf = state.term.buffer.active;
     const lines: string[] = [];
@@ -54,7 +59,7 @@ export function termText(page: Page): Promise<string> {
       lines.push(buf.getLine(y)?.translateToString(true) ?? '');
     }
     return lines.join('\n');
-  });
+  }, where);
 }
 
 export async function termLines(page: Page): Promise<string[]> {
@@ -63,7 +68,7 @@ export async function termLines(page: Page): Promise<string[]> {
 
 export function termCols(page: Page): Promise<number> {
   return page.evaluate(
-    () => window.__terms?.find((t) => t.el.classList.contains('active'))?.term.cols ?? 0,
+    () => window.__terms?.find((t) => t.el.classList.contains('active') && !t.el.closest('#panel'))?.term.cols ?? 0,
   );
 }
 
@@ -72,7 +77,7 @@ export function termCols(page: Page): Promise<number> {
 // line and column is the only stable way to find it under either renderer.
 export async function termCellPoint(page: Page, needle: string): Promise<{ x: number; y: number }> {
   const point = await page.evaluate((text) => {
-    const state = window.__terms?.find((t) => t.el.classList.contains('active'));
+    const state = window.__terms?.find((t) => t.el.classList.contains('active') && !t.el.closest('#panel'));
     const screen = state?.el.querySelector<HTMLElement>('.xterm-screen');
     if (!state || !screen) return null;
     const box = screen.getBoundingClientRect();
@@ -90,4 +95,14 @@ export async function termCellPoint(page: Page, needle: string): Promise<{ x: nu
   }, needle);
   if (!point) throw new Error(`termCellPoint: ${JSON.stringify(needle)} is not on screen`);
   return point;
+}
+
+// How far the agent's terminal is scrolled: its top line, and the top line when
+// it shows the end.
+export function termScroll(page: Page): Promise<{ viewportY: number; baseY: number }> {
+  return page.evaluate(() => {
+    const state = window.__terms?.find((t) => t.el.classList.contains('active') && !t.el.closest('#panel'));
+    const buf = state?.term.buffer.active;
+    return { viewportY: buf?.viewportY ?? -1, baseY: buf?.baseY ?? -1 };
+  });
 }

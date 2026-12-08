@@ -51,16 +51,17 @@ export function shouldDrainReconnects(documentHidden: boolean): boolean {
   return !documentHidden;
 }
 
-/** Whether this tab's terminal is on screen (and should hold a socket). */
+/** Whether this terminal is on screen (and should hold a socket): the agent's,
+ * or the selected panel terminal's, so at most two sockets are live. */
 export function terminalInView(opts: {
   sessionId: string;
-  screenId: string | null;
+  screenIds: readonly string[];
   view: 'terms' | 'board';
   drawer: boolean;
   documentHidden: boolean;
 }): boolean {
   if (opts.documentHidden) return false;
-  if (opts.screenId !== opts.sessionId) return false;
+  if (!opts.screenIds.includes(opts.sessionId)) return false;
   // The board alone hides the workspace; its drawer shows the terminal again.
   if (opts.view === 'board' && !opts.drawer) return false;
   return true;

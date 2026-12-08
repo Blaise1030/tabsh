@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activityEffect } from './activity.ts';
+import { activityEffect, lookedAt } from './activity.ts';
 
 // Parked a while ago, not the active tab.
 const parked = { closed: false, parkedMs: 10_000, active: false };
@@ -49,4 +49,29 @@ test('a closed or unknown tab is left alone', () => {
 
 test('an unknown kind of activity does nothing', () => {
   assert.deepEqual(activityEffect(parked, 'shout', 0), none);
+});
+
+// F3.4: the agent and the selected panel terminal are on screen together.
+const both = ['agent', 'panel'];
+const here = { windowFocused: true, documentHidden: false };
+
+test('a terminal is looked at when it is the agent or the selected panel terminal, in a focused window', () => {
+  assert.equal(lookedAt('agent', both, here), true);
+  assert.equal(lookedAt('panel', both, here), true);
+});
+
+test('a panel terminal that is not selected is not looked at', () => {
+  assert.equal(lookedAt('other', both, here), false);
+});
+
+test('nothing is looked at while the window is unfocused or the page hidden', () => {
+  for (const id of both) {
+    assert.equal(lookedAt(id, both, { ...here, windowFocused: false }), false);
+    assert.equal(lookedAt(id, both, { ...here, documentHidden: true }), false);
+  }
+});
+
+test('with no panel terminal selected only the agent is on screen', () => {
+  assert.equal(lookedAt('agent', ['agent'], here), true);
+  assert.equal(lookedAt('panel', ['agent'], here), false);
 });

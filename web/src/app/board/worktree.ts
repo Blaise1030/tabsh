@@ -37,3 +37,8 @@ export function prBadge(state: string | null | undefined): PrBadge | null {
   if (state === 'closed') return { state: 'closed', label: 'Closed' };
   return null;
 }
+
+// A worktree card's pull request, in its state's colour: its look on a card and in
+// the panel's Pull request tab.
+export const PR_BADGE =
+  'pr-badge inline-flex w-fit items-center rounded-sm px-[.45rem] py-[.2rem] text-[.6875rem] leading-none font-medium no-underline data-[state=closed]:bg-[color-mix(in_srgb,#f43f5e_18%,transparent)] data-[state=closed]:text-[#9f1239] data-[state=merged]:bg-[color-mix(in_srgb,#8b5cf6_18%,transparent)] data-[state=merged]:text-[#5b21b6] data-[state=open]:bg-[color-mix(in_srgb,#22c55e_18%,transparent)] data-[state=open]:text-[#166534]';

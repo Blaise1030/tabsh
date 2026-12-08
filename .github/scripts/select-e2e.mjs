@@ -9,19 +9,26 @@ const smoke = 'e2e/smoke.spec.ts';
 const featureRules = [
   {
     paths: [/^web\/src\/app\/board\//, /^src\/board\//],
-    specs: ['board', 'dialogs', 'kit', 'navigation', 'providers', 'tabs'],
+    specs: ['board', 'board-motion', 'dialogs', 'kit', 'navigation', 'providers', 'tabs'],
   },
   {
     paths: [/^web\/src\/app\/explorer\//, /^src\/files\//],
     specs: [
       'board', 'editor-comments', 'explorer', 'explorer-actions',
       'explorer-chrome', 'explorer-follow', 'explorer-live',
-      'explorer-search', 'kit', 'navigation', 'pane',
+      'explorer-search', 'kit', 'navigation', 'pane', 'panel', 'touch',
     ],
   },
   {
     paths: [/^web\/src\/app\/files\//, /^src\/upload\.rs$/],
     specs: ['editor-comments', 'explorer', 'kit', 'navigation', 'pane'],
+  },
+  {
+    paths: [/^web\/src\/app\/panel\//],
+    specs: [
+      'editor-comments', 'explorer', 'explorer-actions', 'explorer-chrome', 'explorer-follow', 'explorer-live',
+      'explorer-search', 'kit', 'navigation', 'pane', 'panel', 'side-terminals', 'tabs', 'touch',
+    ],
   },
   {
     paths: [/^web\/src\/app\/palette\//],

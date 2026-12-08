@@ -141,27 +141,25 @@ const test = base.extend<
 });
 
 export { test, expect };
-export { termCellPoint, termCols, termLines, termText } from './term.ts';
+export { termCellPoint, termCols, termLines, termScroll, termText } from './term.ts';
 
 // Pair the page with the daemon and wait for the app: the token rides in the
 // URL fragment, exactly as in the link the daemon prints, and the page clears
 // it from the address bar before talking to the API.
 // On a phone (`phone: true`) the app opens on the board, its first terminal in the drawer.
 export async function openApp(page: Page, daemon: Daemon, { phone = false } = {}): Promise<void> {
-  // The daemon outlives a spec, and so do its saved `explorerOpen` and
-  // `welcomeSeen`: a spec that closes the sidebar as it ends may be torn down
-  // before that save lands, and one that leaves the tour unseen would meet
-  // the welcome dialog instead of the app. Start every spec with the sidebar
-  // closed and the tour seen, so a click opens the sidebar.
+  // The daemon outlives a spec, and so does its saved `welcomeSeen`: a spec
+  // that leaves the tour unseen would meet the welcome dialog instead of the
+  // app. Start every spec with the tour seen.
   const headers = { Authorization: `Bearer ${daemon.token}` };
   const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
   // Desktop specs drive the terminal workspace, whose board is columns by
   // default here. Phone specs start on the board, where list is the default.
   const wantedLayout = phone ? 'list' : 'columns';
-  if (now.explorerOpen || now.welcomeSeen !== true || now.boardLayout !== wantedLayout) {
+  if (now.welcomeSeen !== true || now.boardLayout !== wantedLayout) {
     const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
       headers,
-      data: { ...now, explorerOpen: false, welcomeSeen: true, boardLayout: wantedLayout },
+      data: { ...now, welcomeSeen: true, boardLayout: wantedLayout },
     });
     expect(put.status()).toBe(204);
   }
@@ -170,7 +168,7 @@ export async function openApp(page: Page, daemon: Daemon, { phone = false } = {}
   const url = phone ? `${daemon.baseUrl}/app/` : `${daemon.baseUrl}/app/?view=terms`;
   await page.goto(`${url}#token=${daemon.token}`);
   if (phone) {
-    await expect(page.locator('#frame.in-drawer .term.active .xterm-screen')).toBeVisible();
+    await expect(page.locator('#frame.in-drawer #terms .term.active .xterm-screen')).toBeVisible();
     return;
   }
   await expect(page.locator('#tabs')).toBeVisible();
@@ -178,6 +176,31 @@ export async function openApp(page: Page, daemon: Daemon, { phone = false } = {}
   // itself once paired (main.ts). Waiting for it means the page is settled:
   // newTab's count math starts from a known place.
   await expect(page.locator('#tabs .tab').first()).toBeVisible();
+}
+
+// Panel, then Explorer: the Explorer tab opens in the panel and is selected. The
+// Panel button is the one on show (the tab bar's in the terminal view, the
+// drawer bar's beside the board). Returns once the tab is selected.
+export async function openExplorer(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Panel', exact: true }).locator('visible=true').click();
+  await page.getByRole('menuitem', { name: 'Explorer', exact: true }).click();
+  await expect(page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.locator('#explorer')).toBeVisible();
+}
+
+// The Explorer tab, picked again: back to the tree from a File tab it opened.
+export async function showExplorer(page: Page): Promise<void> {
+  await page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true }).click();
+  await expect(page.locator('#explorer')).toBeVisible();
+}
+
+// The Explorer tab's ×: closes the tab, which is how a spec leaves it.
+export async function closeExplorer(page: Page): Promise<void> {
+  await page.locator('#panel').getByRole('button', { name: 'Close Explorer', exact: true }).click();
+  await expect(page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true })).toHaveCount(0);
 }
 
 // Close every session, so a spec starts on a fresh shell, not one an earlier
@@ -201,14 +224,15 @@ export async function newTab(page: Page): Promise<void> {
   // Scoped to the tabbar: the empty state has a second new-terminal button.
   await page.locator('.tabbar [data-new-session]').click();
   await expect(tabs).toHaveCount(before + 1);
-  await expect(page.locator('.term.active')).toBeVisible();
+  await expect(page.locator('#terms .term.active')).toBeVisible();
 }
 
 // Focus a terminal and type. Clicking the terminal focuses xterm's hidden
 // textarea; page.keyboard then sends real key events through the page, the
 // socket and the PTY.
-export async function typeInTerminal(page: Page, text: string): Promise<void> {
-  await page.locator('.term.active').click();
+// The agent's terminal, or with `'panel'` the selected one in the panel.
+export async function typeInTerminal(page: Page, text: string, where: 'agent' | 'panel' = 'agent'): Promise<void> {
+  await page.locator(where === 'panel' ? '#panel .term.active' : '#terms .term.active').click();
   await page.keyboard.type(text);
 }
 

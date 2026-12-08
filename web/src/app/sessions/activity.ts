@@ -32,3 +32,16 @@ export function activityEffect(target: ActivityTarget | undefined, kind: string,
   if (kind === 'output' && ageMs <= target.parkedMs + SLACK_MS) return { unread: !target.active, ring: false };
   return none;
 }
+
+/**
+ * Whether the user is looking at a terminal: it is one of the two on screen
+ * (the agent, and the panel's selected terminal) in a focused, visible window.
+ * Such a terminal gets no unread mark, bell mark or notification.
+ */
+export function lookedAt(
+  id: string,
+  onScreenIds: readonly string[],
+  window: { windowFocused: boolean; documentHidden: boolean },
+): boolean {
+  return window.windowFocused && !window.documentHidden && onScreenIds.includes(id);
+}
