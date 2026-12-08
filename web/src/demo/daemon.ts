@@ -7,6 +7,7 @@
 // DEMO is answered, any other request to a daemon is refused, browser
 // storage is replaced so no pairing token (or the real app's tabs) is ever
 // read, and /demo/'s CSP blocks every connection but its own origin.
+import { type DemoChunk, openingFrames, recordChunk } from './chat.ts';
 import { DEMO } from './origin.ts';
 
 const WS_DEMO = DEMO.replace(/^http/, 'ws');
@@ -493,8 +494,11 @@ const json = (body: unknown, status = 200) =>
 const empty = (status: number) => new Response(null, { status });
 
 // A UI card's chat. History is scripted, then each message appends a short
-// assistant reply. Open streams receive the same chunks as SSE `data:` lines.
-type ChatChunk = Record<string, unknown>;
+// assistant reply. Streams speak the daemon's format (`./chat.ts`): ids,
+// `resume` and `reset`; open ones receive each new chunk with its id.
+type ChatChunk = DemoChunk;
+/** This page's chat epoch: a reload is a new daemon run. */
+const chatEpoch = `demo-${Math.random().toString(36).slice(2, 10)}`;
 const transcripts = new Map<string, ChatChunk[]>();
 const chatFans = new Map<string, Set<(frame: Uint8Array) => void>>();
 
@@ -590,17 +594,12 @@ function scriptedChat(id: string): ChatChunk[] {
   return rows;
 }
 
-function sseFrame(chunk: ChatChunk): Uint8Array {
-  return enc.encode(`data: ${JSON.stringify(chunk)}\n\n`);
-}
-
 function pushChat(id: string, chunk: ChatChunk): void {
-  scriptedChat(id).push(chunk);
-  const frame = sseFrame(chunk);
+  const frame = enc.encode(recordChunk(scriptedChat(id), chatEpoch, chunk));
   for (const send of chatFans.get(id) ?? []) send(frame);
 }
 
-function chatEvents(id: string): Response {
+function chatEvents(id: string, resume: string | null): Response {
   let listener: ((frame: Uint8Array) => void) | undefined;
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -615,7 +614,7 @@ function chatEvents(id: string): Response {
       };
       fans.add(listener);
       chatFans.set(id, fans);
-      for (const chunk of replay) controller.enqueue(sseFrame(chunk));
+      for (const frame of openingFrames(replay, chatEpoch, resume)) controller.enqueue(enc.encode(frame));
     },
     cancel() {
       if (listener) chatFans.get(id)?.delete(listener);
@@ -755,7 +754,7 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
     if (!sh) return empty(404);
     if (action === 'chat') {
       if (method === 'GET' && !sub) return json({ messages: [...scriptedChat(sh.info.id)] });
-      if (method === 'GET' && sub === 'stream') return chatEvents(sh.info.id);
+      if (method === 'GET' && sub === 'stream') return chatEvents(sh.info.id, q.get('resume'));
       if (method === 'GET' && sub === 'models') return json(demoModels);
       if (method === 'POST' && sub === 'start') return empty(204);
       if (sub === 'approvals') {
