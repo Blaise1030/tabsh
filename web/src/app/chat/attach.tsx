@@ -53,6 +53,7 @@ export function AttachButton(props: { onAdd: (files: FileList | File[]) => void 
       <InputGroupButton
         size="icon-sm"
         variant="ghost"
+        class="size-7 rounded-md"
         aria-label="Attach images"
         title="Attach images"
         onClick={() => input?.click()}

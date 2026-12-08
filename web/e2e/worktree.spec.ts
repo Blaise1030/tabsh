@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { startDaemon, type Daemon } from './daemon.ts';
-import { expect, openApp, setOnboarded, termText, TEST_PROVIDERS, test, typeInTerminal } from './fixture.ts';
+import { expect, openApp, openInPanel, setOnboarded, termText, TEST_PROVIDERS, test, typeInTerminal } from './fixture.ts';
 
 const PRINT = 'pwd; git branch --show-current; echo';
 const col = (page: Page, status: string) => page.locator(`#board .board-col[data-status="${status}"]`);
@@ -665,8 +665,7 @@ const panelMenuButton = (page: Page) =>
 const prBody = (page: Page) => page.locator('#pr');
 
 async function pickPanelEntry(page: Page, name: string): Promise<void> {
-  await panelMenuButton(page).click();
-  await page.getByRole('menuitem', { name, exact: true }).click();
+  await openInPanel(page, name);
 }
 
 // A worktree (or plain) card made in In progress, then opened in the drawer.
@@ -782,21 +781,23 @@ test('F6.2: Create draft PR from the tab asks gh for a draft', async ({ page }) 
   });
 });
 
-test('F2.4: the Panel menu of a worktree card has a Pull request entry, that of a plain card none', async ({
+test('F2.4: the empty panel of a worktree card offers Pull request, that of a plain card does not', async ({
   page,
 }) => {
   test.setTimeout(60_000);
   await withGhDaemon(page, async (_daemon, repo) => {
+    const choices = page.locator('#panel').getByRole('navigation', { name: 'Open in panel' });
     await openNewCard(page, repo, 'Worktree one', true);
+    // The Panel button shows the panel; with no tab, it lists what it can open.
     await panelMenuButton(page).click();
-    await expect(page.getByRole('menuitem', { name: 'Pull request', exact: true })).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(choices.getByRole('button', { name: 'Pull request', exact: true })).toBeVisible();
 
+    // Another card with no tab hides it again: the button shows it.
     await openNewCard(page, repo, 'Plain one', false);
+    await expect(page.locator('#panel')).toBeHidden();
     await panelMenuButton(page).click();
-    await expect(page.getByRole('menuitem', { name: 'Terminal', exact: true })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Pull request', exact: true })).toHaveCount(0);
-    await page.keyboard.press('Escape');
+    await expect(choices.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible();
+    await expect(choices.getByRole('button', { name: 'Pull request', exact: true })).toHaveCount(0);
   });
 });
 

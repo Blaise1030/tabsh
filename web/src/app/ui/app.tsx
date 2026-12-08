@@ -175,38 +175,50 @@ function Workspace(): JSX.Element {
   return (
     <div
       id="workspace"
-      class="relative flex min-h-0 flex-1 [&.dragging]:cursor-col-resize [&.dragging]:select-none [&.dragging_iframe]:pointer-events-none"
+      // Under 800px it stacks: the drawer's bar over the agent or the panel, whichever has the screen.
+      class="relative flex min-h-0 flex-1 max-[799px]:flex-col [&.dragging]:cursor-col-resize [&.dragging]:select-none [&.dragging_iframe]:pointer-events-none"
     >
-      {/* While you type in a terminal on a touch screen, it ends above the
+      {/* The drawer's bar heads the agent's column only, so the panel runs the full
+          height beside it. With the panel showing, the agent keeps 20rem: the panel is
+          what gives way. Under 800px, while the panel has the screen, only the bar is left. */}
+      <div
+        id="agent-col"
+        class={cn(
+          'flex min-h-0 min-w-0 flex-1 flex-col [#workspace:has(#panel:not([hidden]))>&]:min-[800px]:min-w-80',
+          covers() && 'flex-none',
+        )}
+      >
+        <DrawerBar />
+        {/* While you type in a terminal on a touch screen, it ends above the
           keyboard, so the prompt stays in sight (iOS lays the keyboard over
           the page); the body's safe-area padding already keeps it off the
           bottom of the screen. */}
-      <div
-        id="main"
-        // With the panel showing, the agent keeps 20rem: the panel is what gives way.
-        // Under 800px the panel has the screen while a tab of it is open.
-        hidden={covers()}
-        class="flex min-w-0 flex-1 flex-col [#workspace:has(#panel:not([hidden]))>&]:min-w-80 pointer-coarse:[body:has(.chat_textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))] pointer-coarse:[body:has(.term_.xterm-helper-textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))]"
-      >
-        <div id="terms" class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-          <div class={EMPTY} id="empty" hidden={!empty()}>
-            <p>No terminals open.</p>
-            <Button data-new-session="">New terminal</Button>
+        <div
+          id="main"
+          // Under 800px the panel has the screen while a tab of it is open.
+          hidden={covers()}
+          class="flex min-h-0 min-w-0 flex-1 flex-col pointer-coarse:[body:has(.chat_textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))] pointer-coarse:[body:has(.term_.xterm-helper-textarea:focus)_&]:pb-[max(0px,var(--keyboard,0px)_-_env(safe-area-inset-bottom))]"
+        >
+          <div id="terms" class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+            <div class={EMPTY} id="empty" hidden={!empty()}>
+              <p>No terminals open.</p>
+              <Button data-new-session="">New terminal</Button>
+            </div>
+            <Gate />
+            <For each={terms()}>{(s) => (isChatCard(s) || s.parent ? null : <TermHost session={s} />)}</For>
+            <For each={chatCards()}>
+              {(s) => {
+                const visible = () => active()?.id === s.id;
+                return (
+                  <div class="chat-host absolute inset-0 min-h-0 min-w-0" hidden={!visible()}>
+                    <ChatPanel sessionId={s.id} agentCommand={s.card().agent} active={visible()} />
+                  </div>
+                );
+              }}
+            </For>
           </div>
-          <Gate />
-          <For each={terms()}>{(s) => (isChatCard(s) || s.parent ? null : <TermHost session={s} />)}</For>
-          <For each={chatCards()}>
-            {(s) => {
-              const visible = () => active()?.id === s.id;
-              return (
-                <div class="chat-host absolute inset-0 min-h-0 min-w-0" hidden={!visible()}>
-                  <ChatPanel sessionId={s.id} agentCommand={s.card().agent} active={visible()} />
-                </div>
-              );
-            }}
-          </For>
+          <KeyBar under="agent" />
         </div>
-        <KeyBar under="agent" />
       </div>
       <Panel />
     </div>
@@ -256,7 +268,6 @@ function Stage(): JSX.Element {
         )}
         hidden={shown() && !drawer()}
       >
-        <DrawerBar />
         <Workspace />
       </div>
     </div>

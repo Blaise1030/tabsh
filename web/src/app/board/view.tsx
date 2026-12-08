@@ -48,6 +48,8 @@ import {
   focusRegions,
   folderName,
   group,
+  projectInitials,
+  projectOf,
   SETUP_PROMPT,
   type Status,
   shortPath,
@@ -580,7 +582,23 @@ function layoutTags(box: HTMLElement, names: string[]): void {
   paintPill(more, overflow);
 }
 
-// A card: its session's name, status, folder, note and time in status. Its
+// A card's project badge: its initials on a tint of the project's color, which
+// follows its name (as a tag's does).
+function ProjectBadge(props: { name: string }): JSX.Element {
+  const color = () => tagColor(props.name);
+  return (
+    <span
+      class="card-project-badge inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-sm px-0.5 font-semibold text-[.5625rem] leading-none tracking-wide"
+      style={{ color: color(), 'background-color': `color-mix(in srgb, ${color()} 15%, transparent)` }}
+      aria-hidden="true"
+    >
+      {projectInitials(props.name)}
+    </span>
+  );
+}
+
+// A card: its project and time in status, its session's name, folder and agent,
+// then its branch, pull request, tags and notes. Its
 // title and note are clamped to two lines, with Show more when either is cut
 // off.
 function Card(props: { session: Session }): JSX.Element {
@@ -592,6 +610,7 @@ function Card(props: { session: Session }): JSX.Element {
   // Only a change of status redraws the glyph (a new note doesn't).
   const status = createMemo(() => card().status);
   const note = createMemo(() => card().note);
+  const project = createMemo(() => projectOf(card()));
   const [open, setOpen] = syncSignal(false);
   const [cut, setCut] = syncSignal(false);
   let el!: HTMLElement;
@@ -619,21 +638,23 @@ function Card(props: { session: Session }): JSX.Element {
   return (
     <CardFrame
       session={s}
-      class="board-card flex flex-col gap-1.5 rounded-md border border-border bg-card px-3 py-2.5 text-card-foreground hover:bg-accent focus-visible:bg-accent [&.drop-before]:before:-inset-x-px [&.drop-before]:before:top-[calc(-.25rem-2px)] [&.drop-before]:first:before:top-[calc(-.125rem-1px)]"
+      class="board-card flex flex-col gap-1.5 rounded-md border border-border bg-card px-3 py-2.5 [contain:inline-size] text-card-foreground hover:bg-accent focus-visible:bg-accent [&.drop-before]:before:-inset-x-px [&.drop-before]:before:top-[calc(-.25rem-2px)] [&.drop-before]:first:before:top-[calc(-.125rem-1px)]"
       ref={(node) => {
         el = node;
         measures.set(node, measure);
       }}
     >
-      <div class="flex items-start gap-2">
-        <span class="card-title line-clamp-2 min-w-0 flex-1 font-medium wrap-anywhere in-[.expanded]:line-clamp-none">
-          {name()}
-        </span>
+      <div class="card-head flex min-w-0 items-center gap-2 text-[.75rem] text-muted-foreground">
+        <ProjectBadge name={project()} />
+        <span class="card-project min-w-0 flex-1 truncate">{project()}</span>
+        <span class="card-since shrink-0 tabular-nums">{since(card().statusAt, time())}</span>
         <StatusGlyph status={status()} />
       </div>
+      <span class="card-title line-clamp-2 min-w-0 wrap-anywhere in-[.expanded]:line-clamp-none">{name()}</span>
       <div class={META}>
         {icons.folder()}
-        <span>{shortPath(card().cwd) || '~'}</span>
+        <span class="min-w-0 flex-1">{shortPath(card().cwd) || '~'}</span>
+        <AgentIcon session={s} />
       </div>
       <Show when={card().branch}>{(branch) => <div class={cn(META, 'card-branch')}>{branch()}</div>}</Show>
       <Show when={prBadge(card().prState)}>
@@ -674,10 +695,6 @@ function Card(props: { session: Session }): JSX.Element {
           {open() ? 'Show less' : 'Show more'}
         </Button>
       </Show>
-      <div class={META}>
-        <AgentIcon session={s} />
-        {since(card().statusAt, time())}
-      </div>
     </CardFrame>
   );
 }

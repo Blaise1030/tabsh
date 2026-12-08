@@ -13,7 +13,7 @@ import { rawBlobUrl } from '../files/api.ts';
 import { Bubble, BubbleContent } from '../kit/bubble.tsx';
 import { Button } from '../kit/button.tsx';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '../kit/item.tsx';
-import { Message, MessageAvatar, MessageContent } from '../kit/message.tsx';
+import { Message, MessageContent } from '../kit/message.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import {
   Trace,
@@ -25,7 +25,7 @@ import {
   TraceLine,
   TraceTitle,
 } from '../kit/trace.tsx';
-import { type Icon, icons, providerIcon } from '../ui/icons.tsx';
+import { icons } from '../ui/icons.tsx';
 import { errorNotice, postApprove } from './client.ts';
 import { USER_IMAGE, ZoomableImage } from './image-lightbox.tsx';
 import { Markdown } from './markdown.tsx';
@@ -125,7 +125,6 @@ export function Part(props: {
 export function Block(props: {
   block: ChatBlock;
   sessionId: string;
-  agentCommand?: string | null;
   /** "Loading…" under this agent block while waiting for the first reply. */
   thinking?: boolean;
   /** What the agent thought in this turn, shown as Reasoning above its reply. */
@@ -153,7 +152,6 @@ export function Block(props: {
       }
     >
       <Message>
-        <AgentAvatar agentCommand={props.agentCommand} />
         <MessageContent class="gap-3">
           <Show when={props.reasoning}>{(text) => <Reasoning text={text()} running={!!props.running} />}</Show>
           <For each={segments()} keyed={false}>
@@ -179,11 +177,10 @@ export function Block(props: {
   );
 }
 
-/** The agent's mark + Loading when the turn is waiting and no agent block yet. */
-export function ThinkingRow(props: { agentCommand?: string | null; thought?: string }): JSX.Element {
+/** Loading when the turn is waiting and no agent block yet. */
+export function ThinkingRow(props: { thought?: string }): JSX.Element {
   return (
     <Message role="status" aria-busy="true" aria-label="Loading">
-      <AgentAvatar agentCommand={props.agentCommand} />
       <MessageContent>
         <Show when={props.thought} fallback={<LoadingLine />}>
           {(text) => <Reasoning text={text()} running />}
@@ -193,24 +190,12 @@ export function ThinkingRow(props: { agentCommand?: string | null; thought?: str
   );
 }
 
-function AgentAvatar(props: { agentCommand?: string | null }): JSX.Element {
-  return (
-    <MessageAvatar class="size-7 min-w-7 self-start [&_svg]:size-4" aria-hidden="true">
-      {agentMark(props.agentCommand)()}
-    </MessageAvatar>
-  );
-}
-
 function LoadingLine(): JSX.Element {
   return (
     <TraceLine status="running">
       <TraceTitle>Loading…</TraceTitle>
     </TraceLine>
   );
-}
-
-function agentMark(command: string | null | undefined): Icon {
-  return providerIcon(command?.trim() || 'agent');
 }
 
 /** Reasoning: open while the turn thinks, folded to "Thought" once it's done. */

@@ -113,6 +113,9 @@ export const [panelFocused, setPanelFocused] = syncSignal(false);
 // shows one or the other, never both. Written only by the panel (opening a
 // tab, its Back control); false while the panel has no tab open.
 export const [panelCovers, setPanelCovers] = syncSignal(false);
+// 800px and wider: whether the panel shows beside the agent (the `panelOpen` setting,
+// which the Panel button toggles). Under 800px, panelCovers decides instead.
+export const [panelOpen, setPanelOpenSignal] = syncSignal(false);
 // A new value each time the tab step puts the agent on screen, even the one
 // already there: TermHost then fits and focuses it, and brings its tab into
 // view. Written after `active`, so the card shows before this is heard.
@@ -132,7 +135,7 @@ export function onScreen(): Session[] {
   const agent = active();
   if (agent && !covered) out.push(agent);
   const side = panelTerm();
-  if (side && (!narrow.matches || covered)) out.push(side);
+  if (side && (narrow.matches ? covered : panelOpen())) out.push(side);
   return out;
 }
 export function isOnScreen(s: Session): boolean {

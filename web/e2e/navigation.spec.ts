@@ -184,6 +184,10 @@ test('a card\'s file kept by an earlier version (tabsh.files) reopens once, and 
     },
     [tab, `${project}/README.md`],
   );
+  // The panel was open (the `panelOpen` setting), so the restored tab is on screen.
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+  await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...now, panelOpen: true } });
   await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${tab}`);
   await expect(fileTab(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText('README.md');

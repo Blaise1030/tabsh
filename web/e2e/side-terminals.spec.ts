@@ -2,7 +2,7 @@
 // open as tabs in the panel beside the agent (panel.spec.ts has the panel's
 // own criteria); this spec follows one through the page: its output, a reload,
 // the board, and the card's close.
-import { dropSessions, expect, leaveBoard, openApp, setOnboarded, termText, test } from './fixture.ts';
+import { dropSessions, expect, leaveBoard, openApp, openInPanel, setOnboarded, termText, test } from './fixture.ts';
 
 test.beforeEach(async ({ page, daemon }) => {
   await dropSessions(page, daemon);
@@ -16,8 +16,7 @@ test('a side terminal stays with its card', async ({ page, daemon }) => {
   // The agent has no session bar over it.
   await expect(page.locator('#session-bar')).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Panel', exact: true }).locator('visible=true').click();
-  await page.getByRole('menuitem', { name: 'Terminal', exact: true }).click();
+  await openInPanel(page, 'Terminal');
   const side = panel.getByRole('tab', { name: 'Terminal 1', exact: true });
   await expect(side).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => new URL(page.url()).searchParams.get('term')).not.toBeNull();

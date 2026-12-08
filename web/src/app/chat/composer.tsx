@@ -117,7 +117,7 @@ export function Composer(props: {
             <InputGroupButton
               size="icon-sm"
               variant="default"
-              class="rounded-full"
+              class="size-7 rounded-md"
               aria-label="Send"
               title="Send"
               onClick={send}
@@ -129,7 +129,7 @@ export function Composer(props: {
           <InputGroupButton
             size="icon-sm"
             variant="default"
-            class="rounded-full"
+            class="size-7 rounded-md"
             aria-label="Stop"
             title="Stop"
             onClick={() => void stop()}

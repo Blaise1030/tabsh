@@ -140,6 +140,7 @@ export interface Settings {
   needsInputSound: string; // played when a card starts needing input
   completedSound: string; // played when a card completes
   panelWidth: number; // the panel beside the agent, as a share of the drawer's content width
+  panelOpen: boolean; // the panel may show beside the agent (800px and wider); the Panel button toggles it. On by default
   drawerWidth: number; // the board's drawer, as a share of the page's width
   tabGrouping: TabGrouping;
   keyPalette: string;
@@ -170,6 +171,7 @@ export function defaults(isMac: boolean): Settings {
     needsInputSound: 'ping',
     completedSound: 'arpeggio',
     panelWidth: PANEL_WIDTH.default,
+    panelOpen: true,
     drawerWidth: 0.5,
     tabGrouping: 'none',
     keyPalette: keys.keyPalette.presets[0],
@@ -229,6 +231,7 @@ export function cleanSettings(stored: Record<string, unknown>, isMac: boolean): 
       typeof stored.panelWidth === 'number' && Number.isFinite(stored.panelWidth)
         ? Math.min(PANEL_WIDTH.max, Math.max(PANEL_WIDTH.min, stored.panelWidth))
         : d.panelWidth,
+    panelOpen: stored.panelOpen !== false,
     drawerWidth:
       typeof stored.drawerWidth === 'number' && stored.drawerWidth >= 0.25 && stored.drawerWidth <= 0.85
         ? stored.drawerWidth

@@ -150,16 +150,16 @@ export { termCellPoint, termCols, termLines, termScroll, termText } from './term
 export async function openApp(page: Page, daemon: Daemon, { phone = false } = {}): Promise<void> {
   // The daemon outlives a spec, and so does its saved `welcomeSeen`: a spec
   // that leaves the tour unseen would meet the welcome dialog instead of the
-  // app. Start every spec with the tour seen.
+  // app. Start every spec with the tour seen, and the panel allowed to show (`panelOpen`).
   const headers = { Authorization: `Bearer ${daemon.token}` };
   const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
   // Desktop specs drive the terminal workspace, whose board is columns by
   // default here. Phone specs start on the board, where list is the default.
   const wantedLayout = phone ? 'list' : 'columns';
-  if (now.welcomeSeen !== true || now.boardLayout !== wantedLayout) {
+  if (now.welcomeSeen !== true || now.boardLayout !== wantedLayout || now.panelOpen === false) {
     const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
       headers,
-      data: { ...now, welcomeSeen: true, boardLayout: wantedLayout },
+      data: { ...now, welcomeSeen: true, boardLayout: wantedLayout, panelOpen: true },
     });
     expect(put.status()).toBe(204);
   }
@@ -178,12 +178,33 @@ export async function openApp(page: Page, daemon: Daemon, { phone = false } = {}
   await expect(page.locator('#tabs .tab').first()).toBeVisible();
 }
 
+// Opens Explorer, Terminal or Pull request in the panel. Under 800px the Panel
+// button is a menu of them. Wider, it shows the panel: an empty one lists them, and
+// one with tabs has them on its + menu.
+export async function openInPanel(page: Page, name: string): Promise<void> {
+  const button = page.getByRole('button', { name: 'Panel', exact: true }).locator('visible=true');
+  if ((await button.getAttribute('aria-haspopup')) !== null) {
+    await button.click();
+    await page.getByRole('menuitem', { name, exact: true }).click();
+    return;
+  }
+  const panel = page.locator('#panel');
+  if ((await button.getAttribute('aria-pressed')) !== 'true') await button.click();
+  await expect(panel).toBeVisible();
+  const empty = panel.getByRole('navigation', { name: 'Open in panel' });
+  if (await empty.isVisible()) {
+    await empty.getByRole('button', { name, exact: true }).click();
+    return;
+  }
+  await panel.getByRole('button', { name: 'Add panel tab', exact: true }).click();
+  await page.getByRole('menuitem', { name, exact: true }).click();
+}
+
 // Panel, then Explorer: the Explorer tab opens in the panel and is selected. The
 // Panel button is the one on show (the tab bar's in the terminal view, the
 // drawer bar's beside the board). Returns once the tab is selected.
 export async function openExplorer(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Panel', exact: true }).locator('visible=true').click();
-  await page.getByRole('menuitem', { name: 'Explorer', exact: true }).click();
+  await openInPanel(page, 'Explorer');
   await expect(page.locator('#panel').getByRole('tab', { name: 'Explorer', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',
