@@ -391,8 +391,16 @@ test('detach a PR', async ({ page }) => {
     await expect(badges).toHaveCount(1);
     await expect(badges.first()).toHaveAttribute('href', pr(8));
     // The PR on GitHub is untouched: gh was only asked who it is logged in as and to view.
-    const calls = readFileSync(path.join(ghDir, 'gh.log'), 'utf8').trim().split('\n');
-    for (const call of calls) expect(call).toMatch(/^(auth status --hostname github\.com|pr view .*)$/);
+    const ghCalls = () => readFileSync(path.join(ghDir, 'gh.log'), 'utf8').trim().split('\n');
+    const attachCalls = ghCalls();
+    for (const call of attachCalls) expect(call).toMatch(/^(auth status --hostname github\.com|pr view .*)$/);
+
+    // F4.3 while 8 is held: a URL never attached is refused and 8 stays.
+    const never = await runCli(daemon, ['pr', 'remove', pr(9)], id);
+    expect(never.code).toBe(1);
+    expect(never.stderr).toContain('not attached to this card');
+    await expect(rows).toHaveCount(1);
+    await expect(badges).toHaveCount(1);
 
     // F4.2: `tabsh pr remove` from the card's terminal does the same and exits 0.
     const removed = await runCli(daemon, ['pr', 'remove', pr(8)], id);
@@ -405,6 +413,8 @@ test('detach a PR', async ({ page }) => {
     expect(again.code).toBe(1);
     expect(again.stderr).toContain('not attached to this card');
     await expect(badges).toHaveCount(0);
+    // Neither the × nor `pr remove` ran gh at all.
+    expect(ghCalls()).toEqual(attachCalls);
   } finally {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
