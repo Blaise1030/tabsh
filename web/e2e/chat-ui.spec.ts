@@ -1124,8 +1124,14 @@ test('a wide screenshot in a user message hugs the right edge', async ({ page, d
   });
   await sendChat(page, 'look at this screenshot');
   const user = chat(page).locator('[data-slot="message"][data-align="end"]');
-  const bubble = await user.filter({ hasText: 'look at this screenshot' }).locator('[data-slot="bubble"]').boundingBox();
-  const shot = await user.locator('img.chat-user-image').boundingBox();
+  const bubbleEl = user.filter({ hasText: 'look at this screenshot' }).locator('[data-slot="bubble"]');
+  const shotEl = user.locator('img.chat-user-image');
+  // boundingBox() doesn't wait: measure once both are drawn and the image has its size.
+  await expect(bubbleEl).toBeVisible();
+  await expect(shotEl).toBeVisible();
+  await expect.poll(() => shotEl.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  const bubble = await bubbleEl.boundingBox();
+  const shot = await shotEl.boundingBox();
   expect(bubble && shot).toBeTruthy();
   expect(Math.abs(shot!.x + shot!.width - (bubble!.x + bubble!.width))).toBeLessThanOrEqual(2);
 });

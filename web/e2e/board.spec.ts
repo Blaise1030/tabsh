@@ -304,7 +304,8 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   // Cards fade between fills; without the fade each read is the settled one.
   await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
   const bg = (name: string) => card(page, name).evaluate((el) => getComputedStyle(el).backgroundColor);
-  // The selected fill (bg-secondary), read off a probe wearing it.
+  // The selected fill (bg-background, lifted off the card fill by a shadow),
+  // read off a probe wearing it.
   const fillOf = (token: string) =>
     page.evaluate((cls) => {
       const probe = document.createElement('div');
@@ -314,19 +315,11 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
       probe.remove();
       return color;
     }, token);
-  const picked = await fillOf('bg-secondary');
+  const picked = await fillOf('bg-background');
   // A list row's fill: between the hover's tint and a status heading's.
   const rowPicked = await fillOf('bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))]');
-  // The border colour of a card: the ring token marks the open one.
-  const ring = await page.evaluate(() => {
-    const probe = document.createElement('div');
-    probe.className = 'border border-ring';
-    document.body.append(probe);
-    const color = getComputedStyle(probe).borderTopColor;
-    probe.remove();
-    return color;
-  });
-  const edge = (name: string) => card(page, name).evaluate((el) => getComputedStyle(el).borderTopColor);
+  // A card's shadow: only the open one is lifted.
+  const lifted = (name: string) => card(page, name).evaluate((el) => getComputedStyle(el).boxShadow !== 'none');
   // The WCAG contrast of the card's note-grey text (the folder) on the card's
   // own fill, so a stronger fill never takes the small text under 4.5:1.
   const meta = (name: string) =>
@@ -388,8 +381,8 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   expect(await meta('Pick A')).toBeGreaterThanOrEqual(4.5);
   expect(await bg('Pick B')).toBe(card0);
   expect(picked).not.toBe(card0);
-  expect(await edge('Pick A')).toBe(ring);
-  expect(await edge('Pick B')).not.toBe(ring);
+  expect(await lifted('Pick A')).toBe(true);
+  expect(await lifted('Pick B')).toBe(false);
   // Hovering the open card keeps its fill; a hovered card is not filled as
   // the open one is.
   await card(page, 'Pick A').hover();

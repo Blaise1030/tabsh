@@ -29,6 +29,9 @@ export function initFolderPicker(
   let edited = false;
   let options: string[] = [];
   let active = -1;
+  // The field changed since the list was drawn: its rows answer the old text
+  // until the next search lands, so Enter takes what's typed, not a row.
+  let stale = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Answers can arrive out of order: only the latest request's is shown.
   let latest = 0;
@@ -57,6 +60,7 @@ export function initFolderPicker(
   const show = (folders: string[]) => {
     if (!folders.length) return close();
     options = folders;
+    stale = false;
     list.replaceChildren(
       ...folders.map((f, i) => {
         const row = document.createElement('li');
@@ -109,6 +113,7 @@ export function initFolderPicker(
   input.setAttribute('aria-expanded', 'false');
   input.addEventListener('input', () => {
     edited = true;
+    stale = true;
     clearTimeout(timer);
     timer = setTimeout(search, SEARCH_DELAY_MS);
   });
@@ -119,6 +124,14 @@ export function initFolderPicker(
       e.preventDefault();
       if (!open) return void search();
       highlight(moveActive(active, e.key === 'ArrowDown' ? 1 : -1, options.length));
+    } else if (open && stale && e.key === 'Enter') {
+      e.preventDefault();
+      close();
+      onPick();
+    } else if (open && stale && e.key === 'Tab' && !e.shiftKey) {
+      // Search now rather than step into a row for the old text.
+      e.preventDefault();
+      void search();
     } else if (open && active >= 0 && (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey))) {
       e.preventDefault();
       pick(active, e.key === 'Tab');
