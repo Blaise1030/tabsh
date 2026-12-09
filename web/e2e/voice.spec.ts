@@ -404,6 +404,14 @@ test('holding the shortcut on a UI card dictates into its message box, and types
   const button = mic(page);
   await expect(button).toHaveAttribute('title', IDLE);
   await composer(page).click();
+  // Whether the page took each key press: a window listener added after the app's sees it.
+  await page.evaluate(() => {
+    const w = window as unknown as { __taken: [string, boolean][] };
+    w.__taken = [];
+    window.addEventListener('keydown', (e) => w.__taken.push([e.code, e.defaultPrevented]), true);
+  });
+  const taken = () => page.evaluate(() => (window as unknown as { __taken: [string, boolean][] }).__taken);
+  const ends = () => page.evaluate(() => (window as unknown as { __voiceEnds: number }).__voiceEnds);
 
   // F1.4: while it is held the card's mic shows it, and key repeat starts nothing more.
   await script(page, { mode: 'transcript', text: 'hello' });
@@ -413,8 +421,18 @@ test('holding the shortcut on a UI card dictates into its message box, and types
   const key = keysOf(VOICE).at(-1) as string;
   await page.keyboard.down(key); // the held key's auto-repeat
   await page.keyboard.down(key);
+  // Still the one recording, still listening: a repeat neither restarts nor stops it.
+  await page.waitForTimeout(200);
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
   expect(await starts(page)).toBe(1);
+  expect(await ends()).toBe(0);
   await expect(composer(page)).toHaveValue('');
+  // The press and its repeats were the page's: none reached the message box as a keystroke.
+  expect((await taken()).filter(([code]) => code === key)).toEqual([
+    [key, true],
+    [key, true],
+    [key, true],
+  ]);
 
   // F1.5: letting go of the modifier first stops it, and the words arrive with no stray space.
   await page.keyboard.up(keysOf(VOICE)[0]);
@@ -471,14 +489,15 @@ test('holding the shortcut on a terminal puts the words at the prompt, and runs 
   const prompt = await cursorLine(page);
   const x = await cursorX(page);
 
-  await script(page, { mode: 'transcript', text: 'git status' });
+  await script(page, { mode: 'transcript', text: 'git\nstatus' });
   await hold(page, VOICE);
   await expect(termMic(page)).toHaveAttribute('aria-pressed', 'true');
   await expect(termMic(page)).toHaveAccessibleName('Stop dictation');
   await release(page, VOICE);
   await expect(termMic(page)).toHaveAttribute('aria-pressed', 'false');
 
-  // Exactly the words, from where the cursor was: the shortcut typed no space.
+  // Exactly the words, from where the cursor was: the shortcut typed no space,
+  // and the line break became a space.
   await expect.poll(() => lineFrom(page, prompt.row, x)).toBe('git status');
   // Nothing ran: keys typed next join the same line.
   await page.keyboard.type(' mark');
