@@ -4,7 +4,7 @@
 // earlier text is never lost or doubled, and `stopping` always ends: on `end`,
 // on an error, or after STOP_GUARD_MS. The recognizer and the timer come from
 // initVoice(), so this file never touches `window` and `node --test` loads it.
-import { errorMessage, joinResults, type Support } from './model.ts';
+import { errorMessage, forTerminal, joinResults, type Support } from './model.ts';
 
 export type VoiceState = 'idle' | 'listening' | 'stopping';
 
@@ -44,6 +44,8 @@ export function createVoiceController(deps: {
   let rec: Recognizer | null = null;
   let segments: string[] = [];
   let guard: unknown = null;
+  // The sink showing a recording's error, which the next toggle clears.
+  let shown: ErrorSink | null = null;
   const listeners = new Set<() => void>();
   const changed = () => {
     for (const fn of listeners) fn();
@@ -70,8 +72,12 @@ export function createVoiceController(deps: {
     if (to && text) deps.deliver(to, text);
   };
 
-  const start = (cardId: string, onError: ErrorSink) => {
+  const start = (cardId: string, sink: ErrorSink) => {
     if (deps.support !== 'ok' || state !== 'idle') return;
+    const onError = (message: string) => {
+      shown = sink;
+      sink(message);
+    };
     const r = deps.recognizer();
     r.continuous = true;
     r.interimResults = false;
@@ -117,8 +123,16 @@ export function createVoiceController(deps: {
     card: () => card,
     start,
     stop,
-    /** A mic button's click: stop the recording if one runs, else start one for this card. */
+    /**
+     * A mic button's click: clear the error the last recording showed, then
+     * stop the recording if one runs, else start one for this card.
+     */
     toggle(cardId: string, onError: ErrorSink) {
+      if (shown) {
+        const sink = shown;
+        shown = null;
+        sink(null);
+      }
       if (state === 'idle') start(cardId, onError);
       else stop();
     },
@@ -127,5 +141,20 @@ export function createVoiceController(deps: {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+  };
+}
+
+/**
+ * The controller's `deliver`: finds the card (gone, closed: nothing) and sends
+ * it the text, flattened to one line for a terminal. main.ts passes `find`
+ * and `deliverAgentText`, so voice imports neither sessions nor chat.
+ */
+export function cardDelivery<T>(deps: {
+  find: (cardId: string) => { chat: boolean; term: T } | undefined;
+  send: (chat: boolean, id: string, text: string, term: T) => void;
+}): (cardId: string, text: string) => void {
+  return (cardId, text) => {
+    const card = deps.find(cardId);
+    if (card) deps.send(card.chat, cardId, card.chat ? text : forTerminal(text), card.term);
   };
 }

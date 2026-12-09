@@ -2,7 +2,8 @@
 // mic button sees (the state), and what reaches the card (deliver).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createVoiceController, type Recognizer, type RecognizerResults } from './controller.ts';
+import { deliverAgentText } from '../chat/deliver.ts';
+import { cardDelivery, createVoiceController, type Recognizer, type RecognizerResults } from './controller.ts';
 import type { Support } from './model.ts';
 
 class FakeRecognizer implements Recognizer {
@@ -207,4 +208,64 @@ test('a recognizer that throws on start reports it and stays idle', () => {
   assert.equal(voice.state(), 'idle');
   assert.equal(errors.length, 1);
   assert.match(errors[0] ?? '', /\S/);
+});
+
+// A terminal and its shell's input: every byte `paste` would send.
+function fakeTerminal() {
+  const pasted: string[] = [];
+  return { pasted, term: { paste: (text: string) => pasted.push(text), focus: () => {} } };
+}
+
+test('F2.2 F2.3 a recording for a terminal reaches its paste as one line: no \\r or \\n', () => {
+  const { pasted, term } = fakeTerminal();
+  const made: FakeRecognizer[] = [];
+  const voice = createVoiceController({
+    support: 'ok',
+    recognizer: () => {
+      const r = new FakeRecognizer();
+      made.push(r);
+      return r;
+    },
+    timer: { set: () => 0, clear: () => {} },
+    deliver: cardDelivery({
+      find: (id) => (id === 'term-1' ? { chat: false, term } : undefined),
+      send: deliverAgentText,
+    }),
+  });
+  voice.toggle('term-1', () => {});
+  made[0].hear('git status\nand\r\nmore', 'then\rthis');
+  voice.toggle('term-1', () => {});
+  made[0].end();
+  assert.deepEqual(pasted, ['git status and more then this']);
+  assert.doesNotMatch(pasted.join(''), /[\r\n]/);
+});
+
+test('a recording for a UI card keeps its line breaks, and one for a card that is gone goes nowhere', () => {
+  const sent: [boolean, string, string][] = [];
+  const deliver = cardDelivery<null>({
+    find: (id) => (id === 'chat-1' ? { chat: true, term: null } : undefined),
+    send: (chat, id, text) => sent.push([chat, id, text]),
+  });
+  deliver('chat-1', 'first\nsecond');
+  deliver('closed-1', 'lost');
+  assert.deepEqual(sent, [[true, 'chat-1', 'first\nsecond']]);
+});
+
+test('F2.5 a blocked-mic error clears on the next toggle, and only the sink that showed it', () => {
+  const { voice, made, errors, onError, tick } = setup();
+  const other: (string | null)[] = [];
+  voice.toggle('term-1', onError);
+  made[0].fail('not-allowed');
+  made[0].end();
+  // It stays until the next toggle, however long that takes.
+  tick(60_000);
+  assert.deepEqual(errors, ['Microphone access was blocked']);
+  voice.toggle('term-1', onError);
+  assert.deepEqual(errors, ['Microphone access was blocked', null]);
+  // Nothing more to clear: stopping and starting again tell no sink anything.
+  voice.toggle('term-1', onError);
+  made[1].end();
+  voice.toggle('card-2', (m) => other.push(m));
+  assert.deepEqual(errors, ['Microphone access was blocked', null]);
+  assert.deepEqual(other, []);
 });

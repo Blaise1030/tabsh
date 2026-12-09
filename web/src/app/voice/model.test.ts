@@ -3,7 +3,29 @@
 // which recognizer errors the user is told about.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { errorMessage, joinResults, micTitle, voiceSupport } from './model.ts';
+import { errorMessage, forTerminal, joinResults, micTitle, voiceSupport } from './model.ts';
+
+test('F2.3 for a terminal, each line break becomes a space, so nothing runs', () => {
+  assert.equal(forTerminal('echo hi\nthere'), 'echo hi there');
+  assert.equal(forTerminal('a\r\nb\rc'), 'a b c');
+  assert.equal(forTerminal('one\n\ntwo'), 'one  two');
+  assert.equal(forTerminal('git status'), 'git status');
+});
+
+test('for a terminal, no other control character reaches the shell either', () => {
+  // Ctrl-O runs the line in readline; ESC[201~ ends a bracketed paste early; Ctrl-C, tab, DEL and C1 act as keys.
+  assert.equal(forTerminal('ls\x0f'), 'ls ');
+  assert.equal(forTerminal('a\x1b[201~rm'), 'a [201~rm');
+  assert.equal(forTerminal('x\x03y\tz\x7fw\x9bv'), 'x y z w v');
+  assert.equal(forTerminal('café – naïve'), 'café – naïve');
+});
+
+test('F2.4 every mic, the terminal’s included, is titled from the one support check', () => {
+  const title = (page: { secure: boolean; recognizer: boolean }) => micTitle(voiceSupport(page), false);
+  assert.equal(title({ secure: true, recognizer: false }), "Voice input isn't supported in this browser");
+  assert.equal(title({ secure: false, recognizer: true }), 'Voice input needs localhost or HTTPS');
+  assert.equal(title({ secure: true, recognizer: true }), "Dictate: audio goes to your browser's speech service");
+});
 
 test('F1.7 a browser without speech recognition is unsupported, and the mic says so', () => {
   assert.equal(voiceSupport({ secure: true, recognizer: false }), 'unsupported');

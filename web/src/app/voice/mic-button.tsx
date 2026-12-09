@@ -1,6 +1,7 @@
 // A mic button: dictate into one card. It shows the one recording's state for
 // its card, and is disabled with the reason when the page can't dictate. Its
-// errors go to the onError the card passes in (a UI card's error line).
+// errors go to the onError the card passes in (a UI card's error line, or a
+// terminal's alert beside the button), cleared on the next click.
 import type { JSX } from '@solidjs/web';
 import { onCleanup } from 'solid-js';
 import { Button } from '../kit/button.tsx';
