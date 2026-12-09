@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { comboFromEvent, comboProblem, type KeyId, keybindings, keyLabel, matchesKey } from './keys.ts';
-import { defaults } from './schema.ts';
+import { cleanSettings, defaults } from './schema.ts';
 
 test('keyLabel', () => {
   assert.equal(keyLabel('meta+KeyK', true), '⌘K');
@@ -58,6 +58,7 @@ test('comboProblem allows only combos the shell and browser leave free', () => {
     keyNewCard: 'meta+shift+KeyC',
     keyBack: 'ctrl+shift+Minus',
     keyForward: 'ctrl+shift+Equal',
+    keyVoice: 'alt+Space',
   };
   const ok = (combo: string, isMac = true) => comboProblem(combo, 'keyPalette', saved, isMac) === null;
   assert.ok(ok('meta+KeyY'));
@@ -94,6 +95,7 @@ test('every preset passes comboProblem', () => {
       keyNewCard: '',
       keyBack: '',
       keyForward: '',
+      keyVoice: '',
     };
     for (const id of Object.keys(k) as (keyof typeof k)[]) {
       for (const combo of k[id].presets) assert.equal(comboProblem(combo, id, saved, mac), null, combo);
@@ -155,4 +157,33 @@ test('back and forward presets are valid', () => {
       }
     }
   }
+});
+test('F1.11 voice input is a shortcut found by "voice", ⌥Space on a Mac and Ctrl+Alt+Space elsewhere by default', () => {
+  const mac = keybindings(true).keyVoice;
+  const other = keybindings(false).keyVoice;
+  assert.equal(mac.name, 'Voice input');
+  assert.match(`${mac.name} ${mac.keywords}`.toLowerCase(), /voice/);
+  assert.deepEqual(mac.presets, ['alt+Space', 'ctrl+alt+Space']);
+  assert.deepEqual(other.presets, ['ctrl+alt+Space', 'ctrl+shift+Period']);
+  assert.equal(defaults(true).keyVoice, 'alt+Space');
+  assert.equal(defaults(false).keyVoice, 'ctrl+alt+Space');
+});
+test('F1.11 the voice defaults survive a reload, and a user can go back to them after rebinding', () => {
+  for (const mac of [true, false]) {
+    const d = defaults(mac);
+    // Saved settings with no voice key yet (an older app) get the default.
+    assert.equal(cleanSettings({}, mac).keyVoice, d.keyVoice);
+    // Rebound elsewhere, then picked again from the presets: kept, not swapped for another preset.
+    for (const combo of keybindings(mac).keyVoice.presets) {
+      assert.equal(comboProblem(combo, 'keyVoice', { ...d, keyVoice: 'ctrl+shift+Digit9' }, mac), null, combo);
+      assert.equal(cleanSettings({ keyVoice: combo }, mac).keyVoice, combo);
+    }
+  }
+});
+test('Alt+Space is free only for push-to-talk shapes: a lone Alt or Ctrl+Alt, not Ctrl+Space', () => {
+  const saved = defaults(false);
+  assert.equal(comboProblem('ctrl+Space', 'keyVoice', saved, false), 'Add Shift with Ctrl or Alt');
+  assert.equal(comboProblem('Space', 'keyVoice', saved, false), 'Add Shift with Ctrl or Alt');
+  assert.equal(comboProblem('alt+KeyB', 'keyVoice', saved, false), 'Add Shift with Ctrl or Alt');
+  assert.equal(comboProblem('ctrl+alt+Space', 'keyPalette', saved, false), 'Already used by Voice input');
 });

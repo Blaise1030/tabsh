@@ -159,6 +159,7 @@ export interface Settings {
   keyNewCard: string;
   keyBack: string;
   keyForward: string;
+  keyVoice: string;
   providers: Provider[];
   agentProvider: string; // the provider New card offers first: the last one used
   agentMode: AgentMode; // TUI or UI for the next New card
@@ -193,6 +194,7 @@ export function defaults(isMac: boolean): Settings {
     keyNewCard: keys.keyNewCard.presets[0],
     keyBack: keys.keyBack.presets[0],
     keyForward: keys.keyForward.presets[0],
+    keyVoice: keys.keyVoice.presets[0],
     providers: DEFAULT_PROVIDERS,
     agentProvider: DEFAULT_PROVIDERS[0].name,
     agentMode: 'tui',
@@ -238,6 +240,7 @@ export function cleanSettings(stored: Record<string, unknown>, isMac: boolean): 
     keyNewCard: '',
     keyBack: '',
     keyForward: '',
+    keyVoice: '',
   };
   const key = (id: KeyId) => {
     const want = str(stored[id]);
@@ -273,6 +276,7 @@ export function cleanSettings(stored: Record<string, unknown>, isMac: boolean): 
     keyNewCard: key('keyNewCard'),
     keyBack: key('keyBack'),
     keyForward: key('keyForward'),
+    keyVoice: key('keyVoice'),
     ...(() => {
       const providers = cleanProviders(stored);
       const chosen = providers.find((p) => p.name === stored.agentProvider) ?? providers[0];

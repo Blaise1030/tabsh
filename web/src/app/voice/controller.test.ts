@@ -3,7 +3,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deliverAgentText } from '../chat/deliver.ts';
-import { cardDelivery, createVoiceController, type Recognizer, type RecognizerResults } from './controller.ts';
+import {
+  cardDelivery,
+  createVoiceController,
+  type Recognizer,
+  type RecognizerResults,
+  voiceShortcut,
+} from './controller.ts';
 import type { Support } from './model.ts';
 
 class FakeRecognizer implements Recognizer {
@@ -268,4 +274,204 @@ test('F2.5 a blocked-mic error clears on the next toggle, and only the sink that
   voice.toggle('card-2', (m) => other.push(m));
   assert.deepEqual(errors, ['Microphone access was blocked', null]);
   assert.deepEqual(other, []);
+});
+
+// The push-to-talk shortcut over the same controller. Its matcher is a plain
+// code-and-modifiers comparison, as settings/keys.ts's matchesKey is.
+type Key = { code: string; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean };
+const matches = (e: Key, combo: string) => {
+  const parts = combo.split('+');
+  return (
+    e.code === parts.at(-1) &&
+    e.ctrlKey === parts.includes('ctrl') &&
+    e.shiftKey === parts.includes('shift') &&
+    e.altKey === parts.includes('alt') &&
+    e.metaKey === parts.includes('meta')
+  );
+};
+const key = (type: 'keydown' | 'keyup', code: string, mods: string[] = [], repeat = false) => ({
+  type,
+  code,
+  repeat,
+  ctrlKey: mods.includes('ctrl'),
+  shiftKey: mods.includes('shift'),
+  altKey: mods.includes('alt'),
+  metaKey: mods.includes('meta'),
+});
+// ⌥Space: down, the Space down; up in either order.
+const altDown = key('keydown', 'AltLeft', ['alt']);
+const spaceDown = (repeat = false) => key('keydown', 'Space', ['alt'], repeat);
+
+function shortcutSetup(
+  opts: { support?: Support; target?: string | null; combo?: string; paused?: () => boolean } = {},
+) {
+  const s = setup(opts.support);
+  const sinks = new Map<string, (string | null)[]>();
+  const shortcut = voiceShortcut(s.voice, {
+    support: opts.support ?? 'ok',
+    combo: () => opts.combo ?? 'alt+Space',
+    matches,
+    target: () => (opts.target === undefined ? 'card-1' : opts.target),
+    paused: opts.paused ?? (() => false),
+    sink: (cardId) => (m) => {
+      const list = sinks.get(cardId) ?? [];
+      list.push(m);
+      sinks.set(cardId, list);
+    },
+  });
+  return { ...s, shortcut, sinks };
+}
+
+test('F1.4 pressing the shortcut starts one recording for the focused card, and the key goes no further', () => {
+  const { voice, made, shortcut } = shortcutSetup();
+  assert.equal(shortcut.key(altDown), false);
+  assert.equal(shortcut.key(spaceDown()), true);
+  assert.equal(voice.state(), 'listening');
+  assert.equal(voice.card(), 'card-1');
+  // The held key's repeats are kept from the page too, and start nothing.
+  assert.equal(shortcut.key(spaceDown(true)), true);
+  assert.equal(shortcut.key(spaceDown(true)), true);
+  assert.equal(made.length, 1);
+});
+
+test('F1.5 letting go of the modifier first stops the recording, and its text reaches the card', () => {
+  const { voice, made, delivered, shortcut } = shortcutSetup();
+  shortcut.key(altDown);
+  shortcut.key(spaceDown());
+  made[0].hear('hello');
+  shortcut.key(key('keyup', 'AltLeft'));
+  assert.equal(voice.state(), 'stopping');
+  assert.equal(made[0].stopped, 1);
+  made[0].end();
+  assert.deepEqual(delivered, [['card-1', 'hello']]);
+  // The Space let go after it does nothing more.
+  shortcut.key(key('keyup', 'Space'));
+  assert.equal(made[0].stopped, 1);
+});
+
+test('F1.5 the window losing focus while the shortcut is held stops the recording', () => {
+  const { voice, made, shortcut } = shortcutSetup();
+  shortcut.key(spaceDown());
+  shortcut.blur();
+  assert.equal(voice.state(), 'stopping');
+  assert.equal(made[0].stopped, 1);
+});
+
+test('F1.6 the shortcut stops a recording the button started, and never runs a second one', () => {
+  const { voice, made, onError, shortcut } = shortcutSetup();
+  voice.toggle('card-2', onError);
+  shortcut.key(spaceDown());
+  assert.equal(voice.state(), 'stopping');
+  assert.equal(made.length, 1);
+  // A press while the last text is still arriving is ignored.
+  shortcut.key(key('keyup', 'Space'));
+  shortcut.key(spaceDown());
+  assert.equal(voice.state(), 'stopping');
+  assert.equal(made.length, 1);
+  // Once it is over, the shortcut starts the next one.
+  made[0].end();
+  shortcut.key(spaceDown());
+  assert.equal(made.length, 2);
+  assert.equal(voice.card(), 'card-1');
+});
+
+test('F1.6 a mic click while the shortcut is held stops that recording; letting go then stops nothing', () => {
+  const { voice, made, onError, shortcut } = shortcutSetup();
+  shortcut.key(spaceDown());
+  voice.toggle('card-1', onError);
+  made[0].end();
+  // The button starts a new one while the keys are still down: it is the button's.
+  voice.toggle('card-1', onError);
+  shortcut.key(key('keyup', 'AltLeft'));
+  assert.equal(voice.state(), 'listening');
+  assert.equal(made[1].stopped, 0);
+});
+
+test('F1.7 F1.8 where the page cannot dictate the shortcut starts nothing and the key goes on', () => {
+  for (const support of ['unsupported', 'insecure'] as const) {
+    const { voice, made, shortcut } = shortcutSetup({ support });
+    assert.equal(shortcut.key(spaceDown()), false);
+    assert.equal(voice.state(), 'idle');
+    assert.equal(made.length, 0);
+  }
+});
+
+test('with no focused card the shortcut starts nothing', () => {
+  const { voice, made, shortcut } = shortcutSetup({ target: null });
+  shortcut.key(spaceDown());
+  assert.equal(voice.state(), 'idle');
+  assert.equal(made.length, 0);
+});
+
+test('while a dialog or the palette is open the shortcut records nothing, and the key goes on to it', () => {
+  let open = true;
+  const { voice, made, shortcut } = shortcutSetup({ paused: () => open });
+  assert.equal(shortcut.key(spaceDown()), false);
+  assert.equal(voice.state(), 'idle');
+  assert.equal(made.length, 0);
+  // Held when a dialog opens: letting go still stops it.
+  open = false;
+  shortcut.key(spaceDown());
+  open = true;
+  shortcut.key(key('keyup', 'AltLeft'));
+  assert.equal(voice.state(), 'stopping');
+});
+
+test('a shortcut recording’s error goes to the focused card’s own error line', () => {
+  const { made, shortcut, sinks } = shortcutSetup();
+  shortcut.key(spaceDown());
+  made[0].fail('not-allowed');
+  assert.deepEqual(sinks.get('card-1'), ['Microphone access was blocked']);
+});
+
+test('F1.11 the shortcut follows the binding: a rebound combination starts it, the old one no longer does', () => {
+  let combo = 'alt+Space';
+  const s = setup();
+  const shortcut = voiceShortcut(s.voice, {
+    support: 'ok',
+    combo: () => combo,
+    matches,
+    target: () => 'card-1',
+    paused: () => false,
+    sink: () => () => {},
+  });
+  combo = 'ctrl+shift+Digit9';
+  assert.equal(shortcut.key(spaceDown()), false);
+  assert.equal(s.made.length, 0);
+  assert.equal(shortcut.key(key('keydown', 'Digit9', ['ctrl', 'shift'])), true);
+  assert.equal(s.voice.state(), 'listening');
+  shortcut.key(key('keyup', 'ShiftLeft'));
+  assert.equal(s.voice.state(), 'stopping');
+});
+
+test('F2.1 the shortcut’s recording for a terminal reaches its paste as one line: no \\r or \\n', () => {
+  const { pasted, term } = fakeTerminal();
+  const made: FakeRecognizer[] = [];
+  const voice = createVoiceController({
+    support: 'ok',
+    recognizer: () => {
+      const r = new FakeRecognizer();
+      made.push(r);
+      return r;
+    },
+    timer: { set: () => 0, clear: () => {} },
+    deliver: cardDelivery({
+      find: (id) => (id === 'term-1' ? { chat: false, term } : undefined),
+      send: deliverAgentText,
+    }),
+  });
+  const shortcut = voiceShortcut(voice, {
+    support: 'ok',
+    combo: () => 'alt+Space',
+    matches,
+    target: () => 'term-1',
+    paused: () => false,
+    sink: () => () => {},
+  });
+  shortcut.key(spaceDown());
+  made[0].hear('git\r\nstatus');
+  shortcut.key(key('keyup', 'AltLeft'));
+  made[0].end();
+  assert.deepEqual(pasted, ['git status']);
+  assert.doesNotMatch(pasted.join(''), /[\r\n]/);
 });
