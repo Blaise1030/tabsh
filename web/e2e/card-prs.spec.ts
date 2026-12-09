@@ -1,9 +1,10 @@
 // Pull requests on any card (#367). Slice 1: an agent in a plain card's
 // terminal attaches the PR it opened with `tabsh pr add <url>`, and the board
 // shows that PR's badge without a reload. Slice 2: the user attaches one in the
-// card's Pull requests tab. `gh` is faked through TABSH_GH.
+// card's Pull requests tab. Slice 4: a PR is detached by its row's × or
+// `tabsh pr remove <url>`. `gh` is faked through TABSH_GH.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -253,12 +254,13 @@ test('the user attaches a PR in the tab', async ({ page }) => {
 // A `gh` logged in to github.com that views PRs 7–11 of example/repo (with or
 // without a trailing `/`), each titled from `<dir>/title-<n>` and in the state
 // in `<dir>/state-<n>` when those exist, else "PR <n>" and open; anything else
-// fails like gh.
+// fails like gh. Each call's arguments go to `<dir>/gh.log`, one line per call.
 function fakeGhOfMany(dir: string): string {
   const gh = path.join(dir, 'fake-gh');
   writeFileSync(
     gh,
     `#!/bin/sh
+echo "$*" >> '${dir}/gh.log'
 for last; do :; done
 if [ "$1" = auth ] && [ "$2" = status ]; then
   [ "$last" = github.com ] && exit 0
@@ -346,6 +348,63 @@ test('a card holds several PRs', async ({ page }) => {
     );
     expect(row?.prs.map((p) => p.number)).toEqual([7, 8, 9, 10, 11]);
     expect(row?.prs[0].title).toBe('Renamed');
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('detach a PR', async ({ page }) => {
+  test.setTimeout(60_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-plain-')));
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGhOfMany(ghDir) } });
+  const pr = (n: number) => `https://github.com/example/repo/pull/${n}`;
+  try {
+    await setOnboarded(page, daemon, true);
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+      data: { name: 'Card that lets go of a PR', cwd: folder },
+    });
+    expect(made.status()).toBe(200);
+    const { id } = (await made.json()) as { id: string };
+    for (const n of [7, 8]) {
+      const added = await runCli(daemon, ['pr', 'add', pr(n)], id);
+      expect(added.code, added.stderr).toBe(0);
+    }
+    await openApp(page, daemon);
+    await boardAlone(page);
+    const target = card(page, 'Card that lets go of a PR');
+    const badges = target.locator('a.pr-badge');
+    await expect(badges).toHaveCount(2);
+    await target.click();
+    await openInPanel(page, 'Pull requests');
+    const body = page.locator('#pr');
+    const rows = body.getByRole('list', { name: 'Pull requests', exact: true }).getByRole('listitem');
+    await expect(rows).toHaveCount(2);
+
+    // F4.1: the row's × detaches it; the other row and its board badge stay.
+    await body.getByRole('button', { name: 'Detach pull request #7', exact: true }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('#8');
+    await expect(badges).toHaveCount(1);
+    await expect(badges.first()).toHaveAttribute('href', pr(8));
+    // The PR on GitHub is untouched: gh was only asked who it is logged in as and to view.
+    const calls = readFileSync(path.join(ghDir, 'gh.log'), 'utf8').trim().split('\n');
+    for (const call of calls) expect(call).toMatch(/^(auth status --hostname github\.com|pr view .*)$/);
+
+    // F4.2: `tabsh pr remove` from the card's terminal does the same and exits 0.
+    const removed = await runCli(daemon, ['pr', 'remove', pr(8)], id);
+    expect(removed.code, removed.stderr).toBe(0);
+    await expect(rows).toHaveCount(0);
+    await expect(badges).toHaveCount(0);
+
+    // F4.3: a URL the card does not hold: 404 "not attached to this card", exit 1.
+    const again = await runCli(daemon, ['pr', 'remove', pr(8)], id);
+    expect(again.code).toBe(1);
+    expect(again.stderr).toContain('not attached to this card');
+    await expect(badges).toHaveCount(0);
   } finally {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
