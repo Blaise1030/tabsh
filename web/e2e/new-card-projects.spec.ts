@@ -164,3 +164,36 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
     for (const d of [a, b, once, added]) rmSync(d, { recursive: true, force: true });
   }
 });
+
+test('a path typed and entered before its search answers is the one used', async ({ page, daemon }) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const typed = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-typed-')));
+  const recent = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-recent-')));
+  try {
+    // A card in `recent`, so the folder list opens offering it.
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers,
+      data: { cwd: recent, command: 'sh', name: 'recent card' },
+    });
+    expect(made.ok()).toBe(true);
+    // The folder search answers late: Enter lands while the list still shows
+    // the recent folders.
+    await page.route('**/api/files/folders**', async (route) => {
+      await new Promise((r) => setTimeout(r, 1_000));
+      await route.continue();
+    });
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    const dialog = page.locator('#new-card');
+    await dialog.getByRole('option', { name: 'Use a folder…' }).click();
+    const cwd = dialog.locator('input[name="cwd"]');
+    await expect(cwd).toHaveAttribute('aria-expanded', 'true'); // the recent folders, listed
+    await cwd.fill(typed);
+    await cwd.press('Enter');
+    await expect(dialog.getByRole('button', { name: 'Folder' })).toContainText(path.basename(typed));
+  } finally {
+    rmSync(typed, { recursive: true, force: true });
+    rmSync(recent, { recursive: true, force: true });
+  }
+});
