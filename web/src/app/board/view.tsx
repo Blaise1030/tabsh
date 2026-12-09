@@ -60,7 +60,7 @@ import { MotionLayer } from './motion-layer.tsx';
 import { matches } from './query.ts';
 import { isOpenCard } from './selected.ts';
 import { setStatus } from './status.ts';
-import { PR_BADGE, prBadge } from './worktree.ts';
+import { firstPrBadge, PR_BADGE } from './worktree.ts';
 
 // Whether the board is shown (else the terminals are): set only by the
 // router's view step.
@@ -432,11 +432,11 @@ function Row(props: { session: Session; still?: boolean }): JSX.Element {
           {icons.folder()}
           <span>{folderName(cwd()) || '~'}</span>
         </span>
-        <Show when={prBadge(card().prState)}>
+        <Show when={firstPrBadge(card().prs)}>
           {(badge) => (
             <a
               class={PR_BADGE}
-              href={card().prUrl ?? undefined}
+              href={badge().url}
               data-state={badge().state}
               target="_blank"
               rel="noopener noreferrer"
@@ -682,11 +682,11 @@ function Card(props: { session: Session }): JSX.Element {
         <AgentIcon session={s} />
       </div>
       <Show when={card().branch}>{(branch) => <div class={cn(META, 'card-branch')}>{branch()}</div>}</Show>
-      <Show when={prBadge(card().prState)}>
+      <Show when={firstPrBadge(card().prs)}>
         {(badge) => (
           <a
             class={PR_BADGE}
-            href={card().prUrl ?? undefined}
+            href={badge().url}
             data-state={badge().state}
             target="_blank"
             rel="noopener noreferrer"

@@ -154,20 +154,35 @@ pub(crate) enum BoardEvent {
     Created {
         created: Box<crate::sessions::SessionInfo>,
     },
-    /// A card's PR was created or linked: pages show its link and state.
+    /// A card's PRs changed (attached, created, or a new state): pages show them.
     Pr {
         pr: PrEvent,
     },
 }
 
-/// A card's pull request link and state, after Create PR.
+/// A card's pull requests, whole, after any of them changed.
 #[derive(Serialize, Clone, Debug)]
 pub(crate) struct PrEvent {
     /// Not `id`, as on `ActivityEvent`, so older pages ignore it.
     pub(crate) session: String,
+    /// The first of `prs`, for pages from before a card held several; empty
+    /// strings when it holds none.
     pub(crate) pr_url: String,
     /// Lowercase: `open | merged | closed`.
     pub(crate) pr_state: String,
+    pub(crate) prs: Vec<crate::sessions::CardPr>,
+}
+
+impl PrEvent {
+    pub(crate) fn of(session: &str, prs: Vec<crate::sessions::CardPr>) -> PrEvent {
+        let first = prs.first();
+        PrEvent {
+            session: session.to_owned(),
+            pr_url: first.map(|p| p.url.clone()).unwrap_or_default(),
+            pr_state: first.map(|p| p.state.clone()).unwrap_or_default(),
+            prs,
+        }
+    }
 }
 
 /// A session printed (throttled) or rang its bell: pages mark a parked tab,
@@ -997,6 +1012,7 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL, cwd TEXT, scrollback BLOB NOT NULL DEFAULT x'', updated_at INTEGER NOT NULL DEFAULT (unixepoch())); INSERT INTO sessions (id,name,position) VALUES ('old','Old',1);").unwrap();
         migrate(&conn).unwrap();
+        store::migrate_card_prs(&conn).unwrap();
         let cols: Vec<String> = conn
             .prepare("SELECT name FROM pragma_table_info('sessions')")
             .unwrap()
@@ -1062,12 +1078,22 @@ mod tests {
             serde_json::json!({"session": "b", "activity": "output", "age_ms": 0, "title": "✳ Claude Code"}),
             "a title rides along only when there is one"
         );
+        let first = crate::sessions::CardPr {
+            url: "https://github.com/o/r/pull/1".into(),
+            number: 1,
+            title: "Fix it".into(),
+            head: "fix/it".into(),
+            state: "open".into(),
+        };
+        let second = crate::sessions::CardPr {
+            url: "https://github.com/o/r/pull/2".into(),
+            number: 2,
+            title: String::new(),
+            head: String::new(),
+            state: "merged".into(),
+        };
         let pr = BoardEvent::Pr {
-            pr: PrEvent {
-                session: "c".into(),
-                pr_url: "https://github.com/o/r/pull/1".into(),
-                pr_state: "open".into(),
-            },
+            pr: PrEvent::of("c", vec![first, second]),
         };
         assert_eq!(
             serde_json::to_value(&pr).unwrap(),
@@ -1075,10 +1101,25 @@ mod tests {
                 "pr": {
                     "session": "c",
                     "pr_url": "https://github.com/o/r/pull/1",
-                    "pr_state": "open"
+                    "pr_state": "open",
+                    "prs": [
+                        {"url": "https://github.com/o/r/pull/1", "number": 1, "title": "Fix it",
+                         "head": "fix/it", "state": "open"},
+                        {"url": "https://github.com/o/r/pull/2", "number": 2, "title": "",
+                         "head": "", "state": "merged"}
+                    ]
                 }
             }),
-            "no top-level `id`: a page from before Create PR ignores it"
+            "no top-level `id`: a page from before Create PR ignores it; the first PR \
+             is `pr_url` for a page from before `prs`"
+        );
+        let none = BoardEvent::Pr {
+            pr: PrEvent::of("c", Vec::new()),
+        };
+        assert_eq!(
+            serde_json::to_value(&none).unwrap(),
+            serde_json::json!({"pr": {"session": "c", "pr_url": "", "pr_state": "", "prs": []}}),
+            "a card holding no PR sends empty strings, not nulls"
         );
     }
 

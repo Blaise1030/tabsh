@@ -88,10 +88,18 @@ export interface SessionInfo {
   repo_root?: string | null;
   worktree_path?: string | null;
   branch?: string | null;
+  // The first of `prs`, for a page from before a card held several.
   pr_url?: string | null;
   pr_state?: string | null;
   cleanup_note?: string | null;
+  // The pull requests the card holds, in added order. Missing from an older
+  // daemon, which sends `pr_url` / `pr_state` alone.
+  prs?: CardPr[];
 }
+
+// A pull request a card holds: its URL as `gh` reports it, number, title, head
+// branch and state.
+export type CardPr = { url: string; number: number; title: string; head: string; state: 'open' | 'merged' | 'closed' };
 
 const activateListeners: (() => void)[] = [];
 // Runs after the active tab changes (or loses its last tab).

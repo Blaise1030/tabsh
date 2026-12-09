@@ -1,12 +1,14 @@
 //! Subcommands on the daemon's binary: `tabsh status` (what a coding agent's
 //! hooks run inside a tabsh terminal), `tabsh new` and `tabsh list` (an agent
-//! adding work to the board as cards) and `tabsh setup` (the guide an agent
-//! follows to wire its own hooks to it).
+//! adding work to the board as cards), `tabsh pr add` (an agent attaching the
+//! PR it opened to its card) and `tabsh setup` (the guide an agent follows to
+//! wire its own hooks to it).
 
 use std::io::IsTerminal;
 
 mod cards;
 mod daemon;
+mod pr;
 mod setup;
 mod status;
 
@@ -20,6 +22,7 @@ const USAGE: &str = "usage:
                                        add a card to the board (`tabsh new --help`)
   tabsh list [--status <status>] [--json]
                                        list the board's cards
+  tabsh pr add <url>                   attach a pull request to this terminal's card
   tabsh setup                          print the guide a coding agent follows to keep
                                        its card current (\"run `tabsh setup` and follow it\")
   tabsh --version                      print the version";
@@ -60,6 +63,14 @@ pub(crate) fn run(args: &[String]) -> Option<i32> {
         Some("list") => Some(report(
             "list",
             cards::list(&args[1..], &daemon::Env::from_process()),
+        )),
+        Some("pr") if args[1..].iter().any(|a| a == "--help" || a == "-h") => {
+            println!("{}", pr::HELP);
+            Some(0)
+        }
+        Some("pr") => Some(report(
+            "pr",
+            pr::run(&args[1..], &daemon::Env::from_process()),
         )),
         Some("setup") => Some(setup::run()),
         Some("--version" | "-V") => {

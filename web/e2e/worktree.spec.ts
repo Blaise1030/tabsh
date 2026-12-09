@@ -520,26 +520,15 @@ test('Create PR pushes, opens the PR URL, and links an existing PR on press-agai
       ['pr', 'create', '--title', 'Ship the create-pr slice', '--body', ''],
     ]);
 
-    // Press again: existing PR is linked; no duplicate create argv beyond the
-    // create→view dance the daemon uses to discover it.
-    const popup2Promise = page.waitForEvent('popup');
-    await openCreatePr(page, target);
-    const popup2 = await popup2Promise;
-    await expect.poll(() => popup2.url()).toBe(PR_URL);
-    await popup2.close();
+    // The card now holds an open PR from its branch: its menu no longer offers
+    // Create PR (#367 F6.2). Linking an existing PR on a second create is the
+    // daemon's `create_pr_route_pushes_links_and_records_and_plain_card_is_400`.
+    await openCardMenu(page, target);
+    await expect(visibleMenu(page).getByRole('menuitem', { name: 'Create PR', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await expect(badge).toHaveAttribute('href', PR_URL);
     await expect(badge).toHaveAttribute('data-state', 'open');
-    const calls = ghCalls(log);
-    expect(calls[0]).toEqual([
-      'pr',
-      'create',
-      '--title',
-      'Ship the create-pr slice',
-      '--body',
-      '',
-    ]);
-    expect(calls.slice(1).some((c) => c[0] === 'pr' && c[1] === 'view')).toBe(true);
-    expect(calls.filter((c) => c[0] === 'pr' && c[1] === 'create')).toHaveLength(2);
+    expect(ghCalls(log).filter((c) => c[0] === 'pr' && c[1] === 'create')).toHaveLength(1);
   } finally {
     await daemon.cleanup();
     rmSync(repo, { recursive: true, force: true });

@@ -37,8 +37,11 @@ export function createPr(session: Session, draft: boolean): void {
         popup?.close();
         return;
       }
-      applyCard(session, { ...cardOf(info), prError: null });
-      if (info.pr_url && popup) popup.location.href = info.pr_url;
+      const card = cardOf(info);
+      applyCard(session, { ...card, prError: null });
+      // The PR just made (or linked) is the card's last from its branch.
+      const made = card.prs.filter((p) => p.head === card.branch).at(-1)?.url;
+      if (made && popup) popup.location.href = made;
       else popup?.close();
     } catch (err) {
       popup?.close();

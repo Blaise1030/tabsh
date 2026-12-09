@@ -63,13 +63,44 @@ pub(crate) struct PrInfo {
     pub(crate) state: String,
 }
 
-/// Full `gh pr view` payload used for merge cleanup (state, base, head OID).
+/// Full `gh pr view` payload: what a card shows of a PR (URL, number, title,
+/// head branch, state) and what merge cleanup needs (base, head OID).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PrView {
     pub(crate) url: String,
+    pub(crate) number: u64,
+    pub(crate) title: String,
+    /// The PR's head branch (`headRefName`).
+    pub(crate) head_ref: String,
     pub(crate) state: String,
     pub(crate) base_ref: String,
     pub(crate) head_oid: String,
+}
+
+impl PrView {
+    /// The PR as a card holds it.
+    pub(crate) fn card_pr(&self) -> crate::sessions::CardPr {
+        crate::sessions::CardPr {
+            url: self.url.clone(),
+            number: self.number,
+            title: self.title.clone(),
+            head: self.head_ref.clone(),
+            state: self.state.clone(),
+        }
+    }
+}
+
+/// The fields every `gh pr view` asks for.
+pub(crate) const PR_VIEW_FIELDS: &str = "state,url,number,title,headRefName,baseRefName,headRefOid";
+
+/// Which PR `gh pr view` reads.
+enum PrSelector<'a> {
+    /// The one for the branch `dir` has checked out.
+    Current,
+    /// The one for this branch, whatever `dir` has checked out.
+    Branch(&'a str),
+    /// This PR, by its URL.
+    Url(&'a str),
 }
 
 impl From<PrView> for PrInfo {
@@ -184,7 +215,7 @@ pub(crate) fn create_pr(
 /// The checked-out branch's existing PR, from `gh pr view` (includes base
 /// and head OID).
 pub(crate) fn pr_view(gh: &Path, worktree: &Path) -> Result<PrView, GitError> {
-    pr_view_of(gh, worktree, None)
+    pr_view_of(gh, worktree, PrSelector::Current)
 }
 
 /// `branch`'s PR (`gh pr view <branch>`), whatever `dir` has checked out.
@@ -194,17 +225,27 @@ pub(crate) fn pr_view_branch(gh: &Path, dir: &Path, branch: &str) -> Result<PrVi
     if !valid_branch(branch) {
         return Err(GitError(format!("invalid branch name: {branch}")));
     }
-    pr_view_of(gh, dir, Some(branch))
+    pr_view_of(gh, dir, PrSelector::Branch(branch))
 }
 
-fn pr_view_of(gh: &Path, worktree: &Path, branch: Option<&str>) -> Result<PrView, GitError> {
+/// The PR at `url` (`gh pr view -- <url>`), run from no repo: attaching a PR
+/// to a card. `gh` decides whether it can view it; its error is the answer.
+pub(crate) fn pr_view_url(gh: &Path, url: &str) -> Result<PrView, GitError> {
+    pr_view_of(gh, Path::new("/"), PrSelector::Url(url))
+}
+
+fn pr_view_of(gh: &Path, dir: &Path, which: PrSelector) -> Result<PrView, GitError> {
     let mut args: Vec<String> = vec!["pr".into(), "view".into()];
-    if let Some(b) = branch {
+    if let PrSelector::Branch(b) = which {
         args.push(b.into());
     }
     args.push("--json".into());
-    args.push("state,url,baseRefName,headRefOid".into());
-    let out = run_gh(gh, worktree, &args)?;
+    args.push(PR_VIEW_FIELDS.into());
+    if let PrSelector::Url(u) = which {
+        args.push("--".into());
+        args.push(u.into());
+    }
+    let out = run_gh(gh, dir, &args)?;
     let v: serde_json::Value = serde_json::from_str(&out)
         .map_err(|e| GitError(format!("could not parse gh pr view output: {e}")))?;
     let url = v["url"]
@@ -226,8 +267,14 @@ fn pr_view_of(gh: &Path, worktree: &Path, branch: Option<&str>) -> Result<PrView
         .as_str()
         .filter(|h| !h.is_empty())
         .ok_or_else(|| GitError("gh pr view printed no headRefOid".into()))?;
+    let text = |k: &str| v[k].as_str().unwrap_or_default().to_owned();
     Ok(PrView {
         url: url.to_owned(),
+        number: v["number"]
+            .as_u64()
+            .unwrap_or_else(|| crate::sessions::pr_number(url)),
+        title: text("title"),
+        head_ref: text("headRefName"),
         state: state.to_owned(),
         base_ref: base_ref.to_owned(),
         head_oid: head_oid.to_owned(),
@@ -2143,9 +2190,63 @@ mod tests {
         let calls = gh_calls(&log);
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0], vec!["pr", "create", "--title", "T", "--body", ""]);
+        assert_eq!(calls[1], vec!["pr", "view", "--json", PR_VIEW_FIELDS]);
+    }
+    /// F1.1: a URL is viewed as one argv entry after `--`, from no repo, and
+    /// what `gh` reports (its URL, number, title, head) is the answer.
+    #[test]
+    fn pr_view_url_passes_the_url_after_a_double_dash_and_reads_what_gh_reports() {
+        let _g = GH_LOCK.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, log) = fake_gh(
+            &dir,
+            "pwd > \"$(dirname \"$0\")/cwd\"\nif [ \"$2\" = view ]; then echo '{\"state\":\"CLOSED\",\"url\":\"https://github.com/o/r/pull/7\",\"number\":7,\"title\":\"Fix it\",\"headRefName\":\"fix/it\",\"baseRefName\":\"main\",\"headRefOid\":\"abc\"}'; exit 0; fi\nexit 1",
+        );
+        let view = pr_view_url(&gh, "https://github.com/o/r/pull/7/").unwrap();
         assert_eq!(
-            calls[1],
-            vec!["pr", "view", "--json", "state,url,baseRefName,headRefOid"]
+            (
+                view.url.as_str(),
+                view.number,
+                view.title.as_str(),
+                view.head_ref.as_str(),
+                view.state.as_str()
+            ),
+            (
+                "https://github.com/o/r/pull/7",
+                7,
+                "Fix it",
+                "fix/it",
+                "closed"
+            )
+        );
+        assert_eq!(
+            gh_calls(&log),
+            vec![vec![
+                "pr",
+                "view",
+                "--json",
+                PR_VIEW_FIELDS,
+                "--",
+                "https://github.com/o/r/pull/7/"
+            ]]
+        );
+        let cwd = std::fs::read_to_string(dir.join("cwd")).unwrap();
+        assert_eq!(cwd.trim(), "/", "run from no repo");
+    }
+    /// An older `gh` (or a fake) that leaves out number, title or head: the
+    /// number comes from the URL, the rest stay empty.
+    #[test]
+    fn pr_view_without_number_title_or_head_reads_the_number_from_the_url() {
+        let _g = GH_LOCK.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, _log) = fake_gh(
+            &dir,
+            "echo '{\"state\":\"OPEN\",\"url\":\"https://github.com/o/r/pull/42\",\"baseRefName\":\"main\",\"headRefOid\":\"abc\"}'",
+        );
+        let view = pr_view_branch(&gh, &dir, "tabsh/x").unwrap();
+        assert_eq!(
+            (view.number, view.title.as_str(), view.head_ref.as_str()),
+            (42, "", "")
         );
     }
     #[test]
@@ -2401,12 +2502,7 @@ mod tests {
         );
         assert_eq!(
             gh_calls(&log),
-            vec![vec![
-                "pr",
-                "view",
-                "--json",
-                "state,url,baseRefName,headRefOid"
-            ]]
+            vec![vec!["pr", "view", "--json", PR_VIEW_FIELDS]]
         );
     }
 
