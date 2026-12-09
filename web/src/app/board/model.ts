@@ -2,6 +2,7 @@
 // calculations the view needs.
 
 import type { CardPr } from '../sessions/store.ts';
+import { type PrBadge, prBadge } from './worktree.ts';
 
 export type Status = 'backlog' | 'in_progress' | 'needs_input' | 'completed' | 'archived';
 export const STATUSES: Status[] = ['backlog', 'in_progress', 'needs_input', 'completed', 'archived'];
@@ -56,6 +57,24 @@ export function prsOf(info: PrFields): CardPr[] {
   const number = Number(info.pr_url.match(/\/pull\/(\d+)\/?$/)?.[1] ?? 0);
   const state = info.pr_state === 'merged' || info.pr_state === 'closed' ? info.pr_state : 'open';
   return [{ url: info.pr_url, number, title: '', head: info.branch ?? '', state }];
+}
+
+// How many PR badges a board card shows before the rest fold into "+N".
+const SHOWN_PR_BADGES = 3;
+
+// A board card's PR badges: one per PR, in added order, each linking to its
+// PR; past three, the first three and a "+N" mark whose title lists the rest.
+export function boardPrBadges(prs: readonly CardPr[]): {
+  badges: (PrBadge & { url: string })[];
+  more: { label: string; title: string } | null;
+} {
+  const badges = prs.slice(0, SHOWN_PR_BADGES).flatMap((p) => {
+    const badge = prBadge(p.state);
+    return badge ? [{ ...badge, url: p.url }] : [];
+  });
+  const rest = prs.slice(SHOWN_PR_BADGES);
+  const more = rest.length ? { label: `+${rest.length}`, title: rest.map((p) => `#${p.number}`).join(', ') } : null;
+  return { badges, more };
 }
 
 // The project a card is in, for its badge: a worktree card's repo, else its folder's name.

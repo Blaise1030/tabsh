@@ -41,6 +41,8 @@ import { STATUS_NAMES } from './glyph.ts';
 import {
   asStatus,
   type Card as BoardCard,
+  boardPrBadges,
+  type CardPr,
   COLUMNS,
   clippedTooltip,
   DEFAULT_COMMAND,
@@ -60,7 +62,7 @@ import { MotionLayer } from './motion-layer.tsx';
 import { matches } from './query.ts';
 import { isOpenCard } from './selected.ts';
 import { setStatus } from './status.ts';
-import { firstPrBadge, PR_BADGE } from './worktree.ts';
+import { PR_BADGE } from './worktree.ts';
 
 // Whether the board is shown (else the terminals are): set only by the
 // router's view step.
@@ -375,6 +377,37 @@ function tagBox(tags: string[], pill: boolean): JSX.Element {
   );
 }
 
+// A card's PR badges, in added order, each a link to its PR in its state's
+// colour; past three, a "+N" mark whose title lists the rest (boardPrBadges).
+function PrBadges(props: { prs: readonly CardPr[] }): JSX.Element {
+  const shown = createMemo(() => boardPrBadges(props.prs));
+  return (
+    <>
+      <For each={shown().badges}>
+        {(badge) => (
+          <a
+            class={PR_BADGE}
+            href={badge.url}
+            data-state={badge.state}
+            target="_blank"
+            rel="noopener noreferrer"
+            ref={listen('click', (e) => e.stopPropagation())}
+          >
+            {badge.label}
+          </a>
+        )}
+      </For>
+      <Show when={shown().more}>
+        {(more) => (
+          <span class={cn(META, 'pr-more flex-none tabular-nums')} title={more().title}>
+            {more().label}
+          </span>
+        )}
+      </Show>
+    </>
+  );
+}
+
 // A card in the list layout: status and name, then note, tags, folder, agent
 // and time. On a wide row the note follows the name and the rest sits on the
 // right. On a narrow one they wrap to the next line: the note under the name,
@@ -432,20 +465,7 @@ function Row(props: { session: Session; still?: boolean }): JSX.Element {
           {icons.folder()}
           <span>{folderName(cwd()) || '~'}</span>
         </span>
-        <Show when={firstPrBadge(card().prs)}>
-          {(badge) => (
-            <a
-              class={PR_BADGE}
-              href={badge().url}
-              data-state={badge().state}
-              target="_blank"
-              rel="noopener noreferrer"
-              ref={listen('click', (e) => e.stopPropagation())}
-            >
-              {badge().label}
-            </a>
-          )}
-        </Show>
+        <PrBadges prs={card().prs} />
         <Show when={card().cleanupNote}>
           {(text) => <span class={cn(ROW_NOTE, 'card-cleanup-note')}>{text()}</span>}
         </Show>
@@ -682,19 +702,10 @@ function Card(props: { session: Session }): JSX.Element {
         <AgentIcon session={s} />
       </div>
       <Show when={card().branch}>{(branch) => <div class={cn(META, 'card-branch')}>{branch()}</div>}</Show>
-      <Show when={firstPrBadge(card().prs)}>
-        {(badge) => (
-          <a
-            class={PR_BADGE}
-            href={badge().url}
-            data-state={badge().state}
-            target="_blank"
-            rel="noopener noreferrer"
-            ref={listen('click', (e) => e.stopPropagation())}
-          >
-            {badge().label}
-          </a>
-        )}
+      <Show when={card().prs.length}>
+        <div class="card-prs flex flex-wrap items-center gap-1">
+          <PrBadges prs={card().prs} />
+        </div>
       </Show>
       {tagBox(tags(), false)}
       <Show when={note()}>{(text) => <div class={NOTE}>{text()}</div>}</Show>

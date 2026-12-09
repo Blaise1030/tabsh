@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   asStatus,
+  boardPrBadges,
   type Card,
+  type CardPr,
   clippedTooltip,
   dropOrder,
   fittingCount,
@@ -57,6 +59,41 @@ test("F6.7: an older daemon's pr_url, with no prs, is a one-PR list", () => {
   ]);
   assert.deepEqual(prsOf({ pr_url: null, pr_state: null }), []);
   assert.deepEqual(prsOf({ pr_url: '', pr_state: '' }), [], 'an older pr event with no PR');
+});
+
+const heldPr = (number: number, state: CardPr['state'] = 'open'): CardPr => ({
+  url: `https://github.com/o/r/pull/${number}`,
+  number,
+  title: `PR ${number}`,
+  head: `b${number}`,
+  state,
+});
+
+test('F3.2: one to three PRs are one badge each, linking to each, in added order', () => {
+  const { badges, more } = boardPrBadges([heldPr(9, 'merged'), heldPr(7), heldPr(8, 'closed')]);
+  assert.deepEqual(badges, [
+    { state: 'merged', label: 'Merged', url: 'https://github.com/o/r/pull/9' },
+    { state: 'open', label: 'Open', url: 'https://github.com/o/r/pull/7' },
+    { state: 'closed', label: 'Closed', url: 'https://github.com/o/r/pull/8' },
+  ]);
+  assert.equal(more, null);
+  assert.deepEqual(
+    boardPrBadges([heldPr(7)]).badges.map((b) => b.url),
+    ['https://github.com/o/r/pull/7'],
+  );
+  assert.deepEqual(boardPrBadges([]), { badges: [], more: null });
+  // A state the board has no colour for shows no badge, as before.
+  assert.deepEqual(boardPrBadges([{ ...heldPr(7), state: 'draft' as CardPr['state'] }]).badges, []);
+});
+
+test('F3.3: past three PRs, the first three badges and "+N" whose title lists the rest', () => {
+  const { badges, more } = boardPrBadges([7, 8, 9, 10, 11].map((n) => heldPr(n)));
+  assert.deepEqual(
+    badges.map((b) => b.url),
+    [7, 8, 9].map((n) => `https://github.com/o/r/pull/${n}`),
+  );
+  assert.deepEqual(more, { label: '+2', title: '#10, #11' });
+  assert.deepEqual(boardPrBadges([7, 8, 9, 10].map((n) => heldPr(n))).more, { label: '+1', title: '#10' });
 });
 
 test('unknown statuses read as backlog', () => {
