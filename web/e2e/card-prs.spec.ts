@@ -14,10 +14,12 @@ const PR_URL = 'https://github.com/example/repo/pull/7';
 const card = (page: Page, name: string) => page.locator('#board .board-card').filter({ hasText: name });
 
 // A `gh` logged in to github.com only, that views PR_URL (typed with or without
-// a trailing `/`) as an open PR titled "Fix it" from `fix/it`, and fails like gh
-// for anything else.
+// a trailing `/`) as a PR titled "Fix it" from `fix/it`, and fails like gh for
+// anything else. The PR is open until a test writes another state (`MERGED`,
+// `CLOSED`) to `<dir>/state`.
 function fakeGh(dir: string): string {
   const gh = path.join(dir, 'fake-gh');
+  const stateFile = path.join(dir, 'state');
   writeFileSync(
     gh,
     `#!/bin/sh
@@ -28,7 +30,9 @@ if [ "$1" = auth ] && [ "$2" = status ]; then
   exit 1
 fi
 if [ "$1" = pr ] && [ "$2" = view ] && { [ "$last" = '${PR_URL}' ] || [ "$last" = '${PR_URL}/' ]; }; then
-  echo '{"state":"OPEN","url":"${PR_URL}","number":7,"title":"Fix it","headRefName":"fix/it","baseRefName":"main","headRefOid":"abc"}'
+  state=OPEN
+  [ -f '${stateFile}' ] && state=$(cat '${stateFile}')
+  echo '{"state":"'"$state"'","url":"${PR_URL}","number":7,"title":"Fix it","headRefName":"fix/it","baseRefName":"main","headRefOid":"abc"}'
   exit 0
 fi
 echo 'GraphQL: Could not resolve to a PullRequest' >&2
@@ -212,6 +216,45 @@ test('a card holds several PRs', async ({ page }) => {
     );
     expect(row?.prs.map((p) => p.number)).toEqual([7, 8, 9, 10, 11]);
     expect(row?.prs[0].title).toBe('Renamed');
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+// Slice 5 (#371): a PR merged on GitHub shows as merged without the user doing
+// anything. The page's sync before the attach finds nothing to view, so it
+// doesn't hold off the poll the reload makes (the throttle rule).
+test("a merged PR's badge updates", async ({ page }) => {
+  test.setTimeout(60_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-poll-')));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-plain-')));
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGh(ghDir) } });
+  try {
+    await setOnboarded(page, daemon, true);
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+      data: { name: 'Plain card whose PR merges', cwd: folder },
+    });
+    expect(made.status()).toBe(200);
+    const { id } = (await made.json()) as { id: string };
+    await openApp(page, daemon);
+    await boardAlone(page);
+    const target = card(page, 'Plain card whose PR merges');
+    await expect(target).toBeVisible();
+
+    const added = await runCli(daemon, ['pr', 'add', PR_URL], id);
+    expect(added.code, added.stderr).toBe(0);
+    await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'open');
+
+    // Merged on GitHub; the reload is a session sync, which polls the card.
+    writeFileSync(path.join(ghDir, 'state'), 'MERGED');
+    await page.reload();
+    await boardAlone(page);
+    const badge = target.locator('a.pr-badge');
+    await expect(badge).toHaveAttribute('data-state', 'merged');
+    await expect(badge).toContainText('Merged');
   } finally {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
