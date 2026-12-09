@@ -1,12 +1,20 @@
-// Voice input: the mic button in a UI card's message box, and the one beside a
-// terminal's scroll-to-bottom button. Headless Chromium has no microphone or
+// Voice input: the mic button in a UI card's message box, the one beside a
+// terminal's scroll-to-bottom button, and the push-to-talk shortcut. Headless Chromium has no microphone or
 // speech service, so `addInitScript` swaps the browser's recognizer for a
 // scripted fake. The test sets `window.__voice` to say what the next recording
 // does: hear some words, hear nothing, be refused the microphone, or never
 // send `end` after being told to stop.
 import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
+import { keybindings, keyLabel } from '../src/app/settings/keys.ts';
 import { dropSessions, expect, openApp, setOnboarded, termText, test } from './fixture.ts';
+
+// The daemon serves the page on the OS the spec runs on (Linux on CI), and the
+// page picks that OS's default shortcut: the spec reads it from the app's own
+// keybindings rather than hard-coding a combination.
+const mac = process.platform === 'darwin';
+const VOICE = keybindings(mac).keyVoice.presets[0];
+const IDLE = `Dictate: audio goes to your browser's speech service (${keyLabel(VOICE, mac)})`;
 
 type Script = { mode: 'transcript' | 'silent' | 'not-allowed' | 'never-ends'; text?: string };
 
@@ -98,6 +106,16 @@ async function openUiCard(page: Page, daemon: Daemon, project: string, name: str
 
 test.beforeEach(async ({ page, daemon }) => {
   await setOnboarded(page, daemon, true);
+  // The daemon outlives a spec: a shortcut an earlier test rebound goes back to the default.
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+  if (now.keyVoice && now.keyVoice !== VOICE) {
+    const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+      headers,
+      data: { ...now, keyVoice: VOICE },
+    });
+    expect(put.status()).toBe(204);
+  }
 });
 
 test.afterEach(async ({ page, daemon }) => dropSessions(page, daemon));
@@ -118,7 +136,7 @@ test('dictating into a UI card fills its message box and sends nothing (F1.1, F1
   await expect(button).toBeEnabled();
   await expect(button).toHaveAccessibleName('Dictate');
   await expect(button).toHaveAttribute('aria-pressed', 'false');
-  await expect(button).toHaveAttribute('title', "Dictate: audio goes to your browser's speech service");
+  await expect(button).toHaveAttribute('title', IDLE);
 
   // F1.1, F1.2: start, speak, stop.
   await script(page, { mode: 'transcript', text: 'run the tests' });
@@ -294,7 +312,7 @@ test('dictating into a terminal puts the words on the prompt line, one line, and
   const button = termMic(page);
   await expect(button).toBeEnabled();
   await expect(button).toHaveAccessibleName('Dictate');
-  await expect(button).toHaveAttribute('title', "Dictate: audio goes to your browser's speech service");
+  await expect(button).toHaveAttribute('title', IDLE);
   await script(page, { mode: 'transcript', text: 'echo hi\nthere' });
   await button.click();
   await expect(button).toHaveAttribute('aria-pressed', 'true');
@@ -362,4 +380,164 @@ test('on a page that is not a secure context the terminal’s mic is disabled an
   const button = termMic(page);
   await expect(button).toBeDisabled();
   await expect(button).toHaveAttribute('title', 'Voice input needs localhost or HTTPS');
+});
+
+// Playwright's names for a combination's keys, in the order it is written: modifiers first.
+const MOD_KEYS: Record<string, string> = { ctrl: 'Control', alt: 'Alt', shift: 'Shift', meta: 'Meta' };
+const keysOf = (combo: string) => combo.split('+').map((part) => MOD_KEYS[part] ?? part);
+async function hold(page: Page, combo: string) {
+  for (const key of keysOf(combo)) await page.keyboard.down(key);
+}
+// Lets go of the first modifier, then the rest.
+async function release(page: Page, combo: string) {
+  for (const key of keysOf(combo)) await page.keyboard.up(key);
+}
+const starts = (page: Page) => page.evaluate(() => (window as unknown as { __voiceStarts: number }).__voiceStarts);
+
+test('holding the shortcut on a UI card dictates into its message box, and types no space (F1.4, F1.5, F1.6)', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await page.addInitScript(installFakeRecognizer);
+  await openUiCard(page, daemon, project, 'Shortcut card');
+  const button = mic(page);
+  await expect(button).toHaveAttribute('title', IDLE);
+  await composer(page).click();
+
+  // F1.4: while it is held the card's mic shows it, and key repeat starts nothing more.
+  await script(page, { mode: 'transcript', text: 'hello' });
+  await hold(page, VOICE);
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(button).toHaveAccessibleName('Stop dictation');
+  const key = keysOf(VOICE).at(-1) as string;
+  await page.keyboard.down(key); // the held key's auto-repeat
+  await page.keyboard.down(key);
+  expect(await starts(page)).toBe(1);
+  await expect(composer(page)).toHaveValue('');
+
+  // F1.5: letting go of the modifier first stops it, and the words arrive with no stray space.
+  await page.keyboard.up(keysOf(VOICE)[0]);
+  await expect(composer(page)).toHaveValue('hello');
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await release(page, VOICE);
+  await expect(composer(page)).toHaveValue('hello');
+
+  // F1.5: the window losing focus while it is held stops it too.
+  await script(page, { mode: 'transcript', text: 'world' });
+  await hold(page, VOICE);
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(composer(page)).toHaveValue('hello world');
+  await release(page, VOICE);
+
+  // F1.6: the shortcut stops a recording the button started, and starts no second one.
+  await script(page, { mode: 'transcript', text: 'again' });
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await hold(page, VOICE);
+  await expect(composer(page)).toHaveValue('hello world again');
+  await release(page, VOICE);
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  expect(await starts(page)).toBe(3);
+});
+
+// The text of buffer row `row` from column `x` on.
+function lineFrom(page: Page, row: number, x: number): Promise<string> {
+  return page.evaluate(
+    ([row, x]) => {
+      const state = window.__terms?.find((t) => t.el.classList.contains('active') && !t.el.closest('#panel'));
+      const buf = state?.term.buffer.active as
+        | { getLine(y: number): { translateToString(trim?: boolean, start?: number): string } | undefined }
+        | undefined;
+      return buf?.getLine(row)?.translateToString(true, x) ?? '';
+    },
+    [row, x],
+  );
+}
+function cursorX(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const state = window.__terms?.find((t) => t.el.classList.contains('active') && !t.el.closest('#panel'));
+    return (state?.term.buffer.active as { cursorX: number } | undefined)?.cursorX ?? -1;
+  });
+}
+
+test('holding the shortcut on a terminal puts the words at the prompt, and runs nothing (F2.1)', async ({
+  page,
+  daemon,
+}) => {
+  await page.addInitScript(installFakeRecognizer);
+  await openTerminal(page, daemon);
+  const prompt = await cursorLine(page);
+  const x = await cursorX(page);
+
+  await script(page, { mode: 'transcript', text: 'git status' });
+  await hold(page, VOICE);
+  await expect(termMic(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(termMic(page)).toHaveAccessibleName('Stop dictation');
+  await release(page, VOICE);
+  await expect(termMic(page)).toHaveAttribute('aria-pressed', 'false');
+
+  // Exactly the words, from where the cursor was: the shortcut typed no space.
+  await expect.poll(() => lineFrom(page, prompt.row, x)).toBe('git status');
+  // Nothing ran: keys typed next join the same line.
+  await page.keyboard.type(' mark');
+  await expect.poll(() => lineFrom(page, prompt.row, x)).toBe('git status mark');
+  expect((await cursorLine(page)).row).toBe(prompt.row);
+});
+
+test('a rebound shortcut starts dictation, and the mic’s tooltip names it (F1.11)', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await page.addInitScript(installFakeRecognizer);
+  await openUiCard(page, daemon, project, 'Rebound card');
+
+  // Rebind it through the Settings palette, as a user would.
+  await page.locator('#settings-btn').click();
+  await page.locator('#palette-input').fill('voice');
+  await page.locator('#palette').getByRole('option', { name: /Voice input…/ }).click();
+  await page.locator('#palette').getByRole('option', { name: /Record shortcut…/ }).click();
+  await page.keyboard.press('Control+Shift+Digit9');
+  await page.keyboard.press('Escape'); // back to the palette's root page
+  await page.keyboard.press('Escape'); // closes the palette
+  await expect(page.locator('#palette')).toBeHidden();
+
+  const button = mic(page);
+  await button.hover();
+  await expect(button).toHaveAttribute(
+    'title',
+    `Dictate: audio goes to your browser's speech service (${keyLabel('ctrl+shift+Digit9', mac)})`,
+  );
+  await composer(page).click();
+  await script(page, { mode: 'transcript', text: 'rebound' });
+  await hold(page, 'ctrl+shift+Digit9');
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await release(page, 'ctrl+shift+Digit9');
+  await expect(composer(page)).toHaveValue('rebound');
+  expect(await starts(page)).toBe(1);
+});
+
+test('without speech recognition the shortcut does nothing (F1.7)', async ({ page, daemon, project }) => {
+  await page.addInitScript(() => {
+    for (const name of ['SpeechRecognition', 'webkitSpeechRecognition'])
+      Object.defineProperty(window, name, { value: undefined, configurable: true, writable: true });
+  });
+  await openUiCard(page, daemon, project, 'No speech shortcut');
+  // Whether the page took each key: a listener after the app's sees it.
+  await page.evaluate(() => {
+    const w = window as unknown as { __taken: boolean[] };
+    w.__taken = [];
+    document.addEventListener('keydown', (e) => w.__taken.push(e.defaultPrevented));
+  });
+  await composer(page).click();
+  await hold(page, VOICE);
+  await expect(mic(page)).toHaveAttribute('aria-pressed', 'false');
+  await expect(mic(page)).toHaveAccessibleName('Dictate');
+  await release(page, VOICE);
+  await expect(mic(page)).toBeDisabled();
+  // Every key went on through the page as if there were no shortcut.
+  const taken = await page.evaluate(() => (window as unknown as { __taken: boolean[] }).__taken);
+  expect(taken).toEqual(keysOf(VOICE).map(() => false));
 });
