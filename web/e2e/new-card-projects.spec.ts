@@ -110,8 +110,10 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
     ).json();
     const made = (list as { name: string; cwd: string | null }[]).find((s) => s.name === 'keep me');
     expect(made?.cwd).toBe(a);
-    let settings = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
-    expect(settings.lastProject).toBe(a);
+    // The app saves lastProject after the card shows: poll until it lands.
+    const lastProject = async () =>
+      (await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json()).lastProject;
+    await expect.poll(lastProject).toBe(a);
 
     // Use a folder… once: Create uses that cwd; lastProject stays the project
     await page.locator('[aria-label="New card in Backlog"]').click();
@@ -130,8 +132,8 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
       (s) => s.name === 'once folder',
     );
     expect(onceCard?.cwd).toBe(once);
-    settings = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
-    expect(settings.lastProject).toBe(a);
+    // A one-off folder never becomes lastProject (polled as above).
+    await expect.poll(lastProject).toBe(a);
     // Add project…
     await page.locator('[aria-label="New card in Backlog"]').click();
     await dialog.getByRole('option', { name: 'Add project…' }).click();
