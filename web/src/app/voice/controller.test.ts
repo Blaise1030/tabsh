@@ -302,7 +302,9 @@ const key = (type: 'keydown' | 'keyup', code: string, mods: string[] = [], repea
 const altDown = key('keydown', 'AltLeft', ['alt']);
 const spaceDown = (repeat = false) => key('keydown', 'Space', ['alt'], repeat);
 
-function shortcutSetup(opts: { support?: Support; target?: string | null; combo?: string } = {}) {
+function shortcutSetup(
+  opts: { support?: Support; target?: string | null; combo?: string; paused?: () => boolean } = {},
+) {
   const s = setup(opts.support);
   const sinks = new Map<string, (string | null)[]>();
   const shortcut = voiceShortcut(s.voice, {
@@ -310,6 +312,7 @@ function shortcutSetup(opts: { support?: Support; target?: string | null; combo?
     combo: () => opts.combo ?? 'alt+Space',
     matches,
     target: () => (opts.target === undefined ? 'card-1' : opts.target),
+    paused: opts.paused ?? (() => false),
     sink: (cardId) => (m) => {
       const list = sinks.get(cardId) ?? [];
       list.push(m);
@@ -400,6 +403,20 @@ test('with no focused card the shortcut starts nothing', () => {
   assert.equal(made.length, 0);
 });
 
+test('while a dialog or the palette is open the shortcut records nothing, and the key goes on to it', () => {
+  let open = true;
+  const { voice, made, shortcut } = shortcutSetup({ paused: () => open });
+  assert.equal(shortcut.key(spaceDown()), false);
+  assert.equal(voice.state(), 'idle');
+  assert.equal(made.length, 0);
+  // Held when a dialog opens: letting go still stops it.
+  open = false;
+  shortcut.key(spaceDown());
+  open = true;
+  shortcut.key(key('keyup', 'AltLeft'));
+  assert.equal(voice.state(), 'stopping');
+});
+
 test('a shortcut recording’s error goes to the focused card’s own error line', () => {
   const { made, shortcut, sinks } = shortcutSetup();
   shortcut.key(spaceDown());
@@ -415,6 +432,7 @@ test('F1.11 the shortcut follows the binding: a rebound combination starts it, t
     combo: () => combo,
     matches,
     target: () => 'card-1',
+    paused: () => false,
     sink: () => () => {},
   });
   combo = 'ctrl+shift+Digit9';
@@ -447,10 +465,11 @@ test('F2.1 the shortcut’s recording for a terminal reaches its paste as one li
     combo: () => 'alt+Space',
     matches,
     target: () => 'term-1',
+    paused: () => false,
     sink: () => () => {},
   });
   shortcut.key(spaceDown());
-  made[0].hear('git status\r\n');
+  made[0].hear('git\r\nstatus');
   shortcut.key(key('keyup', 'AltLeft'));
   made[0].end();
   assert.deepEqual(pasted, ['git status']);

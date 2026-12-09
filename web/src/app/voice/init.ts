@@ -3,6 +3,7 @@
 // push-to-talk shortcut's listeners. main.ts calls initVoice() and passes the
 // delivery path, the binding and the focused card, so this feature imports
 // only the kit.
+import { modalOpen } from '../kit/modal.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import {
   createVoiceController,
@@ -59,6 +60,8 @@ export function initVoice(deps: {
     combo: deps.shortcut.combo,
     matches: deps.shortcut.matches,
     target: deps.shortcut.target,
+    // A dialog or the palette has the page: the key is theirs, not the hidden card's.
+    paused: () => modalOpen(),
     sink: (cardId) => sinks.get(cardId) ?? (() => {}),
   });
   // Capture phase, as the palette's keys: the shortcut's own key press never

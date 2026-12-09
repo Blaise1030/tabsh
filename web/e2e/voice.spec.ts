@@ -538,6 +538,22 @@ test('a rebound shortcut starts dictation, and the mic’s tooltip names it (F1.
   expect(await starts(page)).toBe(1);
 });
 
+test('while the Settings palette is open the shortcut records nothing for the card behind it', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await page.addInitScript(installFakeRecognizer);
+  await openUiCard(page, daemon, project, 'Behind the palette');
+  await page.locator('#settings-btn').click();
+  await expect(page.locator('#palette-input')).toBeFocused();
+  await hold(page, VOICE);
+  await release(page, VOICE);
+  await expect(page.locator('#palette')).toBeVisible();
+  expect(await starts(page)).toBe(0);
+  await expect(mic(page)).toHaveAttribute('aria-pressed', 'false');
+});
+
 test('without speech recognition the shortcut does nothing (F1.7)', async ({ page, daemon, project }) => {
   await page.addInitScript(() => {
     for (const name of ['SpeechRecognition', 'webkitSpeechRecognition'])

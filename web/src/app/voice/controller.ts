@@ -184,6 +184,8 @@ export function voiceShortcut(
     combo: () => string;
     matches: (e: ShortcutKey, combo: string) => boolean;
     target: () => string | null;
+    /** A dialog or the palette has the page: a press is theirs, and starts nothing. */
+    paused: () => boolean;
     sink: (cardId: string) => ErrorSink;
   },
 ) {
@@ -207,7 +209,7 @@ export function voiceShortcut(
     /** A keydown or keyup. True when it is the shortcut's and must go no further: not to a terminal or a text box. */
     key(e: ShortcutKey): boolean {
       const combo = deps.combo();
-      const bound = e.type === 'keydown' && deps.matches(e, combo);
+      const bound = e.type === 'keydown' && !deps.paused() && deps.matches(e, combo);
       const state = { support: deps.support, voice: c.state(), held };
       act(
         shortcutAction(
