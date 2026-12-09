@@ -37,24 +37,15 @@ test('the side terminals of a card are its terminal tabs, in order, keyed by id'
   assert.deepEqual(termItems([]), []);
 });
 
-test('F2.4: the Panel menu of a card with no branch lists Explorer, then Terminal, and no Pull request', () => {
-  const plain = [
+test('F2.1: the Panel menu of every card, plain or worktree, lists Explorer, Terminal, then Pull requests', () => {
+  assert.deepEqual(menuEntries(), [
     { kind: 'explorer', label: 'Explorer' },
     { kind: 'term', label: 'Terminal' },
-  ];
-  assert.deepEqual(menuEntries(false), plain);
-  assert.deepEqual(menuEntries(), plain);
-});
-
-test('F2.4: the Panel menu of a worktree card (one with a branch) ends with Pull request', () => {
-  assert.deepEqual(menuEntries(true), [
-    { kind: 'explorer', label: 'Explorer' },
-    { kind: 'term', label: 'Terminal' },
-    { kind: 'pr', label: 'Pull request' },
+    { kind: 'pr', label: 'Pull requests' },
   ]);
 });
 
-test('F2.4: a card is a worktree card when it has a branch, and the menu follows', () => {
+test('F2.4: a card is a worktree card when it has a branch', () => {
   assert.equal(isWorktree('tabsh/abc'), true);
   assert.equal(isWorktree(''), false);
   assert.equal(isWorktree(null), false);
@@ -352,10 +343,16 @@ test('skippedNote says in a few words why a changed file has no lines, for each 
   assert.equal(skippedNote('not-a-file'), 'Not a regular file');
 });
 
-test('the Pull request tab is labelled with the pull request number, and with its name until there is one', () => {
-  assert.equal(prLabel('https://github.com/Blaise1030/tabsh/pull/304'), '#304');
-  assert.equal(prLabel('https://github.com/Blaise1030/tabsh/pull/304/files?x=1'), '#304');
-  assert.equal(prLabel(null), 'Pull request');
-  assert.equal(prLabel(undefined), 'Pull request');
-  assert.equal(prLabel('https://example.com/not-a-pr'), 'Pull request');
+test('F3.4: the Pull requests tab is labelled #<number> for one PR, <count> PRs for more, and its name for none', () => {
+  const pr = (number: number) => ({
+    url: `https://github.com/o/r/pull/${number}`,
+    number,
+    title: '',
+    head: '',
+    state: 'open' as const,
+  });
+  assert.equal(prLabel([]), 'Pull requests');
+  assert.equal(prLabel([pr(304)]), '#304');
+  assert.equal(prLabel([pr(304), pr(7)]), '2 PRs');
+  assert.equal(prLabel([pr(1), pr(2), pr(3), pr(4), pr(5)]), '5 PRs');
 });

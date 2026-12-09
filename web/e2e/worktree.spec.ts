@@ -635,8 +635,8 @@ exit 1
   }
 });
 
-// The Pull request tab (F2.3, F2.4, F6.1, F6.2): a worktree card's panel shows
-// its branch and PR, or Create PR; a plain card's Panel menu has no such entry.
+// The Pull requests tab (F2.3, F2.4, F6.1, F6.2): a worktree card's panel shows
+// its branch and PR, or Create PR. Since #368 every card's Panel menu offers it.
 const panel = (page: Page) => page.locator('#panel');
 const panelTab = (page: Page, name: string) => panel(page).getByRole('tab', { name, exact: true });
 const panelMenuButton = (page: Page) =>
@@ -701,7 +701,7 @@ test('F6.1: a worktree card with a PR shows the PR state, a link to it and the b
     await expect(card(page, 'Has a PR').locator('a.pr-badge')).toHaveAttribute('data-state', 'open');
 
     await card(page, 'Has a PR').click();
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     await expect(panelTab(page, 'Pull request #42')).toHaveAttribute('aria-selected', 'true');
     await expect(prBody(page)).toBeVisible();
     await expect(prBody(page).getByText('Open', { exact: true })).toBeVisible();
@@ -711,6 +711,20 @@ test('F6.1: a worktree card with a PR shows the PR state, a link to it and the b
     await expect(prBody(page)).toContainText(`tabsh/${id}`);
     // A card with a PR has nothing left to create.
     await expect(prBody(page).getByRole('button', { name: 'Create PR' })).toHaveCount(0);
+
+    // F3.5: the PR is a row, and the Branch line and changed-files list are still there, below it.
+    const rows = prBody(page).getByRole('list', { name: 'Pull requests', exact: true });
+    await expect(rows.getByRole('listitem')).toHaveCount(1);
+    await expect(rows.getByRole('listitem')).toContainText('#42');
+    await expect(rows.getByRole('listitem')).toContainText('Has a PR');
+    const branch = prBody(page).locator('.pr-branch');
+    const files = prBody(page).getByRole('list', { name: 'Changed files', exact: true });
+    await expect(branch).toHaveText(`tabsh/${id}`);
+    await expect(files.getByRole('listitem')).toContainText('work.txt');
+    const below = (el: Element, list: Element | SVGElement) =>
+      !!(list.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(await branch.evaluate(below, await rows.elementHandle())).toBe(true);
+    expect(await files.evaluate(below, await rows.elementHandle())).toBe(true);
   });
 });
 
@@ -721,7 +735,7 @@ test('F6.2: a worktree card with no PR shows the branch and Create PR, which beh
   await withGhDaemon(page, async (daemon, repo, log) => {
     const id = await openNewCard(page, repo, 'No PR yet', true);
     commitIn(daemon, id);
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     await expect(prBody(page)).toContainText(`tabsh/${id}`);
     await expect(prBody(page).getByRole('button', { name: 'Create PR', exact: true })).toBeVisible();
     await expect(prBody(page).getByRole('button', { name: 'Create draft PR', exact: true })).toBeVisible();
@@ -748,7 +762,7 @@ test('F6.2: Create draft PR from the tab asks gh for a draft', async ({ page }) 
   await withGhDaemon(page, async (daemon, repo, log) => {
     const id = await openNewCard(page, repo, 'Draft PR', true);
     commitIn(daemon, id);
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     const popupPromise = page.waitForEvent('popup');
     await prBody(page).getByRole('button', { name: 'Create draft PR', exact: true }).click();
     const popup = await popupPromise;
@@ -759,7 +773,7 @@ test('F6.2: Create draft PR from the tab asks gh for a draft', async ({ page }) 
   });
 });
 
-test('F2.4: the empty panel of a worktree card offers Pull request, that of a plain card does not', async ({
+test('F2.1: the empty panel of a worktree card offers Pull requests, and so does that of a plain card', async ({
   page,
 }) => {
   test.setTimeout(60_000);
@@ -768,14 +782,14 @@ test('F2.4: the empty panel of a worktree card offers Pull request, that of a pl
     await openNewCard(page, repo, 'Worktree one', true);
     // The Panel button shows the panel; with no tab, it lists what it can open.
     await panelMenuButton(page).click();
-    await expect(choices.getByRole('button', { name: 'Pull request', exact: true })).toBeVisible();
+    await expect(choices.getByRole('button', { name: 'Pull requests', exact: true })).toBeVisible();
 
     // Another card with no tab hides it again: the button shows it.
     await openNewCard(page, repo, 'Plain one', false);
     await expect(page.locator('#panel')).toBeHidden();
     await panelMenuButton(page).click();
     await expect(choices.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible();
-    await expect(choices.getByRole('button', { name: 'Pull request', exact: true })).toHaveCount(0);
+    await expect(choices.getByRole('button', { name: 'Pull requests', exact: true })).toBeVisible();
   });
 });
 
@@ -787,14 +801,14 @@ test('F2.3: picking Explorer or Pull request again selects the open tab, and Bac
     await openNewCard(page, repo, 'Twice', true);
     const tabs = panel(page).getByRole('tab');
     await pickPanelEntry(page, 'Explorer');
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     await expect(tabs).toHaveCount(2);
-    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    await expect(panelTab(page, 'Pull requests')).toHaveAttribute('aria-selected', 'true');
 
     // The selected tab, picked again, stays the one tab and adds no step of history.
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     await expect(tabs).toHaveCount(2);
-    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    await expect(panelTab(page, 'Pull requests')).toHaveAttribute('aria-selected', 'true');
 
     // An open tab that is not selected, picked again, is selected.
     await pickPanelEntry(page, 'Explorer');
@@ -804,9 +818,9 @@ test('F2.3: picking Explorer or Pull request again selects the open tab, and Bac
     await expect(tabs).toHaveCount(2);
     await expect(panelTab(page, 'Explorer')).toHaveAttribute('aria-selected', 'true');
 
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     await expect(tabs).toHaveCount(2);
-    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    await expect(panelTab(page, 'Pull requests')).toHaveAttribute('aria-selected', 'true');
 
     await page.goBack();
     await expect(panelTab(page, 'Explorer')).toHaveAttribute('aria-selected', 'true');
@@ -814,7 +828,7 @@ test('F2.3: picking Explorer or Pull request again selects the open tab, and Bac
   });
 });
 
-test('a link to the Pull request selects it on a worktree card, and on a plain card selects nothing', async ({ page }) => {
+test('a link to the Pull requests tab selects it on a worktree card, and on a plain card too', async ({ page }) => {
   test.setTimeout(60_000);
   await withGhDaemon(page, async (daemon, repo) => {
     const worktreeId = await openNewCard(page, repo, 'Linked worktree', true);
@@ -822,13 +836,12 @@ test('a link to the Pull request selects it on a worktree card, and on a plain c
     const open = (id: string) => page.goto(`${daemon.baseUrl}/app/?tab=${id}&view=board&drawer=1&panel=pr`);
 
     await open(plainId);
-    await expect(panelMenuButton(page)).toBeVisible();
-    await expect(panelTab(page, 'Pull request')).toHaveCount(0);
-    await expect(panel(page)).toBeHidden();
+    await expect(panelTab(page, 'Pull requests')).toHaveAttribute('aria-selected', 'true');
+    await expect(prBody(page).getByRole('textbox', { name: 'Pull request link', exact: true })).toBeVisible();
 
     // A reload of a link to the worktree card's Pull request brings its tab back, selected.
     await open(worktreeId);
-    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    await expect(panelTab(page, 'Pull requests')).toHaveAttribute('aria-selected', 'true');
     await expect(prBody(page)).toContainText(`tabsh/${worktreeId}`);
   });
 });
@@ -890,7 +903,7 @@ test('F6.3, F6.4: the tab lists what the branch changed with a status each and i
     // An edit that removes a line as well as adding two.
     writeFileSync(path.join(wtOf(daemon, id), 'f.txt'), 'hello\nedited\n');
     symlinkSync('/etc/hosts', path.join(wtOf(daemon, id), 'ln.txt'));
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
 
     // Each tracked file shows what changed (F1.1): the removed line and the added ones.
     // The first diff waits for the lazy chunk, its parse and its render on a cold page.
@@ -950,19 +963,19 @@ test('F6.3, F6.4: the tab lists what the branch changed with a status each and i
     await changeRow(page, 'f.txt').getByRole('button').click();
     await expect(panelTab(page, 'f.txt')).toHaveAttribute('aria-selected', 'true');
     await expect(view('f.txt')).toContainText('edited');
-    await expect(panelTab(page, 'Pull request')).toBeVisible();
-    await panelTab(page, 'Pull request').click();
+    await expect(panelTab(page, 'Pull requests')).toBeVisible();
+    await panelTab(page, 'Pull requests').click();
     await expect(changeList(page)).toBeVisible();
     await changeRow(page, 'sub/work.txt').getByRole('button').click();
     await expect(panelTab(page, 'work.txt')).toHaveAttribute('aria-selected', 'true');
     await expect(view('work.txt')).toContainText('work');
-    await panelTab(page, 'Pull request').click();
+    await panelTab(page, 'Pull requests').click();
 
     // A deleted file is on no disk: its row has nothing to click.
     await expect(changeRow(page, 'gone.txt').getByRole('button')).toHaveCount(0);
     await changeRow(page, 'gone.txt').click();
     await expect(panelTab(page, 'gone.txt')).toHaveCount(0);
-    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    await expect(panelTab(page, 'Pull requests')).toHaveAttribute('aria-selected', 'true');
     expect(problems).toEqual([]);
   });
 });
@@ -996,7 +1009,7 @@ test('F4.4: the diff view loads when the Pull request tab is selected, not befor
     await page.waitForTimeout(1000);
     await Promise.all(reading);
     expect(holders).toEqual([]);
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toBeVisible({ timeout: 20_000 });
     await Promise.all(reading);
     expect(holders.length).toBeGreaterThan(0);
@@ -1011,7 +1024,7 @@ test('F1.3: Refresh redraws a file whose diff was already shown', async ({ page 
     const id = await openNewCard(page, repo, 'Refreshed diffs', true);
     const wt = wtOf(daemon, id);
     changeWorktree(wt);
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
     writeFileSync(path.join(wt, 'f.txt'), 'hi\nedited again\nand more\n');
     await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
@@ -1032,7 +1045,7 @@ test('a changed line and a file name with markup are shown as text', async ({ pa
     const id = await openNewCard(page, repo, 'Markup', true);
     const payload = '</div><img src=x onerror="window.__pwned=1"><script>window.__pwned=1</script>';
     writeFileSync(path.join(wtOf(daemon, id), 'tag<b>.txt'), `safe\n${payload}\n`);
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     const row = changeRow(page, 'tag<b>.txt');
     await expect(diffLine(row, 'change-addition')).toHaveText(payload, { timeout: 20_000 });
     expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
@@ -1076,7 +1089,7 @@ test('F6.5: more than 500 changed files lists 500 and says how many are not show
     const id = await openNewCard(page, repo, 'Many files', true);
     const wt = wtOf(daemon, id);
     for (let i = 0; i < 507; i++) writeFileSync(path.join(wt, `n${String(i).padStart(4, '0')}.txt`), 'x\n');
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     await expect(changeList(page).getByRole('listitem')).toHaveCount(500);
     await expect(prBody(page)).toContainText('7 more files not shown');
     // 500 headers, and bodies only for the ones near the screen (F1.5): a diff view is built
@@ -1136,7 +1149,7 @@ test('F4.1, F4.2: a .ts diff has token colours, a .txt one has a single colour, 
     writeFileSync(path.join(wt, 'notes.txt'), 'export const a = "two";\n');
     await pickTheme(page, 'Nord');
     await expect(page.locator('html')).toHaveClass(/\bdark\b/);
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     await expect(diffLine(changeRow(page, 'a.ts'), 'change-addition')).toHaveText('export const a = "two";', {
       timeout: 20_000,
     });
@@ -1186,7 +1199,7 @@ test('F3.1, F3.2: a binary file and a 300 KB one are named with a reason, the ot
     writeFileSync(path.join(wt, 'a-bin.dat'), Buffer.from([9, 0, 8, 0, 7, 0]));
     writeFileSync(path.join(wt, 'b-big.txt'), `${'0123456789'.repeat(9)}\n`.repeat(3_400));
     writeFileSync(path.join(wt, 'c-small.txt'), 'small\nedited\n');
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
 
     await expect(diffLine(changeRow(page, 'c-small.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
     await expect(changeRow(page, 'a-bin.dat')).toContainText('Binary file');
@@ -1199,7 +1212,7 @@ test('F3.1, F3.2: a binary file and a 300 KB one are named with a reason, the ot
     await expect(changeRow(page, 'c-small.txt')).not.toContainText('Too large');
     await changeRow(page, 'b-big.txt').getByRole('button').click();
     await expect(panelTab(page, 'b-big.txt')).toHaveAttribute('aria-selected', 'true');
-    await expect(panelTab(page, 'Pull request')).toBeVisible();
+    await expect(panelTab(page, 'Pull requests')).toBeVisible();
   });
 });
 
@@ -1217,7 +1230,7 @@ test('F6.6: the tab loads its list when selected and again on Refresh, and a PR 
       if (r.url().endsWith(`/api/sessions/${id}/changes`)) asked++;
     });
     writeFileSync(path.join(wt, 'first.txt'), '1\n');
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     await expect(changeRow(page, 'first.txt')).toBeVisible();
     expect(asked).toBe(1);
 
@@ -1233,14 +1246,14 @@ test('F6.6: the tab loads its list when selected and again on Refresh, and a PR 
     // Selecting the tab loads it: leave it, change the worktree, come back.
     await pickPanelEntry(page, 'Explorer');
     writeFileSync(path.join(wt, 'third.txt'), '3\n');
-    await panelTab(page, 'Pull request').click();
+    await panelTab(page, 'Pull requests').click();
     await expect(changeRow(page, 'third.txt')).toBeVisible();
     expect(asked).toBe(3);
 
     // A PR made elsewhere (another browser, or `gh`) comes as the daemon's board event.
     await expect(prBody(page).getByRole('link', { name: /pull request/i })).toHaveCount(0);
     // The tab is named for what it is until there is a pull request; Refresh is an icon button.
-    await expect(panel(page).getByRole('tab', { name: 'Pull request', exact: true })).toBeVisible();
+    await expect(panel(page).getByRole('tab', { name: 'Pull requests', exact: true })).toBeVisible();
     await expect(prBody(page).getByRole('button', { name: 'Refresh', exact: true })).toHaveText('');
     runGit(wt, 'add', '.');
     runGit(wt, 'commit', '-qm', 'work');
@@ -1264,7 +1277,7 @@ test('F6.7: a missing worktree shows the daemon\'s message', async ({ page }) =>
   test.setTimeout(60_000);
   await withGhDaemon(page, async (daemon, repo) => {
     const id = await openNewCard(page, repo, 'Lost worktree', true);
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     await expect(prBody(page)).toContainText('No changes yet');
     rmSync(wtOf(daemon, id), { recursive: true, force: true });
     await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
@@ -1308,7 +1321,7 @@ exit 1
     writeFileSync(path.join(wt, 'work.txt'), 'work\n');
     runGit(wt, 'add', '.');
     runGit(wt, 'commit', '-qm', 'work');
-    await pickPanelEntry(page, 'Pull request');
+    await pickPanelEntry(page, 'Pull requests');
     await expect(changeRow(page, 'work.txt')).toBeVisible();
     const made = await page.request.post(`${daemon.baseUrl}/api/sessions/${id}/pr`, {
       headers: { Authorization: `Bearer ${daemon.token}` },

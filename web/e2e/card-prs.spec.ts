@@ -1,21 +1,24 @@
 // Pull requests on any card (#367). Slice 1: an agent in a plain card's
 // terminal attaches the PR it opened with `tabsh pr add <url>`, and the board
-// shows that PR's badge without a reload. `gh` is faked through TABSH_GH.
+// shows that PR's badge without a reload. Slice 2: the user attaches one in the
+// card's Pull requests tab. `gh` is faked through TABSH_GH.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { startDaemon } from './daemon.ts';
-import { expect, openApp, setOnboarded, test } from './fixture.ts';
+import { expect, openApp, openInPanel, setOnboarded, test } from './fixture.ts';
 import { runCli } from './helpers/cli.ts';
 
 const PR_URL = 'https://github.com/example/repo/pull/7';
+// A second PR gh views: merged, with no title.
+const PR_URL_2 = 'https://github.com/example/repo/pull/8';
 const card = (page: Page, name: string) => page.locator('#board .board-card').filter({ hasText: name });
 
 // A `gh` logged in to github.com only, that views PR_URL (typed with or without
-// a trailing `/`) as an open PR titled "Fix it" from `fix/it`, and fails like gh
-// for anything else.
+// a trailing `/`) as an open PR titled "Fix it" from `fix/it`, PR_URL_2 as a
+// merged PR with no title, and fails like gh for anything else.
 function fakeGh(dir: string): string {
   const gh = path.join(dir, 'fake-gh');
   writeFileSync(
@@ -29,6 +32,10 @@ if [ "$1" = auth ] && [ "$2" = status ]; then
 fi
 if [ "$1" = pr ] && [ "$2" = view ] && { [ "$last" = '${PR_URL}' ] || [ "$last" = '${PR_URL}/' ]; }; then
   echo '{"state":"OPEN","url":"${PR_URL}","number":7,"title":"Fix it","headRefName":"fix/it","baseRefName":"main","headRefOid":"abc"}'
+  exit 0
+fi
+if [ "$1" = pr ] && [ "$2" = view ] && [ "$last" = '${PR_URL_2}' ]; then
+  echo '{"state":"MERGED","url":"${PR_URL_2}","number":8,"title":"","headRefName":"docs/it","baseRefName":"main","headRefOid":"def"}'
   exit 0
 fi
 echo 'GraphQL: Could not resolve to a PullRequest' >&2
@@ -115,6 +122,104 @@ test('an agent attaches its PR to a plain card', async ({ page }) => {
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test('the user attaches a PR in the tab', async ({ page }) => {
+  test.setTimeout(60_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-plain-')));
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGh(ghDir) } });
+  try {
+    await setOnboarded(page, daemon, true);
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+      data: { name: 'Plain card in the tab', cwd: folder },
+    });
+    expect(made.status()).toBe(200);
+    await openApp(page, daemon);
+    await boardAlone(page);
+    const target = card(page, 'Plain card in the tab');
+    await target.click();
+
+    // F2.1, F2.2: a plain card's Panel menu offers Pull requests; its tab has the field and Attach.
+    await openInPanel(page, 'Pull requests');
+    const panel = page.locator('#panel');
+    const tab = panel.getByRole('tab', { name: 'Pull requests', exact: true });
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    const body = page.locator('#pr');
+    const field = body.getByRole('textbox', { name: 'Pull request link', exact: true });
+    const attach = body.getByRole('button', { name: 'Attach', exact: true });
+    await expect(field).toBeVisible();
+    await expect(attach).toBeVisible();
+    const rows = body.getByRole('list', { name: 'Pull requests', exact: true }).getByRole('listitem');
+    await expect(rows).toHaveCount(0);
+
+    // F2.3, F3.1: Enter attaches; the row shows the badge, number, title and link; the field clears.
+    await field.fill(PR_URL);
+    await field.press('Enter');
+    await expect(rows).toHaveCount(1);
+    const row = rows.first();
+    await expect(row.locator('.pr-badge')).toHaveAttribute('data-state', 'open');
+    await expect(row.locator('.pr-badge')).toHaveText('Open');
+    await expect(row).toContainText('#7');
+    await expect(row).toContainText('Fix it');
+    const link = row.getByRole('link', { name: 'Open pull request', exact: true });
+    await expect(link).toHaveAttribute('href', PR_URL);
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(field).toHaveValue('');
+    // F3.4: one PR labels the tab with its number.
+    const one = panel.getByRole('tab', { name: 'Pull request #7', exact: true });
+    await expect(one).toHaveText('#7');
+    await expect(one).toHaveAttribute('aria-selected', 'true');
+    // F1.2: the board card shows it too.
+    await expect(target.locator('a.pr-badge')).toHaveAttribute('href', PR_URL);
+
+    // F2.4: gh refuses the URL; its reason shows under the field, the text stays, nothing is added.
+    const missing = 'https://github.com/example/repo/pull/404';
+    await field.fill(missing);
+    await attach.click();
+    await expect(body.getByRole('alert')).toContainText('Could not resolve to a PullRequest');
+    await expect(field).toHaveValue(missing);
+    await expect(rows).toHaveCount(1);
+    // F2.4 as F1.6: not a PR URL is refused before gh runs.
+    await field.fill('not-a-url');
+    await attach.click();
+    await expect(body.getByRole('alert')).toHaveText('not a pull request URL');
+    await expect(field).toHaveValue('not-a-url');
+    await expect(rows).toHaveCount(1);
+
+    // F2.5: while the daemon has not answered, Attach is disabled.
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/api/sessions/*/prs', async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await field.fill(PR_URL_2);
+    await attach.click();
+    await expect(attach).toBeDisabled();
+    release();
+    // F3.1: rows in added order; a PR with no title shows none. F3.4: two PRs, "2 PRs".
+    await expect(rows).toHaveCount(2);
+    await expect(attach).toBeEnabled();
+    await expect(body.getByRole('alert')).toHaveCount(0);
+    await expect(rows.nth(0)).toContainText('#7');
+    await expect(rows.nth(1)).toContainText('#8');
+    await expect(rows.nth(1).locator('.pr-badge')).toHaveAttribute('data-state', 'merged');
+    await expect(rows.nth(1).locator('.pr-title')).toHaveCount(0);
+    await expect(rows.nth(1).getByRole('link', { name: 'Open pull request', exact: true })).toHaveAttribute(
+      'href',
+      PR_URL_2,
+    );
+    await expect(panel.getByRole('tab', { name: '2 PRs', exact: true })).toHaveAttribute('aria-selected', 'true');
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 
 // A `gh` logged in to github.com that views PRs 7–11 of example/repo (with or
 // without a trailing `/`), each titled from `<dir>/title-<n>` and in the state

@@ -211,8 +211,8 @@ test('panel=pr selects the Pull request tab, is written back as it was, and a fi
 });
 
 // F8.3: a link selects what exists. What each row of the link table reads as; the panel step
-// then selects it only if it exists (an unknown terminal, or the Pull request of a card with no
-// branch, gives way: panel/model.ts `reconcile`).
+// then selects it only if it exists (an unknown terminal gives way: panel/model.ts
+// `reconcile`).
 test('F8.3: every row of the link table reads as the panel it names', () => {
   const table: [string, Partial<Place>][] = [
     ['panel=term&term=side', { panel: 'term', term: 'side' }],

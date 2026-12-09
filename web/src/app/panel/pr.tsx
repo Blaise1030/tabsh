@@ -1,11 +1,12 @@
-// The Pull request tab's body: the card's branch and its pull request. With a PR
-// it shows the first PR's state and a link that opens it; while the card holds no
-// open or merged PR from its branch, Create PR / Create draft PR, which are the
-// card menu's own action (board/create-pr.ts). Below, the files the branch changed since it left the
-// default branch (the daemon's `/changes`), each a row that opens its File tab. One
-// element for every card: it shows the active card's. A card whose worktree
-// merge cleanup has cleared keeps its PR link here until the tab closes, though
-// the Pull request is no longer offered for it, and has no files to list.
+// The Pull requests tab's body, for any card: the PRs the card holds, one row each
+// in added order (state, number, title, a link that opens it), and a field to
+// attach another by its link (attach-pr.ts). Then a worktree card's branch; while
+// the card holds no open or merged PR from its branch, Create PR / Create draft PR,
+// which are the card menu's own action (board/create-pr.ts). Below, the files the
+// branch changed since it left the default branch (the daemon's `/changes`), each
+// a row that opens its File tab. One element for every card: it shows the active
+// card's. A card whose worktree merge cleanup has cleared keeps its PRs here, and
+// has no files to list.
 
 import { Dynamic, type JSX } from '@solidjs/web';
 import { createEffect, createMemo, For, Show } from 'solid-js';
@@ -14,9 +15,11 @@ import { canCreatePr, PR_BADGE, prBadge } from '../board/worktree.ts';
 import { ApiError, api } from '../daemon/client.ts';
 import { openInPane } from '../files/open.tsx';
 import { Button } from '../kit/button.tsx';
+import { Input } from '../kit/input.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
-import { active, type Session } from '../sessions/store.ts';
+import { active, type CardPr, type Session } from '../sessions/store.ts';
 import { icons } from '../ui/icons.tsx';
+import { attachPr } from './attach-pr.ts';
 import type { Section } from './diffs.tsx';
 import {
   type ChangedFile,
@@ -196,40 +199,93 @@ function ChangedFiles(props: { session: Session }): JSX.Element {
   );
 }
 
+// One PR the card holds: its state, number, title (none when empty) and a link to it.
+function PrRow(props: { pr: CardPr }): JSX.Element {
+  return (
+    <li class="pr-row flex flex-wrap items-center gap-2">
+      <Show when={prBadge(props.pr.state)}>
+        {(badge) => (
+          <span class={PR_BADGE} data-state={badge().state}>
+            {badge().label}
+          </span>
+        )}
+      </Show>
+      <span class="pr-number font-mono">#{props.pr.number}</span>
+      <Show when={props.pr.title}>{(title) => <span class="pr-title min-w-0 break-words">{title()}</span>}</Show>
+      <a
+        class="pr-link inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline [&>svg]:size-3.5"
+        href={props.pr.url}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Open pull request
+        {icons.arrowUpRight()}
+      </a>
+    </li>
+  );
+}
+
+// The field that attaches a PR by its link. Attach (or Enter) asks the daemon; on
+// success the field clears, else the daemon's reason shows under it and the text stays.
+function AttachPr(props: { session: Session }): JSX.Element {
+  let input!: HTMLInputElement;
+  const [busy, setBusy] = syncSignal(false);
+  const [error, setError] = syncSignal<string | null>(null);
+  const submit = async (e: SubmitEvent) => {
+    e.preventDefault();
+    const url = input.value.trim();
+    if (busy() || !url) return;
+    setBusy(true);
+    const reason = await attachPr(props.session, url);
+    setBusy(false);
+    setError(reason);
+    if (!reason) input.value = '';
+  };
+  return (
+    <form class="flex flex-col gap-1" onSubmit={(e) => void submit(e)}>
+      <div class="flex gap-2">
+        <Input
+          ref={input}
+          class="flex-1"
+          inputmode="url"
+          placeholder="https://github.com/owner/repo/pull/1"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Pull request link"
+          aria-invalid={error() ? 'true' : undefined}
+        />
+        <Button type="submit" variant="outline" size="sm" class="h-8" disabled={busy()}>
+          Attach
+        </Button>
+      </div>
+      <Show when={error()}>
+        {(err) => (
+          <p role="alert" class="pr-attach-error m-0 wrap-anywhere text-destructive text-xs">
+            {err()}
+          </p>
+        )}
+      </Show>
+    </form>
+  );
+}
+
 function PrCard(props: { session: Session }): JSX.Element {
   const card = () => props.session.card();
   return (
     <div class="flex flex-col gap-4 p-4 text-[.8125rem]">
+      <div class="flex flex-col gap-2">
+        <Show when={card().prs.length}>
+          <ul aria-label="Pull requests" class="m-0 flex list-none flex-col gap-2 p-0">
+            <For each={card().prs}>{(pr) => <PrRow pr={pr} />}</For>
+          </ul>
+        </Show>
+        <AttachPr session={props.session} />
+      </div>
       <Show when={card().branch}>
         {(branch) => (
           <div class="flex flex-col gap-1">
             <span class={LABEL}>Branch</span>
             <code class="pr-branch break-all font-mono">{branch()}</code>
-          </div>
-        )}
-      </Show>
-      <Show when={card().prs[0]}>
-        {(pr) => (
-          <div class="flex flex-col gap-1">
-            <span class={LABEL}>Pull request</span>
-            <div class="flex flex-wrap items-center gap-2">
-              <Show when={prBadge(pr().state)}>
-                {(badge) => (
-                  <span class={PR_BADGE} data-state={badge().state}>
-                    {badge().label}
-                  </span>
-                )}
-              </Show>
-              <a
-                class="pr-link inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline [&>svg]:size-3.5"
-                href={pr().url}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Open pull request
-                {icons.arrowUpRight()}
-              </a>
-            </div>
           </div>
         )}
       </Show>
@@ -281,7 +337,7 @@ export function PrBody(): JSX.Element {
     }
   });
   return (
-    <section id="pr" aria-label="Pull request" hidden={!shown()} class="absolute inset-0 overflow-auto bg-background">
+    <section id="pr" aria-label="Pull requests" hidden={!shown()} class="absolute inset-0 overflow-auto bg-background">
       <Show when={active()} keyed>
         {(s) => <PrCard session={s} />}
       </Show>
