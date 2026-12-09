@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { CardPr } from './model.ts';
-import { canCreatePr, createdPr, firstPrBadge, prBadge, worktreeBody, worktreeToggle } from './worktree.ts';
+import { canCreatePr, createdPr, prBadge, worktreeBody, worktreeToggle } from './worktree.ts';
 
 test('a repo answer enables the toggle and names the branch it will create', () => {
   assert.deepEqual(worktreeToggle({ root: '/repo', default_branch: 'main' }), {
@@ -32,16 +32,6 @@ test('PR badge maps open, merged and closed; unknown is no badge', () => {
 
 const pr = (url: string, state: string, head = 'fix/it'): CardPr =>
   ({ url, number: Number(url.split('/').pop()), title: '', head, state }) as CardPr;
-
-test("the board's badge is the first PR the card holds, linking to it", () => {
-  // A badge read from anything but prs[0] would show another PR's state or link.
-  assert.deepEqual(
-    firstPrBadge([pr('https://github.com/o/r/pull/7', 'merged'), pr('https://github.com/o/r/pull/8', 'open')]),
-    { state: 'merged', label: 'Merged', url: 'https://github.com/o/r/pull/7' },
-  );
-  assert.equal(firstPrBadge([]), null);
-  assert.equal(firstPrBadge([pr('https://github.com/o/r/pull/7', 'draft')]), null);
-});
 
 test('F6.2: Create PR is offered until the card holds an open or merged PR from its branch', () => {
   const branch = 'tabsh/abc';

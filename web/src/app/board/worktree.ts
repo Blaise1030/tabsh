@@ -40,13 +40,6 @@ export function prBadge(state: string | null | undefined): PrBadge | null {
   return null;
 }
 
-// The board card's badge: the first PR it holds, linking to it.
-export function firstPrBadge(prs: readonly CardPr[]): (PrBadge & { url: string }) | null {
-  const first = prs[0];
-  const badge = first ? prBadge(first.state) : null;
-  return first && badge ? { ...badge, url: first.url } : null;
-}
-
 // Create PR is offered on a worktree card until it holds an open or merged PR
 // from its own branch; a closed one, or only other PRs, still offer it.
 export function canCreatePr(card: { branch: string | null; prs: readonly CardPr[] }): boolean {
