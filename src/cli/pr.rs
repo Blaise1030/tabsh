@@ -127,4 +127,49 @@ mod tests {
         assert_eq!(out.0, Err("not a pull request URL".into()));
         assert_eq!(out.1, Err("this terminal's card no longer exists".into()));
     }
+
+    // F1.5: what `gh` says when it cannot view the PR is what the CLI prints,
+    // and the run exits 1.
+    #[tokio::test(flavor = "multi_thread")]
+    #[allow(clippy::await_holding_lock)]
+    async fn gh_s_reason_is_the_error_and_exits_1() {
+        use std::os::unix::fs::PermissionsExt;
+        let _g = crate::test_support::GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let gh = dir.join("gh");
+        std::fs::write(
+            &gh,
+            "#!/bin/sh\nif [ \"$1\" = auth ]; then exit 0; fi\necho 'GraphQL: Could not resolve to a PullRequest with the number of 9.' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // SAFETY: GH_ENV serialises TABSH_GH across the tests that set it.
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = test_state();
+        let card = store::insert_session(&st.db.lock().unwrap(), None).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app = router(st.clone());
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+        });
+        let token = st.token.to_string();
+        let out = tokio::task::spawn_blocking(move || {
+            let e = env(Some(&card.id), &url, &token);
+            let args = args("add https://github.com/o/r/pull/9");
+            (run(&args, &e), super::super::report("pr", run(&args, &e)))
+        })
+        .await
+        .unwrap();
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(
+            out.0,
+            Err("GraphQL: Could not resolve to a PullRequest with the number of 9.".into())
+        );
+        assert_eq!(out.1, 1);
+    }
 }

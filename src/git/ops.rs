@@ -234,6 +234,23 @@ pub(crate) fn pr_view_url(gh: &Path, url: &str) -> Result<PrView, GitError> {
     pr_view_of(gh, Path::new("/"), PrSelector::Url(url))
 }
 
+/// Whether `gh` is logged in to `host` (`gh auth status --hostname <host>`,
+/// run from no repo). `gh` sends a GitHub Enterprise token to whatever host it
+/// views, so a URL is viewed only on a host this says yes to.
+pub(crate) fn gh_logged_in(gh: &Path, host: &str) -> bool {
+    run_gh(
+        gh,
+        Path::new("/"),
+        &[
+            "auth".into(),
+            "status".into(),
+            "--hostname".into(),
+            host.into(),
+        ],
+    )
+    .is_ok()
+}
+
 fn pr_view_of(gh: &Path, dir: &Path, which: PrSelector) -> Result<PrView, GitError> {
     let mut args: Vec<String> = vec!["pr".into(), "view".into()];
     if let PrSelector::Branch(b) = which {

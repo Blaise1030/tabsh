@@ -54,6 +54,14 @@ export function canCreatePr(card: { branch: string | null; prs: readonly CardPr[
   return !card.prs.some((p) => p.head === card.branch && (p.state === 'open' || p.state === 'merged'));
 }
 
+// The PR Create PR just made or linked, from the card it answers: Create PR is
+// offered only while no open branch PR is held, so an open one is it; else
+// (gh linked a closed or merged one) the branch's last.
+export function createdPr(card: { branch: string | null; prs: readonly CardPr[] }): CardPr | undefined {
+  const own = card.prs.filter((p) => p.head === card.branch);
+  return own.find((p) => p.state === 'open') ?? own.at(-1);
+}
+
 // A worktree card's pull request, in its state's colour: its look on a card and in
 // the panel's Pull request tab.
 export const PR_BADGE =

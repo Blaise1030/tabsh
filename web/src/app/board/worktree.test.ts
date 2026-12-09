@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { CardPr } from './model.ts';
-import { canCreatePr, firstPrBadge, prBadge, worktreeBody, worktreeToggle } from './worktree.ts';
+import { canCreatePr, createdPr, firstPrBadge, prBadge, worktreeBody, worktreeToggle } from './worktree.ts';
 
 test('a repo answer enables the toggle and names the branch it will create', () => {
   assert.deepEqual(worktreeToggle({ root: '/repo', default_branch: 'main' }), {
@@ -54,4 +54,27 @@ test('F6.2: Create PR is offered until the card holds an open or merged PR from 
   assert.equal(offer([pr('https://github.com/o/r/pull/1', 'open', 'fix/it')]), true);
   // A plain card has no branch to push.
   assert.equal(offer([], null), false);
+});
+
+test('Create PR opens the PR it made: the open branch PR, not a later closed one', () => {
+  const branch = 'tabsh/abc';
+  const made = (prs: CardPr[]) => createdPr({ branch, prs })?.url;
+  // Held first: a closed #2 attached later must not be what the popup opens.
+  assert.equal(
+    made([
+      pr('https://github.com/o/r/pull/9', 'open', 'fix/it'),
+      pr('https://github.com/o/r/pull/1', 'open', branch),
+      pr('https://github.com/o/r/pull/2', 'closed', branch),
+    ]),
+    'https://github.com/o/r/pull/1',
+  );
+  // gh linked a merged or closed one: the branch's last.
+  assert.equal(
+    made([
+      pr('https://github.com/o/r/pull/1', 'closed', branch),
+      pr('https://github.com/o/r/pull/3', 'merged', branch),
+    ]),
+    'https://github.com/o/r/pull/3',
+  );
+  assert.equal(made([pr('https://github.com/o/r/pull/9', 'open', 'fix/it')]), undefined);
 });

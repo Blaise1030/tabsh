@@ -13,14 +13,20 @@ import { runCli } from './helpers/cli.ts';
 const PR_URL = 'https://github.com/example/repo/pull/7';
 const card = (page: Page, name: string) => page.locator('#board .board-card').filter({ hasText: name });
 
-// A `gh` that views PR_URL (typed with or without a trailing `/`) as an open PR
-// titled "Fix it" from `fix/it`, and fails like gh for anything else.
+// A `gh` logged in to github.com only, that views PR_URL (typed with or without
+// a trailing `/`) as an open PR titled "Fix it" from `fix/it`, and fails like gh
+// for anything else.
 function fakeGh(dir: string): string {
   const gh = path.join(dir, 'fake-gh');
   writeFileSync(
     gh,
     `#!/bin/sh
 for last; do :; done
+if [ "$1" = auth ] && [ "$2" = status ]; then
+  [ "$last" = github.com ] && exit 0
+  echo "not logged in to $last" >&2
+  exit 1
+fi
 if [ "$1" = pr ] && [ "$2" = view ] && { [ "$last" = '${PR_URL}' ] || [ "$last" = '${PR_URL}/' ]; }; then
   echo '{"state":"OPEN","url":"${PR_URL}","number":7,"title":"Fix it","headRefName":"fix/it","baseRefName":"main","headRefOid":"abc"}'
   exit 0
@@ -75,6 +81,12 @@ test('an agent attaches its PR to a plain card', async ({ page }) => {
     expect(refused.stderr).toContain('not a pull request URL');
     await expect(badge).toHaveCount(1);
 
+    // A host gh is not logged in to is refused before gh views anything.
+    const foreign = await runCli(daemon, ['pr', 'add', 'https://attacker.example/o/r/pull/1'], id);
+    expect(foreign.code).toBe(1);
+    expect(foreign.stderr).toContain('not a GitHub host gh is logged in to');
+    await expect(badge).toHaveCount(1);
+
     // Outside a tabsh terminal there is no card to attach to.
     const outside = await runCli(daemon, ['pr', 'add', PR_URL], null);
     expect(outside.code).toBe(1);
@@ -82,17 +94,21 @@ test('an agent attaches its PR to a plain card', async ({ page }) => {
 
     // F6.7: an older daemon sends no `prs`, only `pr_url` and `pr_state`; the
     // page still shows the card's PR.
+    let stripped = 0;
     await page.route('**/api/sessions', async (route) => {
       if (route.request().method() !== 'GET') return route.fallback();
       const res = await route.fetch();
       const sessions = (await res.json()) as Record<string, unknown>[];
       for (const s of sessions) delete s.prs;
+      stripped += 1;
       await route.fulfill({ response: res, json: sessions });
     });
     await page.reload();
     await boardAlone(page);
     await expect(target.locator('a.pr-badge')).toHaveAttribute('href', PR_URL);
     await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'open');
+    // The list the page loaded really was the stripped one.
+    expect(stripped).toBeGreaterThanOrEqual(1);
   } finally {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
