@@ -2,7 +2,7 @@
 // mic button sees (the state), and what reaches the card (deliver).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createVoiceController, type Recognizer, type RecognizerResults, STOP_GUARD_MS } from './controller.ts';
+import { createVoiceController, type Recognizer, type RecognizerResults } from './controller.ts';
 import type { Support } from './model.ts';
 
 class FakeRecognizer implements Recognizer {
@@ -95,13 +95,15 @@ test('F1.2 toggling again stops it; the final text is delivered on end, then idl
 });
 
 test('a state change is announced to subscribers', () => {
-  const { voice, made, onError } = setup();
+  const { voice, made, delivered, onError } = setup();
   const seen: string[] = [];
   voice.subscribe(() => seen.push(voice.state()));
   voice.toggle('card-1', onError);
   voice.toggle('card-1', onError);
   made[0].end();
   assert.deepEqual(seen, ['listening', 'stopping', 'idle']);
+  // Nothing was heard, so nothing (not even an empty text) is delivered.
+  assert.deepEqual(delivered, []);
 });
 
 for (const support of ['unsupported', 'insecure'] as const) {
@@ -153,10 +155,9 @@ test('F1.12 no end within 3 seconds of stopping delivers the text so far, and th
   voice.toggle('card-1', onError);
   made[0].hear('words');
   voice.toggle('card-1', onError);
-  assert.equal(STOP_GUARD_MS, 3000);
-  tick(STOP_GUARD_MS - 1);
+  tick(2999);
   assert.equal(voice.state(), 'stopping');
-  tick(STOP_GUARD_MS);
+  tick(3000);
   assert.deepEqual(delivered, [['card-1', 'words']]);
   assert.equal(voice.state(), 'idle');
   assert.equal(made[0].aborted, 1);
@@ -205,4 +206,5 @@ test('a recognizer that throws on start reports it and stays idle', () => {
   })();
   assert.equal(voice.state(), 'idle');
   assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? '', /\S/);
 });

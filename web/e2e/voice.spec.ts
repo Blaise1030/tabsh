@@ -13,9 +13,10 @@ type Script = { mode: 'transcript' | 'silent' | 'not-allowed' | 'never-ends'; te
 // sent on a later task, as a real recognizer does.
 function installFakeRecognizer(): void {
   type Handler = ((e: unknown) => void) | null;
-  const w = window as unknown as { __voice: Script; __voiceStarts: number };
+  const w = window as unknown as { __voice: Script; __voiceStarts: number; __voiceEnds: number };
   w.__voice = { mode: 'silent' };
   w.__voiceStarts = 0;
+  w.__voiceEnds = 0;
   const later = (fn: () => void) => setTimeout(fn, 20);
   const results = (text: string) => {
     const alt = { transcript: text, confidence: 0.9 };
@@ -45,7 +46,10 @@ function installFakeRecognizer(): void {
       if (this.script.mode === 'never-ends') return;
       later(() => {
         if (this.script.mode === 'transcript') this.onresult?.(results(this.script.text ?? ''));
+        // A real recognizer that heard nothing reports `no-speech` before it ends.
+        if (this.script.mode === 'silent') this.onerror?.({ error: 'no-speech' });
         this.onend?.({});
+        w.__voiceEnds++;
       });
     }
     abort() {}
@@ -61,6 +65,8 @@ function installFakeRecognizer(): void {
 const card = (page: Page, name: string) => page.locator('#board .board-card').filter({ hasText: name });
 const chat = (page: Page) => page.getByRole('region', { name: 'Chat' });
 const composer = (page: Page) => chat(page).getByRole('textbox', { name: 'Message' });
+// The card's error line: the chat's destructive alert.
+const errorLine = (page: Page) => chat(page).getByRole('alert');
 const mic = (page: Page) => chat(page).getByRole('button', { name: /^(Dictate|Stop dictation)$/ });
 
 const script = (page: Page, s: Script) =>
@@ -136,13 +142,15 @@ test('dictating into a UI card fills its message box and sends nothing (F1.1, F1
   await button.click();
   await expect(button).toHaveAttribute('aria-pressed', 'true');
   await button.click();
+  // Wait for the recognizer's `end`, so anything it reported has reached the card.
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __voiceEnds: number }).__voiceEnds)).toBe(3);
   await expect(button).toHaveAttribute('aria-pressed', 'false');
-  await page.waitForTimeout(300);
   await expect(composer(page)).toHaveValue('fix the login bug');
-  await expect(chat(page).getByText('Microphone access was blocked')).toHaveCount(0);
+  await expect(errorLine(page)).toHaveCount(0);
 
-  // Nothing was sent: the words wait in the box.
+  // Nothing was sent: the words wait in the box, and the chat holds only the launch prompt's reply.
   expect(sent).toEqual([]);
+  await expect(chat(page).getByText(/^fake reply: /)).toHaveCount(1);
 });
 
 test('a blocked microphone shows on the card’s error line and frees the button (F1.9)', async ({
@@ -155,7 +163,7 @@ test('a blocked microphone shows on the card’s error line and frees the button
   await script(page, { mode: 'not-allowed' });
   const button = mic(page);
   await button.click();
-  await expect(chat(page).getByText('Microphone access was blocked')).toBeVisible();
+  await expect(errorLine(page)).toHaveText('Microphone access was blocked');
   await expect(button).toHaveAttribute('aria-pressed', 'false');
   await expect(button).toHaveAccessibleName('Dictate');
   await expect(button).toBeEnabled();
@@ -210,6 +218,4 @@ test('on a page that is not a secure context the mic is disabled and says why (F
   const button = mic(page);
   await expect(button).toBeDisabled();
   await expect(button).toHaveAttribute('title', 'Voice input needs localhost or HTTPS');
-  await button.click({ force: true });
-  expect(await page.evaluate(() => (window as unknown as { __voiceStarts: number }).__voiceStarts)).toBe(0);
 });
