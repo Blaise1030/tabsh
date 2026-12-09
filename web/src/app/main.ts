@@ -43,6 +43,7 @@ import { App } from './ui/app.tsx';
 import { initDrawerDivider, initPanelDivider } from './ui/divider.ts';
 import { initDrop } from './ui/drop.ts';
 import { initKeyboardInset } from './ui/keyboard.ts';
+import { initVoice } from './voice/init.ts';
 import { initWelcome } from './welcome/welcome.ts';
 
 render(App, document.getElementById('app')!);
@@ -102,6 +103,15 @@ addEventListener('beforeunload', (e) => {
   if (!loadedPane()?.hasUnsaved()) return;
   e.preventDefault();
   e.returnValue = ''; // older browsers
+});
+
+// Dictated text goes where a paste would: a UI card's message box, unsent.
+// Outside the root below: it writes the voice signals as it starts.
+initVoice({
+  deliver(cardId, text) {
+    const s = store.sessions.find((x) => x.id === cardId);
+    if (s && !s.closed) deliverAgentText(isChatCard(s), s.id, text, s.term);
+  },
 });
 
 // The features' wiring runs under one owner, so their effects have a root.

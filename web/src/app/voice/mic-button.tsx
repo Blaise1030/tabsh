@@ -1,0 +1,32 @@
+// A mic button: dictate into one card. It shows the one recording's state for
+// its card, and is disabled with the reason when the page can't dictate. Its
+// errors go to the onError the card passes in (a UI card's error line).
+import type { JSX } from '@solidjs/web';
+import { Button } from '../kit/button.tsx';
+import { buildSvg, hugeicons } from '../kit/hugeicons.ts';
+import { cn } from '../kit/utils.ts';
+import type { ErrorSink } from './controller.ts';
+import { voice } from './init.ts';
+import { micTitle } from './model.ts';
+
+export function MicButton(props: { cardId: string; onError: ErrorSink; class?: string }): JSX.Element {
+  const listening = () => voice.state() === 'listening' && voice.card() === props.cardId;
+  return (
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      // A disabled button still shows its tooltip, which says why.
+      class={cn(
+        'size-7 rounded-md aria-pressed:text-destructive disabled:pointer-events-auto disabled:cursor-not-allowed',
+        props.class,
+      )}
+      aria-label={listening() ? 'Stop dictation' : 'Dictate'}
+      aria-pressed={listening() ? 'true' : 'false'}
+      title={micTitle(voice.support(), listening())}
+      disabled={voice.support() !== 'ok'}
+      onClick={() => voice.toggle(props.cardId, props.onError)}
+    >
+      {buildSvg(hugeicons.mic, { hidden: true })}
+    </Button>
+  );
+}

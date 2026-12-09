@@ -1,0 +1,215 @@
+// Voice input: the mic button in a UI card's message box. Headless Chromium has
+// no microphone or speech service, so `addInitScript` swaps the browser's
+// recognizer for a scripted fake. The test sets `window.__voice` to say what
+// the next recording does: hear some words, hear nothing, be refused the
+// microphone, or never send `end` after being told to stop.
+import type { Page } from '@playwright/test';
+import type { Daemon } from './daemon.ts';
+import { dropSessions, expect, openApp, setOnboarded, test } from './fixture.ts';
+
+type Script = { mode: 'transcript' | 'silent' | 'not-allowed' | 'never-ends'; text?: string };
+
+// Runs in the page before the app. A minimal SpeechRecognition: events are
+// sent on a later task, as a real recognizer does.
+function installFakeRecognizer(): void {
+  type Handler = ((e: unknown) => void) | null;
+  const w = window as unknown as { __voice: Script; __voiceStarts: number };
+  w.__voice = { mode: 'silent' };
+  w.__voiceStarts = 0;
+  const later = (fn: () => void) => setTimeout(fn, 20);
+  const results = (text: string) => {
+    const alt = { transcript: text, confidence: 0.9 };
+    const result = Object.assign([alt], { isFinal: true });
+    return { resultIndex: 0, results: [result] };
+  };
+  class FakeRecognition {
+    continuous = false;
+    interimResults = true;
+    lang = '';
+    onresult: Handler = null;
+    onerror: Handler = null;
+    onend: Handler = null;
+    private script: Script = { mode: 'silent' };
+    start() {
+      w.__voiceStarts++;
+      this.script = { ...w.__voice };
+      if (this.script.mode === 'not-allowed')
+        later(() => {
+          this.onerror?.({ error: 'not-allowed' });
+          this.onend?.({});
+        });
+      // A recognizer that heard words and then hangs: the words came in while listening.
+      if (this.script.mode === 'never-ends') later(() => this.onresult?.(results(this.script.text ?? '')));
+    }
+    stop() {
+      if (this.script.mode === 'never-ends') return;
+      later(() => {
+        if (this.script.mode === 'transcript') this.onresult?.(results(this.script.text ?? ''));
+        this.onend?.({});
+      });
+    }
+    abort() {}
+  }
+  Object.defineProperty(window, 'SpeechRecognition', { value: FakeRecognition, configurable: true, writable: true });
+  Object.defineProperty(window, 'webkitSpeechRecognition', {
+    value: FakeRecognition,
+    configurable: true,
+    writable: true,
+  });
+}
+
+const card = (page: Page, name: string) => page.locator('#board .board-card').filter({ hasText: name });
+const chat = (page: Page) => page.getByRole('region', { name: 'Chat' });
+const composer = (page: Page) => chat(page).getByRole('textbox', { name: 'Message' });
+const mic = (page: Page) => chat(page).getByRole('button', { name: /^(Dictate|Stop dictation)$/ });
+
+const script = (page: Page, s: Script) =>
+  page.evaluate((s) => {
+    (window as unknown as { __voice: Script }).__voice = s;
+  }, s);
+
+// A UI card In progress, opened from the board, its launch prompt answered.
+async function openUiCard(page: Page, daemon: Daemon, project: string, name: string) {
+  const { baseUrl, token } = daemon;
+  const headers = { Authorization: `Bearer ${token}` };
+  const made = await page.request.post(`${baseUrl}/api/sessions`, {
+    headers,
+    data: { cwd: project, mode: 'ui', prompt: name, acp_command: 'fake-agent' },
+  });
+  expect(made.status()).toBe(200);
+  const { id } = (await made.json()) as { id: string };
+  const moved = await page.request.patch(`${baseUrl}/api/sessions/${id}/status`, {
+    headers,
+    data: { status: 'in_progress', source: 'user' },
+  });
+  expect(moved.status()).toBe(200);
+  await openApp(page, daemon);
+  if (!(await card(page, name).isVisible())) await page.locator('#board-btn').click();
+  await card(page, name).click();
+  await expect(chat(page).getByText(`fake reply: ${name}`)).toBeVisible();
+}
+
+test.beforeEach(async ({ page, daemon }) => {
+  await setOnboarded(page, daemon, true);
+});
+
+test.afterEach(async ({ page, daemon }) => dropSessions(page, daemon));
+
+test('dictating into a UI card fills its message box and sends nothing (F1.1, F1.2, F1.3, F1.10)', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await page.addInitScript(installFakeRecognizer);
+  await openUiCard(page, daemon, project, 'Voice card');
+  const sent: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().includes('/chat/message')) sent.push(r.url());
+  });
+
+  const button = mic(page);
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveAccessibleName('Dictate');
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(button).toHaveAttribute('title', "Dictate: audio goes to your browser's speech service");
+
+  // F1.1, F1.2: start, speak, stop.
+  await script(page, { mode: 'transcript', text: 'run the tests' });
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(button).toHaveAccessibleName('Stop dictation');
+  await button.click();
+  await expect(composer(page)).toHaveValue('run the tests');
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(button).toHaveAccessibleName('Dictate');
+
+  // F1.3: dictation joins what is already typed.
+  await composer(page).fill('fix the');
+  await script(page, { mode: 'transcript', text: 'login bug' });
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await button.click();
+  await expect(composer(page)).toHaveValue('fix the login bug');
+
+  // F1.10: start and stop without speaking: the box is unchanged, no error.
+  await script(page, { mode: 'silent' });
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await page.waitForTimeout(300);
+  await expect(composer(page)).toHaveValue('fix the login bug');
+  await expect(chat(page).getByText('Microphone access was blocked')).toHaveCount(0);
+
+  // Nothing was sent: the words wait in the box.
+  expect(sent).toEqual([]);
+});
+
+test('a blocked microphone shows on the card’s error line and frees the button (F1.9)', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await page.addInitScript(installFakeRecognizer);
+  await openUiCard(page, daemon, project, 'Blocked mic');
+  await script(page, { mode: 'not-allowed' });
+  const button = mic(page);
+  await button.click();
+  await expect(chat(page).getByText('Microphone access was blocked')).toBeVisible();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(button).toHaveAccessibleName('Dictate');
+  await expect(button).toBeEnabled();
+});
+
+test('a recognizer that never ends still delivers its words and frees the button (F1.12)', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await page.addInitScript(installFakeRecognizer);
+  await openUiCard(page, daemon, project, 'Hung recognizer');
+  await script(page, { mode: 'never-ends', text: 'words so far' });
+  const button = mic(page);
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await button.click();
+  // The 3-second guard ends the recording without the recognizer's `end`.
+  await expect(composer(page)).toHaveValue('words so far', { timeout: 6000 });
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+
+  // The button works again: a fresh recording starts.
+  await script(page, { mode: 'transcript', text: 'again' });
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await button.click();
+  await expect(composer(page)).toHaveValue('words so far again');
+  expect(await page.evaluate(() => (window as unknown as { __voiceStarts: number }).__voiceStarts)).toBe(2);
+});
+
+test('without speech recognition the mic is disabled and says why (F1.7)', async ({ page, daemon, project }) => {
+  await page.addInitScript(() => {
+    for (const name of ['SpeechRecognition', 'webkitSpeechRecognition'])
+      Object.defineProperty(window, name, { value: undefined, configurable: true, writable: true });
+  });
+  await openUiCard(page, daemon, project, 'No speech API');
+  const button = mic(page);
+  await expect(button).toBeDisabled();
+  await expect(button).toHaveAttribute('title', "Voice input isn't supported in this browser");
+});
+
+test('on a page that is not a secure context the mic is disabled and says why (F1.8)', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await page.addInitScript(installFakeRecognizer);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'isSecureContext', { get: () => false, configurable: true });
+  });
+  await openUiCard(page, daemon, project, 'Insecure page');
+  const button = mic(page);
+  await expect(button).toBeDisabled();
+  await expect(button).toHaveAttribute('title', 'Voice input needs localhost or HTTPS');
+  await button.click({ force: true });
+  expect(await page.evaluate(() => (window as unknown as { __voiceStarts: number }).__voiceStarts)).toBe(0);
+});
