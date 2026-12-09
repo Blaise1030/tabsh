@@ -4,7 +4,7 @@
 // earlier text is never lost or doubled, and `stopping` always ends: on `end`,
 // on an error, or after STOP_GUARD_MS. The recognizer and the timer come from
 // initVoice(), so this file never touches `window` and `node --test` loads it.
-import { errorMessage, forTerminal, joinResults, type Support } from './model.ts';
+import { errorMessage, forTerminal, joinResults, type Support, shortcutAction } from './model.ts';
 
 export type VoiceState = 'idle' | 'listening' | 'stopping';
 
@@ -156,5 +156,72 @@ export function cardDelivery<T>(deps: {
   return (cardId, text) => {
     const card = deps.find(cardId);
     if (card) deps.send(card.chat, cardId, card.chat ? text : forTerminal(text), card.term);
+  };
+}
+
+/** The fields of a KeyboardEvent the shortcut reads. */
+export type ShortcutKey = {
+  type: 'keydown' | 'keyup';
+  code: string;
+  repeat: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+};
+
+/**
+ * Push to talk over the one controller: a press of the voice shortcut records
+ * into the focused card until any key of it is let go or the window loses
+ * focus (`shortcutAction` decides). main.ts passes the binding, its matcher,
+ * the focused card and each card's error line, so voice imports no settings
+ * or sessions.
+ */
+export function voiceShortcut(
+  c: VoiceController,
+  deps: {
+    support: Support;
+    combo: () => string;
+    matches: (e: ShortcutKey, combo: string) => boolean;
+    target: () => string | null;
+    sink: (cardId: string) => ErrorSink;
+  },
+) {
+  let held = false;
+  // Stopped some other way (a mic click, the recognizer's end): letting go later stops nothing.
+  c.subscribe(() => {
+    if (c.state() !== 'listening') held = false;
+  });
+  const act = (action: 'start' | 'stop' | 'ignore') => {
+    if (action === 'stop') {
+      held = false;
+      if (c.state() === 'listening') c.stop();
+    } else if (action === 'start') {
+      const card = deps.target();
+      if (!card) return;
+      c.toggle(card, deps.sink(card));
+      held = c.state() === 'listening';
+    }
+  };
+  return {
+    /** A keydown or keyup. True when it is the shortcut's and must go no further: not to a terminal or a text box. */
+    key(e: ShortcutKey): boolean {
+      const combo = deps.combo();
+      const bound = e.type === 'keydown' && deps.matches(e, combo);
+      const state = { support: deps.support, voice: c.state(), held };
+      act(
+        shortcutAction(
+          e.type === 'keydown'
+            ? { type: 'keydown', code: e.code, repeat: e.repeat, bound }
+            : { type: 'keyup', code: e.code },
+          combo,
+          state,
+        ),
+      );
+      return bound && deps.support === 'ok';
+    },
+    blur(): void {
+      act(shortcutAction({ type: 'blur' }, deps.combo(), { support: deps.support, voice: c.state(), held }));
+    },
   };
 }
