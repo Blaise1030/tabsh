@@ -64,6 +64,10 @@ pub(crate) fn test_state() -> AppState {
 /// process-wide, for the whole test.
 pub(crate) static ENV: Mutex<()> = Mutex::new(());
 
+/// Held by every test that sets `TABSH_GH` (the `gh` the daemon runs), which
+/// is process-wide, for the whole test.
+pub(crate) static GH_ENV: Mutex<()> = Mutex::new(());
+
 /// Owns `ENV` and `TABSH_REMOTE_ADDRESS` for one test: unset on entry and on
 /// exit, even when the test fails.
 pub(crate) struct Address {

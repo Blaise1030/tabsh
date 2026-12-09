@@ -1,6 +1,6 @@
 //! The SQLite database: which sessions exist, their saved scrollback and cwd.
 
-use super::{Session, SessionInfo, pty::process_cwd};
+use super::{CardPr, Session, SessionInfo, pty::process_cwd};
 use crate::{AppState, error::BoxError};
 use rusqlite::{Connection, params};
 use std::sync::{
@@ -69,6 +69,7 @@ pub(crate) fn open_db(path: &str) -> Result<Connection, BoxError> {
          );",
     )?;
     crate::board::migrate(&conn)?;
+    migrate_card_prs(&conn)?;
     Ok(conn)
 }
 
@@ -136,7 +137,7 @@ fn save(state: &AppState, id: &str, session: &Session, scrollback: Vec<u8>) {
 pub(crate) const INFO_COLUMNS: &str =
     "id, name, status, status_at, note, cwd, pinned, pending_prompt, pending_command,
      COALESCE(pending_command, resume_command), parent, mode, acp_command,
-     repo_root, worktree_path, branch, pr_url, pr_state, cleanup_note";
+     repo_root, worktree_path, branch, cleanup_note";
 
 pub(crate) fn info_row(r: &rusqlite::Row) -> rusqlite::Result<SessionInfo> {
     Ok(SessionInfo {
@@ -156,21 +157,28 @@ pub(crate) fn info_row(r: &rusqlite::Row) -> rusqlite::Result<SessionInfo> {
         repo_root: r.get(13)?,
         worktree_path: r.get(14)?,
         branch: r.get(15)?,
-        pr_url: r.get(16)?,
-        pr_state: r.get(17)?,
-        cleanup_note: r.get(18)?,
+        pr_url: None,
+        pr_state: None,
+        cleanup_note: r.get(16)?,
+        prs: Vec::new(),
     })
 }
 
 /// One session as the tab strip and the board see it.
 pub(crate) fn info(db: &Connection, id: &str) -> rusqlite::Result<Option<SessionInfo>> {
     use rusqlite::OptionalExtension;
-    db.query_row(
-        &format!("SELECT {INFO_COLUMNS} FROM sessions WHERE id = ?1"),
-        params![id],
-        info_row,
-    )
-    .optional()
+    let Some(mut info) = db
+        .query_row(
+            &format!("SELECT {INFO_COLUMNS} FROM sessions WHERE id = ?1"),
+            params![id],
+            info_row,
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    info.set_prs(prs(db, id)?);
+    Ok(Some(info))
 }
 
 /// What a new session starts as.
@@ -205,8 +213,6 @@ pub(crate) struct NewCard<'a> {
     pub(crate) repo_root: Option<&'a str>,
     pub(crate) worktree_path: Option<&'a str>,
     pub(crate) branch: Option<&'a str>,
-    pub(crate) pr_url: Option<&'a str>,
-    pub(crate) pr_state: Option<&'a str>,
     pub(crate) cleanup_note: Option<&'a str>,
 }
 
@@ -229,8 +235,6 @@ impl Default for NewCard<'_> {
             repo_root: None,
             worktree_path: None,
             branch: None,
-            pr_url: None,
-            pr_state: None,
             cleanup_note: None,
         }
     }
@@ -288,9 +292,9 @@ pub(crate) fn insert_card(db: &Connection, card: &NewCard) -> rusqlite::Result<S
     db.execute(
         "INSERT INTO sessions (id, name, position, cwd, status, status_at, pending_input, pending_prompt,
                                 pending_command, pinned, resume_command, agent_session, resume_input, parent, mode,
-                                acp_command, repo_root, worktree_path, branch, pr_url, pr_state, cleanup_note)
+                                acp_command, repo_root, worktree_path, branch, cleanup_note)
          VALUES (?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM sessions), ?3, ?4, unixepoch(), ?5, ?6,
-                 ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                 ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             id,
             name,
@@ -309,26 +313,134 @@ pub(crate) fn insert_card(db: &Connection, card: &NewCard) -> rusqlite::Result<S
             card.repo_root,
             card.worktree_path,
             card.branch,
-            card.pr_url,
-            card.pr_state,
             card.cleanup_note
         ],
     )?;
     Ok(info(db, &id)?.expect("just inserted"))
 }
 
-/// Records a card's PR link and state after Create PR.
-pub(crate) fn set_pr(
-    db: &Connection,
-    id: &str,
-    pr_url: &str,
-    pr_state: &str,
-) -> rusqlite::Result<()> {
-    db.execute(
-        "UPDATE sessions SET pr_url = ?1, pr_state = ?2 WHERE id = ?3",
-        params![pr_url, pr_state, id],
-    )?;
+/// The PRs card `id` holds, in the order they were added.
+pub(crate) fn prs(db: &Connection, id: &str) -> rusqlite::Result<Vec<CardPr>> {
+    db.prepare_cached(
+        "SELECT url, number, title, head, state FROM card_prs
+         WHERE session_id = ?1 ORDER BY added_at, rowid",
+    )?
+    .query_map(params![id], |r| {
+        Ok(CardPr {
+            url: r.get(0)?,
+            number: r.get::<_, i64>(1)?.max(0) as u64,
+            title: r.get(2)?,
+            head: r.get(3)?,
+            state: r.get(4)?,
+        })
+    })?
+    .collect()
+}
+
+/// Fills each session's `prs` (and the `pr_url` / `pr_state` taken from them).
+pub(crate) fn with_prs(db: &Connection, infos: &mut [SessionInfo]) -> rusqlite::Result<()> {
+    for info in infos {
+        info.set_prs(prs(db, &info.id)?);
+    }
     Ok(())
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+/// Adds `pr` to card `id`, or refreshes the row it already has for that URL
+/// in place. Only attach and Create PR add a row. `false` when the card is gone.
+pub(crate) fn add_pr(db: &Connection, id: &str, pr: &CardPr) -> rusqlite::Result<bool> {
+    let n = db.execute(
+        "INSERT INTO card_prs (session_id, url, number, title, head, state, added_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?1)
+         ON CONFLICT (session_id, url) DO UPDATE SET
+           number = excluded.number, title = excluded.title,
+           head = excluded.head, state = excluded.state",
+        params![
+            id,
+            pr.url,
+            pr.number as i64,
+            pr.title,
+            pr.head,
+            pr.state,
+            now_ms()
+        ],
+    )?;
+    Ok(n > 0)
+}
+
+/// Refreshes the row card `id` holds for `pr.url`; does nothing when that row
+/// is gone (detached, or its card deleted while `gh` ran). `true` when a row
+/// was updated.
+pub(crate) fn update_pr(db: &Connection, id: &str, pr: &CardPr) -> rusqlite::Result<bool> {
+    let n = db.execute(
+        "UPDATE card_prs SET number = ?3, title = ?4, head = ?5, state = ?6
+         WHERE session_id = ?1 AND url = ?2",
+        params![id, pr.url, pr.number as i64, pr.title, pr.head, pr.state],
+    )?;
+    Ok(n > 0)
+}
+
+/// Deletes card (or side terminal) `id` and the PRs it holds, in one
+/// transaction: the one place a session row is deleted. The rows deleted.
+pub(crate) fn delete_card(db: &Connection, id: &str) -> rusqlite::Result<usize> {
+    let tx = db.unchecked_transaction()?;
+    tx.execute("DELETE FROM card_prs WHERE session_id = ?1", params![id])?;
+    let n = tx.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
+    tx.commit()?;
+    Ok(n)
+}
+
+/// `card_prs`, and the move of a card's single PR (`sessions.pr_url` /
+/// `pr_state`, from before a card could hold several) into it. The old
+/// columns are cleared in the same transaction, so the copy happens once and
+/// nothing reads or writes them after.
+pub(crate) fn migrate_card_prs(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS card_prs (
+             session_id TEXT NOT NULL,
+             url        TEXT NOT NULL,
+             number     INTEGER NOT NULL,
+             title      TEXT NOT NULL DEFAULT '',
+             head       TEXT NOT NULL DEFAULT '',
+             state      TEXT NOT NULL,
+             added_at   INTEGER NOT NULL,
+             PRIMARY KEY (session_id, url)
+         );",
+    )?;
+    let tx = db.unchecked_transaction()?;
+    let old: Vec<(String, String, Option<String>, Option<String>)> = tx
+        .prepare(
+            "SELECT id, pr_url, pr_state, CASE WHEN worktree_path IS NOT NULL THEN branch END
+             FROM sessions WHERE pr_url IS NOT NULL",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, url, state, branch) in old {
+        tx.execute(
+            "INSERT OR IGNORE INTO card_prs (session_id, url, number, title, head, state, added_at)
+             VALUES (?1, ?2, ?3, '', ?4, ?5, ?6)",
+            params![
+                id,
+                url,
+                super::pr_number(&url) as i64,
+                branch.unwrap_or_default(),
+                state.unwrap_or_else(|| "open".into()),
+                now_ms()
+            ],
+        )?;
+    }
+    tx.execute(
+        "UPDATE sessions SET pr_url = NULL, pr_state = NULL
+         WHERE pr_url IS NOT NULL OR pr_state IS NOT NULL",
+        [],
+    )?;
+    tx.commit()
 }
 
 /// Writes why a worktree was kept, or clears it (`None`).
@@ -753,5 +865,195 @@ mod tests {
         // Opening twice is fine (migration is idempotent).
         drop(db);
         open_db(path).unwrap();
+    }
+
+    fn pr(url: &str, state: &str) -> CardPr {
+        CardPr {
+            url: url.into(),
+            number: super::super::pr_number(url),
+            title: "Fix it".into(),
+            head: "fix/it".into(),
+            state: state.into(),
+        }
+    }
+
+    // F6.6: the card's PRs ride on its info, and the old single-PR fields
+    // name the first one; a card with none has nulls and an empty list.
+    #[test]
+    fn a_cards_info_holds_its_prs_and_names_the_first_in_pr_url() {
+        let db = open_db(":memory:").unwrap();
+        let card = insert_session(&db, None).unwrap();
+        let bare = info(&db, &card.id).unwrap().unwrap();
+        assert_eq!(bare.prs, Vec::<CardPr>::new());
+        let json = serde_json::to_value(&bare).unwrap();
+        assert!(
+            json["pr_url"].is_null() && json["pr_state"].is_null(),
+            "{json}"
+        );
+        assert_eq!(json["prs"], serde_json::json!([]));
+
+        // Added #8 first: the list keeps the added order, not the URLs'.
+        let first = pr("https://github.com/o/r/pull/8", "merged");
+        let second = pr("https://github.com/o/r/pull/7", "open");
+        assert!(add_pr(&db, &card.id, &first).unwrap());
+        assert!(add_pr(&db, &card.id, &second).unwrap());
+        let got = info(&db, &card.id).unwrap().unwrap();
+        assert_eq!(got.prs, vec![first.clone(), second]);
+        let json = serde_json::to_value(&got).unwrap();
+        assert_eq!(json["pr_url"], "https://github.com/o/r/pull/8");
+        assert_eq!(json["pr_state"], "merged");
+        assert_eq!(
+            json["prs"][0],
+            serde_json::json!({"url": "https://github.com/o/r/pull/8", "number": 8,
+                "title": "Fix it", "head": "fix/it", "state": "merged"})
+        );
+    }
+
+    // Create PR on a branch that already has one links it again: one row, in place.
+    #[test]
+    fn adding_a_pr_the_card_holds_refreshes_its_row_in_place() {
+        let db = open_db(":memory:").unwrap();
+        let card = insert_session(&db, None).unwrap();
+        add_pr(&db, &card.id, &pr("https://github.com/o/r/pull/7", "open")).unwrap();
+        add_pr(&db, &card.id, &pr("https://github.com/o/r/pull/8", "open")).unwrap();
+        add_pr(
+            &db,
+            &card.id,
+            &pr("https://github.com/o/r/pull/7", "closed"),
+        )
+        .unwrap();
+        let got = prs(&db, &card.id).unwrap();
+        let urls: Vec<(&str, &str)> = got
+            .iter()
+            .map(|p| (p.url.as_str(), p.state.as_str()))
+            .collect();
+        assert_eq!(
+            urls,
+            [
+                ("https://github.com/o/r/pull/7", "closed"),
+                ("https://github.com/o/r/pull/8", "open")
+            ]
+        );
+    }
+
+    // F5.5: only attach and Create PR add a row; the poll's refresh of a row
+    // that is gone (detached, or its card deleted) adds nothing.
+    #[test]
+    fn update_pr_refreshes_a_held_pr_and_never_adds_one() {
+        let db = open_db(":memory:").unwrap();
+        let card = insert_session(&db, None).unwrap();
+        let held = pr("https://github.com/o/r/pull/7", "open");
+        add_pr(&db, &card.id, &held).unwrap();
+        let merged = CardPr {
+            state: "merged".into(),
+            title: "Fixed".into(),
+            ..held.clone()
+        };
+        assert!(update_pr(&db, &card.id, &merged).unwrap());
+        assert_eq!(prs(&db, &card.id).unwrap(), vec![merged]);
+        let other = pr("https://github.com/o/r/pull/9", "open");
+        assert!(!update_pr(&db, &card.id, &other).unwrap());
+        assert_eq!(prs(&db, &card.id).unwrap().len(), 1);
+        assert!(!update_pr(&db, "gone", &held).unwrap());
+        let rows: i64 = db
+            .query_row("SELECT COUNT(*) FROM card_prs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+    }
+
+    // Attach checks the card first, but it may be deleted while gh runs.
+    #[test]
+    fn add_pr_to_a_card_that_is_gone_adds_nothing() {
+        let db = open_db(":memory:").unwrap();
+        assert!(!add_pr(&db, "gone", &pr("https://github.com/o/r/pull/7", "open")).unwrap());
+        let rows: i64 = db
+            .query_row("SELECT COUNT(*) FROM card_prs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    // Deleting a card deletes the PRs it holds, and no other card's.
+    #[test]
+    fn delete_card_removes_the_cards_prs_with_it() {
+        let db = open_db(":memory:").unwrap();
+        let gone = insert_session(&db, None).unwrap();
+        let kept = insert_session(&db, None).unwrap();
+        add_pr(&db, &gone.id, &pr("https://github.com/o/r/pull/7", "open")).unwrap();
+        add_pr(&db, &kept.id, &pr("https://github.com/o/r/pull/7", "open")).unwrap();
+        assert_eq!(delete_card(&db, &gone.id).unwrap(), 1);
+        assert!(info(&db, &gone.id).unwrap().is_none());
+        let left: Vec<String> = db
+            .prepare("SELECT session_id FROM card_prs")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(left, vec![kept.id]);
+        assert_eq!(delete_card(&db, "missing").unwrap(), 0);
+    }
+
+    // F6.5: a card from before card_prs keeps its PR, copied once: the old
+    // columns are cleared, so a PR detached afterwards stays detached.
+    #[test]
+    fn the_old_single_pr_moves_into_card_prs_once() {
+        let dir = crate::test_support::scratch();
+        let path = dir.join("state.db");
+        let path = path.to_str().unwrap();
+        let (wt, plain) = {
+            let db = open_db(path).unwrap();
+            let wt = insert_session(&db, None).unwrap().id;
+            let plain = insert_session(&db, None).unwrap().id;
+            db.execute(
+                "UPDATE sessions SET worktree_path = '/w', branch = 'tabsh/x',
+                 pr_url = 'https://github.com/o/r/pull/12', pr_state = 'merged' WHERE id = ?1",
+                params![wt],
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE sessions SET pr_url = 'https://github.com/o/r/pull/3', pr_state = 'open'
+                 WHERE id = ?1",
+                params![plain],
+            )
+            .unwrap();
+            (wt, plain)
+        };
+        // The daemon starts: the migration runs.
+        let db = open_db(path).unwrap();
+        assert_eq!(
+            prs(&db, &wt).unwrap(),
+            vec![CardPr {
+                url: "https://github.com/o/r/pull/12".into(),
+                number: 12,
+                title: String::new(),
+                head: "tabsh/x".into(),
+                state: "merged".into(),
+            }]
+        );
+        assert_eq!(
+            prs(&db, &plain).unwrap(),
+            vec![CardPr {
+                url: "https://github.com/o/r/pull/3".into(),
+                number: 3,
+                title: String::new(),
+                head: String::new(),
+                state: "open".into(),
+            }]
+        );
+        let left: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM sessions WHERE pr_url IS NOT NULL OR pr_state IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0, "the old columns are cleared with the copy");
+        // Detached (S4's route; here through the store), then a restart.
+        db.execute("DELETE FROM card_prs WHERE session_id = ?1", params![plain])
+            .unwrap();
+        drop(db);
+        let db = open_db(path).unwrap();
+        assert_eq!(prs(&db, &plain).unwrap(), Vec::<CardPr>::new());
+        assert_eq!(prs(&db, &wt).unwrap().len(), 1, "copied once, not twice");
     }
 }

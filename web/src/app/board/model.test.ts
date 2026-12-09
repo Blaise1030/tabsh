@@ -12,6 +12,7 @@ import {
   group,
   projectInitials,
   projectOf,
+  prsOf,
   recentFolders,
   shortPath,
   since,
@@ -28,8 +29,7 @@ const card = (status: Card['status'], cwd: string | null = null, statusAt = 0): 
   command: null,
   agent: null,
   branch: null,
-  prUrl: null,
-  prState: null,
+  prs: [],
   prError: null,
   cleanupNote: null,
   repo: null,
@@ -37,6 +37,26 @@ const card = (status: Card['status'], cwd: string | null = null, statusAt = 0): 
 const item = (id: string, status: Card['status'], cwd: string | null = null, statusAt = 0) => ({
   id,
   card: card(status, cwd, statusAt),
+});
+
+test('a card holds the prs the daemon sends', () => {
+  const prs = [
+    { url: 'https://github.com/o/r/pull/7', number: 7, title: 'Fix it', head: 'fix/it', state: 'open' as const },
+  ];
+  assert.deepEqual(prsOf({ prs, pr_url: 'https://github.com/o/r/pull/7', pr_state: 'open', branch: null }), prs);
+  assert.deepEqual(prsOf({ prs: [], pr_url: null, pr_state: null }), []);
+});
+
+test("F6.7: an older daemon's pr_url, with no prs, is a one-PR list", () => {
+  // An older daemon sends no `prs`: without this the card would show no badge.
+  assert.deepEqual(prsOf({ pr_url: 'https://github.com/o/r/pull/42', pr_state: 'merged', branch: 'tabsh/x' }), [
+    { url: 'https://github.com/o/r/pull/42', number: 42, title: '', head: 'tabsh/x', state: 'merged' },
+  ]);
+  assert.deepEqual(prsOf({ pr_url: 'https://github.com/o/r/pull/3', pr_state: 'open' }), [
+    { url: 'https://github.com/o/r/pull/3', number: 3, title: '', head: '', state: 'open' },
+  ]);
+  assert.deepEqual(prsOf({ pr_url: null, pr_state: null }), []);
+  assert.deepEqual(prsOf({ pr_url: '', pr_state: '' }), [], 'an older pr event with no PR');
 });
 
 test('unknown statuses read as backlog', () => {

@@ -219,9 +219,41 @@ pub(crate) struct SessionInfo {
     pub(crate) repo_root: Option<String>,
     pub(crate) worktree_path: Option<String>,
     pub(crate) branch: Option<String>,
+    /// The first of `prs`, for pages from before a card held several.
     pub(crate) pr_url: Option<String>,
     pub(crate) pr_state: Option<String>,
     pub(crate) cleanup_note: Option<String>,
+    /// The pull requests the card holds, in the order they were added.
+    pub(crate) prs: Vec<CardPr>,
+}
+
+impl SessionInfo {
+    /// Sets the card's PRs, and `pr_url` / `pr_state` from the first (null
+    /// when it holds none).
+    pub(crate) fn set_prs(&mut self, prs: Vec<CardPr>) {
+        self.pr_url = prs.first().map(|p| p.url.clone());
+        self.pr_state = prs.first().map(|p| p.state.clone());
+        self.prs = prs;
+    }
+}
+
+/// A pull request a card holds (`card_prs`): its URL as `gh` reports it, its
+/// number, title, head branch and lowercase state (`open | merged | closed`).
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CardPr {
+    pub(crate) url: String,
+    pub(crate) number: u64,
+    pub(crate) title: String,
+    pub(crate) head: String,
+    pub(crate) state: String,
+}
+
+/// The number at the end of a PR URL (`…/pull/7`, or `…/pull/7/`), or 0.
+pub(crate) fn pr_number(url: &str) -> u64 {
+    url.trim_end_matches('/')
+        .rsplit_once("/pull/")
+        .and_then(|(_, n)| n.parse().ok())
+        .unwrap_or(0)
 }
 
 #[derive(Deserialize)]
@@ -264,9 +296,12 @@ async fn list_sessions(State(st): State<AppState>) -> Result<Json<Vec<SessionInf
                 store::INFO_COLUMNS
             ))
             .map_err(internal_error)?;
-        stmt.query_map([], store::info_row)
+        let mut rows = stmt
+            .query_map([], store::info_row)
             .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
-            .map_err(internal_error)?
+            .map_err(internal_error)?;
+        store::with_prs(&db, &mut rows).map_err(internal_error)?;
+        rows
     };
     // Session sync (`GET /api/sessions`): throttled merge-cleanup off the
     // request path. Dedicated thread (same as startup), not the blocking pool.
@@ -469,22 +504,13 @@ fn create_card(st: &AppState, body: NewSession) -> Result<SessionInfo, ApiErr> {
                             &wt_path,
                             &branch,
                         );
-                        let _ = st
-                            .db
-                            .lock()
-                            .unwrap()
-                            .execute("DELETE FROM sessions WHERE id=?1", params![card.id]);
+                        let _ = store::delete_card(&st.db.lock().unwrap(), &card.id);
                         return Err(api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
                     }
                 }
             }
             Err(e) => {
-                if let Err(d) = st
-                    .db
-                    .lock()
-                    .unwrap()
-                    .execute("DELETE FROM sessions WHERE id=?1", params![card.id])
-                {
+                if let Err(d) = store::delete_card(&st.db.lock().unwrap(), &card.id) {
                     return Err(api_err(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         format!("{}; could not remove the card: {d}", e),
@@ -643,12 +669,7 @@ pub(crate) fn forget_exited(st: &AppState, id: &str) {
     if status == "archived" {
         return;
     }
-    if let Err(e) = st
-        .db
-        .lock()
-        .unwrap()
-        .execute("DELETE FROM sessions WHERE id = ?1", params![id])
-    {
+    if let Err(e) = store::delete_card(&st.db.lock().unwrap(), id) {
         eprintln!("failed to delete session {id}: {e}");
         return;
     }
@@ -776,12 +797,9 @@ fn close(st: &AppState, id: &str) -> Result<Json<serde_json::Value>, StatusCode>
         // Still live somehow: leave the row (shell owns it) but report keep.
         return Ok(Json(serde_json::json!({ "cleanup_note": cleanup_note })));
     }
-    match st
-        .db
-        .lock()
-        .unwrap()
-        .execute("DELETE FROM sessions WHERE id = ?1", params![id])
-    {
+    // Bind first: the db lock is released before the match.
+    let deleted = store::delete_card(&st.db.lock().unwrap(), id);
+    match deleted {
         Ok(0) => Err(StatusCode::NOT_FOUND),
         Ok(_) => Ok(Json(serde_json::json!({ "cleanup_note": cleanup_note }))),
         Err(e) => Err(internal_error(e)),
@@ -1034,6 +1052,7 @@ mod tests {
                 && plain["worktree_path"].is_null()
                 && plain["pr_url"].is_null()
                 && plain["pr_state"].is_null()
+                && plain["prs"] == serde_json::json!([])
                 && plain["cleanup_note"].is_null(),
             "{plain}"
         );
@@ -1535,11 +1554,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         st.live.lock().unwrap().remove(&id);
-        let _ = st
-            .db
-            .lock()
-            .unwrap()
-            .execute("DELETE FROM sessions WHERE id = ?1", [&id]);
+        let _ = store::delete_card(&st.db.lock().unwrap(), &id);
     }
 
     #[test]

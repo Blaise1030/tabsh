@@ -8,6 +8,7 @@ import { ApiError, api } from '../daemon/client.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import type { Session, SessionInfo } from '../sessions/store.ts';
 import { applyCard, cardOf } from './status.ts';
+import { createdPr } from './worktree.ts';
 
 // The cards whose pull request is being made.
 const [creating, setCreating] = syncSignal<ReadonlySet<string>>(new Set());
@@ -37,8 +38,10 @@ export function createPr(session: Session, draft: boolean): void {
         popup?.close();
         return;
       }
-      applyCard(session, { ...cardOf(info), prError: null });
-      if (info.pr_url && popup) popup.location.href = info.pr_url;
+      const card = cardOf(info);
+      applyCard(session, { ...card, prError: null });
+      const made = createdPr(card)?.url;
+      if (made && popup) popup.location.href = made;
       else popup?.close();
     } catch (err) {
       popup?.close();

@@ -1,7 +1,7 @@
 // The Pull request tab's body: the card's branch and its pull request. With a PR
-// it shows the PR's state, a link that opens it and the branch; with none, the
-// branch and Create PR / Create draft PR, which are the card menu's own action
-// (board/create-pr.ts). Below, the files the branch changed since it left the
+// it shows the first PR's state and a link that opens it; while the card holds no
+// open or merged PR from its branch, Create PR / Create draft PR, which are the
+// card menu's own action (board/create-pr.ts). Below, the files the branch changed since it left the
 // default branch (the daemon's `/changes`), each a row that opens its File tab. One
 // element for every card: it shows the active card's. A card whose worktree
 // merge cleanup has cleared keeps its PR link here until the tab closes, though
@@ -10,7 +10,7 @@
 import { Dynamic, type JSX } from '@solidjs/web';
 import { createEffect, createMemo, For, Show } from 'solid-js';
 import { createPr, creatingPr } from '../board/create-pr.ts';
-import { PR_BADGE, prBadge } from '../board/worktree.ts';
+import { canCreatePr, PR_BADGE, prBadge } from '../board/worktree.ts';
 import { ApiError, api } from '../daemon/client.ts';
 import { openInPane } from '../files/open.tsx';
 import { Button } from '../kit/button.tsx';
@@ -208,38 +208,12 @@ function PrCard(props: { session: Session }): JSX.Element {
           </div>
         )}
       </Show>
-      <Show
-        when={card().prUrl}
-        fallback={
-          <Show when={card().branch}>
-            <div class="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={creatingPr(props.session.id)}
-                onClick={() => createPr(props.session, false)}
-              >
-                {icons.arrowUpRight()}
-                Create PR
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={creatingPr(props.session.id)}
-                onClick={() => createPr(props.session, true)}
-              >
-                {icons.arrowUpRight()}
-                Create draft PR
-              </Button>
-            </div>
-          </Show>
-        }
-      >
-        {(url) => (
+      <Show when={card().prs[0]}>
+        {(pr) => (
           <div class="flex flex-col gap-1">
             <span class={LABEL}>Pull request</span>
             <div class="flex flex-wrap items-center gap-2">
-              <Show when={prBadge(card().prState)}>
+              <Show when={prBadge(pr().state)}>
                 {(badge) => (
                   <span class={PR_BADGE} data-state={badge().state}>
                     {badge().label}
@@ -248,7 +222,7 @@ function PrCard(props: { session: Session }): JSX.Element {
               </Show>
               <a
                 class="pr-link inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline [&>svg]:size-3.5"
-                href={url()}
+                href={pr().url}
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -258,6 +232,28 @@ function PrCard(props: { session: Session }): JSX.Element {
             </div>
           </div>
         )}
+      </Show>
+      <Show when={canCreatePr(card())}>
+        <div class="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={creatingPr(props.session.id)}
+            onClick={() => createPr(props.session, false)}
+          >
+            {icons.arrowUpRight()}
+            Create PR
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={creatingPr(props.session.id)}
+            onClick={() => createPr(props.session, true)}
+          >
+            {icons.arrowUpRight()}
+            Create draft PR
+          </Button>
+        </div>
       </Show>
       <Show when={card().prError}>
         {(err) => <p class="pr-error m-0 wrap-anywhere text-destructive text-xs">{err()}</p>}

@@ -37,6 +37,7 @@ import { STATUS_NAMES } from './glyph.ts';
 import { COLUMNS, type Status } from './model.ts';
 import { applyCard, markMove, setStatus, unmarkMove } from './status.ts';
 import { TagsSubmenu } from './tags-submenu.tsx';
+import { canCreatePr } from './worktree.ts';
 
 const StatusGlyph = (props: { status: Status }): JSX.Element => (
   <i class={STATUS_GLYPH} data-status={props.status}>
@@ -85,7 +86,8 @@ function CardMenuRows(props: { session: Session; refocus?: boolean }): JSX.Eleme
     return card.status === 'backlog' && !!card.prompt;
   };
   const archived = () => now() === 'archived';
-  const worktree = () => !!s.card().branch;
+  // Create PR, until the card holds an open or merged PR from its branch.
+  const worktree = () => canCreatePr(s.card());
   return (
     <>
       <ContextMenuGroup>

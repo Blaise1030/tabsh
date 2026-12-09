@@ -628,8 +628,8 @@ export function Panel(): JSX.Element {
               <Show when={prOf(card())}>
                 <OneTab
                   kind="pr"
-                  label={prLabel(active()?.card().prUrl)}
-                  name={prLabel(active()?.card().prUrl).replace(/^#/, 'Pull request #')}
+                  label={prLabel(active()?.card().prs[0]?.url)}
+                  name={prLabel(active()?.card().prs[0]?.url).replace(/^#/, 'Pull request #')}
                   selected={panelPr}
                   close={() => {
                     const id = card();

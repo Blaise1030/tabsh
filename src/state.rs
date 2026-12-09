@@ -129,6 +129,7 @@ mod tests {
             (Method::GET, "/ws?id=x"),
             (Method::GET, "/api/git/repo?path=/a"),
             (Method::POST, "/api/sessions/x/pr"),
+            (Method::POST, "/api/sessions/x/prs"),
             (Method::GET, "/api/sessions/x/changes"),
             (Method::GET, "/api/remote"),
             (Method::PUT, "/api/remote"),

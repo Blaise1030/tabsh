@@ -1,6 +1,8 @@
 // The board's data, with no DOM: statuses, columns, and the small
 // calculations the view needs.
 
+import type { CardPr } from '../sessions/store.ts';
+
 export type Status = 'backlog' | 'in_progress' | 'needs_input' | 'completed' | 'archived';
 export const STATUSES: Status[] = ['backlog', 'in_progress', 'needs_input', 'completed', 'archived'];
 
@@ -26,13 +28,34 @@ export interface Card {
   // Worktree card fields: null on a plain card. `prError` is local only
   // (Create PR failed); the rest come from the daemon.
   branch: string | null;
-  prUrl: string | null;
-  prState: string | null;
+  // The pull requests the card holds, in the order they were added.
+  prs: CardPr[];
   prError: string | null;
   /** Why a worktree was kept, or a missing-repo/branch report. */
   cleanupNote: string | null;
   // A worktree card's repo, by name (its folder is named for the card): null on a plain card.
   repo: string | null;
+}
+
+export type { CardPr };
+
+// What a session or `pr` event says of a card's pull requests.
+export interface PrFields {
+  prs?: CardPr[];
+  pr_url?: string | null;
+  pr_state?: string | null;
+  branch?: string | null;
+}
+
+// A card's pull requests. An older daemon sends no `prs`, only `pr_url` and
+// `pr_state` (empty strings in its `pr` event when there is none): that is a
+// one-PR list, its head the card's branch, so Create PR stays hidden as before.
+export function prsOf(info: PrFields): CardPr[] {
+  if (Array.isArray(info.prs)) return info.prs;
+  if (!info.pr_url) return [];
+  const number = Number(info.pr_url.match(/\/pull\/(\d+)\/?$/)?.[1] ?? 0);
+  const state = info.pr_state === 'merged' || info.pr_state === 'closed' ? info.pr_state : 'open';
+  return [{ url: info.pr_url, number, title: '', head: info.branch ?? '', state }];
 }
 
 // The project a card is in, for its badge: a worktree card's repo, else its folder's name.

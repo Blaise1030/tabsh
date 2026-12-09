@@ -2,6 +2,8 @@
 // answer means for the toggle, and what the create payload carries. Also
 // the PR badge a worktree card shows after Create PR.
 
+import type { CardPr } from './model.ts';
+
 export type RepoAnswer = { root: string; default_branch: string } | { repo: false } | null;
 
 export interface WorktreeToggle {
@@ -36,6 +38,28 @@ export function prBadge(state: string | null | undefined): PrBadge | null {
   if (state === 'merged') return { state: 'merged', label: 'Merged' };
   if (state === 'closed') return { state: 'closed', label: 'Closed' };
   return null;
+}
+
+// The board card's badge: the first PR it holds, linking to it.
+export function firstPrBadge(prs: readonly CardPr[]): (PrBadge & { url: string }) | null {
+  const first = prs[0];
+  const badge = first ? prBadge(first.state) : null;
+  return first && badge ? { ...badge, url: first.url } : null;
+}
+
+// Create PR is offered on a worktree card until it holds an open or merged PR
+// from its own branch; a closed one, or only other PRs, still offer it.
+export function canCreatePr(card: { branch: string | null; prs: readonly CardPr[] }): boolean {
+  if (!card.branch) return false;
+  return !card.prs.some((p) => p.head === card.branch && (p.state === 'open' || p.state === 'merged'));
+}
+
+// The PR Create PR just made or linked, from the card it answers: Create PR is
+// offered only while no open branch PR is held, so an open one is it; else
+// (gh linked a closed or merged one) the branch's last.
+export function createdPr(card: { branch: string | null; prs: readonly CardPr[] }): CardPr | undefined {
+  const own = card.prs.filter((p) => p.head === card.branch);
+  return own.find((p) => p.state === 'open') ?? own.at(-1);
 }
 
 // A worktree card's pull request, in its state's colour: its look on a card and in

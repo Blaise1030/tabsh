@@ -21,24 +21,34 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/git/repo", get(repo))
         .route("/api/sessions/{id}/pr", post(create_pr))
+        .route("/api/sessions/{id}/prs", post(attach_pr))
         .route("/api/sessions/{id}/changes", get(changes))
 }
 
-/// Throttled merge-cleanup pass over every worktree card that has a PR.
-/// Called at daemon startup and on session sync (`GET /api/sessions`, F4.3).
+/// Throttled merge-cleanup pass over every worktree card that holds a branch
+/// PR (one whose head is the card's branch, F6.3); a card holding none is
+/// left alone (F6.4). Called at daemon startup and on session sync
+/// (`GET /api/sessions`, F4.3).
 pub(crate) fn check_merged_cleanups(st: &AppState) {
     let cards: Vec<SessionInfo> = {
         let db = st.db.lock().unwrap();
         let mut stmt = match db.prepare(&format!(
-            "SELECT {} FROM sessions WHERE worktree_path IS NOT NULL AND pr_url IS NOT NULL AND parent IS NULL",
+            "SELECT {} FROM sessions WHERE worktree_path IS NOT NULL AND parent IS NULL
+             AND EXISTS (SELECT 1 FROM card_prs
+                         WHERE card_prs.session_id = sessions.id AND card_prs.head = sessions.branch)",
             store::INFO_COLUMNS
         )) {
             Ok(s) => s,
             Err(_) => return,
         };
-        stmt.query_map([], store::info_row)
+        let mut cards = stmt
+            .query_map([], store::info_row)
             .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if store::with_prs(&db, &mut cards).is_err() {
+            return;
+        }
+        cards
     };
     let now = Instant::now();
     for info in cards {
@@ -65,16 +75,57 @@ pub(crate) fn check_merged_cleanups(st: &AppState) {
     }
 }
 
-/// One card: view the PR, update its state, and remove when eligible.
-/// Holds the session's starting turn so remove cannot race spawn/ensure.
+/// Refreshes the PR card `id` holds at `view.url` from what `gh` reported,
+/// only if it still holds it (F5.5), and tells every page when it changed.
+fn refresh_pr(st: &AppState, id: &str, view: &ops::PrView, held: &[crate::sessions::CardPr]) {
+    let mut pr = view.card_pr();
+    // A `gh` that leaves out the head or title doesn't clear what is held.
+    if let Some(was) = held.iter().find(|h| h.url == pr.url) {
+        if pr.head.is_empty() {
+            pr.head.clone_from(&was.head);
+        }
+        if pr.title.is_empty() {
+            pr.title.clone_from(&was.title);
+        }
+    }
+    if held.contains(&pr) {
+        return;
+    }
+    let prs = {
+        let db = st.db.lock().unwrap();
+        match store::update_pr(&db, id, &pr) {
+            Ok(true) => store::prs(&db, id).ok(),
+            _ => None,
+        }
+    };
+    if let Some(prs) = prs {
+        let _ = st.events.send(BoardEvent::Pr {
+            pr: crate::board::PrEvent::of(id, prs),
+        });
+    }
+}
+
+/// One card: view its branch's PR, and act only when that is a PR the card
+/// holds as a branch PR (F6.3): refresh it, and remove the worktree when
+/// eligible. Holds the session's starting turn so remove cannot race
+/// spawn/ensure.
 fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops::GitError> {
-    let (Some(wt), Some(repo), Some(branch), Some(pr_url)) = (
+    let (Some(wt), Some(repo), Some(branch)) = (
         info.worktree_path.as_deref(),
         info.repo_root.as_deref(),
         info.branch.as_deref(),
-        info.pr_url.as_deref(),
     ) else {
         return Ok(());
+    };
+    // Its branch PRs: a card holding none gets no cleanup and no PR (F6.4).
+    if !info.prs.iter().any(|p| p.head == branch) {
+        return Ok(());
+    }
+    // Read again after `gh` returns, before anything is removed: a PR
+    // detached (or a card deleted) meanwhile is no longer held (F5.5).
+    let holds = |url: &str| {
+        store::prs(&st.db.lock().unwrap(), &info.id)
+            .is_ok_and(|held| held.iter().any(|p| p.head == branch && p.url == url))
     };
     let _turn = st.starting.turn(&info.id);
     let active = crate::sessions::session_active(st, &info.id);
@@ -87,12 +138,17 @@ fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops
     let gh = ops::gh_path();
 
     // Directory already gone (partial remove): view the card's own PR by its
-    // branch, and delete the local branch only when merged into default and
-    // the tip is what was merged (the PR head) or already in origin/default.
-    // Otherwise the branch holds commits nothing else has: keep it (#246).
+    // branch, and delete the local branch only when it is a PR the card holds,
+    // merged into default, and the tip is what was merged (the PR head) or
+    // already in origin/default. Otherwise the branch holds commits nothing
+    // else has: keep it (#246).
     if !wt_path.is_dir() {
         let repo_p = std::path::Path::new(repo);
         let view = ops::pr_view_branch(&gh, repo_p, branch)?;
+        if !holds(&view.url) {
+            return Ok(());
+        }
+        refresh_pr(st, &info.id, &view, &info.prs);
         if view.state != "merged" || view.base_ref != default_branch {
             return Ok(());
         }
@@ -104,28 +160,14 @@ fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops
         }
         ops::delete_local_branch(repo_p, branch)?;
         let _ = store::clear_merged_worktree(&st.db.lock().unwrap(), &info.id, repo);
-        let _ = store::set_pr(&st.db.lock().unwrap(), &info.id, &view.url, "merged");
-        let _ = st.events.send(BoardEvent::Pr {
-            pr: crate::board::PrEvent {
-                session: info.id.clone(),
-                pr_url: view.url,
-                pr_state: "merged".into(),
-            },
-        });
         return Ok(());
     }
 
     let view = ops::pr_view_branch(&gh, wt_path, branch)?;
-    if view.url != pr_url || info.pr_state.as_deref() != Some(view.state.as_str()) {
-        let _ = store::set_pr(&st.db.lock().unwrap(), &info.id, &view.url, &view.state);
-        let _ = st.events.send(BoardEvent::Pr {
-            pr: crate::board::PrEvent {
-                session: info.id.clone(),
-                pr_url: view.url.clone(),
-                pr_state: view.state.clone(),
-            },
-        });
+    if !holds(&view.url) {
+        return Ok(());
     }
+    refresh_pr(st, &info.id, &view, &info.prs);
     // Re-check under the turn after gh (spawn may have started meanwhile).
     let active = active || crate::sessions::session_active(st, &info.id);
     let outcome = ops::try_merge_cleanup_from_view(
@@ -140,14 +182,6 @@ fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops
     match outcome {
         MergeCleanupOutcome::Removed => {
             let _ = store::clear_merged_worktree(&st.db.lock().unwrap(), &info.id, repo);
-            let _ = store::set_pr(&st.db.lock().unwrap(), &info.id, &view.url, "merged");
-            let _ = st.events.send(BoardEvent::Pr {
-                pr: crate::board::PrEvent {
-                    session: info.id.clone(),
-                    pr_url: view.url.clone(),
-                    pr_state: "merged".into(),
-                },
-            });
         }
         MergeCleanupOutcome::Kept(note) => send_cleanup_note(st, info, note),
         MergeCleanupOutcome::Untouched => {}
@@ -330,20 +364,129 @@ fn create_pr_blocking(st: &AppState, id: &str, draft: bool) -> Result<Json<Sessi
     ops::push_branch(wt, &branch).map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
     let pr = ops::create_pr(&gh, wt, &title, &body, draft)
         .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    // The board renders it as a link: hold only a pull request URL.
+    if !is_pr_url(&pr.url) {
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            format!("gh reported '{}', not a pull request URL", pr.url),
+        ));
+    }
+    // Held from the card's branch, with the title sent (F6.1); Create PR on a
+    // branch whose PR it already holds refreshes that row in place.
+    let held = crate::sessions::CardPr {
+        number: crate::sessions::pr_number(&pr.url),
+        url: pr.url,
+        title,
+        head: branch,
+        state: pr.state,
+    };
     let updated = {
         let db = st.db.lock().unwrap();
-        store::set_pr(&db, id, &pr.url, &pr.state)
+        store::add_pr(&db, id, &held)
             .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         store::info(&db, id)
             .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     };
     let updated = updated.ok_or_else(|| api_err(StatusCode::NOT_FOUND, "no such card"))?;
     let _ = st.events.send(BoardEvent::Pr {
-        pr: crate::board::PrEvent {
-            session: id.to_owned(),
-            pr_url: pr.url,
-            pr_state: pr.state,
-        },
+        pr: crate::board::PrEvent::of(id, updated.prs.clone()),
+    });
+    Ok(Json(updated))
+}
+
+/// `https://<host>/<owner>/<repo>/pull/<digits>`, with an optional trailing
+/// `/` and nothing else: no query, fragment, user or port. The shape only:
+/// attach also needs `gh` to be logged in to the host (`ops::gh_logged_in`),
+/// so `gh` never sends an enterprise token to a host it does not know.
+fn is_pr_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    let parts: Vec<&str> = rest.split('/').collect();
+    let name = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    let host = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with(['.', '-'])
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
+    };
+    matches!(parts.as_slice(), [h, owner, repo, "pull", n]
+        if host(h) && name(owner) && name(repo)
+            && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+#[derive(Deserialize)]
+struct AttachPr {
+    url: String,
+}
+
+/// Attaches an existing PR to a card, by its URL: `gh pr view` checks it and
+/// the card holds what `gh` reports (its URL, never the typed text, F1.1),
+/// then every page is told. A side terminal holds no PR (its card does: S3).
+async fn attach_pr(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<AttachPr>,
+) -> Result<Json<SessionInfo>, ApiErr> {
+    if !is_pr_url(&body.url) {
+        return Err(api_err(StatusCode::BAD_REQUEST, "not a pull request URL"));
+    }
+    tokio::task::spawn_blocking(move || attach_pr_blocking(&st, &id, &body.url))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+}
+
+fn attach_pr_blocking(st: &AppState, id: &str, url: &str) -> Result<Json<SessionInfo>, ApiErr> {
+    let info = store::info(&st.db.lock().unwrap(), id)
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "no such card"))?;
+    if info.parent.is_some() {
+        return Err(api_err(
+            StatusCode::CONFLICT,
+            "a side terminal has no pull request",
+        ));
+    }
+    let gh = ops::gh_path();
+    // `is_pr_url` passed, so the host is the text between `https://` and `/`.
+    let host = url
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    if !ops::gh_logged_in(&gh, host) {
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            "not a GitHub host gh is logged in to",
+        ));
+    }
+    let view = ops::pr_view_url(&gh, url).map_err(|e| api_err(StatusCode::BAD_REQUEST, e.0))?;
+    // What gh reports is stored and shown as a link: it must be a PR URL too.
+    if !is_pr_url(&view.url) {
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            format!("gh reported an odd pull request URL: {}", view.url),
+        ));
+    }
+    let updated = {
+        let db = st.db.lock().unwrap();
+        let added = store::add_pr(&db, id, &view.card_pr())
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if !added {
+            return Err(api_err(StatusCode::NOT_FOUND, "no such card"));
+        }
+        store::info(&db, id)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    };
+    let updated = updated.ok_or_else(|| api_err(StatusCode::NOT_FOUND, "no such card"))?;
+    let _ = st.events.send(BoardEvent::Pr {
+        pr: crate::board::PrEvent::of(id, updated.prs.clone()),
     });
     Ok(Json(updated))
 }
@@ -780,6 +923,7 @@ mod tests {
             pr_url: None,
             pr_state: None,
             cleanup_note: None,
+            prs: Vec::new(),
         }
     }
     #[test]
@@ -841,7 +985,350 @@ mod tests {
         );
     }
 
-    static GH_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    use crate::test_support::GH_ENV;
+
+    /// A `gh` at `<dir>/gh` that logs its argv to `<dir>/gh.log`, one `---`
+    /// line before each call, then runs `body`.
+    fn fake_gh(dir: &std::path::Path, body: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let log = dir.join("gh.log");
+        let gh = dir.join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n{{ echo ---; for a in \"$@\"; do echo \"$a\"; done; }} >> '{}'\n{body}\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (gh, log)
+    }
+
+    /// Views `https://github.com/o/r/pull/7` (typed with or without a
+    /// trailing `/`) as open, "Fix it", from `fix/it`; anything else fails as
+    /// `gh` does.
+    const VIEW_PR_7: &str = "for last; do :; done\n\
+        if [ \"$1\" = auth ] && [ \"$2\" = status ]; then [ \"$last\" = github.com ] && exit 0; echo \"not logged in to $last\" >&2; exit 1; fi\n\
+        if [ \"$2\" = view ] && { [ \"$last\" = https://github.com/o/r/pull/7 ] || [ \"$last\" = https://github.com/o/r/pull/7/ ]; }; then\n\
+        echo '{\"state\":\"OPEN\",\"url\":\"https://github.com/o/r/pull/7\",\"number\":7,\"title\":\"Fix it\",\"headRefName\":\"fix/it\",\"baseRefName\":\"main\",\"headRefOid\":\"abc\"}'; exit 0; fi\n\
+        echo 'GraphQL: Could not resolve to a PullRequest with the number of 8. (repository.pullRequest)' >&2\nexit 1";
+
+    async fn attach(st: &crate::AppState, id: &str, url: &str) -> (StatusCode, serde_json::Value) {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/sessions/{id}/prs"))
+            .header("Host", "127.0.0.1:7681")
+            .header("Authorization", format!("Bearer {}", st.token))
+            .header("Content-Type", "application/json")
+            .extension(crate::test_support::loopback_peer())
+            .body(axum::body::Body::from(
+                serde_json::json!({ "url": url }).to_string(),
+            ))
+            .unwrap();
+        let res = router(st.clone()).oneshot(req).await.unwrap();
+        let code = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (code, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    fn held(st: &crate::AppState, id: &str) -> Vec<crate::sessions::CardPr> {
+        store::prs(&st.db.lock().unwrap(), id).unwrap()
+    }
+
+    /// F1.1, F1.2: a plain card attaches the PR `gh` views; it holds the URL
+    /// `gh` reports, not the typed one, and every page is told.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn attach_route_stores_what_gh_reports_and_tells_every_page() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, log) = fake_gh(&dir, VIEW_PR_7);
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        let mut events = st.events.subscribe();
+        let (code, body) = attach(&st, &card.id, "https://github.com/o/r/pull/7/").await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let want = serde_json::json!([{"url": "https://github.com/o/r/pull/7", "number": 7,
+            "title": "Fix it", "head": "fix/it", "state": "open"}]);
+        assert_eq!(body["id"], card.id.as_str());
+        assert_eq!(body["prs"], want);
+        assert_eq!(body["pr_url"], "https://github.com/o/r/pull/7");
+        assert_eq!(
+            serde_json::to_value(held(&st, &card.id)).unwrap(),
+            want,
+            "stored, not just answered"
+        );
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            calls.contains("--\nhttps://github.com/o/r/pull/7/\n"),
+            "the typed URL is one argv entry after `--`: {calls}"
+        );
+        let ev = loop {
+            match events.try_recv().expect("a pr event") {
+                BoardEvent::Pr { pr } => break pr,
+                _ => continue,
+            }
+        };
+        assert_eq!(
+            serde_json::to_value(&ev).unwrap(),
+            serde_json::json!({"session": card.id, "pr_url": "https://github.com/o/r/pull/7",
+                "pr_state": "open", "prs": want})
+        );
+    }
+
+    /// F1.5: a URL `gh` cannot view is refused with `gh`'s own reason, and
+    /// the card holds what it held.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn attach_route_refuses_what_gh_cannot_view_with_its_reason() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, _log) = fake_gh(&dir, VIEW_PR_7);
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        let (code, _) = attach(&st, &card.id, "https://github.com/o/r/pull/7").await;
+        assert_eq!(code, StatusCode::OK);
+        let before = held(&st, &card.id);
+        let (code, body) = attach(&st, &card.id, "https://github.com/o/r/pull/8").await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(
+            body["error"],
+            "GraphQL: Could not resolve to a PullRequest with the number of 8. (repository.pullRequest)"
+        );
+        assert_eq!(held(&st, &card.id), before);
+        let (code, _) = attach(&st, "missing", "https://github.com/o/r/pull/7").await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+    }
+
+    /// F1.6: anything but `https://<host>/<owner>/<repo>/pull/<digits>[/]`
+    /// is refused before `gh` runs.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn attach_route_refuses_what_is_not_a_pull_request_url_without_running_gh() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, log) = fake_gh(&dir, VIEW_PR_7);
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        for bad in [
+            "not-a-url",
+            "",
+            "http://github.com/o/r/pull/7",
+            "https://github.com/o/r/pull/7?x=1",
+            "https://github.com/o/r/pull/7#top",
+            "https://github.com/o/r/pull/7//",
+            "https://github.com/o/r/pull/",
+            "https://github.com/o/r/pull/7a",
+            "https://github.com/o/r/issues/7",
+            "https://github.com/o/pull/7",
+            "https://github.com/o/r/x/pull/7",
+            "https://github.com//r/pull/7",
+            "https:///o/r/pull/7",
+            "https://user@github.com/o/r/pull/7",
+            "--repo=x https://github.com/o/r/pull/7",
+            "https://github.com/o/r/pull/7 --web",
+        ] {
+            let (code, body) = attach(&st, &card.id, bad).await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}: {body}");
+            assert_eq!(body["error"], "not a pull request URL", "{bad}");
+        }
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert!(!log.exists(), "gh never ran");
+        assert!(held(&st, &card.id).is_empty());
+    }
+
+    #[test]
+    fn a_pull_request_url_may_be_on_any_host_with_an_optional_trailing_slash() {
+        for good in [
+            "https://github.com/o/r/pull/7",
+            "https://github.com/o/r/pull/7/",
+            "https://github.example.com/my-org/my.repo_x/pull/12345",
+        ] {
+            assert!(is_pr_url(good), "{good}");
+        }
+    }
+
+    /// `gh` sends a GitHub Enterprise token to any host it is pointed at: a
+    /// host `gh` is not logged in to is refused before `gh pr view` runs.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn attach_route_refuses_a_host_gh_is_not_logged_in_to_before_viewing() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, log) = fake_gh(&dir, VIEW_PR_7);
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        for url in [
+            "https://attacker.example/o/r/pull/1",
+            "https://127.0.0.1/o/r/pull/1",
+        ] {
+            let (code, body) = attach(&st, &card.id, url).await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{url}: {body}");
+            assert_eq!(body["error"], "not a GitHub host gh is logged in to");
+        }
+        unsafe { std::env::remove_var("TABSH_GH") };
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(!calls.contains("view"), "gh pr view never ran: {calls}");
+        assert!(
+            calls.contains("auth\nstatus\n--hostname\nattacker.example\n"),
+            "{calls}"
+        );
+        assert!(held(&st, &card.id).is_empty());
+    }
+
+    /// A GitHub Enterprise host `gh` is logged in to is attached as any other.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn attach_route_accepts_an_enterprise_host_gh_is_logged_in_to() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, _log) = fake_gh(
+            &dir,
+            "for last; do :; done\n\
+             if [ \"$1\" = auth ]; then [ \"$last\" = ghe.example.com ] && exit 0; exit 1; fi\n\
+             if [ \"$2\" = view ] && [ \"$last\" = https://ghe.example.com/team/app/pull/12 ]; then echo '{\"state\":\"MERGED\",\"url\":\"https://ghe.example.com/team/app/pull/12\",\"number\":12,\"title\":\"T\",\"headRefName\":\"h\",\"baseRefName\":\"main\",\"headRefOid\":\"abc\"}'; exit 0; fi\n\
+             exit 1",
+        );
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        let (code, body) = attach(&st, &card.id, "https://ghe.example.com/team/app/pull/12").await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["prs"][0]["state"], "merged");
+        assert_eq!(
+            body["prs"][0]["url"],
+            "https://ghe.example.com/team/app/pull/12"
+        );
+    }
+
+    /// Attaching a worktree card's own branch PR with `tabsh pr add` makes it a
+    /// branch PR: merge cleanup then acts on it, as on one Create PR made.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn an_attached_branch_pr_arms_merge_cleanup() {
+        let _g = GH_ENV.lock().unwrap();
+        let (st, repo, id, wt, gh) = merged_card(&[]);
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let (code, body) = attach(&st, &id, "https://github.com/o/r/pull/10").await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["prs"][0]["head"], format!("tabsh/{id}"));
+        run_one(&st, &id, &gh).unwrap();
+        assert!(!wt.exists(), "its merged branch PR removes the worktree");
+        assert!(!branch_exists(&repo, &format!("tabsh/{id}")));
+    }
+
+    /// Create PR on a branch whose PR already exists links that PR (`gh pr
+    /// create` fails "already exists", then `gh pr view`): still one row.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn create_pr_route_links_an_existing_pr_once() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, log) = fake_gh(
+            &dir,
+            "if [ \"$2\" = create ]; then echo 'a pull request for branch \"x\" already exists' >&2; exit 1; fi\n\
+             if [ \"$2\" = view ]; then echo '{\"state\":\"OPEN\",\"url\":\"https://github.com/o/r/pull/5\",\"baseRefName\":\"main\",\"headRefOid\":\"a\"}'; exit 0; fi\nexit 1",
+        );
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let (id, _wt) = pushable_worktree_card(&st, &dir);
+        for _ in 0..2 {
+            let (code, body) = post_pr(&st, &id, false).await;
+            assert_eq!(code, StatusCode::OK, "{body}");
+        }
+        unsafe { std::env::remove_var("TABSH_GH") };
+        let prs = held(&st, &id);
+        assert_eq!(prs.len(), 1, "{prs:?}");
+        assert_eq!(prs[0].url, "https://github.com/o/r/pull/5");
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(calls.matches("pr\ncreate").count(), 2, "{calls}");
+        assert_eq!(calls.matches("pr\nview").count(), 2, "{calls}");
+    }
+
+    /// The board shows a held URL as a link: Create PR holds nothing when
+    /// `gh` prints something that is not a pull request URL.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn create_pr_route_holds_only_a_pull_request_url() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, _log) = fake_gh(&dir, "echo 'http://evil.example/o/r/pull/1?x=\"'; exit 0");
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let (id, _wt) = pushable_worktree_card(&st, &dir);
+        let (code, body) = post_pr(&st, &id, false).await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("not a pull request URL"),
+            "{body}"
+        );
+        assert!(held(&st, &id).is_empty());
+    }
+
+    /// A worktree card in a repo with a bare origin, so Create PR can push.
+    fn pushable_worktree_card(
+        st: &AppState,
+        dir: &std::path::Path,
+    ) -> (String, std::path::PathBuf) {
+        let (id, wt) = worktree_card(st);
+        let bare = dir.join("bare.git");
+        let run = |args: &[&str], cwd: &std::path::Path| {
+            let o = std::process::Command::new("git")
+                .args(args)
+                .current_dir(cwd)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        };
+        run(&["init", "-q", "--bare", bare.to_str().unwrap()], dir);
+        run(&["remote", "add", "origin", bare.to_str().unwrap()], &wt);
+        (id, wt)
+    }
+
+    /// Deleting a card through the route deletes the PRs it holds.
+    #[tokio::test]
+    async fn deleting_a_card_through_the_route_drops_its_prs() {
+        let st = crate::test_support::test_state();
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        hold_pr(
+            &st.db.lock().unwrap(),
+            &card.id,
+            "https://github.com/o/r/pull/7",
+            "",
+        );
+        let req = Request::builder()
+            .method(Method::DELETE)
+            .uri(format!("/api/sessions/{}", card.id))
+            .header("Host", "127.0.0.1:7681")
+            .header("Authorization", format!("Bearer {}", st.token))
+            .extension(crate::test_support::loopback_peer())
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let res = router(st.clone()).oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let rows: i64 = st
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM card_prs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
     async fn post_pr(
         st: &crate::AppState,
         id: &str,
@@ -937,6 +1424,11 @@ mod tests {
         assert_eq!(code, StatusCode::OK, "{body}");
         assert_eq!(body["pr_url"], "https://github.com/o/r/pull/3");
         assert_eq!(body["pr_state"], "open");
+        // F6.1: the PR is held from the card's branch, with the title Create PR
+        // sent (the card's name, pr_title_body).
+        let created = serde_json::json!([{"url": "https://github.com/o/r/pull/3", "number": 3,
+            "title": "Terminal 1", "head": format!("tabsh/{card_id}"), "state": "open"}]);
+        assert_eq!(body["prs"], created);
         // The branch must have been pushed: a missing push would leave origin bare.
         let branch = format!("tabsh/{card_id}");
         let listed = std::process::Command::new("git")
@@ -957,6 +1449,7 @@ mod tests {
         let (code, body) = post_pr(&st, &card_id, true).await;
         assert_eq!(code, StatusCode::OK, "{body}");
         assert_eq!(body["pr_url"], "https://github.com/o/r/pull/3");
+        assert_eq!(body["prs"], created, "the same PR again: still one");
         // A plain card has no branch: a typed 400, no silent fallback.
         let plain = {
             let db = st.db.lock().unwrap();
@@ -1089,6 +1582,7 @@ mod tests {
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         };
         git(&["update-ref", "refs/remotes/origin/main", "main"]);
+        let held_url = "https://github.com/o/r/pull/9";
         let card = {
             let db = st.db.lock().unwrap();
             store::insert_card(
@@ -1100,8 +1594,6 @@ mod tests {
                     repo_root: Some(repo.to_str().unwrap()),
                     worktree_path: Some("pending"),
                     branch: Some("tabsh/pending"),
-                    pr_url: Some("https://github.com/o/r/pull/9"),
-                    pr_state: Some("open"),
                     ..Default::default()
                 },
             )
@@ -1117,6 +1609,7 @@ mod tests {
             )
             .unwrap();
         }
+        hold_branch_pr(&st, &card.id, held_url);
         let head = std::process::Command::new("git")
             .args(["-C", wt.to_str().unwrap(), "rev-parse", "HEAD"])
             .output()
@@ -1175,6 +1668,7 @@ mod tests {
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         };
         git(&["update-ref", "refs/remotes/origin/main", "main"]);
+        let held_url = "https://github.com/o/r/pull/10";
         let card = {
             let db = st.db.lock().unwrap();
             store::insert_card(
@@ -1186,8 +1680,6 @@ mod tests {
                     repo_root: Some(repo.to_str().unwrap()),
                     worktree_path: Some("pending"),
                     branch: Some("tabsh/pending"),
-                    pr_url: Some("https://github.com/o/r/pull/10"),
-                    pr_state: Some("open"),
                     ..Default::default()
                 },
             )
@@ -1203,6 +1695,7 @@ mod tests {
             )
             .unwrap();
         }
+        hold_branch_pr(&st, &card.id, held_url);
         let head = std::process::Command::new("git")
             .args(["-C", wt.to_str().unwrap(), "rev-parse", "HEAD"])
             .output()
@@ -1286,8 +1779,6 @@ mod tests {
                     repo_root: Some(repo.to_str().unwrap()),
                     worktree_path: Some("pending"),
                     branch: Some("tabsh/pending"),
-                    pr_url: Some("https://github.com/o/r/pull/9"),
-                    pr_state: Some("open"),
                     ..Default::default()
                 },
             )
@@ -1314,6 +1805,8 @@ mod tests {
             )
             .unwrap();
         }
+        // The card holds PR #9, its branch's (the URL `gh pr view <branch>` gives).
+        hold_branch_pr(&st, &card.id, "https://github.com/o/r/pull/9");
         let head = if own.1 == "TIP" {
             tip.clone()
         } else {
@@ -1483,5 +1976,267 @@ mod tests {
             "{:?}",
             info.cleanup_note
         );
+    }
+
+    /// Card `id` holds `url`, open, as a branch PR (its head is the card's branch).
+    fn hold_branch_pr(st: &AppState, id: &str, url: &str) {
+        let db = st.db.lock().unwrap();
+        let branch = store::info(&db, id).unwrap().unwrap().branch.unwrap();
+        hold_pr(&db, id, url, &branch);
+    }
+    fn hold_pr(db: &rusqlite::Connection, id: &str, url: &str, head: &str) {
+        let pr = crate::sessions::CardPr {
+            url: url.into(),
+            number: crate::sessions::pr_number(url),
+            title: "Held".into(),
+            head: head.into(),
+            state: "open".into(),
+        };
+        assert!(store::add_pr(db, id, &pr).unwrap());
+    }
+
+    /// A worktree card whose branch `gh pr view <branch>` reports as PR #10,
+    /// merged into `main`, titled "Merged it", with `origin/main` at the
+    /// worktree's tip: merge cleanup would remove it. It holds `held`, each a
+    /// URL and a head (`BRANCH` for the card's own).
+    fn merged_card(
+        held: &[(&str, &str)],
+    ) -> (
+        AppState,
+        std::path::PathBuf,
+        String,
+        std::path::PathBuf,
+        std::path::PathBuf,
+    ) {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let (id, wt) = worktree_card(&st);
+        let info = store::info(&st.db.lock().unwrap(), &id).unwrap().unwrap();
+        let repo = std::path::PathBuf::from(info.repo_root.unwrap());
+        let branch = info.branch.unwrap();
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_owned()
+        };
+        git(&["update-ref", "refs/remotes/origin/main", "main"]);
+        let head = git(&["rev-parse", &branch]);
+        for (url, head_ref) in held {
+            let head_ref = if *head_ref == "BRANCH" {
+                &branch
+            } else {
+                *head_ref
+            };
+            hold_pr(&st.db.lock().unwrap(), &id, url, head_ref);
+        }
+        let (gh, _log) = fake_gh(
+            &dir,
+            &format!(
+                "if [ \"$1\" = auth ]; then exit 0; fi\nif [ \"$2\" = view ]; then echo '{{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/10\",\"number\":10,\"title\":\"Merged it\",\"headRefName\":\"{branch}\",\"baseRefName\":\"main\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\nexit 1"
+            ),
+        );
+        (st, repo, id, wt, gh)
+    }
+
+    /// F6.3: the card's own branch PR merged: the worktree goes, and the row
+    /// takes the state, title and head `gh` reported.
+    #[test]
+    fn merge_cleanup_refreshes_the_branch_pr_it_acts_on() {
+        let _g = GH_ENV.lock().unwrap();
+        let (st, repo, id, wt, gh) = merged_card(&[("https://github.com/o/r/pull/10", "BRANCH")]);
+        let branch = format!("tabsh/{id}");
+        run_one(&st, &id, &gh).unwrap();
+        assert!(!wt.exists(), "its own merged PR removes the worktree");
+        assert!(!branch_exists(&repo, &branch));
+        let prs = held(&st, &id);
+        assert_eq!(prs.len(), 1);
+        assert_eq!(
+            (
+                prs[0].state.as_str(),
+                prs[0].title.as_str(),
+                prs[0].head.as_str()
+            ),
+            ("merged", "Merged it", branch.as_str())
+        );
+    }
+
+    /// F6.3 break, worktree path: `gh pr view <branch>` answers a PR the card
+    /// does not hold as a branch PR. The worktree, the branch and the card's
+    /// PRs stay as they are.
+    #[test]
+    fn merge_cleanup_keeps_the_worktree_when_gh_answers_a_pr_the_card_does_not_hold() {
+        let _g = GH_ENV.lock().unwrap();
+        let (st, repo, id, wt, gh) = merged_card(&[("https://github.com/o/r/pull/11", "BRANCH")]);
+        let before = held(&st, &id);
+        run_one(&st, &id, &gh).unwrap();
+        assert!(wt.is_dir(), "the worktree stays");
+        assert!(branch_exists(&repo, &format!("tabsh/{id}")));
+        assert_eq!(held(&st, &id), before, "no PR changed or added");
+    }
+
+    /// F6.3 break, gone-worktree path: the folder is gone and `gh` answers a
+    /// merged PR (#9) the card does not hold: its branch is not deleted.
+    #[test]
+    fn gone_worktree_keeps_the_branch_when_gh_answers_a_pr_the_card_does_not_hold() {
+        let _g = GH_ENV.lock().unwrap();
+        // Merged at the branch tip: without the check, the branch is deleted
+        // (gone_worktree_deletes_squash_merged_branch_at_pr_head).
+        let (st, repo, id, _tip, gh) = gone_worktree_card(("MERGED", "TIP"), false);
+        {
+            let db = st.db.lock().unwrap();
+            db.execute("DELETE FROM card_prs WHERE session_id = ?1", [&id])
+                .unwrap();
+        }
+        hold_branch_pr(&st, &id, "https://github.com/o/r/pull/5");
+        let before = held(&st, &id);
+        run_one(&st, &id, &gh).unwrap();
+        let branch = format!("tabsh/{id}");
+        assert!(branch_exists(&repo, &branch), "the branch stays");
+        let info = store::info(&st.db.lock().unwrap(), &id).unwrap().unwrap();
+        assert_eq!(info.branch.as_deref(), Some(branch.as_str()));
+        assert_eq!(info.prs, before);
+    }
+
+    /// F6.4: a worktree card holding no branch PR (none at all, or only
+    /// another branch's) gets no cleanup and no PR from the poll.
+    #[test]
+    fn merge_cleanup_leaves_a_card_holding_no_branch_pr_alone() {
+        let _g = GH_ENV.lock().unwrap();
+        for held_prs in [&[][..], &[("https://github.com/o/r/pull/10", "fix/it")][..]] {
+            let (st, repo, id, wt, gh) = merged_card(held_prs);
+            let before = held(&st, &id);
+            unsafe { std::env::set_var("TABSH_GH", &gh) };
+            check_merged_cleanups(&st);
+            unsafe { std::env::remove_var("TABSH_GH") };
+            run_one(&st, &id, &gh).unwrap();
+            assert!(wt.is_dir(), "{held_prs:?}: the worktree stays");
+            assert!(branch_exists(&repo, &format!("tabsh/{id}")));
+            assert_eq!(
+                held(&st, &id),
+                before,
+                "{held_prs:?}: no PR added or changed"
+            );
+        }
+    }
+
+    /// A worktree card holding its branch PR #9, and a `gh` that, viewing
+    /// it, waits for `<dir>/go` and then answers it open, retitled.
+    fn slow_poll_card() -> (AppState, String, std::path::PathBuf, std::path::PathBuf) {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let (id, _wt) = worktree_card(&st);
+        hold_branch_pr(&st, &id, "https://github.com/o/r/pull/9");
+        let (gh, _log) = fake_gh(
+            &dir,
+            &format!(
+                "touch '{d}/started'\nwhile [ ! -f '{d}/go' ]; do sleep 0.02; done\n\
+                 echo '{{\"state\":\"OPEN\",\"url\":\"https://github.com/o/r/pull/9\",\"number\":9,\"title\":\"Renamed\",\"headRefName\":\"tabsh/{id}\",\"baseRefName\":\"main\",\"headRefOid\":\"abc\"}}'",
+                d = dir.display()
+            ),
+        );
+        (st, id, gh, dir)
+    }
+
+    /// Runs the poll of card `id` and, once its `gh` has started, `meanwhile`.
+    fn while_gh_runs(
+        st: &AppState,
+        id: &str,
+        gh: &std::path::Path,
+        dir: &std::path::Path,
+        meanwhile: impl FnOnce(),
+    ) {
+        let poll = {
+            let (st, id, gh) = (st.clone(), id.to_owned(), gh.to_owned());
+            std::thread::spawn(move || run_one(&st, &id, &gh))
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !dir.join("started").exists() {
+            assert!(std::time::Instant::now() < deadline, "gh never started");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        meanwhile();
+        std::fs::write(dir.join("go"), "").unwrap();
+        poll.join().unwrap().unwrap();
+    }
+
+    /// F5.5: a PR detached while the poll's `gh` runs stays detached.
+    #[test]
+    fn a_branch_pr_detached_while_gh_runs_stops_the_worktree_removal() {
+        let _g = GH_ENV.lock().unwrap();
+        let (st, repo, id, wt, gh) = merged_card(&[("https://github.com/o/r/pull/10", "BRANCH")]);
+        let dir = gh.parent().unwrap().to_owned();
+        let script = std::fs::read_to_string(&gh).unwrap().replacen(
+            "if [ \"$2\" = view ]",
+            &format!(
+                "touch '{d}/started'\nwhile [ ! -f '{d}/go' ]; do sleep 0.02; done\nif [ \"$2\" = view ]",
+                d = dir.display()
+            ),
+            1,
+        );
+        std::fs::write(&gh, script).unwrap();
+        while_gh_runs(&st, &id, &gh, &dir, || {
+            st.db
+                .lock()
+                .unwrap()
+                .execute("DELETE FROM card_prs WHERE session_id = ?1", [&id])
+                .unwrap();
+        });
+        assert!(
+            wt.is_dir(),
+            "the worktree stays: the card no longer holds that PR"
+        );
+        assert!(branch_exists(&repo, &format!("tabsh/{id}")));
+        assert!(held(&st, &id).is_empty());
+    }
+
+    /// F5.5: a PR detached while the poll's `gh` runs stays detached.
+    #[test]
+    fn a_pr_detached_while_the_poll_views_it_stays_detached() {
+        let _g = GH_ENV.lock().unwrap();
+        // Control: left alone, the same poll does write the row (retitled).
+        let (st, id, gh, dir) = slow_poll_card();
+        while_gh_runs(&st, &id, &gh, &dir, || {});
+        let titles: Vec<String> = held(&st, &id).into_iter().map(|p| p.title).collect();
+        assert_eq!(
+            titles,
+            ["Renamed"],
+            "the poll refreshes a PR it still holds"
+        );
+
+        let (st, id, gh, dir) = slow_poll_card();
+        while_gh_runs(&st, &id, &gh, &dir, || {
+            // Detach has no route until S4: through the store.
+            st.db
+                .lock()
+                .unwrap()
+                .execute("DELETE FROM card_prs WHERE session_id = ?1", [&id])
+                .unwrap();
+        });
+        assert!(held(&st, &id).is_empty(), "the poll added it back");
+    }
+
+    /// F5.5: a card deleted while the poll's `gh` runs leaves no PR behind.
+    #[test]
+    fn a_card_deleted_while_the_poll_views_its_pr_leaves_no_row() {
+        let _g = GH_ENV.lock().unwrap();
+        let (st, id, gh, dir) = slow_poll_card();
+        while_gh_runs(&st, &id, &gh, &dir, || {
+            store::delete_card(&st.db.lock().unwrap(), &id).unwrap();
+        });
+        let rows: i64 = st
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM card_prs WHERE session_id = ?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0, "the poll added a row for a deleted card");
     }
 }

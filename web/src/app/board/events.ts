@@ -10,10 +10,10 @@
 import { boardEventsUrl } from '../daemon/client.ts';
 import { type ActivityKind, activityEffect } from '../sessions/activity.ts';
 import { ring } from '../sessions/bell.ts';
-import { findTerm, isOnScreen, type SessionInfo, store, sync } from '../sessions/store.ts';
+import { type CardPr, findTerm, isOnScreen, type SessionInfo, store, sync } from '../sessions/store.ts';
 import { orderTabs, setName } from '../sessions/tabs.ts';
 import { openSession, parkedMs } from '../sessions/terminal.tsx';
-import { asStatus, dropOrder } from './model.ts';
+import { asStatus, dropOrder, prsOf } from './model.ts';
 import { notifyStatus } from './notify.ts';
 import { applyCard } from './status.ts';
 
@@ -32,9 +32,10 @@ interface CreatedEvent {
   created: SessionInfo;
 }
 
-// Keyed by `pr`, not `id`, so pages from before it ignore it.
+// Keyed by `pr`, not `id`, so pages from before it ignore it. It carries the
+// card's PRs whole; an older daemon sends only `pr_url` and `pr_state`.
 interface PrEvent {
-  pr: { session: string; pr_url: string; pr_state: string };
+  pr: { session: string; pr_url: string; pr_state: string; prs?: CardPr[] };
 }
 
 interface BoardEvent {
@@ -62,8 +63,7 @@ export function initBoardEvents(): void {
       if (!s) return;
       applyCard(s, {
         ...s.card(),
-        prUrl: ev.pr.pr_url,
-        prState: ev.pr.pr_state,
+        prs: prsOf({ ...ev.pr, branch: s.card().branch }),
         prError: null,
       });
       return;

@@ -4,7 +4,7 @@ import { api } from '../daemon/client.ts';
 import { ring } from '../sessions/bell.ts';
 import { repoName } from '../sessions/labels.ts';
 import type { Session, SessionInfo } from '../sessions/store.ts';
-import { asStatus, type Card, type Status } from './model.ts';
+import { asStatus, type Card, prsOf, type Status } from './model.ts';
 import { dropMark, expectMove, type Marks, takeMark } from './motion.ts';
 
 export const cardOf = (info: SessionInfo): Card => ({
@@ -16,8 +16,7 @@ export const cardOf = (info: SessionInfo): Card => ({
   command: info.pending_command ?? null,
   agent: info.agent_command ?? null,
   branch: info.branch ?? null,
-  prUrl: info.pr_url ?? null,
-  prState: info.pr_state ?? null,
+  prs: prsOf(info),
   prError: null,
   cleanupNote: info.cleanup_note ?? null,
   repo: info.repo_root ? repoName(info.repo_root) : null,

@@ -57,6 +57,18 @@ pub(super) fn request(
     path: &str,
     body: Option<&str>,
 ) -> Result<Answer, String> {
+    request_with(env, method, path, body, TIMEOUT)
+}
+
+/// [`request`], waiting up to `wait` for the daemon's answer (a route that
+/// runs `gh` answers slower than one that writes a row).
+pub(super) fn request_with(
+    env: &Env,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    wait: Duration,
+) -> Result<Answer, String> {
     let url = &env.url;
     let authority = url
         .strip_prefix("http://")
@@ -71,9 +83,7 @@ pub(super) fn request(
         .next()
         .ok_or_else(|| format!("can't resolve {authority}"))?;
     let mut stream = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(unreachable)?;
-    stream
-        .set_read_timeout(Some(TIMEOUT))
-        .map_err(unreachable)?;
+    stream.set_read_timeout(Some(wait)).map_err(unreachable)?;
     stream
         .set_write_timeout(Some(TIMEOUT))
         .map_err(unreachable)?;
