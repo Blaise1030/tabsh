@@ -892,18 +892,19 @@ mod tests {
         );
         assert_eq!(json["prs"], serde_json::json!([]));
 
-        let first = pr("https://github.com/o/r/pull/7", "merged");
-        let second = pr("https://github.com/o/r/pull/8", "open");
+        // Added #8 first: the list keeps the added order, not the URLs'.
+        let first = pr("https://github.com/o/r/pull/8", "merged");
+        let second = pr("https://github.com/o/r/pull/7", "open");
         assert!(add_pr(&db, &card.id, &first).unwrap());
         assert!(add_pr(&db, &card.id, &second).unwrap());
         let got = info(&db, &card.id).unwrap().unwrap();
         assert_eq!(got.prs, vec![first.clone(), second]);
         let json = serde_json::to_value(&got).unwrap();
-        assert_eq!(json["pr_url"], "https://github.com/o/r/pull/7");
+        assert_eq!(json["pr_url"], "https://github.com/o/r/pull/8");
         assert_eq!(json["pr_state"], "merged");
         assert_eq!(
             json["prs"][0],
-            serde_json::json!({"url": "https://github.com/o/r/pull/7", "number": 7,
+            serde_json::json!({"url": "https://github.com/o/r/pull/8", "number": 8,
                 "title": "Fix it", "head": "fix/it", "state": "merged"})
         );
     }

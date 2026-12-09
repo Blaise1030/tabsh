@@ -74,6 +74,25 @@ test('an agent attaches its PR to a plain card', async ({ page }) => {
     expect(refused.code).toBe(1);
     expect(refused.stderr).toContain('not a pull request URL');
     await expect(badge).toHaveCount(1);
+
+    // Outside a tabsh terminal there is no card to attach to.
+    const outside = await runCli(daemon, ['pr', 'add', PR_URL], null);
+    expect(outside.code).toBe(1);
+    expect(outside.stderr).toContain('not inside a tabsh terminal (TABSH_SESSION_ID is not set)');
+
+    // F6.7: an older daemon sends no `prs`, only `pr_url` and `pr_state`; the
+    // page still shows the card's PR.
+    await page.route('**/api/sessions', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const res = await route.fetch();
+      const sessions = (await res.json()) as Record<string, unknown>[];
+      for (const s of sessions) delete s.prs;
+      await route.fulfill({ response: res, json: sessions });
+    });
+    await page.reload();
+    await boardAlone(page);
+    await expect(target.locator('a.pr-badge')).toHaveAttribute('href', PR_URL);
+    await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'open');
   } finally {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });

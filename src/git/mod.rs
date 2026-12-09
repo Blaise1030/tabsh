@@ -1222,18 +1222,14 @@ mod tests {
                 .unwrap();
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         }
-        let (title, _) = pr_title_body(
-            &store::info(&st.db.lock().unwrap(), &card_id)
-                .unwrap()
-                .unwrap(),
-        );
         let (code, body) = post_pr(&st, &card_id, false).await;
         assert_eq!(code, StatusCode::OK, "{body}");
         assert_eq!(body["pr_url"], "https://github.com/o/r/pull/3");
         assert_eq!(body["pr_state"], "open");
-        // F6.1: the PR is held from the card's branch, with the title Create PR sent.
+        // F6.1: the PR is held from the card's branch, with the title Create PR
+        // sent (the card's name, pr_title_body).
         let created = serde_json::json!([{"url": "https://github.com/o/r/pull/3", "number": 3,
-            "title": title, "head": format!("tabsh/{card_id}"), "state": "open"}]);
+            "title": "Terminal 1", "head": format!("tabsh/{card_id}"), "state": "open"}]);
         assert_eq!(body["prs"], created);
         // The branch must have been pushed: a missing push would leave origin bare.
         let branch = format!("tabsh/{card_id}");
@@ -1973,6 +1969,16 @@ mod tests {
     #[test]
     fn a_pr_detached_while_the_poll_views_it_stays_detached() {
         let _g = GH_ENV.lock().unwrap();
+        // Control: left alone, the same poll does write the row (retitled).
+        let (st, id, gh, dir) = slow_poll_card();
+        while_gh_runs(&st, &id, &gh, &dir, || {});
+        let titles: Vec<String> = held(&st, &id).into_iter().map(|p| p.title).collect();
+        assert_eq!(
+            titles,
+            ["Renamed"],
+            "the poll refreshes a PR it still holds"
+        );
+
         let (st, id, gh, dir) = slow_poll_card();
         while_gh_runs(&st, &id, &gh, &dir, || {
             // Detach has no route until S4: through the store.
