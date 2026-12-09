@@ -1,6 +1,6 @@
 // The Prompt Input of a UI card: pending images as Attachments above the
-// field, the field itself, and a toolbar along the bottom (the paperclip,
-// whatever pickers the panel passes, then Stop while a turn runs, else Send).
+// field, the field itself, and a toolbar along the bottom (the paperclip, the
+// mic, whatever pickers the panel passes, then Stop while a turn runs, else Send).
 // Enter sends (or queues while busy), except while an IME composes; ⌘Enter
 // steers. Stop cancels an open turn so a hung agent does not queue forever.
 
@@ -10,6 +10,7 @@ import { ApiError } from '../daemon/client.ts';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '../kit/input-group.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { icons } from '../ui/icons.tsx';
+import { MicButton } from '../voice/mic-button.tsx';
 import { AttachButton, Attachments, isImageFile, type PendingImage } from './attach.tsx';
 import { postStop } from './client.ts';
 import { composerKey } from './composer-keys.ts';
@@ -108,6 +109,7 @@ export function Composer(props: {
       />
       <InputGroupAddon align="block-end" class="gap-1">
         <AttachButton onAdd={props.onAddImages} />
+        <MicButton cardId={props.sessionId} onError={props.onError} />
         {props.children}
         <span class="ml-auto" />
         <Show

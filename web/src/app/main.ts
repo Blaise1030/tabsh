@@ -22,6 +22,7 @@ import { initBell } from './sessions/bell.ts';
 import { initTabGroups } from './sessions/groups.tsx';
 import {
   allTerms,
+  findTerm,
   initTabRouting,
   isChatCard,
   newSession,
@@ -43,6 +44,8 @@ import { App } from './ui/app.tsx';
 import { initDrawerDivider, initPanelDivider } from './ui/divider.ts';
 import { initDrop } from './ui/drop.ts';
 import { initKeyboardInset } from './ui/keyboard.ts';
+import { cardDelivery } from './voice/controller.ts';
+import { initVoice } from './voice/init.ts';
 import { initWelcome } from './welcome/welcome.ts';
 
 render(App, document.getElementById('app')!);
@@ -102,6 +105,19 @@ addEventListener('beforeunload', (e) => {
   if (!loadedPane()?.hasUnsaved()) return;
   e.preventDefault();
   e.returnValue = ''; // older browsers
+});
+
+// Dictated text goes where a paste would, unsent: a UI card's message box, or
+// a terminal's prompt (an agent's or a side terminal's) as one line.
+// Outside the root below: it writes the voice signals as it starts.
+initVoice({
+  deliver: cardDelivery({
+    find(cardId) {
+      const s = findTerm(cardId);
+      return s && !s.closed ? { chat: isChatCard(s), term: s.term } : undefined;
+    },
+    send: deliverAgentText,
+  }),
 });
 
 // The features' wiring runs under one owner, so their effects have a root.
