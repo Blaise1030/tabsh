@@ -1,6 +1,6 @@
 # Pull requests on any card, several per card
 
-- Status: draft
+- Status: approved (2026-12-09); F1.1 and F1.3 amended at the plan gate (stored URL is the one `gh` reports)
 - Tracker: none yet (filed with the plan)
 - Areas: `src/sessions/` (store, `SessionInfo`), `src/git/` (attach and detach routes, the merge-state poll), `src/board/` (the `Pr` event), `src/cli/` (`tabsh pr`), `web/src/app/board/` (badges, events, card menu), `web/src/app/panel/` (the Pull requests tab, the Panel menu), `web/src/app/sessions/store.ts`, `docs/architecture.md`
 
@@ -18,9 +18,9 @@ So a plain card (an agent working in your main checkout, which is how most work 
 `agent in a card's terminal runs tabsh pr add <url> → the card shows that PR's badge on the board and in its Pull requests tab`
 
 Acceptance criteria:
-- F1.1: Given a plain card's terminal (`TABSH_SESSION_ID` set) and a PR URL `gh` can view, when `tabsh pr add <url>` runs, then it exits 0 and the card's `prs` holds one entry with that URL, its number, title, head branch and state (`open`, `merged` or `closed`).
+- F1.1: Given a plain card's terminal (`TABSH_SESSION_ID` set) and a PR URL `gh` can view, when `tabsh pr add <url>` runs, then it exits 0 and the card's `prs` holds one entry with the URL `gh pr view` reports for it (never the typed text, so `…/pull/7/` and `…/pull/7` are one PR), its number, title, head branch and state (`open`, `merged` or `closed`).
 - F1.2: Given F1.1, then every open page receives a `pr` board event carrying the card's full `prs` list, and the card shows the PR's state badge without a reload.
-- F1.3: Given a card that already holds a PR, when `tabsh pr add` names the same URL again, then the card still holds it once, in its original place, with its state and title refreshed.
+- F1.3: Given a card that already holds a PR, when `tabsh pr add` names the same PR again (any URL `gh` reports as the same PR, such as one with a trailing `/`), then the card still holds it once, in its original place, with its state and title refreshed.
 - F1.4: Given a card holding one PR, when `tabsh pr add` names a second PR, then the card holds both, in the order they were added.
 - F1.5: Given a URL `gh pr view` cannot view (no such PR, no access, not GitHub), when `tabsh pr add` runs, then the route answers 400 with `gh`'s reason, the CLI prints that reason and exits 1, and the card's `prs` is unchanged.
 - F1.6: Given an argument that is not an `https://` URL whose path is exactly `/<owner>/<repo>/pull/<digits>` (optional trailing `/`, no query or fragment), when `tabsh pr add` runs, then the route answers 400 "not a pull request URL" without running `gh`, and the CLI prints it and exits 1.
