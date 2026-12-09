@@ -429,7 +429,7 @@ struct AttachPr {
 
 /// Attaches an existing PR to a card, by its URL: `gh pr view` checks it and
 /// the card holds what `gh` reports (its URL, never the typed text, F1.1),
-/// then every page is told. A side terminal holds no PR (its card does: S3).
+/// then every page is told. A side terminal's id attaches to its card.
 async fn attach_pr(
     State(st): State<AppState>,
     Path(id): Path<String>,
@@ -447,12 +447,8 @@ fn attach_pr_blocking(st: &AppState, id: &str, url: &str) -> Result<Json<Session
     let info = store::info(&st.db.lock().unwrap(), id)
         .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "no such card"))?;
-    if info.parent.is_some() {
-        return Err(api_err(
-            StatusCode::CONFLICT,
-            "a side terminal has no pull request",
-        ));
-    }
+    // A side terminal's PR belongs to its card (F1.8).
+    let id = info.parent.as_deref().unwrap_or(id);
     let gh = ops::gh_path();
     // `is_pr_url` passed, so the host is the text between `https://` and `/`.
     let host = url
@@ -1209,6 +1205,112 @@ mod tests {
             body["prs"][0]["url"],
             "https://ghe.example.com/team/app/pull/12"
         );
+    }
+
+    /// Views PRs 7 and 8 of `o/r` (with or without a trailing `/`) as open,
+    /// from `b<n>`, titled from `<dir>/title-<n>` when it exists, else `PR <n>`.
+    fn view_prs_7_and_8(dir: &std::path::Path) -> String {
+        format!(
+            "for last; do :; done\n\
+             if [ \"$1\" = auth ]; then [ \"$last\" = github.com ] && exit 0; exit 1; fi\n\
+             n=${{last#https://github.com/o/r/pull/}}; n=${{n%/}}\n\
+             case \"$2 $n\" in 'view 7'|'view 8')\n\
+               title=\"PR $n\"; [ -f '{d}/title-'$n ] && title=$(cat '{d}/title-'$n)\n\
+               echo '{{\"state\":\"OPEN\",\"url\":\"https://github.com/o/r/pull/'$n'\",\"number\":'$n',\"title\":\"'\"$title\"'\",\"headRefName\":\"b'$n'\",\"baseRefName\":\"main\",\"headRefOid\":\"abc\"}}'; exit 0;;\n\
+             esac\n\
+             echo 'GraphQL: Could not resolve to a PullRequest' >&2; exit 1",
+            d = dir.display()
+        )
+    }
+
+    fn numbers_and_titles(prs: &[crate::sessions::CardPr]) -> Vec<(u64, String)> {
+        prs.iter().map(|p| (p.number, p.title.clone())).collect()
+    }
+
+    /// F1.4: a second PR is held beside the first, in the order they were added.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn attach_route_keeps_a_second_pr_after_the_first() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, _log) = fake_gh(&dir, &view_prs_7_and_8(&dir));
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        let (a, _) = attach(&st, &card.id, "https://github.com/o/r/pull/8").await;
+        let (b, body) = attach(&st, &card.id, "https://github.com/o/r/pull/7").await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!((a, b), (StatusCode::OK, StatusCode::OK), "{body}");
+        let want = vec![(8, "PR 8".to_owned()), (7, "PR 7".to_owned())];
+        assert_eq!(numbers_and_titles(&held(&st, &card.id)), want);
+        assert_eq!(body["prs"][0]["number"], 8);
+        assert_eq!(body["prs"][1]["number"], 7);
+    }
+
+    /// F1.3: the same PR named again (here with a trailing `/`) adds no row;
+    /// it keeps its place and takes the state and title `gh` reports now.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn attach_route_refreshes_a_held_pr_in_its_place() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, _log) = fake_gh(&dir, &view_prs_7_and_8(&dir));
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        attach(&st, &card.id, "https://github.com/o/r/pull/7").await;
+        // Added in a later millisecond than 7, so order rests on `added_at`.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        attach(&st, &card.id, "https://github.com/o/r/pull/8").await;
+        std::fs::write(dir.join("title-7"), "Renamed").unwrap();
+        let (code, body) = attach(&st, &card.id, "https://github.com/o/r/pull/7/").await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let want = vec![(7, "Renamed".to_owned()), (8, "PR 8".to_owned())];
+        assert_eq!(numbers_and_titles(&held(&st, &card.id)), want);
+        assert_eq!(held(&st, &card.id)[0].url, "https://github.com/o/r/pull/7");
+    }
+
+    /// F1.8: a side terminal's id attaches the PR to its card, and the board
+    /// is told of the card, not the side terminal.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn attach_route_from_a_side_terminal_attaches_to_its_card() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, _log) = fake_gh(&dir, &view_prs_7_and_8(&dir));
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let (card, side) = {
+            let db = st.db.lock().unwrap();
+            let card = store::insert_card(&db, &store::NewCard::default()).unwrap();
+            let side = store::insert_card(
+                &db,
+                &store::NewCard {
+                    parent: Some(&card.id),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            (card.id, side.id)
+        };
+        let mut events = st.events.subscribe();
+        let (code, body) = attach(&st, &side, "https://github.com/o/r/pull/7").await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["id"], card.as_str());
+        assert_eq!(
+            numbers_and_titles(&held(&st, &card)),
+            vec![(7, "PR 7".to_owned())]
+        );
+        assert!(held(&st, &side).is_empty(), "the side terminal holds none");
+        let ev = loop {
+            match events.try_recv().expect("a pr event") {
+                BoardEvent::Pr { pr } => break pr,
+                _ => continue,
+            }
+        };
+        assert_eq!(serde_json::to_value(&ev).unwrap()["session"], card.as_str());
     }
 
     /// Attaching a worktree card's own branch PR with `tabsh pr add` makes it a
