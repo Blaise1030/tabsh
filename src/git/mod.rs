@@ -1486,6 +1486,29 @@ mod tests {
         assert_eq!(body["error"], "no such card");
     }
 
+    /// The wrong object: another card holding the same PR keeps it when this
+    /// card detaches it, and a side terminal's own id never names another card.
+    #[tokio::test]
+    async fn detach_route_leaves_another_card_holding_the_same_pr_alone() {
+        let st = crate::test_support::test_state();
+        let (a, b) = {
+            let db = st.db.lock().unwrap();
+            let a = store::insert_card(&db, &store::NewCard::default()).unwrap();
+            let b = store::insert_card(&db, &store::NewCard::default()).unwrap();
+            hold_pr(&db, &a.id, PR_7, "b7");
+            hold_pr(&db, &b.id, PR_7, "b7");
+            (a.id, b.id)
+        };
+        let (code, body) = detach(&st, &a, PR_7).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert!(held(&st, &a).is_empty());
+        assert_eq!(
+            urls_titles_states(&held(&st, &b)),
+            vec![row(PR_7, "Held", "open")],
+            "the other card still holds it"
+        );
+    }
+
     /// F1.8: a side terminal's id attaches the PR to its card, and the board
     /// is told of the card, not the side terminal.
     #[tokio::test]
