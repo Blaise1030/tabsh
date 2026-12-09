@@ -22,6 +22,10 @@ export async function openCompose(
   status: NewCardColumn = 'Backlog',
 ): Promise<void> {
   const dialog = page.locator('#new-card');
+  // A dialog fading out after Escape or a submit is still visible, and its
+  // step is already back to compose: wait it out rather than take it as open.
+  const closing = () => dialog.evaluate((el) => el.hasAttribute('data-ending-style') || !el.hasAttribute('data-open'));
+  if ((await dialog.isVisible()) && (await closing())) await expect(dialog).toBeHidden();
   if (await dialog.isVisible()) {
     const step = (await dialog.getByTestId('new-card-step').textContent())?.trim();
     if (step === 'compose') return;

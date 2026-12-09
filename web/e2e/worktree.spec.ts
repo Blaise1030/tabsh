@@ -136,7 +136,7 @@ test('a failed worktree creation shows the error and leaves no card', async ({ p
     const err = page.locator('#new-card .new-card-error');
     await expect(err).toBeVisible({ timeout: 10_000 });
     await expect(err).not.toHaveText('');
-    await page.locator('#new-card').locator('button[aria-label="Close"]').click();
+    await page.locator('#new-card').getByRole('button', { name: 'Close' }).filter({ visible: true }).click();
     await expect(card(page, 'Doomed one')).toHaveCount(0);
     const headers = { Authorization: `Bearer ${bad.token}` };
     const list = await page.request.get(`${bad.baseUrl}/api/sessions`, { headers });
