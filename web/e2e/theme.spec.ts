@@ -93,12 +93,13 @@ async function expectThemed(page: Page, theme: typeof DARK): Promise<void> {
   // A Button: the board's + is a ghost button in the muted foreground.
   const plus = page.locator('#board .board-col[data-status="backlog"] header [aria-label^="New card"]');
   await expect(plus).toHaveAttribute('data-slot', 'button');
-  expect(await plus.evaluate((el) => getComputedStyle(el).color)).toBe(want.mutedForeground);
+  // Polled: the button eases its colour across a theme change.
+  await expect.poll(() => plus.evaluate((el) => getComputedStyle(el).color)).toBe(want.mutedForeground);
 
   // A menu: a card's, on the popover surface.
   // A board card sits on the card surface inside the border colour.
   const boardCard = page.locator('#board .board-card').first();
-  expect(await boardCard.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe(want.border);
+  await expect.poll(() => boardCard.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe(want.border);
   await boardCard.click({ button: 'right' });
   const menu = page.getByRole('menu', { name: 'Card' });
   await expect(menu).toBeVisible();
