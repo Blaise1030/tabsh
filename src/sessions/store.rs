@@ -1017,8 +1017,12 @@ mod tests {
         )
         .unwrap();
         // A kept worktree: its merged branch PR is retried.
-        let kept = card("kept", Some("/wt/kept"), Some("fix/it"));
-        add_pr(&db, &kept, &pr("https://github.com/o/r/pull/5", "merged")).unwrap();
+        let kept = card("kept", Some("/wt/kept"), Some("tabsh/kept"));
+        let branch_pr = CardPr {
+            head: "tabsh/kept".into(),
+            ..pr("https://github.com/o/r/pull/5", "merged")
+        };
+        add_pr(&db, &kept, &branch_pr).unwrap();
         // A worktree card's merged PR from another branch is not viewed.
         let other = card("other", Some("/wt/other"), Some("tabsh/other"));
         add_pr(&db, &other, &pr("https://github.com/o/r/pull/6", "merged")).unwrap();

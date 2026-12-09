@@ -2520,6 +2520,7 @@ mod tests {
         };
         assert_eq!(held(&st, &id), std::slice::from_ref(&want_pr));
         let log = std::fs::read_to_string(dir.join("gh.log")).unwrap();
+        // A stored URL reaches `gh` as data, never as an option or a shell word.
         assert!(
             log.contains(&format!("--\n{url}\n")),
             "viewed by its URL, one argv entry after `--`: {log}"
@@ -2582,68 +2583,92 @@ mod tests {
     }
 
     /// F5.3: a worktree card keeping its worktree has its branch PR retried by
-    /// merge cleanup (by branch, as today) even once stored merged, and its
+    /// merge cleanup (by branch, as today), whether stored open or merged, and its
     /// other open PRs viewed by URL; its other merged PRs are not viewed, and
     /// no PR is viewed twice.
     #[test]
     fn the_poll_retries_a_kept_worktrees_branch_pr_and_views_its_other_open_prs() {
         let _g = GH_ENV.lock().unwrap();
-        let (open, settled) = (
-            "https://github.com/o/r/pull/11",
-            "https://github.com/o/r/pull/12",
-        );
-        let (st, _repo, id, wt, merged_gh) = merged_card(&[
-            ("https://github.com/o/r/pull/10", "BRANCH"),
-            (open, "fix/it"),
-            (settled, "fix/it"),
-        ]);
-        let branch = format!("tabsh/{id}");
-        {
-            let db = st.db.lock().unwrap();
-            for (url, state) in [
-                ("https://github.com/o/r/pull/10", "merged"),
-                (settled, "merged"),
-            ] {
-                db.execute(
-                    "UPDATE card_prs SET state = ?1 WHERE url = ?2",
-                    [state, url],
-                )
-                .unwrap();
+        // Stored open (the usual case) or already merged (a kept worktree).
+        for branch_state in ["open", "merged"] {
+            let (open, settled) = (
+                "https://github.com/o/r/pull/11",
+                "https://github.com/o/r/pull/12",
+            );
+            let (st, _repo, id, wt, merged_gh) = merged_card(&[
+                ("https://github.com/o/r/pull/10", "BRANCH"),
+                (open, "fix/it"),
+                (settled, "fix/it"),
+            ]);
+            let branch = format!("tabsh/{id}");
+            {
+                let db = st.db.lock().unwrap();
+                for (url, state) in [
+                    ("https://github.com/o/r/pull/10", branch_state),
+                    (settled, "merged"),
+                ] {
+                    db.execute(
+                        "UPDATE card_prs SET state = ?1 WHERE url = ?2",
+                        [state, url],
+                    )
+                    .unwrap();
+                }
             }
+            let dir = merged_gh.parent().unwrap().to_owned();
+            // By branch, `merged_card`'s answer (#10 merged); by URL, #11 closed.
+            let by_branch = std::fs::read_to_string(&merged_gh).unwrap();
+            let by_branch = by_branch
+                .lines()
+                .find(|l| l.starts_with("if [ \"$2\" = view ]"))
+                .unwrap();
+            let gh = url_gh(&dir, &[(open, Some("CLOSED")), (settled, Some("OPEN"))]);
+            let script = std::fs::read_to_string(&gh).unwrap().replacen(
+                "case ",
+                &format!("{by_branch}\ncase "),
+                1,
+            );
+            std::fs::write(&gh, script).unwrap();
+            std::fs::write(dir.join("gh.log"), "").unwrap();
+            poll(&st, &gh);
+            // The branch view names the branch right after `view`; its last argv
+            // entry is the `--json` fields.
+            let log = std::fs::read_to_string(dir.join("gh.log")).unwrap();
+            assert!(log.contains(&format!("view\n{branch}\n")), "{log}");
+            assert_eq!(
+                viewed(&dir).len(),
+                2,
+                "{branch_state}: one view each: {log}"
+            );
+            assert!(
+                !log.contains(settled),
+                "a merged PR from another branch: {log}"
+            );
+            assert!(
+                !log.contains("https://github.com/o/r/pull/10"),
+                "the branch PR is viewed by branch only: {log}"
+            );
+            assert!(!wt.exists(), "the kept worktree was retried and removed");
+            let got: Vec<(String, String)> = states(&st, &id);
+            assert_eq!(got[1], (open.to_owned(), "closed".to_owned()));
+            assert_eq!(got[2], (settled.to_owned(), "merged".to_owned()));
         }
+    }
+
+    /// F5.3 with F6.4: a worktree card holding only another branch's PR has
+    /// it viewed by URL like any open PR; that it merged refreshes its row and
+    /// is no reason to clean up the card's worktree or branch.
+    #[test]
+    fn another_branchs_merged_pr_is_refreshed_and_leaves_the_worktree() {
+        let _g = GH_ENV.lock().unwrap();
+        let other = "https://github.com/o/r/pull/12";
+        let (st, repo, id, wt, merged_gh) = merged_card(&[(other, "fix/it")]);
         let dir = merged_gh.parent().unwrap().to_owned();
-        // By branch, `merged_card`'s answer (#10 merged); by URL, #11 closed.
-        let by_branch = std::fs::read_to_string(&merged_gh).unwrap();
-        let by_branch = by_branch
-            .lines()
-            .find(|l| l.starts_with("if [ \"$2\" = view ]"))
-            .unwrap();
-        let gh = url_gh(&dir, &[(open, Some("CLOSED")), (settled, Some("OPEN"))]);
-        let script = std::fs::read_to_string(&gh).unwrap().replacen(
-            "case ",
-            &format!("{by_branch}\ncase "),
-            1,
-        );
-        std::fs::write(&gh, script).unwrap();
-        std::fs::write(dir.join("gh.log"), "").unwrap();
+        let gh = url_gh(&dir, &[(other, Some("MERGED"))]);
         poll(&st, &gh);
-        // The branch view names the branch right after `view`; its last argv
-        // entry is the `--json` fields.
-        let log = std::fs::read_to_string(dir.join("gh.log")).unwrap();
-        assert!(log.contains(&format!("view\n{branch}\n")), "{log}");
-        assert_eq!(viewed(&dir).len(), 2, "one view each: {log}");
-        assert!(
-            !log.contains(settled),
-            "a merged PR from another branch: {log}"
-        );
-        assert!(
-            !log.contains("https://github.com/o/r/pull/10"),
-            "the branch PR is viewed by branch only: {log}"
-        );
-        assert!(!wt.exists(), "the kept worktree was retried and removed");
-        let got: Vec<(String, String)> = states(&st, &id);
-        assert_eq!(got[1], (open.to_owned(), "closed".to_owned()));
-        assert_eq!(got[2], (settled.to_owned(), "merged".to_owned()));
+        assert_eq!(viewed(&dir), [other]);
+        assert_eq!(states(&st, &id), [(other.to_owned(), "merged".to_owned())]);
+        assert!(wt.is_dir(), "the worktree stays");
+        assert!(branch_exists(&repo, &format!("tabsh/{id}")));
     }
 
     /// F5.3: a view refreshes only the row it viewed; when `gh` reports
