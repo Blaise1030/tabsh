@@ -1,6 +1,6 @@
 # Pull requests on any card, several per card
 
-- Status: approved (2026-12-09); F1.1 and F1.3 amended at the plan gate (stored URL is the one `gh` reports)
+- Status: approved (2026-12-09); F1.1 and F1.3 amended at the plan gate (stored URL is the one `gh` reports); URL host rule tightened during S1 review (hosts `gh` is logged in to only)
 - Tracker: none yet (filed with the plan)
 - Areas: `src/sessions/` (store, `SessionInfo`), `src/git/` (attach and detach routes, the merge-state poll), `src/board/` (the `Pr` event), `src/cli/` (`tabsh pr`), `web/src/app/board/` (badges, events, card menu), `web/src/app/panel/` (the Pull requests tab, the Panel menu), `web/src/app/sessions/store.ts`, `docs/architecture.md`
 
@@ -130,7 +130,7 @@ type CardPr = { url: string; number: number; title: string; head: string; state:
 // built from pr_url / pr_state when prs is missing (F6.7)
 ```
 
-Any host passes the URL check, so GitHub Enterprise works; `gh` decides whether it can view it.
+The host must be one `gh` is logged in to (`gh auth status`); any other host is refused with 400 "not a GitHub host gh is logged in to" before `gh pr view` runs, because `gh` sends a GitHub Enterprise token (`GH_ENTERPRISE_TOKEN`) to any host other than github.com. A logged-in GitHub Enterprise host works.
 
 Tests that assert today's behaviour and change:
 - `web/src/app/panel/model.test.ts`: `menuEntries(false)` returns the plain list without the PR entry → every card's list has "Pull requests" (F2.1); the PR entry's label and `prLabel` cases change to F3.4's labels. The `isWorktree` cases stay.
