@@ -7,7 +7,6 @@
 import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
 import { dropSessions, expect, openApp, setOnboarded, termText, test } from './fixture.ts';
-import { installTerminalSpy } from './term.ts';
 
 type Script = { mode: 'transcript' | 'silent' | 'not-allowed' | 'never-ends'; text?: string };
 
@@ -288,7 +287,6 @@ test('dictating into a terminal puts the words on the prompt line, one line, and
   page,
   daemon,
 }) => {
-  await page.addInitScript(installTerminalSpy);
   await page.addInitScript(installFakeRecognizer);
   await openTerminal(page, daemon);
   const prompt = await cursorLine(page);
@@ -306,9 +304,10 @@ test('dictating into a terminal puts the words on the prompt line, one line, and
 
   // The line break became a space, on the prompt's own row.
   await expect.poll(async () => (await cursorLine(page)).text).toContain('echo hi there');
-  // Give a command that ran time to print: it didn't. The cursor is still on
-  // the prompt's row, and no row says "hi there" by itself.
-  await page.waitForTimeout(500);
+  // Nothing ran: keys typed next join the same line. Had a \r or \n been
+  // sent, they would land on a fresh prompt below the command's output.
+  await page.keyboard.type(' mark');
+  await expect.poll(async () => (await cursorLine(page)).text).toContain('echo hi there mark');
   const after = await cursorLine(page);
   expect(after.row).toBe(prompt.row);
   expect(after.text.startsWith(prompt.text.trimEnd())).toBe(true);
@@ -320,7 +319,6 @@ test('a blocked microphone shows an alert beside the terminal’s mic until the 
   page,
   daemon,
 }) => {
-  await page.addInitScript(installTerminalSpy);
   await page.addInitScript(installFakeRecognizer);
   await openTerminal(page, daemon);
   await script(page, { mode: 'not-allowed' });
@@ -329,6 +327,8 @@ test('a blocked microphone shows an alert beside the terminal’s mic until the 
   await expect(termAlert(page)).toHaveText('Microphone access was blocked');
   await expect(button).toHaveAttribute('aria-pressed', 'false');
   await expect(button).toBeEnabled();
+  // The recording is over (the button is idle), and the alert stays.
+  await expect(termAlert(page)).toHaveText('Microphone access was blocked');
 
   // The next click clears it, and starts a recording.
   await script(page, { mode: 'silent' });

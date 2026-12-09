@@ -252,12 +252,14 @@ test('a recording for a UI card keeps its line breaks, and one for a card that i
 });
 
 test('F2.5 a blocked-mic error clears on the next toggle, and only the sink that showed it', () => {
-  const { voice, made, errors, onError } = setup();
+  const { voice, made, errors, onError, tick } = setup();
+  const other: (string | null)[] = [];
   voice.toggle('term-1', onError);
   made[0].fail('not-allowed');
   made[0].end();
+  // It stays until the next toggle, however long that takes.
+  tick(60_000);
   assert.deepEqual(errors, ['Microphone access was blocked']);
-  const other: (string | null)[] = [];
   voice.toggle('term-1', onError);
   assert.deepEqual(errors, ['Microphone access was blocked', null]);
   // Nothing more to clear: stopping and starting again tell no sink anything.
