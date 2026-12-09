@@ -12,13 +12,14 @@ import { expect, openApp, openInPanel, setOnboarded, test } from './fixture.ts';
 import { runCli } from './helpers/cli.ts';
 
 const PR_URL = 'https://github.com/example/repo/pull/7';
-// A second PR gh views: merged, with no title.
+// A second PR gh views: merged, with no title. A third, closed, with a lower number.
 const PR_URL_2 = 'https://github.com/example/repo/pull/8';
+const PR_URL_3 = 'https://github.com/example/repo/pull/3';
 const card = (page: Page, name: string) => page.locator('#board .board-card').filter({ hasText: name });
 
 // A `gh` logged in to github.com only, that views PR_URL (typed with or without
 // a trailing `/`) as an open PR titled "Fix it" from `fix/it`, PR_URL_2 as a
-// merged PR with no title, and fails like gh for anything else.
+// merged PR with no title, PR_URL_3 as a closed one, and fails like gh for anything else.
 function fakeGh(dir: string): string {
   const gh = path.join(dir, 'fake-gh');
   writeFileSync(
@@ -36,6 +37,10 @@ if [ "$1" = pr ] && [ "$2" = view ] && { [ "$last" = '${PR_URL}' ] || [ "$last" 
 fi
 if [ "$1" = pr ] && [ "$2" = view ] && [ "$last" = '${PR_URL_2}' ]; then
   echo '{"state":"MERGED","url":"${PR_URL_2}","number":8,"title":"","headRefName":"docs/it","baseRefName":"main","headRefOid":"def"}'
+  exit 0
+fi
+if [ "$1" = pr ] && [ "$2" = view ] && [ "$last" = '${PR_URL_3}' ]; then
+  echo '{"state":"CLOSED","url":"${PR_URL_3}","number":3,"title":"Docs","headRefName":"docs/old","baseRefName":"main","headRefOid":"0ab"}'
   exit 0
 fi
 echo 'GraphQL: Could not resolve to a PullRequest' >&2
@@ -207,12 +212,25 @@ test('the user attaches a PR in the tab', async ({ page }) => {
     await expect(rows.nth(0)).toContainText('#7');
     await expect(rows.nth(1)).toContainText('#8');
     await expect(rows.nth(1).locator('.pr-badge')).toHaveAttribute('data-state', 'merged');
-    await expect(rows.nth(1).locator('.pr-title')).toHaveCount(0);
-    await expect(rows.nth(1).getByRole('link', { name: 'Open pull request', exact: true })).toHaveAttribute(
-      'href',
-      PR_URL_2,
-    );
+    await expect(field).toHaveValue('');
+    // The row holds the badge, the number and the link, and nothing in place of a title.
+    await expect(rows.nth(1)).toHaveText(/^\s*Merged\s*#8\s*Open pull request\s*$/);
+    const second = rows.nth(1).getByRole('link', { name: 'Open pull request', exact: true });
+    await expect(second).toHaveAttribute('href', PR_URL_2);
+    await expect(second).toHaveAttribute('target', '_blank');
     await expect(panel.getByRole('tab', { name: '2 PRs', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+    // Added order, not number order: #3, attached last, is the last row.
+    await page.unrouteAll();
+    await field.fill(PR_URL_3);
+    await attach.click();
+    await expect(rows).toHaveCount(3);
+    await expect(field).toHaveValue('');
+    await expect(rows.nth(0)).toContainText('#7');
+    await expect(rows.nth(1)).toContainText('#8');
+    await expect(rows.nth(2)).toContainText('#3');
+    await expect(rows.nth(2)).toContainText('Docs');
+    await expect(panel.getByRole('tab', { name: '3 PRs', exact: true })).toHaveAttribute('aria-selected', 'true');
   } finally {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
