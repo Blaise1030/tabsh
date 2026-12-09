@@ -43,4 +43,5 @@ export const voice = {
   state,
   card,
   toggle: (cardId: string, onError: ErrorSink) => controller?.toggle(cardId, onError),
+  stop: () => controller?.stop(),
 };

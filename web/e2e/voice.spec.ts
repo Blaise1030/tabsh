@@ -219,3 +219,23 @@ test('on a page that is not a secure context the mic is disabled and says why (F
   await expect(button).toBeDisabled();
   await expect(button).toHaveAttribute('title', 'Voice input needs localhost or HTTPS');
 });
+
+test('closing the card being dictated into stops the recording', async ({ page, daemon, project }) => {
+  await page.addInitScript(installFakeRecognizer);
+  await openUiCard(page, daemon, project, 'Closed mid-dictation');
+  await script(page, { mode: 'transcript', text: 'never delivered' });
+  await mic(page).click();
+  await expect(mic(page)).toHaveAttribute('aria-pressed', 'true');
+  // Close the card from the board's own API; its mic goes with it.
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const list = (await (await page.request.get(`${daemon.baseUrl}/api/sessions`, { headers })).json()) as {
+    id: string;
+    prompt?: string;
+  }[];
+  for (const s of list) await page.request.delete(`${daemon.baseUrl}/api/sessions/${s.id}`, { headers });
+  // The page syncs its cards when the window gains focus.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(chat(page)).toHaveCount(0);
+  // The recognizer was told to stop: the microphone is not left on with no button to stop it.
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __voiceEnds: number }).__voiceEnds)).toBe(1);
+});

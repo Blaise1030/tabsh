@@ -2,6 +2,7 @@
 // its card, and is disabled with the reason when the page can't dictate. Its
 // errors go to the onError the card passes in (a UI card's error line).
 import type { JSX } from '@solidjs/web';
+import { onCleanup } from 'solid-js';
 import { Button } from '../kit/button.tsx';
 import { buildSvg, hugeicons } from '../kit/hugeicons.ts';
 import { cn } from '../kit/utils.ts';
@@ -11,6 +12,11 @@ import { micTitle } from './model.ts';
 
 export function MicButton(props: { cardId: string; onError: ErrorSink; class?: string }): JSX.Element {
   const listening = () => voice.state() === 'listening' && voice.card() === props.cardId;
+  // The card is gone (closed): its recording stops with it, rather than leave
+  // the microphone on with no button to stop it.
+  onCleanup(() => {
+    if (voice.card() === props.cardId) voice.stop();
+  });
   return (
     <Button
       size="icon-sm"
