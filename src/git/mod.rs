@@ -1207,27 +1207,49 @@ mod tests {
         );
     }
 
-    /// Views PRs 7 and 8 of `o/r` (with or without a trailing `/`) as open,
-    /// from `b<n>`, titled from `<dir>/title-<n>` when it exists, else `PR <n>`.
+    /// Views PRs 7 and 8 of `o/r` and PR 7 of `o/s` (with or without a
+    /// trailing `/`), from `b<n>`, titled from `<dir>/title-<repo>-<n>` and in
+    /// the state in `<dir>/state-<repo>-<n>` when those exist, else `PR <n>`
+    /// and `OPEN`.
     fn view_prs_7_and_8(dir: &std::path::Path) -> String {
         format!(
             "for last; do :; done\n\
              if [ \"$1\" = auth ]; then [ \"$last\" = github.com ] && exit 0; exit 1; fi\n\
-             n=${{last#https://github.com/o/r/pull/}}; n=${{n%/}}\n\
-             case \"$2 $n\" in 'view 7'|'view 8')\n\
-               title=\"PR $n\"; [ -f '{d}/title-'$n ] && title=$(cat '{d}/title-'$n)\n\
-               echo '{{\"state\":\"OPEN\",\"url\":\"https://github.com/o/r/pull/'$n'\",\"number\":'$n',\"title\":\"'\"$title\"'\",\"headRefName\":\"b'$n'\",\"baseRefName\":\"main\",\"headRefOid\":\"abc\"}}'; exit 0;;\n\
+             rest=${{last#https://github.com/o/}}; repo=${{rest%%/*}}; n=${{rest##*/pull/}}; n=${{n%/}}\n\
+             case \"$2 $repo/pull/$n\" in 'view r/pull/7'|'view r/pull/8'|'view s/pull/7')\n\
+               title=\"PR $n\"; [ -f '{d}/title-'$repo-$n ] && title=$(cat '{d}/title-'$repo-$n)\n\
+               state=OPEN; [ -f '{d}/state-'$repo-$n ] && state=$(cat '{d}/state-'$repo-$n)\n\
+               echo '{{\"state\":\"'$state'\",\"url\":\"https://github.com/o/'$repo'/pull/'$n'\",\"number\":'$n',\"title\":\"'\"$title\"'\",\"headRefName\":\"b'$n'\",\"baseRefName\":\"main\",\"headRefOid\":\"abc\"}}'; exit 0;;\n\
              esac\n\
              echo 'GraphQL: Could not resolve to a PullRequest' >&2; exit 1",
             d = dir.display()
         )
     }
 
-    fn numbers_and_titles(prs: &[crate::sessions::CardPr]) -> Vec<(u64, String)> {
-        prs.iter().map(|p| (p.number, p.title.clone())).collect()
+    /// Each held PR as (url, title, state), in list order.
+    fn urls_titles_states(prs: &[crate::sessions::CardPr]) -> Vec<(String, String, String)> {
+        prs.iter()
+            .map(|p| (p.url.clone(), p.title.clone(), p.state.clone()))
+            .collect()
     }
 
-    /// F1.4: a second PR is held beside the first, in the order they were added.
+    fn row(url: &str, title: &str, state: &str) -> (String, String, String) {
+        (url.to_owned(), title.to_owned(), state.to_owned())
+    }
+
+    /// The `prs` of a route's answer as (url, title, state), in list order.
+    fn answered(body: &serde_json::Value) -> Vec<(String, String, String)> {
+        let field = |p: &serde_json::Value, k: &str| p[k].as_str().unwrap_or_default().to_owned();
+        body["prs"]
+            .as_array()
+            .expect("prs in the answer")
+            .iter()
+            .map(|p| (field(p, "url"), field(p, "title"), field(p, "state")))
+            .collect()
+    }
+
+    /// F1.4: a second PR is held beside the first, in the order they were
+    /// added, even one with the same number in another repo.
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
     async fn attach_route_keeps_a_second_pr_after_the_first() {
@@ -1237,14 +1259,23 @@ mod tests {
         unsafe { std::env::set_var("TABSH_GH", &gh) };
         let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
         let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        // Added 8 first: a list sorted by number or URL would put 7 first.
         let (a, _) = attach(&st, &card.id, "https://github.com/o/r/pull/8").await;
-        let (b, body) = attach(&st, &card.id, "https://github.com/o/r/pull/7").await;
+        let (b, _) = attach(&st, &card.id, "https://github.com/o/r/pull/7").await;
+        let (c, body) = attach(&st, &card.id, "https://github.com/o/s/pull/7").await;
         unsafe { std::env::remove_var("TABSH_GH") };
-        assert_eq!((a, b), (StatusCode::OK, StatusCode::OK), "{body}");
-        let want = vec![(8, "PR 8".to_owned()), (7, "PR 7".to_owned())];
-        assert_eq!(numbers_and_titles(&held(&st, &card.id)), want);
-        assert_eq!(body["prs"][0]["number"], 8);
-        assert_eq!(body["prs"][1]["number"], 7);
+        assert_eq!(
+            (a, b, c),
+            (StatusCode::OK, StatusCode::OK, StatusCode::OK),
+            "{body}"
+        );
+        let want = vec![
+            row("https://github.com/o/r/pull/8", "PR 8", "open"),
+            row("https://github.com/o/r/pull/7", "PR 7", "open"),
+            row("https://github.com/o/s/pull/7", "PR 7", "open"),
+        ];
+        assert_eq!(urls_titles_states(&held(&st, &card.id)), want);
+        assert_eq!(answered(&body), want);
     }
 
     /// F1.3: the same PR named again (here with a trailing `/`) adds no row;
@@ -1262,13 +1293,17 @@ mod tests {
         // Added in a later millisecond than 7, so order rests on `added_at`.
         std::thread::sleep(std::time::Duration::from_millis(5));
         attach(&st, &card.id, "https://github.com/o/r/pull/8").await;
-        std::fs::write(dir.join("title-7"), "Renamed").unwrap();
+        std::fs::write(dir.join("title-r-7"), "Renamed").unwrap();
+        std::fs::write(dir.join("state-r-7"), "MERGED").unwrap();
         let (code, body) = attach(&st, &card.id, "https://github.com/o/r/pull/7/").await;
         unsafe { std::env::remove_var("TABSH_GH") };
         assert_eq!(code, StatusCode::OK, "{body}");
-        let want = vec![(7, "Renamed".to_owned()), (8, "PR 8".to_owned())];
-        assert_eq!(numbers_and_titles(&held(&st, &card.id)), want);
-        assert_eq!(held(&st, &card.id)[0].url, "https://github.com/o/r/pull/7");
+        let want = vec![
+            row("https://github.com/o/r/pull/7", "Renamed", "merged"),
+            row("https://github.com/o/r/pull/8", "PR 8", "open"),
+        ];
+        assert_eq!(urls_titles_states(&held(&st, &card.id)), want);
+        assert_eq!(answered(&body), want, "the answer too");
     }
 
     /// F1.8: a side terminal's id attaches the PR to its card, and the board
@@ -1300,8 +1335,8 @@ mod tests {
         assert_eq!(code, StatusCode::OK, "{body}");
         assert_eq!(body["id"], card.as_str());
         assert_eq!(
-            numbers_and_titles(&held(&st, &card)),
-            vec![(7, "PR 7".to_owned())]
+            urls_titles_states(&held(&st, &card)),
+            vec![row("https://github.com/o/r/pull/7", "PR 7", "open")]
         );
         assert!(held(&st, &side).is_empty(), "the side terminal holds none");
         let ev = loop {

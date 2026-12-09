@@ -117,8 +117,9 @@ test('an agent attaches its PR to a plain card', async ({ page }) => {
 });
 
 // A `gh` logged in to github.com that views PRs 7–11 of example/repo (with or
-// without a trailing `/`) as open, each titled from `<dir>/title-<n>` when that
-// file exists, else "PR <n>"; anything else fails like gh.
+// without a trailing `/`), each titled from `<dir>/title-<n>` and in the state
+// in `<dir>/state-<n>` when those exist, else "PR <n>" and open; anything else
+// fails like gh.
 function fakeGhOfMany(dir: string): string {
   const gh = path.join(dir, 'fake-gh');
   writeFileSync(
@@ -135,7 +136,9 @@ case "$1 $2 $n" in
   'pr view 7'|'pr view 8'|'pr view 9'|'pr view 10'|'pr view 11')
     title="PR $n"
     [ -f '${dir}/title-'"$n" ] && title=$(cat '${dir}/title-'"$n")
-    echo '{"state":"OPEN","url":"https://github.com/example/repo/pull/'"$n"'","number":'"$n"',"title":"'"$title"'","headRefName":"b'"$n"'","baseRefName":"main","headRefOid":"abc"}'
+    state=OPEN
+    [ -f '${dir}/state-'"$n" ] && state=$(cat '${dir}/state-'"$n")
+    echo '{"state":"'"$state"'","url":"https://github.com/example/repo/pull/'"$n"'","number":'"$n"',"title":"'"$title"'","headRefName":"b'"$n"'","baseRefName":"main","headRefOid":"abc"}'
     exit 0;;
 esac
 echo 'GraphQL: Could not resolve to a PullRequest' >&2
@@ -190,22 +193,25 @@ test('a card holds several PRs', async ({ page }) => {
     await expect(badges).toHaveCount(3);
     for (const [i, n] of [7, 8, 9].entries()) await expect(badges.nth(i)).toHaveAttribute('href', pr(n));
     await expect(more).toHaveText('+2');
-    await expect(more).toHaveAttribute('title', /#10.*#11/);
+    await expect(more).toHaveAttribute('title', '#10, #11');
 
-    // F1.3: 7 again, typed with a trailing `/`, after its title changed: still
-    // five PRs, 7 first, with the new title.
+    // F1.3: 7 again, typed with a trailing `/`, after its title changed and it
+    // merged: still five PRs, 7 first, refreshed, and its badge says so.
+    await expect(badges.nth(0)).toHaveAttribute('data-state', 'open');
     writeFileSync(path.join(ghDir, 'title-7'), 'Renamed');
+    writeFileSync(path.join(ghDir, 'state-7'), 'MERGED');
     const again = await runCli(daemon, ['pr', 'add', `${pr(7)}/`], id);
     expect(again.code, again.stderr).toBe(0);
+    await expect(badges.nth(0)).toHaveAttribute('data-state', 'merged');
+    await expect(badges.nth(0)).toHaveAttribute('href', pr(7));
+    await expect(badges).toHaveCount(3);
+    await expect(more).toHaveText('+2');
     const res = await page.request.get(`${daemon.baseUrl}/api/sessions`, { headers: auth });
     const row = ((await res.json()) as { id: string; prs: { number: number; title: string }[] }[]).find(
       (s) => s.id === id,
     );
     expect(row?.prs.map((p) => p.number)).toEqual([7, 8, 9, 10, 11]);
     expect(row?.prs[0].title).toBe('Renamed');
-    await expect(badges).toHaveCount(3);
-    await expect(badges.nth(0)).toHaveAttribute('href', pr(7));
-    await expect(more).toHaveText('+2');
   } finally {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
