@@ -1,7 +1,7 @@
 //! Subcommands on the daemon's binary: `tabsh status` (what a coding agent's
 //! hooks run inside a tabsh terminal), `tabsh new` and `tabsh list` (an agent
-//! adding work to the board as cards), `tabsh pr add` (an agent attaching the
-//! PR it opened to its card) and `tabsh setup` (the guide an agent follows to
+//! adding work to the board as cards), `tabsh pr add` / `pr remove` (an agent attaching the
+//! PR it opened to its card, or detaching one) and `tabsh setup` (the guide an agent follows to
 //! wire its own hooks to it).
 
 use std::io::IsTerminal;
@@ -23,6 +23,7 @@ const USAGE: &str = "usage:
   tabsh list [--status <status>] [--json]
                                        list the board's cards
   tabsh pr add <url>                   attach a pull request to this terminal's card
+  tabsh pr remove <url>                detach one from this terminal's card
   tabsh setup                          print the guide a coding agent follows to keep
                                        its card current (\"run `tabsh setup` and follow it\")
   tabsh --version                      print the version";
