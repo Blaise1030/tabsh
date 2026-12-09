@@ -15,7 +15,8 @@ export type KeyId =
   | 'keyToggleBoard'
   | 'keyNewCard'
   | 'keyBack'
-  | 'keyForward';
+  | 'keyForward'
+  | 'keyVoice';
 export interface Keybinding {
   name: string;
   keywords: string;
@@ -31,14 +32,14 @@ export function keybindings(isMac: boolean): Record<KeyId, Keybinding> {
         ? ['meta+KeyK', 'meta+shift+KeyK', 'ctrl+shift+Space']
         : ['ctrl+shift+KeyK', 'ctrl+shift+Space', 'ctrl+shift+Semicolon'],
     },
+    // Elsewhere ⌃⇧. is Voice input's second preset.
     keyNextTab: {
       name: 'Next tab',
       keywords: 'switch cycle right forward',
       presets: [
         'ctrl+shift+BracketRight',
         'ctrl+shift+ArrowRight',
-        'ctrl+shift+Period',
-        ...(isMac ? ['meta+shift+ArrowRight'] : []),
+        ...(isMac ? ['ctrl+shift+Period', 'meta+shift+ArrowRight'] : []),
       ],
     },
     keyPrevTab: {
@@ -89,6 +90,12 @@ export function keybindings(isMac: boolean): Record<KeyId, Keybinding> {
       presets: isMac
         ? ['ctrl+shift+Equal', 'meta+BracketRight']
         : ['alt+shift+ArrowRight', 'ctrl+alt+shift+ArrowRight'],
+    },
+    // Held to dictate (push to talk), so a short reach: ⌥Space or Ctrl+Alt+Space.
+    keyVoice: {
+      name: 'Voice input',
+      keywords: 'dictate speech microphone talk',
+      presets: isMac ? ['alt+Space', 'ctrl+alt+Space'] : ['ctrl+alt+Space', 'ctrl+shift+Period'],
     },
   };
 }
@@ -180,8 +187,11 @@ export function comboProblem(combo: string, id: KeyId, saved: Record<KeyId, stri
   if (parts.some((p) => !MODS.includes(p as (typeof MODS)[number]))) return "That key can't be used in a shortcut";
   const has = (m: string) => parts.includes(m);
   if (has('meta') && !isMac) return 'The Windows key belongs to the system';
-  // Ctrl+letter and Alt+letter are the shell's own (Ctrl-C, Alt-B…).
-  if (!has('meta') && !(has('shift') && (has('ctrl') || has('alt')))) {
+  // Ctrl+letter and Alt+letter are the shell's own (Ctrl-C, Alt-B…). Alt+Space
+  // and Ctrl+Alt+Space are the exception, the voice defaults: the shell gives
+  // Meta-Space only a rarely used set-mark (bash) or expand-history (zsh).
+  const altSpace = code === 'Space' && has('alt');
+  if (!has('meta') && !(has('shift') && (has('ctrl') || has('alt'))) && !altSpace) {
     return isMac ? 'Add ⌘, or Shift with ⌃ or ⌥' : 'Add Shift with Ctrl or Alt';
   }
   if ((isMac ? RESERVED_MAC : RESERVED_OTHER).has(combo)) return 'Your browser or terminal already uses that';
