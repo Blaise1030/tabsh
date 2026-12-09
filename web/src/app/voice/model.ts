@@ -47,3 +47,8 @@ export function errorMessage(code: string): string | null {
       return `Voice input stopped (${code})`;
   }
 }
+
+/** Dictated text for a shell prompt: each line break becomes a space, so pasting it never runs a command. */
+export function forTerminal(text: string): string {
+  return text.replace(/\r\n|\r|\n/g, ' ');
+}

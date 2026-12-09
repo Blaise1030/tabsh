@@ -10,7 +10,7 @@
 // with backoff if the visible socket drops.
 
 import { type JSX, render } from '@solidjs/web';
-import { createEffect, createMemo, createRenderEffect, untrack } from 'solid-js';
+import { createEffect, createMemo, createRenderEffect, Show, untrack } from 'solid-js';
 import { cardOf } from '../board/status.ts';
 import { socketUrl } from '../daemon/client.ts';
 import { Button } from '../kit/button.tsx';
@@ -20,6 +20,7 @@ import { here } from '../nav/router.ts';
 import { current, terminalOptions } from '../settings/settings.ts';
 import { isMac, narrow } from '../ui/dom.ts';
 import { icons } from '../ui/icons.tsx';
+import { MicButton } from '../voice/mic-button.tsx';
 import { ring } from './bell.ts';
 import { coalescer } from './coalesce.ts';
 import { type ExtraKey, keyInput, withCtrl } from './extra-keys.ts';
@@ -274,29 +275,49 @@ export function openSession(info: SessionInfo): Session {
   });
 
   // A program that redraws without taking the alternate screen can leave the
-  // view stuck above its output; this brings it back. The kit's button, in a
-  // render of its own that ends with the terminal (an addon is disposed with it).
+  // view stuck above its output; this brings it back. Beside it, the mic
+  // dictates onto the prompt line (voice/), its errors in a small alert to its
+  // left until its next click. The kit's buttons, in a render of their own that
+  // ends with the terminal (an addon is disposed with it).
   let bottomBtn!: HTMLButtonElement;
   const bottomHost = document.createElement('div');
   bottomHost.className = 'contents';
+  const [micError, setMicError] = syncSignal<string | null>(null);
   const disposeBottom = render(
     () => (
-      <Button
-        ref={bottomBtn}
-        variant="secondary"
-        size="icon-sm"
-        class="term-bottom absolute right-4 bottom-3 z-5 rounded-full shadow-[0_2px_8px_rgb(0_0_0/.25)]"
-        aria-label="Scroll to bottom"
-        title="Scroll to bottom"
-        hidden
-        onClick={() => {
-          term.scrollToBottom();
-          syncScrolled();
-          term.focus();
-        }}
-      >
-        {icons.chevronDown()}
-      </Button>
+      <div class="absolute right-4 bottom-3 z-5 flex items-center gap-2">
+        <Show when={micError()}>
+          {(message) => (
+            <p
+              role="alert"
+              class="rounded-md border border-destructive/40 bg-background/95 px-2 py-1 text-destructive text-xs shadow-[0_2px_8px_rgb(0_0_0/.25)]"
+            >
+              {message()}
+            </p>
+          )}
+        </Show>
+        <MicButton
+          cardId={id}
+          onError={setMicError}
+          class="rounded-full bg-secondary shadow-[0_2px_8px_rgb(0_0_0/.25)]"
+        />
+        <Button
+          ref={bottomBtn}
+          variant="secondary"
+          size="icon-sm"
+          class="term-bottom rounded-full shadow-[0_2px_8px_rgb(0_0_0/.25)]"
+          aria-label="Scroll to bottom"
+          title="Scroll to bottom"
+          hidden
+          onClick={() => {
+            term.scrollToBottom();
+            syncScrolled();
+            term.focus();
+          }}
+        >
+          {icons.chevronDown()}
+        </Button>
+      </div>
     ),
     bottomHost,
   );
