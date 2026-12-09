@@ -48,7 +48,12 @@ export function errorMessage(code: string): string | null {
   }
 }
 
-/** Dictated text for a shell prompt: each line break becomes a space, so pasting it never runs a command. */
+/**
+ * Dictated text for a shell prompt: each line break, and every other control
+ * character (C0, DEL, C1: Ctrl-O, ESC, a bracketed paste's end), becomes a
+ * space, so pasting it never runs a command or acts as a key.
+ */
 export function forTerminal(text: string): string {
-  return text.replace(/\r\n|\r|\n/g, ' ');
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point.
+  return text.replace(/\r\n/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
 }
