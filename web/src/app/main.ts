@@ -23,6 +23,7 @@ import { initTabGroups } from './sessions/groups.tsx';
 import {
   allTerms,
   findTerm,
+  focusedTerm,
   initTabRouting,
   isChatCard,
   newSession,
@@ -37,11 +38,13 @@ import { initTabStrip } from './sessions/tabs.ts';
 import { initTabLabels } from './sessions/tags.tsx';
 import { syncTerminalVisibility } from './sessions/terminal.tsx';
 import { FONTS, fontStack, prefersLight, THEMES } from './settings/catalog.ts';
+import { keyLabel, matchesKey } from './settings/keys.ts';
 import { applySettings, current, loadSettings, onApply, terminalOptions } from './settings/settings.ts';
 import { initChime } from './sound/chime.ts';
 import { initTypingSound } from './sound/typing.ts';
 import { App } from './ui/app.tsx';
 import { initDrawerDivider, initPanelDivider } from './ui/divider.ts';
+import { isMac } from './ui/dom.ts';
 import { initDrop } from './ui/drop.ts';
 import { initKeyboardInset } from './ui/keyboard.ts';
 import { cardDelivery } from './voice/controller.ts';
@@ -105,19 +108,6 @@ addEventListener('beforeunload', (e) => {
   if (!loadedPane()?.hasUnsaved()) return;
   e.preventDefault();
   e.returnValue = ''; // older browsers
-});
-
-// Dictated text goes where a paste would, unsent: a UI card's message box, or
-// a terminal's prompt (an agent's or a side terminal's) as one line.
-// Outside the root below: it writes the voice signals as it starts.
-initVoice({
-  deliver: cardDelivery({
-    find(cardId) {
-      const s = findTerm(cardId);
-      return s && !s.closed ? { chat: isChatCard(s), term: s.term } : undefined;
-    },
-    send: deliverAgentText,
-  }),
 });
 
 // The features' wiring runs under one owner, so their effects have a root.
@@ -198,4 +188,26 @@ createRoot(() => {
     // would be forgotten with it.
     if (store.sessions.length) restorePanel();
   })();
+});
+
+// Dictated text goes where a paste would, unsent: a UI card's message box, or
+// a terminal's prompt (an agent's or a side terminal's) as one line. Holding
+// the voice shortcut dictates into the focused card, the one a drop or a paste
+// goes to. Outside the root: it writes the voice signals as it starts. After
+// initPalette(): the shortcut's key listeners come after the palette's, so a
+// key being recorded as a new shortcut never starts a recording.
+initVoice({
+  deliver: cardDelivery({
+    find(cardId) {
+      const s = findTerm(cardId);
+      return s && !s.closed ? { chat: isChatCard(s), term: s.term } : undefined;
+    },
+    send: deliverAgentText,
+  }),
+  shortcut: {
+    combo: () => current.saved.keyVoice,
+    matches: matchesKey,
+    target: () => focusedTerm()?.id ?? null,
+    label: () => keyLabel(current.saved.keyVoice, isMac),
+  },
 });
