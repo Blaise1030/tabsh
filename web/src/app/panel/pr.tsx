@@ -19,7 +19,7 @@ import { Input } from '../kit/input.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { active, type CardPr, type Session } from '../sessions/store.ts';
 import { icons } from '../ui/icons.tsx';
-import { attachPr } from './attach-pr.ts';
+import { attachError, attaching, attachPr } from './attach-pr.ts';
 import type { Section } from './diffs.tsx';
 import {
   type ChangedFile,
@@ -229,17 +229,13 @@ function PrRow(props: { pr: CardPr }): JSX.Element {
 // success the field clears, else the daemon's reason shows under it and the text stays.
 function AttachPr(props: { session: Session }): JSX.Element {
   let input!: HTMLInputElement;
-  const [busy, setBusy] = syncSignal(false);
-  const [error, setError] = syncSignal<string | null>(null);
+  const busy = () => attaching(props.session.id);
+  const error = () => attachError(props.session.id);
   const submit = async (e: SubmitEvent) => {
     e.preventDefault();
     const url = input.value.trim();
     if (busy() || !url) return;
-    setBusy(true);
-    const reason = await attachPr(props.session, url);
-    setBusy(false);
-    setError(reason);
-    if (!reason) input.value = '';
+    if (await attachPr(props.session, url)) input.value = '';
   };
   return (
     <form class="flex flex-col gap-1" onSubmit={(e) => void submit(e)}>

@@ -140,6 +140,11 @@ test('the user attaches a PR in the tab', async ({ page }) => {
       data: { name: 'Plain card in the tab', cwd: folder },
     });
     expect(made.status()).toBe(200);
+    const other = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+      data: { name: 'Another plain card', cwd: folder },
+    });
+    expect(other.status()).toBe(200);
     await openApp(page, daemon);
     await boardAlone(page);
     const target = card(page, 'Plain card in the tab');
@@ -203,6 +208,12 @@ test('the user attaches a PR in the tab', async ({ page }) => {
     });
     await field.fill(PR_URL_2);
     await attach.click();
+    await expect(attach).toBeDisabled();
+    // Still disabled after a trip to another card and back.
+    await card(page, 'Another plain card').click();
+    await expect(page.locator('#frame')).toContainText('Another plain card');
+    await target.click();
+    await expect(field).toBeVisible();
     await expect(attach).toBeDisabled();
     release();
     // F3.1: rows in added order; a PR with no title shows none. F3.4: two PRs, "2 PRs".

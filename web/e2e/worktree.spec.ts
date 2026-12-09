@@ -712,6 +712,9 @@ test('F6.1: a worktree card with a PR shows the PR state, a link to it and the b
     // A card with a PR has nothing left to create.
     await expect(prBody(page).getByRole('button', { name: 'Create PR' })).toHaveCount(0);
 
+    // F2.2: a worktree card's tab has the field and Attach too.
+    await expect(prBody(page).getByRole('textbox', { name: 'Pull request link', exact: true })).toBeVisible();
+    await expect(prBody(page).getByRole('button', { name: 'Attach', exact: true })).toBeVisible();
     // F3.5: the PR is a row, and the Branch line and changed-files list are still there, below it.
     const rows = prBody(page).getByRole('list', { name: 'Pull requests', exact: true });
     await expect(rows.getByRole('listitem')).toHaveCount(1);
