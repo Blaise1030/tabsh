@@ -34,6 +34,12 @@ export function prLabel(prs: readonly { number: number }[]): string {
   return prs.length === 1 ? `#${prs[0].number}` : `${prs.length} PRs`;
 }
 
+// A PR row's × names the PR it detaches.
+export const detachLabel = (pr: { number: number }): string => `Detach pull request #${pr.number}`;
+
+// The daemon path (under /api/sessions) that detaches `url` from card `id`.
+export const detachPath = (id: string, url: string): string => `/${id}/prs?url=${encodeURIComponent(url)}`;
+
 // A kind with one tab per card: picking it again selects that tab, never a second.
 export function isSingleton(kind: PanelKind): kind is 'explorer' | 'pr' {
   return kind === 'explorer' || kind === 'pr';

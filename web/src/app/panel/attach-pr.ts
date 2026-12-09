@@ -1,4 +1,4 @@
-// Attach in the Pull requests tab: asks the daemon to attach the PR at `url` to the
+// Attach and detach in the Pull requests tab: asks the daemon to attach the PR at `url` to the
 // card (`POST /api/sessions/{id}/prs`) and shows the card's new list at once; the
 // `pr` board event brings the same list to every other page. Whether an attach is
 // in flight, and the daemon's last reason, are kept per card, so a trip to another
@@ -9,6 +9,7 @@ import { applyCard } from '../board/status.ts';
 import { ApiError, api } from '../daemon/client.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import type { Session, SessionInfo } from '../sessions/store.ts';
+import { detachPath } from './model.ts';
 
 const [busy, setBusy] = syncSignal<ReadonlySet<string>>(new Set());
 const [errors, setErrors] = syncSignal<ReadonlyMap<string, string>>(new Map());
@@ -48,5 +49,31 @@ export async function attachPr(session: Session, url: string): Promise<boolean> 
     return false;
   } finally {
     mark(session.id, false);
+  }
+}
+
+// Detaching a row's PR: in flight per card and URL, so its × is disabled meanwhile.
+const [leaving, setLeaving] = syncSignal<ReadonlySet<string>>(new Set());
+const leaveKey = (id: string, url: string) => `${id} ${url}`;
+export const detaching = (id: string, url: string): boolean => leaving().has(leaveKey(id, url));
+
+// A row's ×: asks the daemon to detach the PR at `url` (`DELETE /api/sessions/{id}/prs`)
+// and shows the card's new list at once; the `pr` board event brings it to every
+// other page. Only the card lets go: the PR on GitHub is untouched. A refusal shows
+// as `attachError(id)`, under the field.
+export async function detachPr(session: Session, url: string): Promise<void> {
+  const key = leaveKey(session.id, url);
+  if (leaving().has(key)) return;
+  setLeaving(new Set([...leaving(), key]));
+  try {
+    const info = await api<SessionInfo>('DELETE', detachPath(session.id, url));
+    if (info) applyCard(session, { ...session.card(), prs: prsOf(info) });
+    setError(session.id, null);
+  } catch (err) {
+    setError(session.id, err instanceof ApiError ? err.message : "Couldn't detach the pull request");
+  } finally {
+    const next = new Set(leaving());
+    next.delete(key);
+    setLeaving(next);
   }
 }
