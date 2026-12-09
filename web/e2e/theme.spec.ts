@@ -93,7 +93,11 @@ async function expectThemed(page: Page, theme: typeof DARK): Promise<void> {
   // A Button: the board's + is a ghost button in the muted foreground.
   const plus = page.locator('#board .board-col[data-status="backlog"] header [aria-label^="New card"]');
   await expect(plus).toHaveAttribute('data-slot', 'button');
-  expect(await plus.evaluate((el) => getComputedStyle(el).color)).toBe(want.mutedForeground);
+  // Poll: the button eases its colour (transition-colors), so a read straight
+  // after the theme switch can catch it mid-transition, in oklab.
+  await expect
+    .poll(() => plus.evaluate((el) => getComputedStyle(el).color))
+    .toBe(want.mutedForeground);
 
   // A menu: a card's, on the popover surface.
   // A board card sits on the card surface inside the border colour.
