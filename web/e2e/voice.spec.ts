@@ -1,11 +1,13 @@
-// Voice input: the mic button in a UI card's message box. Headless Chromium has
-// no microphone or speech service, so `addInitScript` swaps the browser's
-// recognizer for a scripted fake. The test sets `window.__voice` to say what
-// the next recording does: hear some words, hear nothing, be refused the
-// microphone, or never send `end` after being told to stop.
+// Voice input: the mic button in a UI card's message box, and the one beside a
+// terminal's scroll-to-bottom button. Headless Chromium has no microphone or
+// speech service, so `addInitScript` swaps the browser's recognizer for a
+// scripted fake. The test sets `window.__voice` to say what the next recording
+// does: hear some words, hear nothing, be refused the microphone, or never
+// send `end` after being told to stop.
 import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
-import { dropSessions, expect, openApp, setOnboarded, test } from './fixture.ts';
+import { dropSessions, expect, openApp, setOnboarded, termText, test } from './fixture.ts';
+import { installTerminalSpy } from './term.ts';
 
 type Script = { mode: 'transcript' | 'silent' | 'not-allowed' | 'never-ends'; text?: string };
 
@@ -238,4 +240,126 @@ test('closing the card being dictated into stops the recording', async ({ page, 
   await expect(chat(page)).toHaveCount(0);
   // The recognizer was told to stop: the microphone is not left on with no button to stop it.
   await expect.poll(() => page.evaluate(() => (window as unknown as { __voiceEnds: number }).__voiceEnds)).toBe(1);
+});
+
+// The agent's terminal on screen, and its own mic and alert.
+const terminal = (page: Page) => page.locator('#terms .term.active');
+const termMic = (page: Page) => terminal(page).getByRole('button', { name: /^(Dictate|Stop dictation)$/ });
+const termAlert = (page: Page) => terminal(page).getByRole('alert');
+
+// Where the shell's cursor is: its row in the buffer (scrollback included) and
+// that row's text.
+function cursorLine(page: Page): Promise<{ row: number; text: string }> {
+  return page.evaluate(() => {
+    const state = window.__terms?.find((t) => t.el.classList.contains('active') && !t.el.closest('#panel'));
+    const buf = state?.term.buffer.active as
+      | {
+          baseY: number;
+          cursorY: number;
+          getLine(y: number): { translateToString(trim?: boolean): string } | undefined;
+        }
+      | undefined;
+    if (!buf) return { row: -1, text: '' };
+    const row = buf.baseY + buf.cursorY;
+    return { row, text: buf.getLine(row)?.translateToString(true) ?? '' };
+  });
+}
+
+// The first terminal, with its shell's prompt drawn and settled.
+async function openTerminal(page: Page, daemon: Daemon) {
+  await openApp(page, daemon);
+  await expect(terminal(page)).toBeVisible();
+  let last = '';
+  await expect
+    .poll(
+      async () => {
+        const line = await cursorLine(page);
+        const now = JSON.stringify([line, await termText(page)]);
+        const settled = now === last && line.text.trim() !== '';
+        last = now;
+        return settled;
+      },
+      { intervals: [300] },
+    )
+    .toBe(true);
+}
+
+test('dictating into a terminal puts the words on the prompt line, one line, and runs nothing (F2.2, F2.3)', async ({
+  page,
+  daemon,
+}) => {
+  await page.addInitScript(installTerminalSpy);
+  await page.addInitScript(installFakeRecognizer);
+  await openTerminal(page, daemon);
+  const prompt = await cursorLine(page);
+
+  const button = termMic(page);
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveAccessibleName('Dictate');
+  await expect(button).toHaveAttribute('title', "Dictate: audio goes to your browser's speech service");
+  await script(page, { mode: 'transcript', text: 'echo hi\nthere' });
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(button).toHaveAccessibleName('Stop dictation');
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+
+  // The line break became a space, on the prompt's own row.
+  await expect.poll(async () => (await cursorLine(page)).text).toContain('echo hi there');
+  // Give a command that ran time to print: it didn't. The cursor is still on
+  // the prompt's row, and no row says "hi there" by itself.
+  await page.waitForTimeout(500);
+  const after = await cursorLine(page);
+  expect(after.row).toBe(prompt.row);
+  expect(after.text.startsWith(prompt.text.trimEnd())).toBe(true);
+  expect((await termText(page)).split('\n').map((l) => l.trim())).not.toContain('hi there');
+  await expect(termAlert(page)).toHaveCount(0);
+});
+
+test('a blocked microphone shows an alert beside the terminal’s mic until the next click (F2.5)', async ({
+  page,
+  daemon,
+}) => {
+  await page.addInitScript(installTerminalSpy);
+  await page.addInitScript(installFakeRecognizer);
+  await openTerminal(page, daemon);
+  await script(page, { mode: 'not-allowed' });
+  const button = termMic(page);
+  await button.click();
+  await expect(termAlert(page)).toHaveText('Microphone access was blocked');
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(button).toBeEnabled();
+
+  // The next click clears it, and starts a recording.
+  await script(page, { mode: 'silent' });
+  await button.click();
+  await expect(termAlert(page)).toHaveCount(0);
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('without speech recognition the terminal’s mic is disabled and says why (F2.4)', async ({ page, daemon }) => {
+  await page.addInitScript(() => {
+    for (const name of ['SpeechRecognition', 'webkitSpeechRecognition'])
+      Object.defineProperty(window, name, { value: undefined, configurable: true, writable: true });
+  });
+  await openApp(page, daemon);
+  const button = termMic(page);
+  await expect(button).toBeDisabled();
+  await expect(button).toHaveAttribute('title', "Voice input isn't supported in this browser");
+});
+
+test('on a page that is not a secure context the terminal’s mic is disabled and says why (F2.4)', async ({
+  page,
+  daemon,
+}) => {
+  await page.addInitScript(installFakeRecognizer);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'isSecureContext', { get: () => false, configurable: true });
+  });
+  await openApp(page, daemon);
+  const button = termMic(page);
+  await expect(button).toBeDisabled();
+  await expect(button).toHaveAttribute('title', 'Voice input needs localhost or HTTPS');
 });
