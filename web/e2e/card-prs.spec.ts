@@ -74,7 +74,8 @@ test('an agent attaches its PR to a plain card', async ({ page }) => {
     await expect(badge).toHaveCount(1);
     await expect(badge).toHaveAttribute('href', PR_URL);
     await expect(badge).toHaveAttribute('data-state', 'open');
-    await expect(badge).toContainText('Open');
+    // #379: a card holding one PR shows its number too.
+    await expect(badge).toHaveText('#7 Open');
 
     const refused = await runCli(daemon, ['pr', 'add', 'not-a-url'], id);
     expect(refused.code).toBe(1);
@@ -183,6 +184,8 @@ test('a card holds several PRs', async ({ page }) => {
     await expect(badges).toHaveCount(2);
     await expect(badges.nth(0)).toHaveAttribute('href', pr(7));
     await expect(badges.nth(1)).toHaveAttribute('href', pr(8));
+    // #379: each badge reads "#<number> <State>", number first.
+    await expect(badges).toHaveText(['#7 Open', '#8 Open']);
     await expect(more).toHaveCount(0);
 
     // F3.3: past three, the first three badges and "+N" naming the rest.
@@ -192,6 +195,7 @@ test('a card holds several PRs', async ({ page }) => {
     }
     await expect(badges).toHaveCount(3);
     for (const [i, n] of [7, 8, 9].entries()) await expect(badges.nth(i)).toHaveAttribute('href', pr(n));
+    await expect(badges).toHaveText(['#7 Open', '#8 Open', '#9 Open']);
     await expect(more).toHaveText('+2');
     await expect(more).toHaveAttribute('title', '#10, #11');
 
@@ -203,6 +207,7 @@ test('a card holds several PRs', async ({ page }) => {
     const again = await runCli(daemon, ['pr', 'add', `${pr(7)}/`], id);
     expect(again.code, again.stderr).toBe(0);
     await expect(badges.nth(0)).toHaveAttribute('data-state', 'merged');
+    await expect(badges.nth(0)).toHaveText('#7 Merged');
     await expect(badges.nth(0)).toHaveAttribute('href', pr(7));
     await expect(badges).toHaveCount(3);
     await expect(more).toHaveText('+2');

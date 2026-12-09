@@ -69,18 +69,18 @@ const heldPr = (number: number, state: CardPr['state'] = 'open'): CardPr => ({
   state,
 });
 
-test('F3.2: one to three PRs are one badge each, linking to each, in added order', () => {
+test('F3.2: one to three PRs are one badge each, reading "#<number> <State>", linking to each, in added order', () => {
   const { badges, more } = boardPrBadges([heldPr(9, 'merged'), heldPr(7), heldPr(8, 'closed')]);
   assert.deepEqual(badges, [
-    { state: 'merged', label: 'Merged', url: 'https://github.com/o/r/pull/9' },
-    { state: 'open', label: 'Open', url: 'https://github.com/o/r/pull/7' },
-    { state: 'closed', label: 'Closed', url: 'https://github.com/o/r/pull/8' },
+    { state: 'merged', label: '#9 Merged', url: 'https://github.com/o/r/pull/9' },
+    { state: 'open', label: '#7 Open', url: 'https://github.com/o/r/pull/7' },
+    { state: 'closed', label: '#8 Closed', url: 'https://github.com/o/r/pull/8' },
   ]);
   assert.equal(more, null);
-  assert.deepEqual(
-    boardPrBadges([heldPr(7)]).badges.map((b) => b.url),
-    ['https://github.com/o/r/pull/7'],
-  );
+  // A card holding one PR shows its number too.
+  assert.deepEqual(boardPrBadges([heldPr(376)]).badges, [
+    { state: 'open', label: '#376 Open', url: 'https://github.com/o/r/pull/376' },
+  ]);
   assert.deepEqual(boardPrBadges([]), { badges: [], more: null });
   // A state the board has no colour for shows no badge, as before.
   assert.deepEqual(boardPrBadges([{ ...heldPr(7), state: 'draft' as CardPr['state'] }]).badges, []);
