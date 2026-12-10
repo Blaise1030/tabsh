@@ -1081,19 +1081,92 @@ fn section_status(section: &str) -> (&'static str, Option<String>) {
             return ("D", None);
         }
         if let Some(from) = line.strip_prefix("rename from ") {
-            return ("R", Some(from.to_owned()));
+            return ("R", Some(git_name(from)));
         }
     }
     ("M", None)
 }
 
-/// The path a section is for: a rename's or a copy's new name, else the name
-/// both sides share. `None` for a name git quoted.
+/// The path a section is for: a rename's or a copy's new name, else the
+/// header's `b/` name. GitHub quotes a name as git does by default (`"…"`, with
+/// C escapes and non-ASCII as octal bytes); it is decoded, as the diff view
+/// decodes it.
 fn pr_section_path(section: &str) -> Option<String> {
-    if let Some(to) = section.lines().find_map(|l| l.strip_prefix("copy to ")) {
-        return Some(to.to_owned());
+    if let Some(to) = section.lines().find_map(|l| {
+        l.strip_prefix("copy to ")
+            .or_else(|| l.strip_prefix("rename to "))
+    }) {
+        return Some(git_name(to));
     }
-    section_path(section.strip_prefix("diff --git ")?)
+    let head = section.strip_prefix("diff --git ")?.lines().next()?;
+    if !head.contains('"') {
+        return section_path(section.strip_prefix("diff --git ")?);
+    }
+    // One side quoted at least: the `b/` side is the last token.
+    let b = if head.ends_with('"') {
+        let mut start = None;
+        let bytes = head.as_bytes();
+        let mut i = bytes.len() - 1;
+        while i > 0 {
+            i -= 1;
+            if bytes[i] == b'"' && !escaped(bytes, i) {
+                start = Some(i);
+                break;
+            }
+        }
+        unquote(&head[start?..])?
+    } else {
+        head.rsplit_once(" b/").map(|(_, p)| format!("b/{p}"))?
+    };
+    b.strip_prefix("b/").map(str::to_owned)
+}
+
+/// Whether the byte at `i` follows an odd run of `\`.
+fn escaped(bytes: &[u8], i: usize) -> bool {
+    bytes[..i].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 1
+}
+
+/// A name as a header line gives it: decoded when git quoted it.
+fn git_name(text: &str) -> String {
+    unquote(text).unwrap_or_else(|| text.to_owned())
+}
+
+/// A C-quoted name (`"caf\303\251"`) decoded, or `None` when `text` is not one.
+fn unquote(text: &str) -> Option<String> {
+    let inner = text.strip_prefix('"')?.strip_suffix('"')?;
+    let mut out = Vec::new();
+    let mut it = inner.bytes().peekable();
+    while let Some(c) = it.next() {
+        if c != b'\\' {
+            out.push(c);
+            continue;
+        }
+        let e = it.next()?;
+        out.push(match e {
+            b'a' => 7,
+            b'b' => 8,
+            b't' => b'\t',
+            b'n' => b'\n',
+            b'v' => 11,
+            b'f' => 12,
+            b'r' => b'\r',
+            b'0'..=b'7' => {
+                let mut v = u32::from(e - b'0');
+                for _ in 0..2 {
+                    match it.peek() {
+                        Some(d @ b'0'..=b'7') => {
+                            v = v * 8 + u32::from(d - b'0');
+                            it.next();
+                        }
+                        _ => break,
+                    }
+                }
+                u8::try_from(v).ok()?
+            }
+            other => other,
+        });
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// `text`, a pull request's unified diff as `gh pr diff` prints it, as the
@@ -3020,6 +3093,56 @@ mod tests {
         );
         assert_eq!(c.patch.len(), text.len());
         assert!(c.skipped.is_empty() && c.truncated == 0 && !c.partial);
+    }
+
+    /// #388: GitHub quotes a path git would (non-ASCII as octal bytes, a `"`, a tab): the
+    /// file is listed by its real name, as the diff view decodes it, and so is a rename's.
+    #[test]
+    fn a_prs_quoted_paths_are_listed_by_their_real_names() {
+        let text = [
+            "diff --git \"a/caf\\303\\251.txt\" \"b/caf\\303\\251.txt\"\nnew file mode 100644\n--- /dev/null\n+++ \"b/caf\\303\\251.txt\"\n@@ -0,0 +1 @@\n+x\n",
+            "diff --git a/plain.txt \"b/tab\\there.txt\"\nsimilarity index 100%\nrename from plain.txt\nrename to \"tab\\there.txt\"\n",
+            "diff --git \"a/q\\\"uote.txt\" \"b/q\\\"uote.txt\"\n--- \"a/q\\\"uote.txt\"\n+++ \"b/q\\\"uote.txt\"\n@@ -1 +1 @@\n-a\n+b\n",
+        ]
+        .concat();
+        let c = pr_changes_of(&text, false);
+        assert_eq!(
+            c.files,
+            vec![
+                cf("café.txt", "A", None),
+                cf("q\"uote.txt", "M", None),
+                cf("tab\there.txt", "R", Some("plain.txt")),
+            ]
+        );
+        assert_eq!(c.patch.len(), text.len());
+    }
+
+    /// #388: a failed command's error is its own stderr, the first 4 KB of it, trimmed;
+    /// a command that floods stderr is still drained, so it never stalls.
+    #[test]
+    fn capped_output_errors_with_the_commands_own_stderr() {
+        let err = capped_output(
+            Command::new("sh").args(["-c", "echo ' no such PR ' >&2; exit 1"]),
+            1000,
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "no such PR");
+        let flood = within_ten_seconds(|| {
+            capped_output(
+                Command::new("sh")
+                    .args(["-c", "head -c 1000000 /dev/zero | tr '\\0' e >&2; exit 1"]),
+                1000,
+            )
+            .unwrap_err()
+            .to_string()
+        });
+        assert_eq!(flood.len(), STDERR_LIMIT);
+        let ok = capped_output(
+            Command::new("sh").args(["-c", "echo noise >&2; echo hi"]),
+            1000,
+        )
+        .unwrap();
+        assert_eq!(ok, (b"hi\n".to_vec(), false));
     }
 
     /// #388: a changed line that holds a diff header stays in its file's section.
