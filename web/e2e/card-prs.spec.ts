@@ -810,6 +810,13 @@ test("a plain card's PR preview draws Split and Stacked", async ({ page }) => {
     const layout = body.getByRole('radiogroup', { name: 'Diff layout', exact: true });
     const styleOf = fileRow('src/app.ts').locator('[data-diff-type]');
     await expect(styleOf).toHaveAttribute('data-diff-type', 'single', { timeout: 20_000 });
+    // Each choice shows its icon beside its name: two columns, two rows.
+    for (const name of ['Split', 'Stacked']) {
+      const icon = layout.getByRole('radio', { name, exact: true }).locator('svg');
+      await expect(icon).toHaveCount(1);
+      // Drawn at its size, not squeezed by the label beside it.
+      expect((await icon.boundingBox())?.width).toBeGreaterThanOrEqual(12);
+    }
     await layout.getByRole('radio', { name: 'Split', exact: true }).click();
     await expect(styleOf).toHaveAttribute('data-diff-type', 'split');
     await layout.getByRole('radio', { name: 'Stacked', exact: true }).click();

@@ -204,10 +204,16 @@ function FileList(props: {
               if (value === 'split' || value === 'unified') saveSetting('diffLayout', value);
             }}
           >
-            <SegmentedControlItem value="split" class="px-2 py-0.5" disabled={!fits()}>
+            <SegmentedControlItem
+              value="split"
+              class="gap-1 px-2 py-0.5 [&_svg]:size-3.5 [&_svg]:shrink-0"
+              disabled={!fits()}
+            >
+              {icons.splitView()}
               Split
             </SegmentedControlItem>
-            <SegmentedControlItem value="unified" class="px-2 py-0.5">
+            <SegmentedControlItem value="unified" class="gap-1 px-2 py-0.5 [&_svg]:size-3.5 [&_svg]:shrink-0">
+              {icons.stackedView()}
               Stacked
             </SegmentedControlItem>
           </SegmentedControl>
