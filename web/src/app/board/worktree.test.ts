@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { TABSH_COLORS, THEMES } from '../settings/catalog.ts';
+import { contrastRatio, hexRgb, mixSrgb, type Rgb } from '../ui/contrast.ts';
 import type { CardPr } from './model.ts';
-import { canCreatePr, createdPr, prBadge, worktreeBody, worktreeToggle } from './worktree.ts';
+import { canCreatePr, createdPr, PR_BADGE, type PrState, prBadge, worktreeBody, worktreeToggle } from './worktree.ts';
 
 test('a repo answer enables the toggle and names the branch it will create', () => {
   assert.deepEqual(worktreeToggle({ root: '/repo', default_branch: 'main' }), {
@@ -67,4 +69,72 @@ test('Create PR opens the PR it made: the open branch PR, not a later closed one
     'https://github.com/o/r/pull/3',
   );
   assert.equal(made([pr('https://github.com/o/r/pull/9', 'open', 'fix/it')]), undefined);
+});
+
+// #381: the colours PR_BADGE gives a state's text and tint, in a dark theme
+// (its `dark:` classes, else the plain ones) or a light one (the plain ones).
+// This reads the class text, so it covers every theme but not whether Tailwind
+// built the rules or the surfaces below still match tokens.css: the e2e in
+// e2e/card-prs.spec.ts measures the rendered colours and guards those.
+function badgeColours(state: PrState, dark: boolean): { text: Rgb; tint: Rgb; share: number } {
+  const pick = (re: RegExp): RegExpMatchArray => {
+    const all = PR_BADGE.split(' ').map((c) => c.match(re));
+    const plain = all.find((m) => m && !m[1]);
+    const themed = all.find((m) => m?.[1]);
+    const m = dark ? (themed ?? plain) : plain;
+    assert.ok(m, `no ${re} in PR_BADGE`);
+    return m;
+  };
+  const text = pick(new RegExp(`^(dark:)?data-\\[state=${state}\\]:text-\\[(#[0-9a-f]{6})\\]$`));
+  const bg = pick(
+    new RegExp(
+      `^(dark:)?data-\\[state=${state}\\]:bg-\\[color-mix\\(in_srgb,(#[0-9a-f]{6})_(\\d+)%,transparent\\)\\]$`,
+    ),
+  );
+  return { text: hexRgb(text[2]), tint: hexRgb(bg[2]), share: Number(bg[3]) / 100 };
+}
+
+// Every background a badge sits on, as tokens.css derives them from a theme:
+// the page and the current card (0%), a list row's hover and a card (4%), the
+// current list row (6%) and a card's hover (8% of the foreground).
+const SURFACES = [0, 0.04, 0.06, 0.08];
+const STATES: PrState[] = ['open', 'merged', 'closed'];
+const ALL_THEMES = [
+  ...Object.entries(THEMES)
+    .filter(([, t]) => !t.system)
+    .map(([key, t]) => ({ key, light: !!t.light, colors: t.colors })),
+  { key: 'tabsh (dark)', light: false, colors: TABSH_COLORS.dark },
+  { key: 'tabsh (light)', light: true, colors: TABSH_COLORS.light },
+];
+
+function worstContrast(theme: (typeof ALL_THEMES)[number], state: PrState): number {
+  const { text, tint, share } = badgeColours(state, !theme.light);
+  const fg = hexRgb(theme.colors.foreground);
+  const bg = hexRgb(theme.colors.background);
+  return Math.min(...SURFACES.map((s) => contrastRatio(text, mixSrgb(tint, mixSrgb(fg, bg, s), share))));
+}
+
+test('F1: in every dark theme, PR badge text reads at 4.5:1 or more on every surface it sits on', () => {
+  const dark = ALL_THEMES.filter((t) => !t.light);
+  assert.ok(dark.some((t) => t.key === 'nord'));
+  assert.ok(dark.some((t) => t.key === 'default-dark'));
+  for (const theme of dark) {
+    for (const state of STATES) {
+      const ratio = worstContrast(theme, state);
+      assert.ok(ratio >= 4.5, `${theme.key} ${state}: ${ratio.toFixed(2)}:1`);
+    }
+  }
+});
+
+test('F2: in every light theme, PR badge text keeps its colours and still reads at 4.5:1 or more', () => {
+  const before: Record<PrState, string> = { open: '#166534', merged: '#5b21b6', closed: '#9f1239' };
+  const light = ALL_THEMES.filter((t) => t.light);
+  assert.ok(light.length >= 3);
+  for (const theme of light) {
+    for (const state of STATES) {
+      assert.deepEqual(badgeColours(state, false).text, hexRgb(before[state]), state);
+      const ratio = worstContrast(theme, state);
+      assert.ok(ratio >= 4.5, `${theme.key} ${state}: ${ratio.toFixed(2)}:1`);
+    }
+  }
 });

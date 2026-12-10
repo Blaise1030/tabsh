@@ -7,7 +7,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import type { PrState } from '../src/app/board/worktree.ts';
+import { contrastRatio, hexRgb, type Rgb } from '../src/app/ui/contrast.ts';
 import { startDaemon } from './daemon.ts';
 import { expect, openApp, openInPanel, setOnboarded, test } from './fixture.ts';
 import { runCli } from './helpers/cli.ts';
@@ -424,5 +426,140 @@ test('detach a PR', async ({ page }) => {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
     rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+// #381: what the eye sees of a PR badge, read in the page: its text colour,
+// and the badge's tint composited down through every ancestor's background to
+// the first opaque one. Both come back as 8-bit sRGB from a 1×1 canvas, which
+// parses any colour the page computes (`oklab(…)` and `color(srgb …)` too).
+async function badgeColours(badge: Locator): Promise<{ text: Rgb; background: Rgb }> {
+  return badge.evaluate(async (el) => {
+    const chain: Element[] = [];
+    for (let n: Element | null = el; n; n = n.parentElement) chain.push(n);
+    // A colour read mid-transition is the in-between one: wait for the
+    // finite animations on the badge and its ancestors (hover, theme change).
+    const running = chain.flatMap((n) => n.getAnimations()).filter((a) => a.effect?.getTiming().iterations !== Infinity);
+    await Promise.all(running.map((a) => a.finished.catch(() => undefined)));
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    if (!g) throw new Error('no 2d context');
+    const paint = (colour: string) => {
+      g.fillStyle = '#010203';
+      g.fillStyle = colour;
+      if (g.fillStyle === '#010203') throw new Error(`the canvas cannot parse ${colour}`);
+      g.fillRect(0, 0, 1, 1);
+    };
+    const pixel = (): [number, number, number] => {
+      const [r, gr, b] = g.getImageData(0, 0, 1, 1).data;
+      return [r, gr, b];
+    };
+    paint('#ffffff');
+    for (const n of chain.reverse()) paint(getComputedStyle(n).backgroundColor);
+    const background = pixel();
+    paint(getComputedStyle(el).color);
+    return { background, text: pixel() };
+  });
+}
+
+// The badges' light-theme text colours before #381, which F2 keeps.
+const LIGHT_TEXT: Record<PrState, Rgb> = {
+  open: hexRgb('#166534'),
+  merged: hexRgb('#5b21b6'),
+  closed: hexRgb('#9f1239'),
+};
+
+// #381 F1, F2: in the built-in dark themes and Nord, every badge's text reads at
+// 4.5:1 or more on the background it is drawn on; in a light theme too, and in
+// the colour it had before.
+test('PR badges read at 4.5:1 in dark and light themes, on the card and in the Pull requests tab', async ({ page }) => {
+  test.setTimeout(180_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-badge-repo-')));
+  const git = (args: string[]) => execFileSync('git', args, { cwd: repo });
+  git(['init', '-q', '-b', 'main']);
+  git(['-c', 'user.email=t@t.t', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'init']);
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGhOfMany(ghDir) } });
+  const pr = (n: number) => `https://github.com/example/repo/pull/${n}`;
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const setState = async (n: number, state: PrState, id: string) => {
+    writeFileSync(path.join(ghDir, `state-${n}`), state.toUpperCase());
+    const added = await runCli(daemon, ['pr', 'add', pr(n)], id);
+    expect(added.code, added.stderr).toBe(0);
+  };
+  try {
+    await setOnboarded(page, daemon, true);
+    // A worktree card holding PR 7 open, 8
+    // merged and 9 closed.
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers,
+      data: { name: 'Badges', cwd: repo, worktree: true },
+    });
+    expect(made.status()).toBe(200);
+    const { id } = (await made.json()) as { id: string };
+    await setState(7, 'open', id);
+    await setState(8, 'merged', id);
+    await setState(9, 'closed', id);
+
+    // `tabsh` follows the system's scheme; the others ignore it.
+    const themes = [
+      { theme: 'tabsh', scheme: 'dark', dark: true },
+      { theme: 'default-dark', scheme: 'light', dark: true },
+      { theme: 'nord', scheme: 'light', dark: true },
+      { theme: 'tabsh', scheme: 'light', dark: false },
+      { theme: 'github-light', scheme: 'dark', dark: false },
+    ] as const;
+    const states: PrState[] = ['open', 'merged', 'closed'];
+    const seen: string[] = [];
+    const check = async (where: string, badge: Locator, t: (typeof themes)[number]) => {
+      const state = (await badge.getAttribute('data-state')) as PrState;
+      const { text, background } = await badgeColours(badge);
+      const ratio = contrastRatio(text, background);
+      seen.push(`${t.theme} (${t.scheme}) ${where} ${state}: ${ratio.toFixed(2)}:1`);
+      expect(ratio, `${t.theme} (${t.scheme}) ${where} ${state}: ${text} on ${background}`).toBeGreaterThanOrEqual(4.5);
+      if (!t.dark) expect(text, `${t.theme} ${where} ${state}`).toEqual(LIGHT_TEXT[state]);
+    };
+
+    for (const t of themes) {
+      const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+      const saved = await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...now, theme: t.theme } });
+      expect(saved.ok()).toBe(true);
+      await page.emulateMedia({ colorScheme: t.scheme });
+
+      // The board card shows all three, at rest and hovered (its strongest fill).
+      await openApp(page, daemon);
+      await boardAlone(page);
+      const html = page.locator('html');
+      if (t.dark) await expect(html).toContainClass('dark');
+      else await expect(html).not.toContainClass('dark');
+      const target = card(page, 'Badges');
+      const badges = target.locator('a.pr-badge');
+      await expect(badges).toHaveCount(3);
+      await page.mouse.move(0, 0);
+      for (const [i, state] of states.entries()) {
+        await expect(badges.nth(i)).toHaveAttribute('data-state', state);
+        await check('card', badges.nth(i), t);
+      }
+      await target.locator('.card-head').hover();
+      for (const i of states.keys()) await check('hovered card', badges.nth(i), t);
+      await page.mouse.move(0, 0);
+
+      // The Pull requests tab lists all three, each with its badge.
+      await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${id}&panel=pr#token=${daemon.token}`);
+      const listed = page.getByRole('list', { name: 'Pull requests' }).locator('.pr-badge');
+      await expect(listed).toHaveCount(3);
+      for (const [i, state] of states.entries()) {
+        await expect(listed.nth(i)).toHaveAttribute('data-state', state);
+        await check('tab', listed.nth(i), t);
+      }
+    }
+    expect(seen).toHaveLength(themes.length * 9);
+    console.log(seen.join('\n'));
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
   }
 });
