@@ -144,7 +144,8 @@ function ChangeRow(props: {
         <Button
           variant="ghost"
           size="icon-xs"
-          class="change-toggle shrink-0"
+          // Not the kit's open-menu fill: an open file is the usual state.
+          class="change-toggle shrink-0 text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:bg-muted aria-expanded:hover:text-foreground"
           aria-label={diffToggleLabel(props.file.path)}
           title={diffToggleLabel(props.file.path)}
           aria-expanded={props.open ? 'true' : 'false'}
