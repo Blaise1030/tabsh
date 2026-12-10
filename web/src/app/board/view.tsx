@@ -432,7 +432,8 @@ export function PrBadges(props: { prs: readonly CardPr[] }): JSX.Element {
 // shows (showAgentIcons).
 let agentIcons: () => boolean = () => false;
 
-// A PR mark's colour, by `data-state`: a PR badge's text colours.
+// A PR mark's colour, by `data-state`: the PR states' hues (as PR_BADGE's),
+// a step brighter, since the mark has no tint behind it.
 const PR_MARK =
   'row-pr-mark inline-flex flex-none items-center gap-0.5 tabular-nums [&_svg]:size-3 data-[state=closed]:text-[#be123c] dark:data-[state=closed]:text-[#fda4af] data-[state=merged]:text-[#6d28d9] dark:data-[state=merged]:text-[#c4b5fd] data-[state=open]:text-[#15803d] dark:data-[state=open]:text-[#86efac]';
 

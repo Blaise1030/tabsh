@@ -247,6 +247,16 @@ test('Create PR shows a gh auth error on the card', async ({ page }) => {
       'gh auth login',
       { timeout: 15_000 },
     );
+    // In the list, the row's second line leads with the error in the
+    // destructive colour, and its hovercard shows it in full (#392).
+    await page.locator('#board-btn').click();
+    await expect(page.locator('#board')).toContainClass('list');
+    const line2 = card(page, 'Broken gh card').locator('.row-line2-text');
+    await expect(line2).toHaveAttribute('data-kind', 'pr-error');
+    await expect(line2).toContainText('gh auth login');
+    await expect(line2).toContainClass('text-destructive');
+    await card(page, 'Broken gh card').locator('.card-title').hover();
+    await expect(page.locator('.row-hovercard .hc-pr-error')).toContainText('gh auth login');
   } finally {
     await daemon.cleanup();
     rmSync(repo, { recursive: true, force: true });
