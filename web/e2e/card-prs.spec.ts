@@ -206,6 +206,17 @@ test("a plain card's tab lists the PRs the CLI attached, and has no field to att
     await expect(rows.nth(2)).toContainText('#3');
     await expect(rows.nth(2)).toContainText('Docs');
     await expect(panel.getByRole('tab', { name: '3 PRs', exact: true })).toHaveAttribute('aria-selected', 'true');
+    // The link and the trash sit on a second line, under the PR's summary, side by side.
+    for (const i of [0, 1, 2]) {
+      const r = rows.nth(i);
+      const summary = await r.locator('.pr-pick').boundingBox();
+      const pull = await r.getByRole('link', { name: 'Pull request', exact: true }).boundingBox();
+      const trash = await r.locator('.pr-detach').boundingBox();
+      if (!summary || !pull || !trash) throw new Error(`row ${i} is not laid out`);
+      expect(pull.y).toBeGreaterThanOrEqual(summary.y + summary.height);
+      expect(Math.abs(trash.y + trash.height / 2 - (pull.y + pull.height / 2))).toBeLessThan(2);
+      expect(trash.x - (pull.x + pull.width)).toBeLessThan(24);
+    }
     await expect(body.getByRole('textbox')).toHaveCount(0);
   } finally {
     await daemon.cleanup();
@@ -726,6 +737,10 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     // Clicking #8 opens a view of its changes, headed by the PR, with Back focused.
     await item(8).click();
     await expect(back).toBeFocused();
+    // Back is an outline icon button: a chevron, no word.
+    await expect(back).toHaveAttribute('data-variant', 'outline');
+    await expect(back).toHaveText('');
+    await expect(back.locator('svg')).toHaveCount(1);
     await expect(rows).toHaveCount(0);
     const head = body.locator('.pr-head');
     await expect(head).toContainText('#8');

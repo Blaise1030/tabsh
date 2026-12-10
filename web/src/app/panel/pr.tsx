@@ -1,6 +1,6 @@
 // The Pull requests tab's body, for any card: the PRs the card holds (attached by
 // `tabsh pr add` or Create PR only), each with its state, number, title, a link that
-// opens it and a × that detaches it (detach-pr.ts). Then a worktree card's branch;
+// opens it and a trash button that detaches it (detach-pr.ts). Then a worktree card's branch;
 // while the card holds no open or merged PR from its branch, Create PR / Create draft
 // PR, which are the card menu's own action (board/create-pr.ts). Below, the files the
 // branch changed since it left the default branch (the daemon's `/changes`), each a
@@ -342,7 +342,7 @@ function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
       <Button
         variant="outline"
         size="icon-xs"
-        class="pr-detach ml-auto"
+        class="pr-detach"
         aria-label={detachLabel(props.pr)}
         title={detachLabel(props.pr)}
         disabled={detaching(props.session.id, props.pr.url)}
@@ -355,18 +355,25 @@ function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
 }
 
 // One PR the card holds. With `onPick` (a card with no branch and several PRs) its
-// state, number and title are a button that opens its changes; the link and × sit
-// beside it, so neither opens them.
+// state, number and title are a button that opens its changes; the link and the trash sit
+// on a second line under it, so neither opens them.
 function PrRow(props: { session: Session; pr: CardPr; onPick?: () => void }): JSX.Element {
   return (
-    <li class="pr-row flex flex-wrap items-center gap-2">
-      <Show when={props.onPick} fallback={<PrSummary pr={props.pr} />}>
+    <li class="pr-row flex flex-col gap-1.5">
+      <Show
+        when={props.onPick}
+        fallback={
+          <div class="flex flex-wrap items-center gap-2">
+            <PrSummary pr={props.pr} />
+          </div>
+        }
+      >
         {(onPick) => (
           <Button
             ref={(el: HTMLElement) => focusWhen(props.pr.url)(el)}
             variant="ghost"
             size="sm"
-            class="pr-pick h-auto min-w-0 flex-1 justify-start gap-2 whitespace-normal px-1.5 py-1 text-left font-normal"
+            class="pr-pick h-auto min-w-0 justify-start gap-2 whitespace-normal px-1.5 py-1 text-left font-normal"
             onClick={() => onPick()()}
           >
             <PrSummary pr={props.pr} />
@@ -374,7 +381,9 @@ function PrRow(props: { session: Session; pr: CardPr; onPick?: () => void }): JS
           </Button>
         )}
       </Show>
-      <PrActions session={props.session} pr={props.pr} />
+      <div class="pr-actions flex items-center gap-2">
+        <PrActions session={props.session} pr={props.pr} />
+      </div>
     </li>
   );
 }
@@ -419,18 +428,18 @@ function PlainPrs(props: { session: Session }): JSX.Element {
             <div class="pr-head flex flex-wrap items-center gap-2">
               <Button
                 ref={focusWhen('back')}
-                variant="ghost"
-                size="sm"
-                class="h-6 px-1.5"
+                variant="outline"
+                size="icon-xs"
                 aria-label={BACK_LABEL}
                 title={BACK_LABEL}
                 onClick={() => pick(id, null, pr().url)}
               >
-                {icons.back()}
-                Back
+                {icons.chevronLeft()}
               </Button>
               <PrSummary pr={pr()} />
-              <PrActions session={props.session} pr={pr()} />
+              <div class="pr-actions flex basis-full items-center gap-2">
+                <PrActions session={props.session} pr={pr()} />
+              </div>
             </div>
             <PrPreview session={props.session} pr={pr()} />
           </>
