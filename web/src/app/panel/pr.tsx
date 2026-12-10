@@ -27,6 +27,7 @@ import { icons } from '../ui/icons.tsx';
 import { detachError, detaching, detachPr } from './detach-pr.ts';
 import type { Section } from './diffs.tsx';
 import {
+  allOpen,
   BACK_LABEL,
   BRANCH_LIST,
   type ChangedFile,
@@ -37,6 +38,7 @@ import {
   diffPrint,
   diffStyleFor,
   diffToggleLabel,
+  fileOpen,
   isViewed,
   NO_PRS_HINT,
   openLabel,
@@ -50,6 +52,7 @@ import {
   SPLIT_NARROW_HINT,
   skippedNote,
   statusLabel,
+  toggleAllLabel,
   unlisted,
   viewedCount,
 } from './model.ts';
@@ -156,7 +159,7 @@ function ChangeRow(props: {
         <Button
           variant="ghost"
           size="icon-xs"
-          // Not the kit's open-menu fill: an open file is the usual state.
+          // Not the kit's open-menu fill: an open file is not an open menu.
           class={cn(
             'change-toggle shrink-0 text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:text-foreground',
             ON_HEAD,
@@ -252,8 +255,9 @@ function FileList(props: {
   const printOf = (path: string) => prints()?.get(path) ?? null;
   const viewedOf = (path: string) => isViewed(tickOf(card, props.list, path), printOf(path));
   const viewedN = () => props.data.files.filter((f) => viewedOf(f.path)).length;
-  // A chevron's choice, by list and path, while the page lives; with none a file is open
-  // unless it is viewed. A tick, an untick or a stale tick clears the choice.
+  // A chevron's choice (or Expand / Collapse all's), by list and path, while the page
+  // lives; with none a file is closed, viewed or not (`fileOpen`). A tick, an untick or a
+  // stale tick clears the choice, so each leaves the file closed.
   const [chosen, setChosen] = syncSignal<ReadonlyMap<string, boolean>>(new Map());
   const choiceKey = (path: string) => `${props.list}\n${path}`;
   const choose = (path: string, open: boolean | null, list = props.list) => {
@@ -263,8 +267,16 @@ function FileList(props: {
     else next.set(key, open);
     setChosen(next);
   };
+  const openOf = (path: string) => fileOpen(chosen().get(choiceKey(path)));
+  // Every file open: the bar's button collapses them all; otherwise it expands them all.
+  const everyOpen = () => allOpen(props.data.files.map((f) => openOf(f.path)));
+  const setAll = (open: boolean) => {
+    const next = new Map(chosen());
+    for (const f of props.data.files) next.set(choiceKey(f.path), open);
+    setChosen(next);
+  };
   // A tick whose print no longer matches its file's (the diff changed) is cleared, and the
-  // file is shown again.
+  // file stays closed until it is opened.
   createEffect(
     () => {
       const p = prints();
@@ -326,9 +338,19 @@ function FileList(props: {
           <Show when={layout() === 'split' && !fits()}>
             <span class={`${LABEL} diff-layout-hint`}>{SPLIT_NARROW_HINT}</span>
           </Show>
-          <span class={`${LABEL} viewed-count ml-auto`}>{viewedCount(viewedN(), props.data.files.length)}</span>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            class="ml-auto text-muted-foreground"
+            aria-label={toggleAllLabel(everyOpen())}
+            title={toggleAllLabel(everyOpen())}
+            onClick={() => setAll(!everyOpen())}
+          >
+            {everyOpen() ? icons.shrink() : icons.expand()}
+          </Button>
+          <span class={`${LABEL} viewed-count`}>{viewedCount(viewedN(), props.data.files.length)}</span>
         </div>
-        <ul aria-label={props.label} class="m-0 flex list-none flex-col p-0">
+        <ul aria-label={props.label} class="m-0 flex list-none flex-col gap-1 p-0">
           <For each={props.data.files}>
             {(file) => {
               // The row's print, tick and open state in one memo: a list of hundreds then
@@ -336,7 +358,7 @@ function FileList(props: {
               const row = createMemo(() => {
                 const print = printOf(file.path);
                 const viewed = isViewed(tickOf(card, props.list, file.path), print);
-                return { print, viewed, open: chosen().get(choiceKey(file.path)) ?? !viewed };
+                return { print, viewed, open: openOf(file.path) };
               });
               return (
                 <ChangeRow

@@ -1140,6 +1140,86 @@ test("a file's chevron collapses its diff, and Viewed collapses it, is counted, 
   });
 });
 
+// #416: files start closed, ticked or not, with a 4px gap between their headers; a chevron
+// opens one; Viewed, an untick and a stale tick leave a file closed; one button in the bar
+// expands every file or collapses them all, and follows each chevron.
+test('files start closed with a gap between headers, and one button expands or collapses them all', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    const id = await openNewCard(page, repo, 'Closed files', true);
+    const wt = wtOf(daemon, id);
+    writeFileSync(path.join(wt, 'f.txt'), 'hi\nedited\n');
+    writeFileSync(path.join(wt, 'b.txt'), 'bee\n');
+    await pickPanelEntry(page, 'Pull requests');
+    const chevron = (file: string) => changeRow(page, file).getByRole('button', { name: `Diff of ${file}`, exact: true });
+    const viewed = (file: string) => changeRow(page, file).getByRole('checkbox', { name: 'Viewed', exact: true });
+    const drawn = (file: string) => changeRow(page, file).locator('diffs-container');
+    const expandAll = prBody(page).getByRole('button', { name: 'Expand all files', exact: true });
+    const collapseAll = prBody(page).getByRole('button', { name: 'Collapse all files', exact: true });
+    await expect(chevron('f.txt')).toBeVisible({ timeout: 20_000 });
+    await expect(chevron('b.txt')).toBeVisible();
+
+    // C2: every file starts closed and draws no diff.
+    for (const file of ['b.txt', 'f.txt']) {
+      await expect(chevron(file)).toHaveAttribute('aria-expanded', 'false');
+      await expect(drawn(file)).toHaveCount(0);
+    }
+    // C1: consecutive rows sit 4px apart.
+    const boxB = (await changeRow(page, 'b.txt').boundingBox())!;
+    const boxF = (await changeRow(page, 'f.txt').boundingBox())!;
+    expect(Math.round(boxF.y - (boxB.y + boxB.height))).toBe(4);
+
+    // C3: a chevron opens its file and draws its diff.
+    await chevron('f.txt').click();
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited');
+    // C4: ticking Viewed closes it; C5: unticking leaves it closed.
+    await viewed('f.txt').check();
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('f.txt')).toHaveCount(0);
+    await viewed('f.txt').uncheck();
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('f.txt')).toHaveCount(0);
+
+    // C6: while any file is closed the button expands; pressing it opens every file.
+    await expect(expandAll).toHaveAttribute('title', 'Expand all files');
+    await expandAll.click();
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(diffLine(changeRow(page, 'b.txt'), 'change-addition')).toHaveText('bee');
+    await expect(collapseAll).toHaveAttribute('title', 'Collapse all files');
+    // C7: one chevron still closes its file alone, and the button expands again.
+    await chevron('b.txt').click();
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(expandAll).toBeVisible();
+    await chevron('b.txt').click();
+    await expect(collapseAll).toBeVisible();
+    // C6: pressing it with every file open closes them all.
+    await collapseAll.click();
+    for (const file of ['b.txt', 'f.txt']) {
+      await expect(chevron(file)).toHaveAttribute('aria-expanded', 'false');
+      await expect(drawn(file)).toHaveCount(0);
+    }
+    await expect(expandAll).toBeVisible();
+
+    // C2: a ticked file starts closed after a reload, and so does an unticked one.
+    await viewed('b.txt').check();
+    await page.reload();
+    await expect(viewed('b.txt')).toBeChecked({ timeout: 20_000 });
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
+    // C5: a stale tick is cleared and the file stays closed.
+    writeFileSync(path.join(wt, 'b.txt'), 'bee\nmore\n');
+    await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(viewed('b.txt')).not.toBeChecked({ timeout: 20_000 });
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('b.txt')).toHaveCount(0);
+  });
+});
+
 // Split / Stacked: one control over the changed files switches every drawn diff in place,
 // the choice is a setting (every card, every reload), and a diff area under 640px draws
 // Stacked with Split disabled until it is wide again.

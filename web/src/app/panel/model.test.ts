@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   addPath,
+  allOpen,
   BACK_LABEL,
   BRANCH_LIST,
   changeFile,
@@ -16,6 +17,7 @@ import {
   dropPath,
   explorerItems,
   fileItems,
+  fileOpen,
   isResolved,
   isViewed,
   isWorktree,
@@ -42,6 +44,7 @@ import {
   statusLabel,
   tabLabels,
   termItems,
+  toggleAllLabel,
   unlisted,
   viewedCount,
   viewedPrint,
@@ -564,4 +567,19 @@ test("the count says how many of the list's files are viewed, and the chevron na
   assert.equal(viewedCount(0, 2), '0 / 2 viewed');
   assert.equal(viewedCount(1, 5), '1 / 5 viewed');
   assert.equal(diffToggleLabel('src/a.ts'), 'Diff of src/a.ts');
+});
+
+test('a file is open only when its chevron chose so: with no choice it is closed, viewed or not', () => {
+  assert.equal(fileOpen(undefined), false);
+  assert.equal(fileOpen(true), true);
+  assert.equal(fileOpen(false), false);
+});
+
+test('the list is all open only when every file is; the button then collapses, else it expands', () => {
+  assert.equal(allOpen([true, true]), true);
+  assert.equal(allOpen([true, false]), false);
+  assert.equal(allOpen([false, false]), false);
+  assert.equal(allOpen([]), false);
+  assert.equal(toggleAllLabel(true), 'Collapse all files');
+  assert.equal(toggleAllLabel(false), 'Expand all files');
 });
