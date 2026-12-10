@@ -1,6 +1,7 @@
 // A card's menu's way in, kept out of the first page load: the menus' code
 // (`move-menu.tsx`, with the kit's context menu and dropdown) loads the first
 // time a card's menu opens, or the board's drawer shows its status button.
+import { flush } from 'solid-js';
 import { later } from '../kit/later.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import type { Session } from '../sessions/store.ts';
@@ -17,6 +18,21 @@ const menus = () =>
 // The status's glyph, amber for Needs input (the board's view.tsx draws the same).
 export const STATUS_GLYPH =
   'status-glyph inline-flex shrink-0 text-muted-foreground data-[status^=needs]:text-needs-input';
+
+// The card on the board (a column's card or a list's row), as drawn now: a
+// move draws it again in its new column.
+export const cardEl = (id: string): HTMLElement | null =>
+  document.querySelector<HTMLElement>(`#board .board-card[data-id="${CSS.escape(id)}"]`);
+
+// After a move, focus goes back to the card where it now is, unless something
+// else took it meanwhile (it is only lost while the card is drawn again). The
+// card menu's moves and a row hovercard's Archive and Restore use it.
+export function refocus(id: string): void {
+  flush();
+  const active = document.activeElement;
+  if (active && active !== document.body && active.isConnected) return;
+  cardEl(id)?.focus({ preventScroll: true });
+}
 
 // Opens the New card dialog on a card, to edit it (set by new-card.tsx).
 let edit: (s: Session) => void = () => {};

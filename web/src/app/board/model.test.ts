@@ -8,6 +8,7 @@ import {
   displayTitle,
   dropOrder,
   focusRegions,
+  foldedStatuses,
   folderName,
   foldersOf,
   group,
@@ -319,4 +320,13 @@ test('F1.7: agent icons show once the shown cards come from two or more agent ty
   assert.equal(showAgentIcons([undefined, undefined]), false);
   assert.equal(showAgentIcons(['claude', 'codex']), true);
   assert.equal(showAgentIcons(new Set(['claude', 'codex', 'claude'])), true);
+});
+
+test('F1.7: a folded group hides its cards: any heading in the list, only Focus groups, only Archived in columns', () => {
+  const folded: Card['status'][] = ['backlog', 'needs_input', 'archived'];
+  assert.deepEqual([...foldedStatuses('list', folded)].sort(), ['archived', 'backlog', 'needs_input']);
+  // Focus's top (Needs input, Completed) has no heading, so never folds.
+  assert.deepEqual([...foldedStatuses('focus', folded)].sort(), ['archived', 'backlog']);
+  assert.deepEqual([...foldedStatuses('columns', folded)], ['archived']);
+  assert.deepEqual([...foldedStatuses('list', [])], []);
 });
