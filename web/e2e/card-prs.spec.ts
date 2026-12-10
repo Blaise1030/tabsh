@@ -179,7 +179,7 @@ test("a plain card's tab lists the PRs the CLI attached, and has no field to att
     await expect(row.locator('.pr-badge')).toHaveText('Open');
     await expect(row).toContainText('#7');
     await expect(row).toContainText('Fix it');
-    const link = row.getByRole('link', { name: 'Open pull request', exact: true });
+    const link = row.getByRole('link', { name: 'Pull request', exact: true });
     await expect(link).toHaveAttribute('href', PR_URL);
     await expect(link).toHaveAttribute('target', '_blank');
     // F3.4: one PR labels the tab with its number.
@@ -199,8 +199,8 @@ test("a plain card's tab lists the PRs the CLI attached, and has no field to att
     await expect(rows.nth(1)).toContainText('#8');
     await expect(rows.nth(1).locator('.pr-badge')).toHaveAttribute('data-state', 'merged');
     // The row holds the badge, the number and the link, and nothing in place of a title.
-    await expect(rows.nth(1)).toHaveText(/^\s*Merged\s*#8\s*Open pull request\s*$/);
-    const second = rows.nth(1).getByRole('link', { name: 'Open pull request', exact: true });
+    await expect(rows.nth(1)).toHaveText(/^\s*Merged\s*#8\s*Pull request\s*$/);
+    const second = rows.nth(1).getByRole('link', { name: 'Pull request', exact: true });
     await expect(second).toHaveAttribute('href', PR_URL_2);
     // Added order, not number order: #3, attached last, is the last row.
     await expect(rows.nth(2)).toContainText('#3');
@@ -718,7 +718,7 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     await expect(item(7).locator('a, button')).toHaveCount(0);
     await page.context().route('https://github.com/**', (route) => route.fulfill({ body: 'PR page' }));
     const popup = page.waitForEvent('popup');
-    await rows.nth(0).getByRole('link', { name: 'Open pull request', exact: true }).click();
+    await rows.nth(0).getByRole('link', { name: 'Pull request', exact: true }).click();
     await (await popup).close();
     await expect(rows).toHaveCount(4);
     await expect(back).toHaveCount(0);
@@ -730,7 +730,7 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     const head = body.locator('.pr-head');
     await expect(head).toContainText('#8');
     await expect(head).toContainText('PR 8');
-    await expect(head.getByRole('link', { name: 'Open pull request', exact: true })).toHaveAttribute('href', pr(8));
+    await expect(head.getByRole('link', { name: 'Pull request', exact: true })).toHaveAttribute('href', pr(8));
     await expect(diffLine(fileRow(8, 'docs.md'), 'change-addition')).toHaveText('# Docs', { timeout: 20_000 });
     await expect(files(8).getByRole('listitem')).toHaveCount(1);
     await expect(files(7)).toHaveCount(0);

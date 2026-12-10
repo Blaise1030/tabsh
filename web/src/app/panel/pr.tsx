@@ -16,8 +16,9 @@ import { createPr, creatingPr } from '../board/create-pr.ts';
 import { canCreatePr, PR_BADGE, prBadge } from '../board/worktree.ts';
 import { ApiError, api } from '../daemon/client.ts';
 import { openInPane } from '../files/open.tsx';
-import { Button } from '../kit/button.tsx';
+import { Button, buttonVariants } from '../kit/button.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
+import { cn } from '../kit/utils.ts';
 import { active, type CardPr, type Session } from '../sessions/store.ts';
 import { icons } from '../ui/icons.tsx';
 import { detachError, detaching, detachPr } from './detach-pr.ts';
@@ -324,22 +325,22 @@ function PrSummary(props: { pr: CardPr }): JSX.Element {
   );
 }
 
-// A link that opens the PR in a new tab, and its × ("Detach pull request #<number>"),
+// A "Pull request" link (an outline button) that opens the PR in a new tab, and its trash button ("Detach pull request #<number>"),
 // which takes it off the card only.
 function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
   return (
     <>
       <a
-        class="pr-link inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline [&>svg]:size-3.5"
+        class={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'pr-link')}
         href={props.pr.url}
         target="_blank"
         rel="noopener noreferrer"
       >
-        Open pull request
+        Pull request
         {icons.arrowUpRight()}
       </a>
       <Button
-        variant="ghost"
+        variant="outline"
         size="icon-xs"
         class="pr-detach ml-auto"
         aria-label={detachLabel(props.pr)}
@@ -347,7 +348,7 @@ function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
         disabled={detaching(props.session.id, props.pr.url)}
         onClick={() => void detachPr(props.session, props.pr.url)}
       >
-        {icons.close()}
+        {icons.trash()}
       </Button>
     </>
   );
@@ -362,7 +363,7 @@ function PrRow(props: { session: Session; pr: CardPr; onPick?: () => void }): JS
       <Show when={props.onPick} fallback={<PrSummary pr={props.pr} />}>
         {(onPick) => (
           <Button
-            ref={focusWhen(props.pr.url)}
+            ref={(el: HTMLElement) => focusWhen(props.pr.url)(el)}
             variant="ghost"
             size="sm"
             class="pr-pick h-auto min-w-0 flex-1 justify-start gap-2 whitespace-normal px-1.5 py-1 text-left font-normal"
