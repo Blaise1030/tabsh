@@ -10,6 +10,7 @@ import { focusAgentSurface } from '../chat/deliver.ts';
 import { api } from '../daemon/client.ts';
 import { Button } from '../kit/button.tsx';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../kit/collapsible.tsx';
+import { HoverCardTrigger } from '../kit/hover-card.tsx';
 import { Item } from '../kit/item.tsx';
 import { listen } from '../kit/listen.ts';
 import { modalOpen } from '../kit/modal.ts';
@@ -44,22 +45,24 @@ import {
   boardPrBadges,
   type CardPr,
   COLUMNS,
-  clippedTooltip,
   DEFAULT_COMMAND,
+  displayTitle,
   dropOrder,
-  fittingCount,
   focusRegions,
-  folderName,
   group,
+  prMark,
   projectInitials,
   projectOf,
+  rowLine2,
   SETUP_PROMPT,
   type Status,
   shortPath,
+  showAgentIcons,
   since,
 } from './model.ts';
 import { MotionLayer } from './motion-layer.tsx';
 import { matches } from './query.ts';
+import { rowHover } from './row-hovercard.tsx';
 import { isOpenCard } from './selected.ts';
 import { setStatus } from './status.ts';
 import { PR_BADGE } from './worktree.ts';
@@ -91,7 +94,7 @@ export function closeDrawer(): void {
 // page shows them) before this is heard.
 const [viewTurn, setViewTurn] = syncSignal({});
 // Unix seconds, ticking every 30 s: keeps "time in status" fresh.
-const [now, setNow] = syncSignal(Math.floor(Date.now() / 1000));
+export const [now, setNow] = syncSignal(Math.floor(Date.now() / 1000));
 // Until the board is onboarded it shows its setup screen.
 const [onboarded, setOnboarded] = syncSignal(current.saved.boardOnboarded);
 // Columns side by side, one list of rows under each status's heading, or
@@ -183,11 +186,16 @@ function showBoard(open: boolean): void {
   if (!drawer()) setViewTurn({});
 }
 
-const StatusGlyph = (props: { status: Status; class?: string }): JSX.Element => (
+export const StatusGlyph = (props: { status: Status; class?: string }): JSX.Element => (
   <i class={cn(STATUS_GLYPH, props.class)} data-status={props.status}>
     {glyph(props.status)}
   </i>
 );
+
+// A status's name in its colour (by `data-status`): Needs input's amber,
+// darker on a light theme so small text keeps its contrast; the rest muted.
+export const STATUS_TEXT =
+  'text-muted-foreground data-[status^=needs]:text-[#b45309] dark:data-[status^=needs]:text-needs-input';
 
 // Each card's check for a cut-off title or note, run again whenever the
 // board's size changes (shown, hidden, the window resized).
@@ -252,14 +260,24 @@ const PRESS_SLOP_PX = 8;
 const FRAME =
   "cursor-pointer text-[.8125rem] outline-none aria-[current=true]:bg-background aria-[current=true]:border-border aria-[current=true]:shadow-xs aria-[current=true]:[--muted-foreground:color-mix(in_srgb,var(--foreground)_75%,var(--background))] [&.dragging]:opacity-40 pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none] [&.drop-before]:relative [&.drop-before]:before:pointer-events-none [&.drop-before]:before:absolute [&.drop-before]:before:h-0.5 [&.drop-before]:before:rounded-[1px] [&.drop-before]:before:bg-muted-foreground [&.drop-before]:before:content-['']";
 
+// What a row takes from the hovercard's trigger: only its hover. Its focus
+// handlers would open the hovercard on focus, and its keydown would send Tab
+// into it; the row keeps its own keys, click and menu.
+type RowHoverProps = {
+  ref: (el: HTMLElement) => void;
+  onPointerEnter: (e: PointerEvent) => void;
+  onPointerLeave: (e: PointerEvent) => void;
+};
+
 function CardFrame(props: {
   session: Session;
   class: string;
-  // A list row: the kit's Item, as an article.
+  // A list row: the kit's Item, as an article, and a trigger for the rows'
+  // hovercard (row-hovercard.tsx), named by its title.
   item?: boolean;
   // No drag and drop (Focus): the card is moved through its menu.
   still?: boolean;
-  ref: (el: HTMLElement) => void;
+  ref?: (el: HTMLElement) => void;
   children: JSX.Element;
 }): JSX.Element {
   const s = props.session;
@@ -273,15 +291,19 @@ function CardFrame(props: {
     press = null;
   };
   onCleanup(cancelPress);
-  return (
+  const frame = (hover?: RowHoverProps) => (
     <Dynamic
       component={props.item ? ItemArticle : 'article'}
       ref={[
-        (node) => {
+        (node: HTMLElement) => {
           el = node;
-          props.ref(node);
+          props.ref?.(node);
         },
+        ...(hover ? [hover.ref] : []),
       ]}
+      onPointerEnter={hover?.onPointerEnter}
+      onPointerLeave={hover?.onPointerLeave}
+      aria-labelledby={props.item ? rowTitleId(s.id) : undefined}
       class={cn(FRAME, props.class)}
       draggable={props.still ? undefined : 'true'}
       tabindex="0"
@@ -337,7 +359,17 @@ function CardFrame(props: {
       {props.children}
     </Dynamic>
   );
+  if (!props.item) return frame();
+  return (
+    <HoverCardTrigger
+      controller={rowHover}
+      payload={s}
+      render={(trigger) => frame(trigger as unknown as RowHoverProps)}
+    />
+  );
 }
+
+const rowTitleId = (id: string) => `row-title-${id}`;
 
 // CardFrame's class is always a string (cn), as the Item takes it.
 const ItemArticle = (p: JSX.HTMLAttributes<HTMLElement> & { class?: string }) => (
@@ -358,28 +390,16 @@ function AgentIcon(props: { session: Session }): JSX.Element {
   );
 }
 
-// The badges of a card's tags; a row's also hold the pill its overflow
-// collapses into (`layoutTags`). Called in a binding, so a change of tags
-// rebuilds it whole.
-function tagBox(tags: string[], pill: boolean): JSX.Element {
+// The badges of a column card's tags. Called in a binding, so a change of
+// tags rebuilds it whole.
+function tagBox(tags: string[]): JSX.Element {
   if (!tags.length) return null;
-  const badges = tags.map((t) => tagBadge(t));
-  return pill ? (
-    <span class="card-tags flex min-w-7 flex-[0_100_auto] flex-nowrap items-center gap-1 overflow-hidden *:flex-none">
-      {badges}
-      <span
-        class="tag-more inline-flex h-5 min-h-0 cursor-default items-center gap-[.1875rem] self-center border-0 bg-transparent px-0.5 leading-[0] [&_i]:size-2 [&_i]:rounded-full [&_i]:bg-(--tag) hover:[&_i]:brightness-120"
-        hidden
-      />
-    </span>
-  ) : (
-    <div class="card-tags flex flex-wrap gap-1">{badges}</div>
-  );
+  return <div class="card-tags flex flex-wrap gap-1">{tags.map((t) => tagBadge(t))}</div>;
 }
 
 // A card's PR badges, in added order, each a link to its PR in its state's
 // colour; past three, a "+N" mark whose title lists the rest (boardPrBadges).
-function PrBadges(props: { prs: readonly CardPr[] }): JSX.Element {
+export function PrBadges(props: { prs: readonly CardPr[] }): JSX.Element {
   const shown = createMemo(() => boardPrBadges(props.prs));
   return (
     <>
@@ -408,11 +428,18 @@ function PrBadges(props: { prs: readonly CardPr[] }): JSX.Element {
   );
 }
 
-// A card in the list layout: status and name, then note, tags, folder, agent
-// and time. On a wide row the note follows the name and the rest sits on the
-// right. On a narrow one they wrap to the next line: the note under the name,
-// the rest at the bottom right. Tags and the folder still collapse when they
-// themselves clip.
+// Whether rows show their agent's icon: set by the Board, from the cards it
+// shows (showAgentIcons).
+let agentIcons: () => boolean = () => false;
+
+// A PR mark's colour, by `data-state`: a PR badge's text colours.
+const PR_MARK =
+  'row-pr-mark inline-flex flex-none items-center gap-0.5 tabular-nums [&_svg]:size-3 data-[state=closed]:text-[#be123c] dark:data-[state=closed]:text-[#fda4af] data-[state=merged]:text-[#6d28d9] dark:data-[state=merged]:text-[#c4b5fd] data-[state=open]:text-[#15803d] dark:data-[state=open]:text-[#86efac]';
+
+// A card in the list layout and Focus: two lines that never wrap. First its
+// status glyph, project badge, title and age (and its agent, when the board
+// holds more than one); then what's happening (rowLine2), its PR mark and a
+// dot per tag. Resting the pointer on it shows the rest (row-hovercard.tsx).
 function Row(props: { session: Session; still?: boolean }): JSX.Element {
   const s = props.session;
   const card = s.card;
@@ -420,213 +447,71 @@ function Row(props: { session: Session; still?: boolean }): JSX.Element {
   const tags = s.tags;
   const time = now;
   const status = createMemo(() => card().status);
-  const cwd = createMemo(() => card().cwd);
   const project = createMemo(() => projectOf(card()));
-  let row!: HTMLElement;
-  const fit = () => fitRowEnd(row, tags());
-  createEffect(
-    () => [tags(), cwd()],
-    () => {
-      requestAnimationFrame(fit);
-    },
-  );
+  const line2 = createMemo(() => rowLine2(card()));
+  const mark = createMemo(() => prMark(card().prs));
   return (
     <CardFrame
       session={s}
       item
       still={props.still}
-      class="board-card board-row min-h-10 flex-row flex-wrap content-center items-center gap-x-2.5 gap-y-0.5 rounded-md border-0 bg-transparent aria-[current=true]:bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))] aria-[current=true]:inset-ring-1 aria-[current=true]:inset-ring-ring px-2 py-1 text-[.8125rem] hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] [&.drop-before]:before:inset-x-0 [&.drop-before]:before:top-[calc(-.125rem-1px)]"
-      ref={(el) => {
-        row = el;
-        measures.set(el, fit);
-      }}
+      class="board-card board-row min-h-10 flex-col flex-nowrap items-stretch justify-center gap-0 rounded-md border-0 bg-transparent aria-[current=true]:bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))] aria-[current=true]:inset-ring-1 aria-[current=true]:inset-ring-ring px-2 py-1 text-[.8125rem] hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] [&.drop-before]:before:inset-x-0 [&.drop-before]:before:top-[calc(-.125rem-1px)]"
     >
-      {/* Same project lead as a column card: badge + name, denser than the card head. */}
-      <span class="card-project-lead flex max-w-36 min-w-0 shrink items-center gap-1.5 text-[.75rem] text-muted-foreground">
+      <div class="row-line1 flex min-w-0 items-center gap-2 leading-5">
+        <StatusGlyph status={status()} />
         <ProjectBadge name={project()} />
-        <span class="card-project truncate">{project()}</span>
-      </span>
-      <span class="card-title block max-w-full min-w-0 flex-[0_1_auto] truncate font-medium" title={name()}>
-        {name()}
-      </span>
-      {/* The note and this cluster follow the title while they fit, and wrap
-          under it once they don't: the note under the title, the rest at the
-          bottom right. Status name sits with the glyph and age, as on a card. */}
-      <div class="row-end ml-auto flex max-w-full flex-[1_0_auto] flex-wrap items-center justify-end gap-x-2.5 gap-y-1.5">
-        <Show when={card().note}>{(note) => <span class={ROW_NOTE}>{note()}</span>}</Show>
-        {tagBox(tags(), true)}
+        <span id={rowTitleId(s.id)} class="card-title min-w-0 flex-1 truncate font-medium">
+          {displayTitle(name())}
+        </span>
+        <span class="row-since flex-none text-[.75rem] text-muted-foreground tabular-nums">
+          {since(card().statusAt, time())}
+        </span>
+        <Show when={agentIcons()}>
+          <span class="flex flex-none items-center text-muted-foreground">
+            <AgentIcon session={s} />
+          </span>
+        </Show>
+      </div>
+      {/* Under the badge: the glyph's width and the gap before it. */}
+      <div class="row-line2 flex min-w-0 items-center gap-2 pl-[1.375rem] text-[.75rem] leading-4 text-muted-foreground">
         <span
-          class={cn(
-            META,
-            'row-folder max-w-32 min-w-5 flex-[0_100_auto] overflow-hidden [&.icon-only]:min-w-0 [&.icon-only]:flex-none [&.icon-only>span]:hidden [&>svg]:flex-none',
-          )}
-          data-path={shortPath(cwd()) || '~'}
+          class={cn('row-line2-text min-w-0 flex-1 truncate', {
+            [STATUS_TEXT]: line2().kind === 'status',
+            'text-destructive': line2().kind === 'pr-error',
+          })}
+          data-kind={line2().kind}
+          data-status={status()}
         >
-          {icons.folder()}
-          <span>{folderName(cwd()) || '~'}</span>
+          {line2().text}
         </span>
-        <PrBadges prs={card().prs} />
-        <Show when={card().cleanupNote}>
-          {(text) => <span class={cn(ROW_NOTE, 'card-cleanup-note')}>{text()}</span>}
+        <Show when={mark()}>
+          {(m) => (
+            <span class={PR_MARK} data-state={m().state}>
+              {icons.gitPullRequest()}
+              {m().label}
+            </span>
+          )}
         </Show>
-        <Show when={card().prError}>
-          {(err) => <span class={cn(ROW_NOTE, 'card-pr-error text-destructive')}>{err()}</span>}
+        <Show when={tags().length}>
+          <span class="row-tag-dots inline-flex flex-none items-center gap-[.1875rem]" title={tags().join(', ')}>
+            <For each={tags()}>
+              {(tag) => (
+                <i class="size-2 rounded-full bg-(--tag)" style={{ '--tag': tagColor(tag) }} aria-hidden="true" />
+              )}
+            </For>
+          </span>
         </Show>
-        <span class="card-status flex flex-none items-center gap-1.5 text-[.75rem] text-muted-foreground">
-          <StatusGlyph status={status()} />
-          <span class="card-status-name">{STATUS_NAMES[status()]}</span>
-          <span class="row-since tabular-nums">{since(card().statusAt, time())}</span>
-        </span>
-        <span class={cn(META, 'flex-none')}>
-          <AgentIcon session={s} />
-        </span>
       </div>
     </CardFrame>
   );
 }
 
-// Tags that don't fit collapse into colored dots; hovering them lists those
-// tags. The folder shows its name, or only its icon once squeezed to a
-// sliver; hovering it shows the name, then the whole path.
 const META = 'card-meta flex min-w-0 items-center gap-1.5 text-[.75rem] text-muted-foreground [&_span]:truncate';
-const ROW_NOTE = 'row-note w-24 min-w-0 flex-[1_1_6rem] truncate text-[.75rem] text-muted-foreground';
 const NOTE = 'card-note line-clamp-2 text-[.75rem] wrap-anywhere text-muted-foreground in-[.expanded]:line-clamp-none';
-
-function fitRowEnd(row: HTMLElement, tags: string[]): void {
-  const folder = row.querySelector<HTMLElement>('.row-folder');
-  folder?.classList.remove('icon-only');
-  const box = row.querySelector<HTMLElement>('.row-end .card-tags');
-  if (box) layoutTags(box, tags);
-  const pathText = folder?.querySelector('span');
-  if (folder && pathText) {
-    const name = pathText.textContent ?? '';
-    const full = folder.dataset.path || name;
-    const cut = clippedTooltip(name, pathText.scrollWidth, pathText.clientWidth) !== '';
-    if (cut && pathText.clientWidth < 32) folder.classList.add('icon-only');
-    const tip = full !== name ? `${name}\n${full}` : cut ? name : '';
-    if (tip) folder.title = tip;
-    else folder.removeAttribute('title');
-  }
-}
-
-// Hidden tag names for each overflow pill, and the one popup on the page.
-const overflowNames = new WeakMap<HTMLElement, string[]>();
-const pillBound = new WeakSet<HTMLElement>();
-let tagPop: HTMLElement | null = null;
-let hideTagPop = 0;
-let closeTagPopOnScroll: (() => void) | null = null;
-
-function paintPill(more: HTMLElement, names: string[]): void {
-  more.replaceChildren(
-    ...names.map((name) => {
-      const dot = document.createElement('i');
-      dot.style.setProperty('--tag', tagColor(name));
-      dot.setAttribute('aria-hidden', 'true');
-      return dot;
-    }),
-  );
-  if (names.length) more.setAttribute('aria-label', names.join(', '));
-  else more.removeAttribute('aria-label');
-  overflowNames.set(more, names);
-}
-
-function closeTagPop(): void {
-  window.clearTimeout(hideTagPop);
-  if (closeTagPopOnScroll) window.removeEventListener('scroll', closeTagPopOnScroll, true);
-  closeTagPopOnScroll = null;
-  tagPop?.remove();
-  tagPop = null;
-}
-
-function scheduleHideTagPop(): void {
-  window.clearTimeout(hideTagPop);
-  hideTagPop = window.setTimeout(closeTagPop, 150);
-}
-
-// The pill sits in a masked, scrolling board, so the list of hidden tags is
-// fixed on the body, just under the pill.
-function openTagPop(more: HTMLElement): void {
-  const names = overflowNames.get(more) ?? [];
-  if (names.length === 0 || more.hidden) return;
-  closeTagPop();
-  const pop = document.createElement('div');
-  pop.className =
-    'tag-more-pop fixed z-60 flex max-w-64 flex-col items-start gap-1 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-[0_4px_12px_rgb(0_0_0/.18)]';
-  pop.setAttribute('role', 'tooltip');
-  pop.addEventListener('mouseenter', () => window.clearTimeout(hideTagPop));
-  pop.addEventListener('mouseleave', () => scheduleHideTagPop());
-  pop.append(...names.map((name) => tagBadge(name)));
-  tagPop = pop;
-  document.body.append(pop);
-  const r = more.getBoundingClientRect();
-  const w = pop.offsetWidth;
-  const h = pop.offsetHeight;
-  const left = Math.max(8, Math.min(r.left, innerWidth - w - 8));
-  let top = r.bottom + 6;
-  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 6);
-  pop.style.left = `${left}px`;
-  pop.style.top = `${top}px`;
-  closeTagPopOnScroll = () => closeTagPop();
-  window.addEventListener('scroll', closeTagPopOnScroll, true);
-}
-
-function bindTagPop(more: HTMLElement): void {
-  if (pillBound.has(more)) return;
-  pillBound.add(more);
-  more.addEventListener('mouseenter', () => openTagPop(more));
-  more.addEventListener('mouseleave', () => scheduleHideTagPop());
-}
-
-function layoutTags(box: HTMLElement, names: string[]): void {
-  const badges = [...box.querySelectorAll<HTMLElement>(':scope > .tag-badge')];
-  const more = box.querySelector<HTMLElement>(':scope > .tag-more');
-  if (!more || badges.length === 0) return;
-  // Unlocked while measuring, so the box takes the width the row leaves it.
-  // Locked after, or flex shrinks it again past the fit and clips the last item.
-  box.style.flexShrink = '';
-  for (const b of badges) b.hidden = false;
-  more.hidden = true;
-  paintPill(more, []);
-  if (box.clientWidth === 0) return;
-  if (box.scrollWidth <= box.clientWidth + 1) {
-    box.style.flexShrink = '0';
-    return;
-  }
-
-  const gap = Number.parseFloat(getComputedStyle(box).columnGap) || 0;
-  const widths = badges.map((b) => b.getBoundingClientRect().width);
-  const available = box.clientWidth;
-  // The pill's width is one dot per hidden tag, so measure it, fit, and
-  // measure again once that count is known.
-  more.hidden = false;
-  bindTagPop(more);
-  paintPill(more, names);
-  let count = fittingCount(widths, gap, available, more.getBoundingClientRect().width);
-  for (let n = 0; n < 3; n++) {
-    const hidden = names.slice(count);
-    if (hidden.length === 0) break;
-    paintPill(more, hidden);
-    const next = fittingCount(widths, gap, available, more.getBoundingClientRect().width);
-    if (next === count) break;
-    count = next;
-  }
-  const overflow = names.slice(count);
-  badges.forEach((b, i) => {
-    b.hidden = i >= count;
-  });
-  box.style.flexShrink = '0';
-  if (overflow.length === 0) {
-    more.hidden = true;
-    paintPill(more, []);
-    return;
-  }
-  more.hidden = false;
-  paintPill(more, overflow);
-}
 
 // A card's project badge: its initials on a tint of the project's color, which
 // follows its name (as a tag's does).
-function ProjectBadge(props: { name: string }): JSX.Element {
+export function ProjectBadge(props: { name: string }): JSX.Element {
   const color = () => tagColor(props.name);
   return (
     <span
@@ -707,7 +592,7 @@ function Card(props: { session: Session }): JSX.Element {
           <PrBadges prs={card().prs} />
         </div>
       </Show>
-      {tagBox(tags(), false)}
+      {tagBox(tags())}
       <Show when={note()}>{(text) => <div class={NOTE}>{text()}</div>}</Show>
       <Show when={card().cleanupNote}>{(text) => <div class={cn(NOTE, 'card-cleanup-note')}>{text()}</div>}</Show>
       <Show when={card().prError}>
@@ -1181,6 +1066,7 @@ export function Board(): JSX.Element {
     return Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map((x) => x.s)])) as Columns;
   });
   const places = createMemo(() => focusRegions(kept()));
+  agentIcons = createMemo(() => showAgentIcons(kept().map((x) => x.card.agent ?? undefined)));
   // Its parts: the setup screen, Focus, or its columns (keyed by layout too,
   // so switching layouts redraws them).
   const parts = () =>

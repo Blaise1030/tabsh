@@ -2,7 +2,8 @@
 // calculations the view needs.
 
 import type { CardPr } from '../sessions/store.ts';
-import { type PrBadge, prBadge } from './worktree.ts';
+import { STATUS_NAMES } from './glyph.ts';
+import { type PrBadge, type PrState, prBadge } from './worktree.ts';
 
 export type Status = 'backlog' | 'in_progress' | 'needs_input' | 'completed' | 'archived';
 export const STATUSES: Status[] = ['backlog', 'in_progress', 'needs_input', 'completed', 'archived'];
@@ -147,31 +148,6 @@ export function folderName(p: string | null): string {
   return parts.at(-1) ?? short;
 }
 
-// The full label, once the box has cut it off (a pixel of slack, as the
-// card's line clamp). Empty while the text still fits, so the tooltip stays
-// quiet.
-export function clippedTooltip(text: string, scrollWidth: number, clientWidth: number): string {
-  if (!text || scrollWidth <= clientWidth + 1) return '';
-  return text;
-}
-
-// How many leading items fit in `available`. Widths already include nothing
-// for the gap; `gap` is added between items. Once any item is left out,
-// `more` (the overflow chip) is reserved up front.
-export function fittingCount(widths: number[], gap: number, available: number, more: number): number {
-  const total = widths.reduce((sum, w, i) => sum + w + (i > 0 ? gap : 0), 0);
-  if (total <= available) return widths.length;
-  let used = more;
-  let count = 0;
-  for (const w of widths) {
-    const next = used + (count > 0 ? gap : 0) + w;
-    if (next > available) break;
-    used = next;
-    count++;
-  }
-  return count;
-}
-
 // The folders cards are in, most recently moved card first, without repeats.
 export function foldersOf(items: { card: Card }[]): string[] {
   const sorted = [...items].sort((a, b) => b.card.statusAt - a.card.statusAt);
@@ -230,4 +206,44 @@ export const SETUP_PROMPT =
 // prompt's first line stays the card's title.
 export function withImages(prompt: string, paths: string[]): string {
   return paths.length ? `${prompt}\n\n${paths.join('\n')}` : prompt;
+}
+
+// A card's title as a row and its hovercard show it: without the spinner
+// glyph and space Claude Code puts before its terminal title (✳ ✶ ✻ ✽ ✢, or
+// a Braille dot), which the daemon passes through as the card's name. The
+// stored name keeps it.
+export function displayTitle(name: string): string {
+  return name.replace(/^[✳✶✻✽✢⠀-⣿] /u, '');
+}
+
+// Notes that only say a Needs input card is waiting: Claude Code's
+// notification, and the daemon's own (src/board/mod.rs).
+const ECHO_NOTES = new Set(['Claude is waiting for your input', 'Agent finished its turn']);
+
+// What a row's second line says: the PR error, else the note (unless it only
+// repeats Needs input), else the cleanup note, else the status's name.
+export function rowLine2(card: Card): { kind: 'pr-error' | 'note' | 'cleanup' | 'status'; text: string } {
+  if (card.prError) return { kind: 'pr-error', text: card.prError };
+  const echo = card.status === 'needs_input' && ECHO_NOTES.has(card.note ?? '');
+  if (card.note && !echo) return { kind: 'note', text: card.note };
+  if (card.cleanupNote) return { kind: 'cleanup', text: card.cleanupNote };
+  return { kind: 'status', text: STATUS_NAMES[card.status] };
+}
+
+// A row's PR mark: "#<number>" for one PR, the count for more, in the colour
+// of the liveliest state (open, else merged, else closed). None for no PRs.
+export function prMark(prs: readonly CardPr[]): { label: string; state: PrState } | null {
+  if (prs.length === 0) return null;
+  const label = prs.length === 1 ? `#${prs[0].number}` : String(prs.length);
+  const has = (state: PrState) => prs.some((p) => p.state === state);
+  const state: PrState = has('open') ? 'open' : has('merged') ? 'merged' : 'closed';
+  return { label, state };
+}
+
+// Whether rows show their agent's icon: only when the cards shown come from
+// two or more agents, else it tells no card from another.
+export function showAgentIcons(agents: Iterable<string | undefined>): boolean {
+  const kinds = new Set<string>();
+  for (const a of agents) if (a) kinds.add(a);
+  return kinds.size > 1;
 }

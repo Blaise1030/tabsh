@@ -6,6 +6,7 @@ import type { JSX } from '@solidjs/web';
 import { createMemo, For, Show, untrack } from 'solid-js';
 import { CardMenuHost, DrawerMoveButton } from '../board/card-menu.ts';
 import { NewCard } from '../board/new-card-host.tsx';
+import { RowHovercardHost } from '../board/row-hovercard.tsx';
 import {
   Board,
   drawer as boardDrawer,
@@ -282,8 +283,10 @@ export function App(): JSX.Element {
       <TabBar />
       <Stage />
       <Welcome />
-      {/* The shared card and tab menus, outside the cards and tabs they serve. */}
+      {/* The shared card and tab menus and the rows' hovercard, outside the
+          cards, tabs and rows they serve. */}
       <CardMenuHost />
+      <RowHovercardHost />
       <TagMenuHost />
       {/* A glowing frame around the window while a file is dragged over it:
           drop it on the terminal to type its path at the prompt. */}

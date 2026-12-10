@@ -51,13 +51,17 @@ async function setProviders(page: Page, daemon: Daemon): Promise<void> {
   await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...now, providers, boardOnboarded: true } });
 }
 
+// The board, its drawer closed. With the board already showing the drawer,
+// closing it is enough: the Board button would switch the board's layout,
+// and these specs read the column cards (#392: a list row shows less).
 async function boardAlone(page: Page): Promise<void> {
-  if (await page.locator('#frame').isVisible()) {
+  const close = page.locator('#drawer-close');
+  if ((await page.locator('#frame').isVisible()) && !(await close.isVisible())) {
     await page.locator('#board-btn').click();
   }
-  const close = page.locator('#drawer-close');
   if (await close.isVisible()) await close.click();
   await expect(page.locator('#frame')).toBeHidden();
+  await expect(page.locator('#board')).not.toContainClass('list');
 }
 
 async function fillDialog(page: Page, prompt: string, repo: string, worktree: boolean): Promise<void> {
