@@ -1160,6 +1160,7 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   await page.locator('#board').evaluate((b) => b.scrollTo(0, 0));
   await row.locator('.card-title').hover();
   await expect(hovercard).toBeVisible();
+  await expect(openHovercard).toHaveCount(1); // open, so its closing below is seen
   await row.click({ button: 'right' });
   await expect(visibleMenu(page)).toHaveCount(1);
   expect(await openHovercard.count()).toBe(0);
@@ -1173,6 +1174,7 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   await page.mouse.move(630, 10);
   await row.locator('.card-title').hover();
   await expect(hovercard).toBeVisible();
+  await expect(openHovercard).toHaveCount(1);
   await row.focus();
   await page.keyboard.press('Shift+F10');
   await expect(visibleMenu(page)).toHaveCount(1);
@@ -1185,6 +1187,7 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   await page.mouse.move(630, 10);
   await row.locator('.card-title').hover();
   await expect(hovercard).toBeVisible();
+  await expect(openHovercard).toHaveCount(1);
   const at = (await row.locator('.card-title').boundingBox())!;
   await page.mouse.down();
   await page.mouse.move(at.x + 30, at.y + at.height / 2, { steps: 4 });
@@ -1443,6 +1446,7 @@ test("a row's hovercard opens, renames and archives its card", async ({ page, da
     await expect(hovercard).toHaveCount(0);
     await card(page, 'Act on me').locator('.card-title').hover();
     await expect(hovercard).toBeVisible();
+    await expect(openHovercard).toHaveCount(1); // open, so its closing below is seen
   };
   // The action itself closes it, at once: not the close delay after the
   // drawer or palette covers the pointer, nor the row moving away.
