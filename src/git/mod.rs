@@ -25,31 +25,23 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/sessions/{id}/changes", get(changes))
 }
 
-/// Throttled merge-cleanup pass over every worktree card that holds a branch
-/// PR (one whose head is the card's branch, F6.3); a card holding none is
-/// left alone (F6.4). Called at daemon startup and on session sync
+/// Throttled merge-state poll over every card holding a PR to view (F5.3):
+/// a worktree card's branch PR goes through merge cleanup, viewed by branch
+/// (F6.3; a card holding none gets no cleanup, F6.4), and every other open
+/// PR is viewed by its URL. A card is stamped only when every view of it
+/// answered (F5.4). Called at daemon startup and on session sync
 /// (`GET /api/sessions`, F4.3).
 pub(crate) fn check_merged_cleanups(st: &AppState) {
-    let cards: Vec<SessionInfo> = {
-        let db = st.db.lock().unwrap();
-        let mut stmt = match db.prepare(&format!(
-            "SELECT {} FROM sessions WHERE worktree_path IS NOT NULL AND parent IS NULL
-             AND EXISTS (SELECT 1 FROM card_prs
-                         WHERE card_prs.session_id = sessions.id AND card_prs.head = sessions.branch)",
-            store::INFO_COLUMNS
-        )) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
-        let mut cards = stmt
-            .query_map([], store::info_row)
-            .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
-            .unwrap_or_default();
-        if store::with_prs(&db, &mut cards).is_err() {
+    let cards = match store::cards_to_poll(&st.db.lock().unwrap()) {
+        Ok(cards) => cards,
+        Err(e) => {
+            poll_log(format!("merge-state poll: {e}"));
             return;
         }
-        cards
     };
+    let gh = ops::gh_path();
+    // `gh auth status` per host, asked once per pass.
+    let mut logged_in = std::collections::HashMap::new();
     let now = Instant::now();
     for info in cards {
         {
@@ -60,19 +52,104 @@ pub(crate) fn check_merged_cleanups(st: &AppState) {
                 continue;
             }
         }
-        match check_merged_cleanup_one(st, &info) {
-            // Stamp throttle only after a definitive outcome (not on errors).
-            Ok(()) => {
-                st.merge_cleanup_at
-                    .lock()
-                    .unwrap()
-                    .insert(info.id.clone(), now);
-            }
+        let mut answered = true;
+        // The branch PR merge cleanup just viewed and refreshed, if any.
+        let by_branch = match check_merged_cleanup_one(st, &info) {
+            Ok(viewed) => viewed,
             Err(e) => {
-                eprintln!("merge cleanup for {}: {e}", info.id);
+                poll_log(format!("merge cleanup for {}: {e}", info.id));
+                answered = false;
+                None
+            }
+        };
+        for pr in prs_to_view_by_url(&info, by_branch.as_deref()) {
+            if let Err(e) = refresh_by_url(st, &gh, &info, pr, &mut logged_in) {
+                poll_log(format!(
+                    "merge-state poll for {} ({}): {e}",
+                    info.id, pr.url
+                ));
+                answered = false;
             }
         }
+        // Stamp throttle only after a definitive outcome (not on errors).
+        if answered {
+            st.merge_cleanup_at
+                .lock()
+                .unwrap()
+                .insert(info.id.clone(), now);
+        }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What the poll logged on this thread, for tests.
+    static POLL_LOG: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Logs a poll problem to stderr (and, in tests, to `POLL_LOG`).
+fn poll_log(msg: String) {
+    eprintln!("{msg}");
+    #[cfg(test)]
+    POLL_LOG.with(|l| l.borrow_mut().push(msg));
+}
+
+/// The PRs of `info` the poll views by URL: its open ones, except the branch
+/// PR merge cleanup has just viewed by branch (`by_branch`, F6.3), so no PR
+/// is viewed twice. An open branch PR the branch view did not answer (the
+/// branch's PR is now another one) is viewed by URL like any other (F5.3).
+fn prs_to_view_by_url<'a>(
+    info: &'a SessionInfo,
+    by_branch: Option<&'a str>,
+) -> impl Iterator<Item = &'a crate::sessions::CardPr> {
+    info.prs
+        .iter()
+        .filter(move |p| p.state == "open" && Some(p.url.as_str()) != by_branch)
+}
+
+/// Views `pr` by its URL and refreshes the row from what `gh` reports. As
+/// attach does, it views only on a host `gh` is logged in to, so `gh` never
+/// sends `GH_ENTERPRISE_TOKEN` elsewhere. Errors only when `gh` could not
+/// answer; an answer for another PR changes nothing.
+fn refresh_by_url(
+    st: &AppState,
+    gh: &std::path::Path,
+    info: &SessionInfo,
+    pr: &crate::sessions::CardPr,
+    logged_in: &mut std::collections::HashMap<String, bool>,
+) -> Result<(), ops::GitError> {
+    if !is_pr_url(&pr.url) {
+        poll_log(format!(
+            "merge-state poll for {}: not a pull request URL: {}",
+            info.id, pr.url
+        ));
+        return Ok(());
+    }
+    // `is_pr_url` passed, so the host is the text between `https://` and `/`.
+    let host = pr
+        .url
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    let ok = *logged_in
+        .entry(host.to_owned())
+        .or_insert_with(|| ops::gh_logged_in(gh, host));
+    if !ok {
+        return Err(ops::GitError(format!(
+            "not a GitHub host gh is logged in to: {host}"
+        )));
+    }
+    let view = ops::pr_view_url(gh, &pr.url)?;
+    if view.url != pr.url {
+        poll_log(format!(
+            "merge-state poll for {}: gh answered {} for {}",
+            info.id, view.url, pr.url
+        ));
+        return Ok(());
+    }
+    refresh_pr(st, &info.id, &view, &info.prs);
+    Ok(())
 }
 
 /// Refreshes the PR card `id` holds at `view.url` from what `gh` reported,
@@ -108,18 +185,22 @@ fn refresh_pr(st: &AppState, id: &str, view: &ops::PrView, held: &[crate::sessio
 /// One card: view its branch's PR, and act only when that is a PR the card
 /// holds as a branch PR (F6.3): refresh it, and remove the worktree when
 /// eligible. Holds the session's starting turn so remove cannot race
-/// spawn/ensure.
-fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops::GitError> {
+/// spawn/ensure. Returns the URL of the branch PR it viewed and refreshed,
+/// if any, so the poll views the card's other open PRs by URL (F5.3).
+fn check_merged_cleanup_one(
+    st: &AppState,
+    info: &SessionInfo,
+) -> Result<Option<String>, ops::GitError> {
     let (Some(wt), Some(repo), Some(branch)) = (
         info.worktree_path.as_deref(),
         info.repo_root.as_deref(),
         info.branch.as_deref(),
     ) else {
-        return Ok(());
+        return Ok(None);
     };
     // Its branch PRs: a card holding none gets no cleanup and no PR (F6.4).
     if !info.prs.iter().any(|p| p.head == branch) {
-        return Ok(());
+        return Ok(None);
     }
     // Read again after `gh` returns, before anything is removed: a PR
     // detached (or a card deleted) meanwhile is no longer held (F5.5).
@@ -132,7 +213,7 @@ fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops
     let wt_path = std::path::Path::new(wt);
     let default_branch = match ops::repo_info(std::path::Path::new(repo))? {
         Some(r) => r.default_branch,
-        None => return Ok(()),
+        None => return Ok(None),
     };
     let managed = ops::worktrees_dir(&st.db_path).join(&info.id);
     let gh = ops::gh_path();
@@ -146,26 +227,26 @@ fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops
         let repo_p = std::path::Path::new(repo);
         let view = ops::pr_view_branch(&gh, repo_p, branch)?;
         if !holds(&view.url) {
-            return Ok(());
+            return Ok(None);
         }
         refresh_pr(st, &info.id, &view, &info.prs);
         if view.state != "merged" || view.base_ref != default_branch {
-            return Ok(());
+            return Ok(Some(view.url));
         }
         let origin_default = format!("origin/{default_branch}");
         if !ops::branch_tip_merged(repo_p, branch, &view.head_oid, &origin_default)? {
             let note = format!("kept: branch has commits not in {origin_default}");
             send_cleanup_note(st, info, note);
-            return Ok(());
+            return Ok(Some(view.url));
         }
         ops::delete_local_branch(repo_p, branch)?;
         let _ = store::clear_merged_worktree(&st.db.lock().unwrap(), &info.id, repo);
-        return Ok(());
+        return Ok(Some(view.url));
     }
 
     let view = ops::pr_view_branch(&gh, wt_path, branch)?;
     if !holds(&view.url) {
-        return Ok(());
+        return Ok(None);
     }
     refresh_pr(st, &info.id, &view, &info.prs);
     // Re-check under the turn after gh (spawn may have started meanwhile).
@@ -186,7 +267,7 @@ fn check_merged_cleanup_one(st: &AppState, info: &SessionInfo) -> Result<(), ops
         MergeCleanupOutcome::Kept(note) => send_cleanup_note(st, info, note),
         MergeCleanupOutcome::Untouched => {}
     }
-    Ok(())
+    Ok(Some(view.url))
 }
 
 /// Stores a card's cleanup note and tells the board.
@@ -2183,7 +2264,7 @@ mod tests {
     fn run_one(st: &AppState, id: &str, gh: &std::path::Path) -> Result<(), ops::GitError> {
         let info = store::info(&st.db.lock().unwrap(), id).unwrap().unwrap();
         unsafe { std::env::set_var("TABSH_GH", gh) };
-        let r = check_merged_cleanup_one(st, &info);
+        let r = check_merged_cleanup_one(st, &info).map(|_| ());
         unsafe { std::env::remove_var("TABSH_GH") };
         r
     }
@@ -2338,7 +2419,8 @@ mod tests {
     /// A worktree card whose branch `gh pr view <branch>` reports as PR #10,
     /// merged into `main`, titled "Merged it", with `origin/main` at the
     /// worktree's tip: merge cleanup would remove it. It holds `held`, each a
-    /// URL and a head (`BRANCH` for the card's own).
+    /// URL and a head (`BRANCH` for the card's own). The fake `gh` answers
+    /// that branch view and a view of #10 by its URL; any other view fails.
     fn merged_card(
         held: &[(&str, &str)],
     ) -> (
@@ -2376,7 +2458,7 @@ mod tests {
         let (gh, _log) = fake_gh(
             &dir,
             &format!(
-                "if [ \"$1\" = auth ]; then exit 0; fi\nif [ \"$2\" = view ]; then echo '{{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/10\",\"number\":10,\"title\":\"Merged it\",\"headRefName\":\"{branch}\",\"baseRefName\":\"main\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\nexit 1"
+                "if [ \"$1\" = auth ]; then exit 0; fi\nif [ \"$2\" = view ] && {{ [ \"$3\" = {branch} ] || [ \"$6\" = https://github.com/o/r/pull/10 ]; }}; then echo '{{\"state\":\"MERGED\",\"url\":\"https://github.com/o/r/pull/10\",\"number\":10,\"title\":\"Merged it\",\"headRefName\":\"{branch}\",\"baseRefName\":\"main\",\"headRefOid\":\"{head}\"}}'; exit 0; fi\nexit 1"
             ),
         );
         (st, repo, id, wt, gh)
@@ -2446,7 +2528,9 @@ mod tests {
     #[test]
     fn merge_cleanup_leaves_a_card_holding_no_branch_pr_alone() {
         let _g = GH_ENV.lock().unwrap();
-        for held_prs in [&[][..], &[("https://github.com/o/r/pull/10", "fix/it")][..]] {
+        // Another branch's PR is one `gh` doesn't view as the card's (#12, not
+        // #10): the poll's view of it by URL (F5.3) fails and changes nothing.
+        for held_prs in [&[][..], &[("https://github.com/o/r/pull/12", "fix/it")][..]] {
             let (st, repo, id, wt, gh) = merged_card(held_prs);
             let before = held(&st, &id);
             unsafe { std::env::set_var("TABSH_GH", &gh) };
@@ -2578,5 +2662,413 @@ mod tests {
             )
             .unwrap();
         assert_eq!(rows, 0, "the poll added a row for a deleted card");
+    }
+
+    /// A `gh` logged in to github.com that views each `(url, answer)` by its
+    /// URL: `Some(state)` answers that PR in that state (`OPEN`, `MERGED`,
+    /// `CLOSED`), titled `Title <n>` from `head/<n>`; `None` fails as `gh`
+    /// does on a network error. Any other view fails too.
+    fn url_gh(dir: &std::path::Path, views: &[(&str, Option<&str>)]) -> std::path::PathBuf {
+        let mut body = String::from(
+            "for last; do :; done\n\
+             if [ \"$1\" = auth ] && [ \"$2\" = status ]; then [ \"$last\" = github.com ] && exit 0; exit 1; fi\n\
+             case \"$last\" in\n",
+        );
+        for (url, answer) in views {
+            let n = crate::sessions::pr_number(url);
+            body += &match answer {
+                Some(state) => format!(
+                    "  {url}) echo '{{\"state\":\"{state}\",\"url\":\"{url}\",\"number\":{n},\"title\":\"Title {n}\",\"headRefName\":\"head/{n}\",\"baseRefName\":\"main\",\"headRefOid\":\"abc\"}}'; exit 0;;\n"
+                ),
+                None => format!("  {url}) echo 'HTTP 502: Bad Gateway' >&2; exit 1;;\n"),
+            };
+        }
+        body += "esac\necho 'GraphQL: Could not resolve to a PullRequest' >&2\nexit 1";
+        fake_gh(dir, &body).0
+    }
+
+    /// The PRs `gh pr view` was asked for, in order: the URL or branch named
+    /// last in each call.
+    fn viewed(dir: &std::path::Path) -> Vec<String> {
+        let log = std::fs::read_to_string(dir.join("gh.log")).unwrap_or_default();
+        log.split("---\n")
+            .filter(|call| call.starts_with("pr\nview\n"))
+            .filter_map(|call| call.lines().last().map(str::to_owned))
+            .collect()
+    }
+
+    /// A plain card holding each `(url, state)`, titled "Held" from `fix/it`.
+    fn plain_card_holding(st: &AppState, held: &[(&str, &str)]) -> String {
+        let db = st.db.lock().unwrap();
+        let id = store::insert_card(&db, &store::NewCard::default())
+            .unwrap()
+            .id;
+        for (url, state) in held {
+            let pr = crate::sessions::CardPr {
+                url: (*url).into(),
+                number: crate::sessions::pr_number(url),
+                title: "Held".into(),
+                head: "fix/it".into(),
+                state: (*state).into(),
+            };
+            assert!(store::add_pr(&db, &id, &pr).unwrap());
+        }
+        id
+    }
+
+    /// One poll (`check_merged_cleanups`), as a session sync runs it, with
+    /// `gh` as the `gh`.
+    fn poll(st: &AppState, gh: &std::path::Path) {
+        unsafe { std::env::set_var("TABSH_GH", gh) };
+        check_merged_cleanups(st);
+        unsafe { std::env::remove_var("TABSH_GH") };
+    }
+
+    fn states(st: &AppState, id: &str) -> Vec<(String, String)> {
+        held(st, id).into_iter().map(|p| (p.url, p.state)).collect()
+    }
+
+    /// F5.1, F5.2: a plain card's open PR, merged or closed on GitHub, takes
+    /// that state, title and head on the next poll, and every page is told.
+    fn a_plain_cards_open_pr_takes_the_state_gh_reports(gh_state: &str, want: &str) {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let url = "https://github.com/o/r/pull/7";
+        let id = plain_card_holding(&st, &[(url, "open")]);
+        let gh = url_gh(&dir, &[(url, Some(gh_state))]);
+        let mut events = st.events.subscribe();
+        poll(&st, &gh);
+        let want_pr = crate::sessions::CardPr {
+            url: url.into(),
+            number: 7,
+            title: "Title 7".into(),
+            head: "head/7".into(),
+            state: want.into(),
+        };
+        assert_eq!(held(&st, &id), std::slice::from_ref(&want_pr));
+        let log = std::fs::read_to_string(dir.join("gh.log")).unwrap();
+        // A stored URL reaches `gh` as data, never as an option or a shell word.
+        assert!(
+            log.contains(&format!("--\n{url}\n")),
+            "viewed by its URL, one argv entry after `--`: {log}"
+        );
+        let ev = loop {
+            match events.try_recv().expect("a pr event") {
+                BoardEvent::Pr { pr } => break pr,
+                _ => continue,
+            }
+        };
+        assert_eq!(ev.session, id);
+        assert_eq!(ev.prs, [want_pr]);
+        assert_eq!(ev.pr_state, want);
+    }
+
+    #[test]
+    fn the_poll_marks_a_plain_cards_merged_pr_merged_and_tells_every_page() {
+        a_plain_cards_open_pr_takes_the_state_gh_reports("MERGED", "merged");
+    }
+
+    #[test]
+    fn the_poll_marks_a_plain_cards_closed_pr_closed_and_tells_every_page() {
+        a_plain_cards_open_pr_takes_the_state_gh_reports("CLOSED", "closed");
+    }
+
+    /// F5.3: a plain card's merged and closed PRs are not viewed (`gh` would
+    /// answer them reopened); only its open one is.
+    #[test]
+    fn the_poll_views_a_plain_cards_open_prs_only() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let (open, merged, closed) = (
+            "https://github.com/o/r/pull/1",
+            "https://github.com/o/r/pull/2",
+            "https://github.com/o/r/pull/3",
+        );
+        let id = plain_card_holding(
+            &st,
+            &[(merged, "merged"), (open, "open"), (closed, "closed")],
+        );
+        let gh = url_gh(
+            &dir,
+            &[
+                (open, Some("MERGED")),
+                (merged, Some("OPEN")),
+                (closed, Some("OPEN")),
+            ],
+        );
+        poll(&st, &gh);
+        assert_eq!(viewed(&dir), [open]);
+        assert_eq!(
+            states(&st, &id),
+            [
+                (merged.to_owned(), "merged".to_owned()),
+                (open.to_owned(), "merged".to_owned()),
+                (closed.to_owned(), "closed".to_owned())
+            ]
+        );
+    }
+
+    /// F5.3: a worktree card keeping its worktree has its branch PR retried by
+    /// merge cleanup (by branch, as today), whether stored open or merged, and its
+    /// other open PRs viewed by URL; its other merged PRs are not viewed, and
+    /// no PR is viewed twice.
+    #[test]
+    fn the_poll_retries_a_kept_worktrees_branch_pr_and_views_its_other_open_prs() {
+        let _g = GH_ENV.lock().unwrap();
+        // Stored open (the usual case) or already merged (a kept worktree).
+        for branch_state in ["open", "merged"] {
+            let (open, settled) = (
+                "https://github.com/o/r/pull/11",
+                "https://github.com/o/r/pull/12",
+            );
+            let (st, _repo, id, wt, merged_gh) = merged_card(&[
+                ("https://github.com/o/r/pull/10", "BRANCH"),
+                (open, "fix/it"),
+                (settled, "fix/it"),
+            ]);
+            let branch = format!("tabsh/{id}");
+            {
+                let db = st.db.lock().unwrap();
+                for (url, state) in [
+                    ("https://github.com/o/r/pull/10", branch_state),
+                    (settled, "merged"),
+                ] {
+                    db.execute(
+                        "UPDATE card_prs SET state = ?1 WHERE url = ?2",
+                        [state, url],
+                    )
+                    .unwrap();
+                }
+            }
+            let dir = merged_gh.parent().unwrap().to_owned();
+            // By branch, `merged_card`'s answer (#10 merged); by URL, #11 closed.
+            let by_branch = std::fs::read_to_string(&merged_gh).unwrap();
+            let by_branch = by_branch
+                .lines()
+                .find(|l| l.starts_with("if [ \"$2\" = view ]"))
+                .unwrap();
+            let gh = url_gh(&dir, &[(open, Some("CLOSED")), (settled, Some("OPEN"))]);
+            let script = std::fs::read_to_string(&gh).unwrap().replacen(
+                "case ",
+                &format!("{by_branch}\ncase "),
+                1,
+            );
+            std::fs::write(&gh, script).unwrap();
+            std::fs::write(dir.join("gh.log"), "").unwrap();
+            poll(&st, &gh);
+            // The branch view names the branch right after `view`; its last argv
+            // entry is the `--json` fields.
+            let log = std::fs::read_to_string(dir.join("gh.log")).unwrap();
+            assert!(log.contains(&format!("view\n{branch}\n")), "{log}");
+            assert_eq!(
+                viewed(&dir).len(),
+                2,
+                "{branch_state}: one view each: {log}"
+            );
+            assert!(
+                !log.contains(settled),
+                "a merged PR from another branch: {log}"
+            );
+            assert!(
+                !log.contains("https://github.com/o/r/pull/10"),
+                "the branch PR is viewed by branch only: {log}"
+            );
+            assert!(!wt.exists(), "the kept worktree was retried and removed");
+            let got: Vec<(String, String)> = states(&st, &id);
+            assert_eq!(
+                got[0],
+                (
+                    "https://github.com/o/r/pull/10".to_owned(),
+                    "merged".to_owned()
+                ),
+                "{branch_state}: the branch view refreshes the branch PR"
+            );
+            assert_eq!(got[1], (open.to_owned(), "closed".to_owned()));
+            assert_eq!(got[2], (settled.to_owned(), "merged".to_owned()));
+        }
+    }
+
+    /// F5.3 with F6.4: a worktree card holding only another branch's PR has
+    /// it viewed by URL like any open PR; that it merged refreshes its row and
+    /// is no reason to clean up the card's worktree or branch.
+    #[test]
+    fn another_branchs_merged_pr_is_refreshed_and_leaves_the_worktree() {
+        let _g = GH_ENV.lock().unwrap();
+        let other = "https://github.com/o/r/pull/12";
+        let (st, repo, id, wt, merged_gh) = merged_card(&[(other, "fix/it")]);
+        let dir = merged_gh.parent().unwrap().to_owned();
+        let gh = url_gh(&dir, &[(other, Some("MERGED"))]);
+        poll(&st, &gh);
+        assert_eq!(viewed(&dir), [other]);
+        assert_eq!(states(&st, &id), [(other.to_owned(), "merged".to_owned())]);
+        assert!(wt.is_dir(), "the worktree stays");
+        assert!(branch_exists(&repo, &format!("tabsh/{id}")));
+    }
+
+    /// F5.3: a worktree card's open branch PR that merge cleanup's branch view
+    /// did not answer (the branch's PR is now another one, #10) is viewed by
+    /// its URL, so a closed one doesn't stay Open; the worktree stays.
+    #[test]
+    fn an_open_branch_pr_the_branch_view_misses_is_viewed_by_url() {
+        let _g = GH_ENV.lock().unwrap();
+        let held = "https://github.com/o/r/pull/11";
+        let (st, repo, id, wt, merged_gh) = merged_card(&[(held, "BRANCH")]);
+        let dir = merged_gh.parent().unwrap().to_owned();
+        let by_branch = std::fs::read_to_string(&merged_gh).unwrap();
+        let by_branch = by_branch
+            .lines()
+            .find(|l| l.starts_with("if [ \"$2\" = view ]"))
+            .unwrap();
+        let gh = url_gh(&dir, &[(held, Some("CLOSED"))]);
+        let script = std::fs::read_to_string(&gh).unwrap().replacen(
+            "case ",
+            &format!("{by_branch}\ncase "),
+            1,
+        );
+        std::fs::write(&gh, script).unwrap();
+        poll(&st, &gh);
+        assert_eq!(states(&st, &id), [(held.to_owned(), "closed".to_owned())]);
+        assert!(wt.is_dir(), "the worktree stays");
+        assert!(branch_exists(&repo, &format!("tabsh/{id}")));
+    }
+
+    /// F5.4: a failed view is logged, naming the card, the PR and `gh`'s reason.
+    #[test]
+    fn a_failed_view_is_logged() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let url = "https://github.com/o/r/pull/7";
+        let id = plain_card_holding(&st, &[(url, "open")]);
+        let gh = url_gh(&dir, &[(url, None)]);
+        POLL_LOG.with(|l| l.borrow_mut().clear());
+        poll(&st, &gh);
+        let logged = POLL_LOG.with(|l| l.borrow().clone());
+        assert!(
+            logged
+                .iter()
+                .any(|m| m.contains(&id) && m.contains(url) && m.contains("HTTP 502")),
+            "{logged:?}"
+        );
+    }
+
+    /// F5.3: a view refreshes only the row it viewed; when `gh` reports
+    /// another PR's URL for it, nothing changes.
+    #[test]
+    fn a_url_view_answering_another_pr_changes_nothing() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let (asked, other) = (
+            "https://github.com/o/r/pull/7",
+            "https://github.com/o/r/pull/8",
+        );
+        let id = plain_card_holding(&st, &[(asked, "open"), (other, "open")]);
+        // Viewing #7 answers #8 merged; viewing #8 itself fails.
+        let gh = url_gh(&dir, &[(asked, Some("MERGED")), (other, None)]);
+        let script = std::fs::read_to_string(&gh).unwrap().replacen(
+            &format!("\"url\":\"{asked}\""),
+            &format!("\"url\":\"{other}\""),
+            1,
+        );
+        std::fs::write(&gh, script).unwrap();
+        poll(&st, &gh);
+        assert_eq!(
+            states(&st, &id),
+            [
+                (asked.to_owned(), "open".to_owned()),
+                (other.to_owned(), "open".to_owned())
+            ]
+        );
+    }
+
+    /// As attach does, the poll views a PR only on a host `gh` is logged in
+    /// to, so `gh` never sends `GH_ENTERPRISE_TOKEN` to another host. Such a
+    /// PR is a failed view (F5.4): the card is not stamped.
+    #[test]
+    fn the_poll_views_no_pr_on_a_host_gh_is_not_logged_in_to() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let url = "https://ghe.example/o/r/pull/7";
+        let id = plain_card_holding(&st, &[(url, "open")]);
+        let gh = url_gh(&dir, &[(url, Some("MERGED"))]);
+        poll(&st, &gh);
+        assert!(viewed(&dir).is_empty(), "{:?}", viewed(&dir));
+        assert_eq!(states(&st, &id), [(url.to_owned(), "open".to_owned())]);
+        assert!(!st.merge_cleanup_at.lock().unwrap().contains_key(&id));
+    }
+
+    /// F5.4: `gh` fails viewing one PR: the card's other PR and the other
+    /// cards are still checked, and that card is not stamped, so the next
+    /// sync views it again while the stamped card waits out its throttle.
+    #[test]
+    fn a_failed_view_leaves_the_card_unstamped_and_the_rest_checked() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let (fails, merges, closes) = (
+            "https://github.com/o/r/pull/7",
+            "https://github.com/o/r/pull/8",
+            "https://github.com/o/r/pull/9",
+        );
+        let a = plain_card_holding(&st, &[(fails, "open"), (merges, "open")]);
+        let b = plain_card_holding(&st, &[(closes, "open")]);
+        let gh = url_gh(
+            &dir,
+            &[
+                (fails, None),
+                (merges, Some("MERGED")),
+                (closes, Some("CLOSED")),
+            ],
+        );
+        poll(&st, &gh);
+        assert_eq!(viewed(&dir), [fails, merges, closes]);
+        assert_eq!(
+            states(&st, &a),
+            [
+                (fails.to_owned(), "open".to_owned()),
+                (merges.to_owned(), "merged".to_owned())
+            ]
+        );
+        assert_eq!(states(&st, &b), [(closes.to_owned(), "closed".to_owned())]);
+        {
+            let stamped = st.merge_cleanup_at.lock().unwrap();
+            assert!(!stamped.contains_key(&a), "a failed view must not stamp");
+            assert!(stamped.contains_key(&b));
+        }
+        poll(&st, &gh);
+        assert_eq!(
+            viewed(&dir)[3..],
+            [fails],
+            "the next sync retries the failed card, its open PRs only"
+        );
+    }
+
+    /// The throttle rule: a sync while a card holds nothing to view neither
+    /// views nor stamps it, so a PR attached afterwards is viewed by the very
+    /// next sync rather than five minutes later.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_sync_before_the_attach_does_not_hold_off_the_poll() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let url = "https://github.com/o/r/pull/7";
+        let id = plain_card_holding(&st, &[]);
+        let gh = url_gh(&dir, &[(url, Some("OPEN"))]);
+        poll(&st, &gh);
+        assert!(viewed(&dir).is_empty());
+        assert!(!st.merge_cleanup_at.lock().unwrap().contains_key(&id));
+
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let (code, body) = attach(&st, &id, url).await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::OK, "{body}");
+        url_gh(&dir, &[(url, Some("MERGED"))]);
+        poll(&st, &gh);
+        assert_eq!(states(&st, &id), [(url.to_owned(), "merged".to_owned())]);
     }
 }

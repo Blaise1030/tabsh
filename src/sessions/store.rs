@@ -386,6 +386,25 @@ pub(crate) fn update_pr(db: &Connection, id: &str, pr: &CardPr) -> rusqlite::Res
     Ok(n > 0)
 }
 
+/// The cards the merge-state poll visits, in tab order, with their PRs: those
+/// holding a PR it views (F5.3), an open one, or a worktree card's branch PR
+/// while the card still has its worktree. A card holding only merged or
+/// closed PRs is not visited, so it is not stamped either (the throttle rule).
+pub(crate) fn cards_to_poll(db: &Connection) -> rusqlite::Result<Vec<SessionInfo>> {
+    let mut cards = db
+        .prepare(&format!(
+            "SELECT {INFO_COLUMNS} FROM sessions WHERE parent IS NULL
+             AND EXISTS (SELECT 1 FROM card_prs WHERE card_prs.session_id = sessions.id
+                 AND (card_prs.state = 'open'
+                      OR (sessions.worktree_path IS NOT NULL AND card_prs.head = sessions.branch)))
+             ORDER BY position"
+        ))?
+        .query_map([], info_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    with_prs(db, &mut cards)?;
+    Ok(cards)
+}
+
 /// Drops the row card `id` holds for `url`. `true` when it held one.
 pub(crate) fn remove_pr(db: &Connection, id: &str, url: &str) -> rusqlite::Result<bool> {
     let n = db.execute(
@@ -968,6 +987,73 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM card_prs", [], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 1);
+    }
+
+    // F5.3, the throttle rule: the poll visits a card only when it holds a PR
+    // to view: an open one, or a worktree card's branch PR while the card
+    // still has its worktree. A merged or closed PR alone is not viewed.
+    #[test]
+    fn the_poll_visits_only_cards_holding_a_pr_to_view() {
+        let db = open_db(":memory:").unwrap();
+        let card = |name: &'static str, worktree: Option<&'static str>, branch| {
+            insert_card(
+                &db,
+                &NewCard {
+                    name: Some(name),
+                    worktree_path: worktree,
+                    branch,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
+        };
+        let none = card("none", None, None);
+        let open = card("open", None, None);
+        add_pr(&db, &open, &pr("https://github.com/o/r/pull/1", "merged")).unwrap();
+        add_pr(&db, &open, &pr("https://github.com/o/r/pull/2", "open")).unwrap();
+        let settled = card("settled", None, None);
+        add_pr(
+            &db,
+            &settled,
+            &pr("https://github.com/o/r/pull/3", "merged"),
+        )
+        .unwrap();
+        add_pr(
+            &db,
+            &settled,
+            &pr("https://github.com/o/r/pull/4", "closed"),
+        )
+        .unwrap();
+        // A kept worktree: its merged branch PR is retried.
+        let kept = card("kept", Some("/wt/kept"), Some("tabsh/kept"));
+        let branch_pr = CardPr {
+            head: "tabsh/kept".into(),
+            ..pr("https://github.com/o/r/pull/5", "merged")
+        };
+        add_pr(&db, &kept, &branch_pr).unwrap();
+        // A worktree card's merged PR from another branch is not viewed.
+        let other = card("other", Some("/wt/other"), Some("tabsh/other"));
+        add_pr(&db, &other, &pr("https://github.com/o/r/pull/6", "merged")).unwrap();
+        // Its worktree cleared after the merge: nothing left to retry.
+        let cleared = card("cleared", None, Some("fix/it"));
+        add_pr(
+            &db,
+            &cleared,
+            &pr("https://github.com/o/r/pull/7", "merged"),
+        )
+        .unwrap();
+
+        let visited: Vec<(String, usize)> = cards_to_poll(&db)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.id, c.prs.len()))
+            .collect();
+        assert_eq!(
+            visited,
+            [(open, 2), (kept, 1)],
+            "none {none}, settled {settled}, other {other}, cleared {cleared}"
+        );
     }
 
     // Attach checks the card first, but it may be deleted while gh runs.
