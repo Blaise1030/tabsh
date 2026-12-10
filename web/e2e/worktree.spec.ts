@@ -1195,13 +1195,19 @@ test('files start closed with a gap between headers, and one button expands or c
     await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
     await expect(drawn('f.txt')).toHaveCount(0);
 
-    // C6: while any file is closed the button expands; pressing it opens every file.
+    // C6: while any file is closed the button expands; it sits just before the count, and
+    // its icon is another than Collapse all's.
     await expect(expandAll).toHaveAttribute('title', 'Expand all files');
+    expect(await expandAll.evaluate((el) => el.nextElementSibling?.textContent)).toMatch(/^\d+ \/ \d+ viewed$/);
+    const iconOf = (button: Locator) => button.locator('svg').evaluate((el) => el.innerHTML);
+    const expandIcon = await iconOf(expandAll);
+    // Pressing it opens every file.
     await expandAll.click();
     await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'true');
     await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
     await expect(diffLine(changeRow(page, 'b.txt'), 'change-addition')).toHaveText('bee');
     await expect(collapseAll).toHaveAttribute('title', 'Collapse all files');
+    expect(await iconOf(collapseAll)).not.toBe(expandIcon);
     // C7: one chevron still closes its file alone, and the button expands again.
     await chevron('b.txt').click();
     await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
@@ -1223,7 +1229,22 @@ test('files start closed with a gap between headers, and one button expands or c
     await expect(viewed('b.txt')).toBeChecked({ timeout: 20_000 });
     await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
     await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
-    // C5: a stale tick is cleared and the file stays closed.
+    // C6: Expand all opens the ticked file too, and then reads Collapse all.
+    await expandAll.click();
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(diffLine(changeRow(page, 'b.txt'), 'change-addition')).toHaveText('bee');
+    await expect(viewed('b.txt')).toBeChecked();
+    await expect(collapseAll).toBeVisible();
+    // C6: it set each file's choice as a chevron would: Refresh keeps them open, and a
+    // tick then an untick closes that file alone.
+    await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'true');
+    await viewed('f.txt').check();
+    await viewed('f.txt').uncheck();
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'true');
+    // C5: a stale tick is cleared and the file closes, though it was open.
     writeFileSync(path.join(wt, 'b.txt'), 'bee\nmore\n');
     await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
     await expect(viewed('b.txt')).not.toBeChecked({ timeout: 20_000 });

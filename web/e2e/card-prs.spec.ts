@@ -758,7 +758,14 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     await expect(head).toContainText('#8');
     await expect(head).toContainText('PR 8');
     await expect(head.getByRole('link', { name: 'Open pull request #8 on GitHub', exact: true })).toHaveAttribute('href', pr(8));
-    await expandAll.click({ timeout: 20_000 });
+    // Expand all on #7 opened #7's files only: #8's start closed.
+    await expect(fileRow(8, 'docs.md').getByRole('button', { name: 'Diff of docs.md', exact: true })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+      { timeout: 20_000 },
+    );
+    await expect(files(8).locator('diffs-container')).toHaveCount(0);
+    await expandAll.click();
     await expect(diffLine(fileRow(8, 'docs.md'), 'change-addition')).toHaveText('# Docs', { timeout: 20_000 });
     await expect(files(8).getByRole('listitem')).toHaveCount(1);
     await expect(files(7)).toHaveCount(0);
@@ -1059,7 +1066,8 @@ test("a plain card's PR preview remembers Viewed per PR and clears it when the f
     expect(more.code, more.stderr).toBe(0);
     await body.getByRole('button', { name: /^Open #8\b/ }).click();
     await expect(chevron(8, 'src/app.ts')).toHaveAttribute('aria-expanded', 'false', { timeout: 20_000 });
-    await expect(viewed(8, 'src/app.ts')).toBeEnabled();
+    await chevron(8, 'src/app.ts').click();
+    await expect(fileRow(8, 'src/app.ts').locator('[data-line]').first()).toBeVisible({ timeout: 20_000 });
     await expect(viewed(8, 'src/app.ts')).not.toBeChecked();
     await expect(count).toHaveText('0 / 5 viewed');
 
