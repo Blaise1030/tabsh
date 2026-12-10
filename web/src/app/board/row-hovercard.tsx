@@ -14,6 +14,8 @@ import type { JSX } from '@solidjs/web';
 import { createMemo, For, onCleanup, Show } from 'solid-js';
 import { createHoverCardController, HoverCard, HoverCardContent } from '../kit/hover-card.tsx';
 import { cn } from '../kit/utils.ts';
+import type { Place } from '../nav/place.ts';
+import { go } from '../nav/router.ts';
 import type { Session } from '../sessions/store.ts';
 import { tagBadge } from '../sessions/tags.tsx';
 import { providerIcon } from '../ui/icons.tsx';
@@ -25,6 +27,22 @@ import { now, PrBadges, ProjectBadge, STATUS_TEXT, StatusGlyph } from './view.ts
 export const rowHover = createHoverCardController<Session>();
 
 const NOTE = 'm-0 text-[.75rem] wrap-anywhere whitespace-pre-wrap';
+
+// How a card's Pull requests tab opens, with `place` (the board's drawer):
+// the panel's `openPrTab`, handed over by main.ts, as the board sits below the
+// panel. Until then, the place alone.
+type OpenPrTab = (card: string, place: Partial<Place>) => void;
+let openPrTab: OpenPrTab = (card, place) => go({ ...place, tab: card, panel: 'pr' });
+export function setOpenPrTab(open: OpenPrTab): void {
+  openPrTab = open;
+}
+
+// A PR badge's plain click: the card opens (as a row's click opens it) on its
+// Pull requests tab, and the hovercard closes.
+function openPrs(id: string): void {
+  rowHover.close();
+  openPrTab(id, { drawer: true });
+}
 
 function Field(props: { name: string; children: JSX.Element }): JSX.Element {
   return (
@@ -78,7 +96,7 @@ function RowDetails(props: { session: Session }): JSX.Element {
         </Show>
         <Show when={card().prs.length}>
           <Field name="PRs">
-            <PrBadges prs={card().prs} />
+            <PrBadges prs={card().prs} onOpen={() => openPrs(s.id)} />
           </Field>
         </Show>
         <Show when={s.tags().length}>

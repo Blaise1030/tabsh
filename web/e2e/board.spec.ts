@@ -1199,6 +1199,213 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   await expect(card(page, 'Row me').locator('a.pr-badge')).toHaveText('#7 Open');
 });
 
+// A PR in a row's hovercard (#394): a plain click on its badge opens the
+// card on its Pull requests tab; ⌘-click, Ctrl-click, middle-click or its ↗
+// opens the PR on GitHub. A column card's badge still opens GitHub.
+test("a PR in a row's hovercard opens its Pull requests tab", async ({ page, daemon, project }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1100, height: 640 });
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers,
+    data: { name: 'PR row', command: 'true', cwd: project },
+  });
+  expect(made.status()).toBe(200);
+  const { id } = (await made.json()) as { id: string };
+  const other = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers,
+    data: { name: 'Other row', command: 'true', cwd: project },
+  });
+  expect(other.status()).toBe(200);
+  // Two attached PRs, as the daemon lists them (as card-prs.spec.ts's do).
+  const PRS = [
+    { url: 'https://github.com/example/repo/pull/7', number: 7, title: 'Fix it', head: 'fix/it', state: 'open' },
+    { url: 'https://github.com/example/repo/pull/8', number: 8, title: '', head: 'docs/it', state: 'merged' },
+    // Past three, where a column card folds the rest into "+N".
+    { url: 'https://github.com/example/repo/pull/3', number: 3, title: 'Old', head: 'old/it', state: 'closed' },
+    { url: 'https://github.com/example/repo/pull/9', number: 9, title: 'More', head: 'more/it', state: 'open' },
+  ];
+  await page.route('**/api/sessions', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const res = await route.fetch();
+    const sessions = (await res.json()) as Record<string, unknown>[];
+    for (const s of sessions) if (s.id === id) s.prs = PRS;
+    await route.fulfill({ response: res, json: sessions });
+  });
+  // GitHub, for the pages a badge opens.
+  await page.context().route('https://github.com/**', (route) => route.fulfill({ body: 'a PR' }));
+  await openApp(page, daemon);
+  await boardAlone(page);
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toContainClass('list');
+
+  const row = card(page, 'PR row');
+  const hovercard = page.locator('.row-hovercard');
+  const prs = hovercard.locator('dt:text-is("PRs") + dd');
+  const frame = page.locator('#frame');
+  const hover = async () => {
+    const size = page.viewportSize()!;
+    await page.mouse.move(size.width - 10, size.height - 10);
+    await row.locator('.card-title').hover();
+    await expect(hovercard).toBeVisible();
+  };
+  // Opens a new page by `act`, and checks it is at `url` and this page
+  // stayed where it was, with no card opened under the hovercard. A ⌘-click
+  // or middle-click opens a background tab, which headless Chromium doesn't
+  // load: there the checks are that a page opened and the click (or
+  // auxclick) on the link to `url` was left to the browser.
+  const opensGitHub = async (url: string, act: () => Promise<void>, background = false) => {
+    const was = page.url();
+    await page.evaluate(() => {
+      const w = window as unknown as { clicked?: { href?: string; prevented: boolean } };
+      w.clicked = undefined;
+      const seen = (e: Event) =>
+        setTimeout(() => {
+          w.clicked = { href: (e.target as Element).closest('a')?.href, prevented: e.defaultPrevented };
+        });
+      addEventListener('click', seen, { capture: true, once: true });
+      addEventListener('auxclick', seen, { capture: true, once: true });
+    });
+    const popup = page.context().waitForEvent('page', { timeout: 5_000 });
+    await act();
+    const tab = await popup;
+    if (background) {
+      expect(await page.evaluate(() => (window as unknown as { clicked?: unknown }).clicked)).toEqual({
+        href: url,
+        prevented: false,
+      });
+    } else await expect(tab).toHaveURL(url);
+    await tab.close();
+    expect(page.url()).toBe(was);
+    await expect(frame).toBeHidden();
+  };
+
+  // F4.1: one badge per PR (none folds into "+N"), in added order, each
+  // `#<n> <State>` in its state colour, followed by a ↗ named for GitHub.
+  await hover();
+  const badges = prs.locator('a.pr-badge');
+  await expect(badges).toHaveText(['#7 Open', '#8 Merged', '#3 Closed', '#9 Open']);
+  await expect(prs.locator('.pr-more')).toHaveCount(0);
+  for (const [i, state] of ['open', 'merged', 'closed', 'open'].entries()) {
+    await expect(badges.nth(i)).toHaveAttribute('data-state', state);
+  }
+  // The state colours: three different ones, the two open badges alike, and
+  // each ↗ in its badge's.
+  const colours = (l: typeof badges) =>
+    l.evaluateAll((els) => els.map((el) => `${getComputedStyle(el).color} on ${getComputedStyle(el).backgroundColor}`));
+  const hovercardColours = await colours(badges);
+  expect(new Set(hovercardColours.slice(0, 3)).size).toBe(3);
+  expect(hovercardColours[3]).toBe(hovercardColours[0]);
+  expect(await colours(prs.getByRole('link', { name: /on GitHub$/ }))).toEqual(hovercardColours);
+  for (const pr of PRS) {
+    const out = prs.getByRole('link', { name: `Open #${pr.number} on GitHub`, exact: true });
+    await expect(out).toHaveText('↗');
+    await expect(out).toHaveAttribute('href', pr.url);
+  }
+  expect(
+    await prs.evaluate((dd) => [...dd.querySelectorAll('a')].map((a) => a.getAttribute('aria-label') ?? a.textContent)),
+  ).toEqual(PRS.flatMap((p, i) => [['#7 Open', '#8 Merged', '#3 Closed', '#9 Open'][i], `Open #${p.number} on GitHub`]));
+
+  // F4.3, F4.5: ⌘-click (Ctrl-click off macOS) and middle-click on a label
+  // open GitHub; the app doesn't move.
+  await opensGitHub(PRS[0].url, () => badges.nth(0).click({ modifiers: ['ControlOrMeta'] }), true);
+  await hover();
+  await opensGitHub(PRS[1].url, () => badges.nth(1).click({ button: 'middle' }), true);
+  // The other of ⌘ and Ctrl, which this platform's real click can't send
+  // (Ctrl-click on macOS is a right click): the label leaves that click to
+  // the browser too.
+  await hover();
+  const was = page.url();
+  const otherKey = process.platform === 'darwin' ? { ctrlKey: true } : { metaKey: true };
+  const prevented = await badges.nth(0).evaluate((a, mods) => {
+    let seen: boolean | null = null;
+    // Runs after the label's own listener (added later, on the same link):
+    // what that left, and then the link isn't followed.
+    a.addEventListener(
+      'click',
+      (e) => {
+        seen = e.defaultPrevented;
+        e.preventDefault();
+      },
+      { once: true },
+    );
+    a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...mods }));
+    return seen;
+  }, otherKey);
+  expect(prevented).toBe(false);
+  await page.waitForTimeout(300);
+  expect(page.url()).toBe(was);
+  await expect(frame).toBeHidden();
+  // F4.4, F4.5: the ↗ opens GitHub too.
+  await hover();
+  await opensGitHub(PRS[1].url, () => prs.getByRole('link', { name: 'Open #8 on GitHub', exact: true }).click());
+  // F4.5: a drag starting on a badge doesn't drag the row. (The badge sits
+  // outside the row, so none of its events reach it; a real mouse drag of a
+  // link hangs Playwright, so the drag is dispatched.)
+  await hover();
+  expect(await row.evaluate((r) => r.contains(document.querySelector('.row-hovercard a.pr-badge')))).toBe(false);
+  await badges.nth(0).dispatchEvent('dragstart');
+  await expect(row).not.toContainClass('dragging');
+  await expect(frame).toBeHidden();
+  expect(page.url()).toBe(was);
+
+  // F4.2: a plain click on a label opens the card with its Pull requests tab
+  // selected and on screen, and the hovercard closes: from another card in
+  // the drawer, with the panel closed.
+  const panelButton = page.getByRole('button', { name: 'Panel', exact: true }).locator('visible=true');
+  await card(page, 'Other row').click();
+  await expect(page.locator('#frame .drawer-title')).toContainText('Other row');
+  // (The Panel button shows the panel only while the card has a tab in it.)
+  await openExplorer(page);
+  await expect(panelButton).toHaveAttribute('aria-pressed', 'true');
+  await panelButton.click();
+  await expect(panelButton).toHaveAttribute('aria-pressed', 'false');
+  await hover();
+  await badges.nth(1).click();
+  await expect(hovercard).toHaveCount(0);
+  await expect(page.locator('#frame .drawer-title')).toContainText('PR row');
+  const tab = page.locator('#panel').getByRole('tab', { name: '4 PRs', exact: true });
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#pr')).toBeVisible();
+  await expect(page.locator('#pr')).toContainText('#8');
+  expect(context(page)).toEqual({ tab: id, panel: 'pr' });
+
+  // On a phone-sized window the tab has the screen, from another card too.
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.locator('#drawer-close').click();
+  await expect(frame).toBeHidden();
+  await card(page, 'Other row').click();
+  await expect(page.locator('#frame .drawer-title')).toContainText('Other row');
+  await page.locator('#drawer-close').click();
+  await expect(frame).toBeHidden();
+  await hover();
+  await badges.nth(0).click();
+  await expect(hovercard).toHaveCount(0);
+  await expect(page.locator('#pr')).toBeVisible();
+  await expect(page.locator('#pr')).toContainText('#7');
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  expect(context(page)).toEqual({ tab: id, panel: 'pr' });
+  await page.setViewportSize({ width: 1100, height: 640 });
+  await page.locator('#drawer-close').click();
+  await expect(frame).toBeHidden();
+
+  // F4.6: a column card's badge still opens GitHub on a plain click. Its
+  // badges are drawn as the hovercard's (F4.1: "as PrBadges draws today").
+  await page.keyboard.press(BOARD_KEY); // Focus
+  await page.keyboard.press(BOARD_KEY); // columns
+  await expect(page.locator('#board')).not.toContainClass('list');
+  const column = card(page, 'PR row');
+  await expect(column.getByRole('link', { name: /on GitHub$/ })).toHaveCount(0);
+  expect(await colours(column.locator('a.pr-badge'))).toEqual(hovercardColours.slice(0, 3));
+  await opensGitHub(PRS[0].url, () => column.locator('a.pr-badge').first().click());
+});
+
+// The card and panel tab the page's address names.
+function context(page: Page): { tab: string | null; panel: string | null } {
+  const q = new URL(page.url()).searchParams;
+  return { tab: q.get('tab'), panel: q.get('panel') };
+}
+
 test("a card made from In progress's + starts its agent at once", async ({ page, daemon, project }) => {
   const mark = join(project, 'launched');
   await openApp(page, daemon);

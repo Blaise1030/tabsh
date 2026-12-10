@@ -399,23 +399,55 @@ function tagBox(tags: string[]): JSX.Element {
 
 // A card's PR badges, in added order, each a link to its PR in its state's
 // colour; past three, a "+N" mark whose title lists the rest (boardPrBadges).
-export function PrBadges(props: { prs: readonly CardPr[] }): JSX.Element {
-  const shown = createMemo(() => boardPrBadges(props.prs));
+// With `onOpen` (a row's hovercard) every PR has a badge, a plain click on
+// one calls `onOpen` instead of following the link (⌘-, Ctrl-, Shift- and
+// middle-click still open GitHub), and each badge ends in a ↗ that always
+// opens GitHub.
+export function PrBadges(props: { prs: readonly CardPr[]; onOpen?: () => void }): JSX.Element {
+  const shown = createMemo(() => boardPrBadges(props.prs, { all: !!props.onOpen }));
+  const onClick = (e: MouseEvent) => {
+    e.stopPropagation();
+    const open = props.onOpen;
+    if (!open || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    open();
+  };
   return (
     <>
       <For each={shown().badges}>
-        {(badge) => (
-          <a
-            class={PR_BADGE}
-            href={badge.url}
-            data-state={badge.state}
-            target="_blank"
-            rel="noopener noreferrer"
-            ref={listen('click', (e) => e.stopPropagation())}
-          >
-            {badge.label}
-          </a>
-        )}
+        {(badge) => {
+          const label = () => (
+            <a
+              class={cn(PR_BADGE, props.onOpen && 'rounded-r-none')}
+              href={badge.url}
+              data-state={badge.state}
+              target="_blank"
+              rel="noopener noreferrer"
+              ref={listen('click', onClick)}
+            >
+              {badge.label}
+            </a>
+          );
+          return (
+            <Show when={props.onOpen} fallback={label()}>
+              <span class="pr-badge-pair inline-flex flex-none">
+                {label()}
+                <a
+                  class={PR_GITHUB}
+                  href={badge.url}
+                  data-state={badge.state}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Open #${badge.number} on GitHub`}
+                  title="Open on GitHub"
+                  ref={listen('click', (e) => e.stopPropagation())}
+                >
+                  ↗
+                </a>
+              </span>
+            </Show>
+          );
+        }}
       </For>
       <Show when={shown().more}>
         {(more) => (
@@ -436,6 +468,13 @@ let agentIcons: () => boolean = () => false;
 // a step brighter, since the mark has no tint behind it.
 const PR_MARK =
   'row-pr-mark inline-flex flex-none items-center gap-0.5 tabular-nums [&_svg]:size-3 data-[state=closed]:text-[#be123c] dark:data-[state=closed]:text-[#fda4af] data-[state=merged]:text-[#6d28d9] dark:data-[state=merged]:text-[#c4b5fd] data-[state=open]:text-[#15803d] dark:data-[state=open]:text-[#86efac]';
+
+// A badge's ↗ in a row's hovercard: the badge's own tint and colour (PR_BADGE
+// without its marker class), joined to its right side by a hairline.
+const PR_GITHUB = cn(
+  PR_BADGE.replace(/^pr-badge /, ''),
+  'pr-github rounded-l-none border-l border-current/25 px-[.3rem] hover:underline',
+);
 
 // A card in the list layout and Focus: two lines that never wrap. First its
 // status glyph, project badge, title and age (and its agent, when the board

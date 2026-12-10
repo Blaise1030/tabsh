@@ -5,6 +5,7 @@ import { render } from '@solidjs/web';
 import { createRoot } from 'solid-js';
 import { initBoardEvents } from './board/events.ts';
 import { initNotify } from './board/notify.ts';
+import { setOpenPrTab } from './board/row-hovercard.tsx';
 import { initBoard, openTerminalOnPhone } from './board/view.tsx';
 import { deliverAgentText, focusAgentSurface } from './chat/deliver.ts';
 import { daemonFetch, waitForDaemon } from './daemon/client.ts';
@@ -15,7 +16,7 @@ import { initExplorer } from './explorer/explorer.ts';
 import { initFilePane, loadedPane } from './files/open.tsx';
 import { startRouter } from './nav/router.ts';
 import { initPalette } from './palette/init.ts';
-import { initPanel, restorePanel } from './panel/panel.tsx';
+import { initPanel, openPrTab, restorePanel } from './panel/panel.tsx';
 import { lastFileOf } from './panel/tabs.ts';
 import { initPwa } from './pwa/register.ts';
 import { initBell } from './sessions/bell.ts';
@@ -114,6 +115,7 @@ addEventListener('beforeunload', (e) => {
 createRoot(() => {
   initTabRouting();
   initPanel();
+  setOpenPrTab(openPrTab);
   initBell();
   initTabStrip();
   initTabLabels();
