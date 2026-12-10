@@ -165,6 +165,7 @@ test("a plain card's tab lists the PRs the CLI attached, and has no field to att
     await expect(body.getByRole('button', { name: 'Attach', exact: true })).toHaveCount(0);
     await expect(body).toContainText('No pull requests yet');
     await expect(body).toContainText('tabsh pr add <url>');
+    await expect(body).toContainText('Create PR');
     const rows = body.getByRole('list', { name: 'Pull requests', exact: true }).locator(':scope > li');
     await expect(rows).toHaveCount(0);
 
@@ -402,7 +403,8 @@ test('detach a PR', async ({ page }) => {
     await expect(badges).toHaveCount(1);
     await expect(badges.first()).toHaveAttribute('href', pr(8));
     // The PR on GitHub is untouched: gh was only asked who it is logged in as and to view.
-    // The tab reads the one PR left's diff on its own (#388): a read, left out here.
+    // The tab reads the one PR left's diff on its own (#388): a read, left out here, so
+    // the checks below would not see a diff fetch the × or `pr remove` made.
     const ghCalls = () =>
       readFileSync(path.join(ghDir, 'gh.log'), 'utf8')
         .trim()
@@ -686,6 +688,11 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     await expect(fileRow(7, 'img.png')).toContainText('Binary file');
     await expect(diffLine(fileRow(7, 'new.txt'), 'change-addition')).toHaveText('brand new');
     await expect(diffLine(fileRow(7, 'old.txt'), 'change-deletion')).toHaveText('goes away');
+    // The files sit under the PR's row, which keeps its ×.
+    const after = (el: Element, first: Element | SVGElement) =>
+      !!(first.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(await files(7).evaluate(after, await rows.first().elementHandle())).toBe(true);
+    await expect(rows.first().getByRole('button', { name: 'Detach pull request #7', exact: true })).toBeVisible();
     // No toggle, no list to pick from, no way back: the one PR is all there is.
     await expect(body.getByRole('button', { name: /changes/i })).toHaveCount(0);
     await expect(back).toHaveCount(0);
@@ -709,7 +716,12 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
 
     // An item's link and × sit beside it, not inside it, so neither opens its changes.
     await expect(item(7).locator('a, button')).toHaveCount(0);
-    await expect(rows.nth(0).getByRole('link', { name: 'Open pull request', exact: true })).toBeVisible();
+    await page.context().route('https://github.com/**', (route) => route.fulfill({ body: 'PR page' }));
+    const popup = page.waitForEvent('popup');
+    await rows.nth(0).getByRole('link', { name: 'Open pull request', exact: true }).click();
+    await (await popup).close();
+    await expect(rows).toHaveCount(4);
+    await expect(back).toHaveCount(0);
 
     // Clicking #8 opens a view of its changes, headed by the PR, with Back focused.
     await item(8).click();
@@ -738,6 +750,7 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     await item(9).press('Enter');
     await expect(back).toBeFocused();
     await expect(body.getByRole('alert')).toContainText('could not find pull request diff');
+    await expect(files(9)).toHaveCount(0);
     await back.click();
 
     // A diff over 2 MB: what was read is listed, the cut file says why it has no lines,
