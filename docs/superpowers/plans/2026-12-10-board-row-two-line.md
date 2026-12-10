@@ -1,8 +1,8 @@
 # Board rows: two lines, details in a hovercard: slice plan
 
-- Status: draft
+- Status: approved (2026-12-10)
 - Spec: [docs/superpowers/specs/2026-12-10-board-row-two-line-design.md](../specs/2026-12-10-board-row-two-line-design.md)
-- Parent: (filed on approval)
+- Parent: #391
 
 ```mermaid
 graph LR
@@ -17,7 +17,7 @@ S1 is the walking skeleton. S3 and S4 run in parallel once S1 merges, or branch 
 
 ## Slice 1: See a card as two lines, and its details on hover
 
-- Tracker: (filed on approval)
+- Tracker: #392
 - Depends on: none
 - Flow: user opens the board in list layout or Focus → sees each card as two short lines, and resting the pointer on one shows a card with everything about it
 - Acceptance criteria:
@@ -64,7 +64,7 @@ S1 is the walking skeleton. S3 and S4 run in parallel once S1 merges, or branch 
 
 ## Slice 2: Open the hovercard from the keyboard
 
-- Tracker: (filed on approval)
+- Tracker: #393
 - Depends on: S1, S4
 - Flow: user tabs to a row and presses Space → sees the same hovercard and can tab through it
 - Acceptance criteria:
@@ -82,7 +82,7 @@ S1 is the walking skeleton. S3 and S4 run in parallel once S1 merges, or branch 
 
 ## Slice 3: Click a PR in the hovercard to open its Pull requests tab
 
-- Tracker: (filed on approval)
+- Tracker: #394
 - Depends on: S1
 - Flow: user clicks a PR badge in the hovercard → the session opens on its Pull requests tab; ⌘-click or ↗ opens GitHub
 - Acceptance criteria:
@@ -102,7 +102,7 @@ S1 is the walking skeleton. S3 and S4 run in parallel once S1 merges, or branch 
 
 ## Slice 4: Open, rename or archive a card from its hovercard
 
-- Tracker: (filed on approval)
+- Tracker: #395
 - Depends on: S1
 - Flow: user clicks Open, Rename or Archive (Restore) in the hovercard → the same thing happens as from the card menu
 - Acceptance criteria:

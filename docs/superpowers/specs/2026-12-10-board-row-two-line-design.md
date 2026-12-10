@@ -1,7 +1,7 @@
 # Board rows: two lines, details in a hovercard
 
 - Status: approved (2026-12-10)
-- Tracker: none yet (filed with the plan)
+- Tracker: #391
 - Areas: `web/src/app/board/` (`Row` and `PrBadges` in `view.tsx`, `model.ts`, a new `row-hovercard.tsx`), `web/src/app/kit/` (a new `hover-card.tsx`), `web/src/app/ui/app.tsx` (mounts the hovercard host), `web/e2e/board.spec.ts`
 - Prototype: [docs/superpowers/demos/2026-12-10-board-row-layouts.html](../demos/2026-12-10-board-row-layouts.html), layout G (picked 2026-12-10)
 
