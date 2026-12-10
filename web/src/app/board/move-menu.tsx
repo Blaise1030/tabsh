@@ -29,6 +29,7 @@ import {
 } from '../kit/context-menu.tsx';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../kit/dropdown-menu.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
+import { go } from '../nav/router.ts';
 import { closeSession, type Session } from '../sessions/store.ts';
 import { glyph, icons } from '../ui/icons.tsx';
 import { editCard, STATUS_GLYPH } from './card-menu.ts';
@@ -103,6 +104,11 @@ function CardMenuRows(props: { session: Session; refocus?: boolean }): JSX.Eleme
       </ContextMenuGroup>
       <ContextMenuSeparator />
       <TagsSubmenu session={s} />
+      {/* The palette opens on the card's name. */}
+      <ContextMenuItem onSelect={() => go({ palette: `rename:${s.id}` })}>
+        {icons.edit()}
+        <span>Rename…</span>
+      </ContextMenuItem>
       <Show when={editable()}>
         <ContextMenuItem onSelect={() => editCard(s)}>
           {icons.edit()}

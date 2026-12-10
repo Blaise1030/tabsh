@@ -114,10 +114,10 @@ function palettePages(): ReturnType<typeof pages> {
     sessions: paletteSessions(),
     // Its tab; on the board, its card in the drawer (the terminals view has none).
     goToSession: (id) => go({ tab: id, drawer: true }),
-    activeName: active ? active.name() : null,
-    // The tab open when Enter is pressed, not when the page was built.
-    renameActive: (name) => {
-      if (store.active) renameSession(store.active, name);
+    activeId: active?.id ?? null,
+    renameSession: (id, name) => {
+      const s = store.sessions.find((x) => x.id === id);
+      if (s) renameSession(s, name);
     },
   });
 }
@@ -142,7 +142,7 @@ function showPage(name: string): void {
   recording = null;
   editing = null;
   setListHidden(false);
-  const { placeholder: hint, groups } = palettePages()[name]();
+  const { placeholder: hint, groups, edit } = palettePages()[name]();
 
   const next = groups.map((g) => ({
     heading: g.heading,
@@ -161,7 +161,8 @@ function showPage(name: string): void {
   setHighlight((rows.find((r) => r.checked) ?? rows[0])?.id ?? null);
   if (name === 'root') applySettings(current.saved);
   flush();
-  paletteInput().focus();
+  if (edit) startEditing(edit);
+  else paletteInput().focus();
 }
 
 const selectable = (item: PaletteItem) => !item.figure && !item.disabled;
@@ -376,7 +377,11 @@ export function editKey(e: KeyboardEvent): void {
   e.stopImmediatePropagation(); // capture phase: keep Enter from running a row, Esc from closing
   const at = page() ?? 'root';
   if (e.key === 'Escape') {
-    showPage(at);
+    // A page that is only its field (or one gone, like a card deleted
+    // meanwhile) has nothing to go back to.
+    const shown = palettePages()[at];
+    if (!shown || shown().edit) closePalette();
+    else showPage(at);
     return;
   }
   const result = editing.save(paletteInput().value);
