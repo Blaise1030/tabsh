@@ -65,11 +65,14 @@ export interface PaletteSession {
 export interface TextEdit {
   value: string;
   placeholder: string;
-  save(value: string): { problem: string } | { next: string };
+  // `next` is the page to show after saving; null closes the palette.
+  save(value: string): { problem: string } | { next: string | null };
 }
 export interface PalettePage {
   placeholder: string;
   groups: { heading: string; items: PaletteItem[] }[];
+  // A page that is only a text field: it opens editing, and Esc closes it.
+  edit?: TextEdit;
 }
 
 const keyIds = Object.keys(KEYBINDINGS) as KeyId[];
@@ -101,6 +104,9 @@ export function pages(ctx: {
   // The cards, most recent first, and going to one.
   sessions: PaletteSession[];
   goToSession(id: string): void;
+  // The open tab, if any, and renaming a card by id.
+  activeId: string | null;
+  renameSession(id: string, name: string): void;
 }): Record<string, () => PalettePage> {
   const { saved } = current;
   return {
@@ -176,6 +182,17 @@ export function pages(ctx: {
         {
           heading: 'Tabs',
           items: [
+            ...(ctx.activeId !== null
+              ? [
+                  {
+                    label: 'Rename session…',
+                    icon: icons.edit,
+                    hint: ctx.sessions.find((s) => s.id === ctx.activeId)?.title,
+                    keywords: 'rename title name tab card',
+                    go: `rename:${ctx.activeId}`,
+                  },
+                ]
+              : []),
             {
               label: 'Toggle board',
               icon: icons.boardPage,
@@ -370,6 +387,26 @@ export function pages(ctx: {
       ],
     }),
     remote: () => remotePage(ctx),
+    // Renaming a card: the palette opens on its name (Rename session…, or a card's menu).
+    ...Object.fromEntries(
+      ctx.sessions.map((s) => [
+        `rename:${s.id}`,
+        (): PalettePage => ({
+          placeholder: '',
+          groups: [],
+          edit: {
+            value: s.title,
+            placeholder: 'Name, then Enter  (Esc to cancel)',
+            save: (name) => {
+              const v = name.trim();
+              if (!v) return { problem: 'The name can’t be empty' };
+              ctx.renameSession(s.id, v);
+              return { next: null };
+            },
+          },
+        }),
+      ]),
+    ),
     ...Object.fromEntries(
       remoteDevices(ctx.remote).map((d) => [
         `remote:${d.id}`,

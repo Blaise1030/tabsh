@@ -593,8 +593,11 @@ async fn rename_session(
     if name.is_empty() {
         return StatusCode::BAD_REQUEST;
     }
+    // A shell title (`auto`) leaves a pinned name alone: another window, or
+    // one that hasn't synced the pin yet, may still send it.
     match st.db.lock().unwrap().execute(
-        "UPDATE sessions SET name = ?1, pinned = pinned OR ?2 WHERE id = ?3",
+        "UPDATE sessions SET name = CASE WHEN pinned AND NOT ?2 THEN name ELSE ?1 END,
+                pinned = pinned OR ?2 WHERE id = ?3",
         params![name, !body.auto, id],
     ) {
         Ok(0) => StatusCode::NOT_FOUND,
@@ -1175,6 +1178,20 @@ mod tests {
         assert!(!pinned(), "a shell title does not pin");
         rename(serde_json::json!({"name": "Mine"})).await.unwrap();
         assert!(pinned());
+        // A shell title (from any window) no longer replaces the user's name.
+        let res = rename(serde_json::json!({"name": "~/other", "auto": true}))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        let name: String = st
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT name FROM sessions WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(name, "Mine");
     }
 
     fn resume_command(st: &AppState, id: &serde_json::Value) -> Option<String> {

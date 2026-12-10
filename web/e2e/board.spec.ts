@@ -160,6 +160,44 @@ const savedLayout = async (page: Page, daemon: Daemon): Promise<string> => {
   return (await res.json()).boardLayout;
 };
 
+// A card's menu renames it: the palette opens on its name, and Enter saves it.
+test('a card is renamed from its menu', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await boardAlone(page);
+  await newCard(page, 'Old title', project);
+  const id = await card(page, 'Old title').getAttribute('data-id');
+  await card(page, 'Old title').click({ button: 'right' });
+  await visibleMenu(page).getByRole('menuitem', { name: 'Rename…' }).click();
+  const input = page.locator('#palette-input');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('Old title');
+  await input.fill('New title');
+  await input.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Command menu' })).toBeHidden();
+  await expect(card(page, 'New title')).toHaveAttribute('data-id', id as string);
+  await expect(card(page, 'Old title')).toHaveCount(0);
+  // The save is sent without waiting, so the daemon is polled.
+  const saved = async () =>
+    (
+      (await (
+        await page.request.get(`${daemon.baseUrl}/api/sessions`, {
+          headers: { Authorization: `Bearer ${daemon.token}` },
+        })
+      ).json()) as { id: string; name: string; pinned: boolean }[]
+    ).find((x) => x.id === id);
+  await expect.poll(async () => (await saved())?.name).toBe('New title');
+  expect((await saved())?.pinned).toBe(true);
+
+  // Esc leaves the name as it was.
+  await card(page, 'New title').click({ button: 'right' });
+  await visibleMenu(page).getByRole('menuitem', { name: 'Rename…' }).click();
+  await expect(input).toBeFocused();
+  await input.fill('Never saved');
+  await input.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Command menu' })).toBeHidden();
+  await expect(card(page, 'New title')).toHaveCount(1);
+});
+
 test('the board shortcut steps through columns, a list and focus', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await boardAlone(page);
