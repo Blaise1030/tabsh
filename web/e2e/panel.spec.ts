@@ -589,7 +589,8 @@ test('many panel tabs scroll the strip, and the arrow keys move along it', async
 });
 
 const entries = (page: Page) => page.evaluate(() => navigation.entries().length);
-const selected = (page: Page) => panel(page).getByRole('tab', { selected: true });
+const selected = (page: Page) =>
+  panel(page).getByRole('tablist', { name: 'Panel tabs' }).getByRole('tab', { selected: true });
 
 // F8.2: Back and Forward walk the selected panel tab; closing a tab is not a step.
 test('Back and Forward walk the selected panel tab, and closing a tab adds no step', async ({
