@@ -264,8 +264,9 @@ function openOne(kind: 'explorer' | 'pr'): void {
 }
 const openExplorer = (): void => openOne('explorer');
 
-// Set by openPrTab for the panel step it starts: that step shows the panel.
-let reveal = false;
+// Set by openPrTab to the card whose Pull requests tab the next panel step shows;
+// any panel step clears it, so one that was overtaken shows nothing later.
+let reveal: string | null = null;
 
 // A card's Pull requests tab, opened from outside the panel (a PR badge in a row's
 // hovercard): the card comes forward, with `place` (the board's drawer, say), its
@@ -281,7 +282,7 @@ export function openPrTab(card: string, place: Partial<Place> = {}): void {
       syncTerminalVisibility();
       lookAtScreen();
     } else setOpen(true);
-  } else reveal = true;
+  } else reveal = card;
   go({ ...place, tab: card, panel: 'pr' });
 }
 
@@ -877,9 +878,10 @@ export function initPanel(): void {
     const linked = initial && to.panel !== null && !reloaded();
     if (!narrow.matches && !fix && want.panel !== null && (userPick || linked)) setOpen(true);
     // openPrTab asked for the tab on screen, whichever card was in front.
-    if (reveal) {
-      reveal = false;
-      if (want.panel === 'pr' && !fix && !initial) {
+    if (reveal !== null) {
+      const asked = reveal;
+      reveal = null;
+      if (to.tab === asked && want.panel === 'pr' && !fix && !initial) {
         if (narrow.matches) setPanelCovers(true);
         else setOpen(true);
       }
