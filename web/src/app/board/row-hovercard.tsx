@@ -3,24 +3,30 @@
 // see `CardFrame` in view.tsx). Resting the pointer on a row for 400 ms opens
 // it below the row, or above when there's no room; it switches rows at once,
 // stays while the pointer is in it, and closes 120 ms after the pointer leaves
-// both. The kit places it, and closes it on Esc, an outside press and the
-// card menu opening (from the pointer or Shift+F10; board.spec.ts checks it).
-// This adds what the kit doesn't: closing at once when the board scrolls or
-// a drag starts. Focus on a row never opens it. A touch screen never hovers,
-// so it never opens there. Everything a row leaves out shows here: the status,
-// project, full title and notes, folder, branch, agent, PRs and tags. Names
-// and notes are user text: child strings only.
+// both. The kit places it, and closes it on Esc and an outside press. This
+// adds what the kit doesn't: closing at once when the board scrolls, a drag
+// starts or the card menu opens (from the pointer or Shift+F10; board.spec.ts
+// checks it), and staying shut while that menu is open. Focus on a row never
+// opens it. A touch screen never hovers, so it never opens there. Everything
+// a row leaves out shows here: the status, project, full title and notes,
+// folder, branch, agent, PRs and tags. Names and notes are user text: child
+// strings only. It ends with the card menu's Open, Rename and Archive
+// (Restore), each closing it.
 import type { JSX } from '@solidjs/web';
-import { createMemo, For, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, For, onCleanup, Show } from 'solid-js';
+import { Button } from '../kit/button.tsx';
 import { createHoverCardController, HoverCard, HoverCardContent } from '../kit/hover-card.tsx';
+import { Kbd } from '../kit/kbd.tsx';
 import { cn } from '../kit/utils.ts';
 import type { Place } from '../nav/place.ts';
 import { go } from '../nav/router.ts';
 import type { Session } from '../sessions/store.ts';
 import { tagBadge } from '../sessions/tags.tsx';
 import { providerIcon } from '../ui/icons.tsx';
+import { cardMenuOpen } from './card-menu.ts';
 import { STATUS_NAMES } from './glyph.ts';
 import { displayTitle, projectOf, shortPath, since } from './model.ts';
+import { moveCard } from './status.ts';
 import { now, PrBadges, ProjectBadge, STATUS_TEXT, StatusGlyph } from './view.tsx';
 
 // The rows' controller: each row is a trigger for it.
@@ -109,6 +115,43 @@ function RowDetails(props: { session: Session }): JSX.Element {
   );
 }
 
+// Its last row: what a row's click and the card menu do (move-menu.tsx), and
+// each closes it first. Open shows ↵, as Enter on a row opens it; the menu's
+// rows show no key, so Rename and Archive (Restore, to Backlog) show none.
+function RowActions(props: { session: Session }): JSX.Element {
+  const s = props.session;
+  const archived = () => s.card().status === 'archived';
+  const act = (fn: () => void) => () => {
+    rowHover.close();
+    fn();
+  };
+  return (
+    <div class="hc-actions flex items-center gap-1 border-t pt-2">
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label="Open"
+        aria-keyshortcuts="Enter"
+        onClick={act(() => go({ tab: s.id, drawer: true }))}
+      >
+        Open
+        <Kbd aria-hidden="true">↵</Kbd>
+      </Button>
+      <Button variant="ghost" size="sm" onClick={act(() => go({ palette: `rename:${s.id}` }))}>
+        Rename
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        class="ml-auto"
+        onClick={act(() => void moveCard(s, archived() ? 'backlog' : 'archived'))}
+      >
+        {archived() ? 'Restore' : 'Archive'}
+      </Button>
+    </div>
+  );
+}
+
 // The shared hovercard, mounted once by App().
 export function RowHovercardHost(): JSX.Element {
   // The board scrolling (or a list in it), or a drag starting, closes it: the
@@ -124,13 +167,24 @@ export function RowHovercardHost(): JSX.Element {
     removeEventListener('scroll', onScroll, true);
     removeEventListener('dragstart', onDrag, true);
   });
+  // The card menu opening closes it, and it stays shut while the menu is
+  // open: the kit counts focus in the menu as in a hovercard holding controls,
+  // and hovering the row would open it again over the menu.
+  createEffect(cardMenuOpen, (open) => {
+    if (open && rowHover.isOpen()) rowHover.close();
+  });
   return (
     // Rows hand it only their hover (CardFrame): focus never opens it.
-    <HoverCard controller={rowHover} delay={400} closeDelay={120}>
+    <HoverCard controller={rowHover} delay={400} closeDelay={120} disabled={cardMenuOpen()}>
       <HoverCardContent class="row-hovercard w-90 max-w-[calc(100vw-1rem)]" side="bottom" align="start">
         {(state: { payload: unknown }) => (
           <Show when={state.payload as Session | undefined} keyed>
-            {(s) => <RowDetails session={s} />}
+            {(s) => (
+              <>
+                <RowDetails session={s} />
+                <RowActions session={s} />
+              </>
+            )}
           </Show>
         )}
       </HoverCardContent>

@@ -36,7 +36,7 @@ import { editCard, STATUS_GLYPH } from './card-menu.ts';
 import { createPr } from './create-pr.ts';
 import { STATUS_NAMES } from './glyph.ts';
 import { COLUMNS, type Status } from './model.ts';
-import { applyCard, markMove, setStatus, unmarkMove } from './status.ts';
+import { moveCard } from './status.ts';
 import { TagsSubmenu } from './tags-submenu.tsx';
 import { canCreatePr } from './worktree.ts';
 
@@ -65,22 +65,7 @@ function refocus(id: string): void {
 function CardMenuRows(props: { session: Session; refocus?: boolean }): JSX.Element {
   const s = props.session;
   const now = createMemo((): Status => s.card().status);
-  const moveTo = (status: Status) => {
-    if (now() === status) return;
-    const prev = s.card();
-    // This move animates: marked first, whichever of the optimistic write,
-    // the response and its echo reaches the card first takes the mark.
-    markMove(s.id, status);
-    // Archive stops the shell; mark archived before Exit so the card stays.
-    if (status === 'archived') applyCard(s, { ...prev, status: 'archived' });
-    void setStatus(s, status)
-      .then(() => props.refocus && refocus(s.id))
-      .catch((err) => {
-        console.error(err);
-        unmarkMove(s.id);
-        if (status === 'archived') applyCard(s, prev);
-      });
-  };
+  const moveTo = (status: Status) => void moveCard(s, status).then((moved) => moved && props.refocus && refocus(s.id));
   // Its prompt can change until it starts.
   const editable = () => {
     const card = s.card();
@@ -179,8 +164,8 @@ function pinned(id: string, el: HTMLElement, x: number, y: number) {
   };
 }
 
-// Opens the card's menu at (x, y) on its element `el`.
-export function openCardMenu(s: Session, el: HTMLElement, x: number, y: number): void {
+// Opens the card's menu at (x, y) on its element `el`; settles once it closes.
+export function openCardMenu(s: Session, el: HTMLElement, x: number, y: number): Promise<void> {
   setSubject(s);
   flush();
   // The anchor closes it when it reads the card out of view; this checks on
@@ -192,7 +177,7 @@ export function openCardMenu(s: Session, el: HTMLElement, x: number, y: number):
   };
   addEventListener('scroll', check, true);
   addEventListener('resize', check);
-  void cardMenu.open({ payload: s, anchor: pinned(s.id, el, x, y) }).then(() => {
+  return cardMenu.open({ payload: s, anchor: pinned(s.id, el, x, y) }).then(() => {
     removeEventListener('scroll', check, true);
     removeEventListener('resize', check);
   });

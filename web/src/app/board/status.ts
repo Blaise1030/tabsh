@@ -62,3 +62,24 @@ export async function setStatus(s: Session, status: Status): Promise<void> {
   const info = await api<SessionInfo>('PATCH', `/${s.id}/status`, { status, source: 'user' });
   if (info) applyCard(s, cardOf(info));
 }
+
+// A move the user asked for, from the card menu or a row's hovercard: it
+// animates (marked first: whichever of the optimistic write, the response and
+// its echo reaches the card first takes the mark). Archive stops the shell, so
+// the card is marked archived before Exit, to stay. A failure puts it back.
+// True once the daemon saved it; false for no move or a failed one.
+export async function moveCard(s: Session, status: Status): Promise<boolean> {
+  const prev = s.card();
+  if (prev.status === status) return false;
+  markMove(s.id, status);
+  if (status === 'archived') applyCard(s, { ...prev, status: 'archived' });
+  try {
+    await setStatus(s, status);
+    return true;
+  } catch (err) {
+    console.error(err);
+    unmarkMove(s.id);
+    if (status === 'archived') applyCard(s, prev);
+    return false;
+  }
+}

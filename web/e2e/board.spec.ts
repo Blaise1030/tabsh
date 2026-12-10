@@ -1073,6 +1073,9 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   // 2. Resting on the row opens its hovercard after about 400 ms, below it,
   // and focus stays where it was.
   const hovercard = page.locator('.row-hovercard');
+  // Open, not closed and on its way out of the page (the kit removes it a
+  // frame or so after it closes).
+  const openHovercard = page.locator('.row-hovercard[data-open]');
   await row.locator('.card-title').hover();
   const rested = Date.now();
   await page.waitForTimeout(200);
@@ -1092,12 +1095,13 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   expect(foot.rowBottom + 200).toBeGreaterThan(420);
   expect(foot.bottom).toBeLessThanOrEqual(foot.rowTop + 1);
   expect(await page.evaluate(() => !!document.activeElement?.closest('.row-hovercard'))).toBe(false);
-  // Top to bottom: status and project, title, note, then the labelled rows.
+  // Top to bottom: status and project, title, note, the labelled rows, then
+  // the actions.
   expect(
     await hovercard.evaluate((el) =>
       [...el.children].map((c) => c.className.split(' ').find((k) => k.startsWith("hc-")) ?? c.tagName),
     ),
-  ).toEqual(['hc-head', 'hc-title', 'hc-note', 'DL']);
+  ).toEqual(['hc-head', 'hc-title', 'hc-note', 'DL', 'hc-actions']);
   await expect(hovercard.locator('.hc-head i[data-status="needs_input"]')).toBeVisible();
   await expect(hovercard.locator('.hc-head .card-project-badge')).toHaveText(/^[A-Z0-9]{1,2}$/);
   await expect(hovercard.locator('.hc-since')).toHaveText(/(now|\d+[smhd])$/);
@@ -1156,8 +1160,13 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   await page.locator('#board').evaluate((b) => b.scrollTo(0, 0));
   await row.locator('.card-title').hover();
   await expect(hovercard).toBeVisible();
+  await expect(openHovercard).toHaveCount(1); // open, so its closing below is seen
   await row.click({ button: 'right' });
   await expect(visibleMenu(page)).toHaveCount(1);
+  expect(await openHovercard.count()).toBe(0);
+  // It stays shut while the menu is open, though the pointer rests on the row
+  // past the hover delay.
+  await page.waitForTimeout(700);
   expect(await hovercard.count()).toBe(0);
   await page.keyboard.press('Escape');
   await expect(visibleMenu(page)).toHaveCount(0);
@@ -1165,9 +1174,12 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   await page.mouse.move(630, 10);
   await row.locator('.card-title').hover();
   await expect(hovercard).toBeVisible();
+  await expect(openHovercard).toHaveCount(1);
   await row.focus();
   await page.keyboard.press('Shift+F10');
   await expect(visibleMenu(page)).toHaveCount(1);
+  expect(await openHovercard.count()).toBe(0);
+  await page.waitForTimeout(700);
   expect(await hovercard.count()).toBe(0);
   await page.keyboard.press('Escape');
   await expect(visibleMenu(page)).toHaveCount(0);
@@ -1175,13 +1187,15 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   await page.mouse.move(630, 10);
   await row.locator('.card-title').hover();
   await expect(hovercard).toBeVisible();
+  await expect(openHovercard).toHaveCount(1);
   const at = (await row.locator('.card-title').boundingBox())!;
   await page.mouse.down();
   await page.mouse.move(at.x + 30, at.y + at.height / 2, { steps: 4 });
   await expect(row).toContainClass('dragging');
   // At once, as the drag starts: not the close delay after the pointer leaves.
-  expect(await hovercard.count()).toBe(0);
+  expect(await openHovercard.count()).toBe(0);
   await page.mouse.up();
+  await expect(hovercard).toHaveCount(0);
 
   // Enter on a focused row still opens its card.
   await row.focus();
@@ -1405,6 +1419,88 @@ function context(page: Page): { tab: string | null; panel: string | null } {
   const q = new URL(page.url()).searchParams;
   return { tab: q.get('tab'), panel: q.get('panel') };
 }
+
+// The hovercard's actions (#395): Open, Rename and Archive (Restore, for an
+// archived card) do what the row's click and the card menu do, and close it.
+test("a row's hovercard opens, renames and archives its card", async ({ page, daemon, project }) => {
+  test.setTimeout(60_000);
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers,
+    data: { name: 'Act on me', command: 'true', cwd: project },
+  });
+  expect(made.status()).toBe(200);
+  const { id } = (await made.json()) as { id: string };
+  await hook(page, daemon, id, 'completed');
+  await openApp(page, daemon);
+  await boardAlone(page);
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toContainClass('list');
+  const hovercard = page.locator('.row-hovercard');
+  // Open, not closed and on its way out (the kit removes it a frame later).
+  const openHovercard = page.locator('.row-hovercard[data-open]');
+  const actions = hovercard.locator('.hc-actions');
+  const action = (name: string) => actions.getByRole('button', { name, exact: true });
+  const hoverRow = async () => {
+    await page.mouse.move(5, 5);
+    await expect(hovercard).toHaveCount(0);
+    await card(page, 'Act on me').locator('.card-title').hover();
+    await expect(hovercard).toBeVisible();
+    await expect(openHovercard).toHaveCount(1); // open, so its closing below is seen
+  };
+  // The action itself closes it, at once: not the close delay after the
+  // drawer or palette covers the pointer, nor the row moving away.
+  const press = async (name: string) => {
+    await action(name).click();
+    expect(await openHovercard.count()).toBe(0);
+  };
+  const status = async () => {
+    const list = await page.request.get(`${daemon.baseUrl}/api/sessions`, { headers });
+    return ((await list.json()) as { id: string; status: string }[]).find((s) => s.id === id)?.status;
+  };
+
+  // 1. The hovercard ends with Open (showing ↵), Rename and Archive; only Open
+  // has a key hint.
+  await hoverRow();
+  expect(await hovercard.evaluate((el) => el.lastElementChild?.classList.contains('hc-actions'))).toBe(true);
+  expect(await actions.getByRole('button').allTextContents()).toEqual(['Open↵', 'Rename', 'Archive']);
+  await expect(action('Open').locator('kbd')).toHaveText('↵');
+  await expect(actions.locator('kbd')).toHaveCount(1);
+
+  // 2. Open opens the session as a row click does, and the hovercard closes.
+  await press('Open');
+  await expect(page.locator('#frame .drawer-title')).toContainText('Act on me');
+  await page.locator('#drawer-close').click();
+  await expect(page.locator('#frame')).toBeHidden();
+
+  // 3. Rename opens the palette on the card's name, renaming it, and the
+  // hovercard closes.
+  await hoverRow();
+  await press('Rename');
+  const input = page.locator('#palette-input');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('Act on me');
+  await input.fill('Act on me too');
+  await input.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Command menu' })).toBeHidden();
+  await expect(card(page, 'Act on me too')).toHaveAttribute('data-id', id);
+
+  // 4. Archive moves the card to Archived, and the hovercard closes.
+  await hoverRow();
+  await press('Archive');
+  await expect(col(page, 'completed').locator('.board-card')).toHaveCount(0);
+  await openArchived(page);
+  await expect(col(page, 'archived').locator('.board-card').filter({ hasText: 'Act on me' })).toBeVisible();
+  await expect.poll(status).toBe('archived');
+
+  // 5. There its hovercard shows Restore, which moves it to Backlog.
+  await hoverRow();
+  expect(await actions.getByRole('button').allTextContents()).toEqual(['Open↵', 'Rename', 'Restore']);
+  await press('Restore');
+  await expect(col(page, 'backlog').locator('.board-card').filter({ hasText: 'Act on me' })).toBeVisible();
+  await expect(col(page, 'archived').locator('.board-card')).toHaveCount(0);
+  await expect.poll(status).toBe('backlog');
+});
 
 test("a card made from In progress's + starts its agent at once", async ({ page, daemon, project }) => {
   const mark = join(project, 'launched');
