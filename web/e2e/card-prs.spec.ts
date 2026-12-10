@@ -124,7 +124,10 @@ test('an agent attaches its PR to a plain card', async ({ page }) => {
       await route.fulfill({ response: res, json: sessions });
     });
     await page.reload();
-    await boardAlone(page);
+    // The board comes back as it was, in columns (#392: a list row shows only a
+    // PR mark). Not boardAlone: its Board click would switch the layout.
+    await expect(target).toBeVisible();
+    await expect(page.locator('#board')).not.toContainClass('list');
     await expect(target.locator('a.pr-badge')).toHaveAttribute('href', PR_URL);
     await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'open');
     // The list the page loaded really was the stripped one.
