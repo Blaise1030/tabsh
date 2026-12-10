@@ -1,38 +1,39 @@
-// The Pull requests tab's body, for any card: the PRs the card holds, one row each
-// in added order (state, number, title, a link that opens it, a × that detaches it), and a field to
-// attach another by its link (attach-pr.ts). Then a worktree card's branch; while
-// the card holds no open or merged PR from its branch, Create PR / Create draft PR,
-// which are the card menu's own action (board/create-pr.ts). Below, the files the
-// branch changed since it left the default branch (the daemon's `/changes`), each
-// a row that opens its File tab. A card with no branch instead previews each PR's
-// own changes (the daemon's `/prs/changes`, from `gh pr diff`) under its row, on a
-// "Show changes" toggle (#388). One element for every card: it shows the active
-// card's. A card whose worktree merge cleanup has cleared keeps its PRs here, and
-// has no files to list.
+// The Pull requests tab's body, for any card: the PRs the card holds (attached by
+// `tabsh pr add` or Create PR only), each with its state, number, title, a link that
+// opens it and a × that detaches it (detach-pr.ts). Then a worktree card's branch;
+// while the card holds no open or merged PR from its branch, Create PR / Create draft
+// PR, which are the card menu's own action (board/create-pr.ts). Below, the files the
+// branch changed since it left the default branch (the daemon's `/changes`), each a
+// row that opens its File tab. A card with no branch instead shows its PRs' own
+// changes (the daemon's `/prs/changes`, from `gh pr diff`): one PR's under its row,
+// or, for several, a list to pick one from (#388). One element for every card: it
+// shows the active card's. A card whose worktree merge cleanup has cleared keeps its
+// PRs here, and has no files of its own to list.
 
 import { Dynamic, type JSX } from '@solidjs/web';
-import { createEffect, createMemo, For, Show } from 'solid-js';
+import { createEffect, createMemo, For, Match, Show, Switch } from 'solid-js';
 import { createPr, creatingPr } from '../board/create-pr.ts';
 import { canCreatePr, PR_BADGE, prBadge } from '../board/worktree.ts';
 import { ApiError, api } from '../daemon/client.ts';
 import { openInPane } from '../files/open.tsx';
 import { Button } from '../kit/button.tsx';
-import { Input } from '../kit/input.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { active, type CardPr, type Session } from '../sessions/store.ts';
 import { icons } from '../ui/icons.tsx';
-import { attachError, attaching, attachPr, detaching, detachPr } from './attach-pr.ts';
+import { detachError, detaching, detachPr } from './detach-pr.ts';
 import type { Section } from './diffs.tsx';
 import {
+  BACK_LABEL,
   type ChangedFile,
   type Changes,
   changeFile,
   changeNote,
   detachLabel,
+  NO_PRS_HINT,
   type PrChanges,
   partialNote,
+  plainPrView,
   prChangesPath,
-  previewLabel,
   previewsPrs,
   prFilesLabel,
   type SkipReason,
@@ -229,12 +230,11 @@ function ChangedFiles(props: { session: Session }): JSX.Element {
   );
 }
 
-// The PR previews of cards with no branch (#388), by card and URL: which are open, and
-// what each last fetched (loading, the changes, or the daemon's reason). Kept while the
-// page lives, so a trip to another card and back finds them as they were.
+// The PR changes of cards with no branch (#388), by card and URL: what each last
+// fetched (loading, the changes, or the daemon's reason). Kept while the page lives,
+// so a trip to another card and back finds them as they were while they load again.
 type Preview = { loading: boolean; data: PrChanges | null; error: string | null };
 const previewKey = (id: string, url: string) => `${id} ${url}`;
-const [openPreviews, setOpenPreviews] = syncSignal<ReadonlySet<string>>(new Set());
 const [previews, setPreviews] = syncSignal<ReadonlyMap<string, Preview>>(new Map());
 const previewTickets = new Map<string, number>();
 
@@ -258,25 +258,33 @@ async function loadPreview(id: string, url: string): Promise<void> {
   }
 }
 
-// The toggle: opening asks for the changes again, closing hides them.
-function togglePreview(id: string, url: string): void {
-  const key = previewKey(id, url);
-  const next = new Set(openPreviews());
-  if (next.delete(key)) {
-    setOpenPreviews(next);
-    return;
-  }
-  next.add(key);
-  setOpenPreviews(next);
-  void loadPreview(id, url);
+// The PR a card with several has open (its URL), by card, while the page lives; none
+// is the list. `focusNext` names what takes focus as the view changes ('back', or a
+// PR's URL for its item), set only by Back and a pick, so a switch of card or a reload
+// never takes the keyboard from the agent.
+const [picked, setPicked] = syncSignal<ReadonlyMap<string, string>>(new Map());
+let focusNext: string | null = null;
+function pick(id: string, url: string | null, focus: string): void {
+  const next = new Map(picked());
+  if (url) next.set(id, url);
+  else next.delete(id);
+  focusNext = focus;
+  setPicked(next);
 }
+// A ref that focuses its element when `focusNext` names it, once.
+const focusWhen = (name: string) => (el: HTMLElement) => {
+  if (focusNext !== name) return;
+  focusNext = null;
+  queueMicrotask(() => el.focus());
+};
 
-// An open PR preview: its changed files and their diffs, as a worktree card's own are
-// shown, but a row opens nothing (the repo may not be on this disk).
-function PrPreview(props: { session: Session; pr: CardPr; id: string }): JSX.Element {
+// A PR's changed files and their diffs, as a worktree card's own are shown, but a row
+// opens nothing (the repo may not be on this disk); gh's reason in their place, and a
+// note when the diff was over 2 MB.
+function PrPreview(props: { session: Session; pr: CardPr }): JSX.Element {
   const mine = () => previews().get(previewKey(props.session.id, props.pr.url));
   return (
-    <div id={props.id} class="pr-preview flex basis-full flex-col gap-2 pt-1">
+    <div class="pr-preview flex flex-col gap-2">
       <Show when={mine()?.error}>
         {(err) => (
           <p role="alert" class="change-error m-0 wrap-anywhere text-destructive text-xs">
@@ -299,16 +307,10 @@ function PrPreview(props: { session: Session; pr: CardPr; id: string }): JSX.Ele
   );
 }
 
-// One PR the card holds: its state, number, title (none when empty), a link to it,
-// and its × ("Detach pull request #<number>"), which takes it off the card only. On a
-// card with no branch, a "Show changes" toggle opens the PR's changes under the row.
-let previewIds = 0;
-function PrRow(props: { session: Session; pr: CardPr }): JSX.Element {
-  const previewId = `pr-preview-${++previewIds}`;
-  const canPreview = () => previewsPrs(props.session.card().branch);
-  const open = () => canPreview() && openPreviews().has(previewKey(props.session.id, props.pr.url));
+// A PR's state, number and title (none when empty).
+function PrSummary(props: { pr: CardPr }): JSX.Element {
   return (
-    <li class="pr-row flex flex-wrap items-center gap-2">
+    <>
       <Show when={prBadge(props.pr.state)}>
         {(badge) => (
           <span class={PR_BADGE} data-state={badge().state}>
@@ -318,6 +320,15 @@ function PrRow(props: { session: Session; pr: CardPr }): JSX.Element {
       </Show>
       <span class="pr-number font-mono">#{props.pr.number}</span>
       <Show when={props.pr.title}>{(title) => <span class="pr-title min-w-0 break-words">{title()}</span>}</Show>
+    </>
+  );
+}
+
+// A link that opens the PR in a new tab, and its × ("Detach pull request #<number>"),
+// which takes it off the card only.
+function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
+  return (
+    <>
       <a
         class="pr-link inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline [&>svg]:size-3.5"
         href={props.pr.url}
@@ -327,19 +338,6 @@ function PrRow(props: { session: Session; pr: CardPr }): JSX.Element {
         Open pull request
         {icons.arrowUpRight()}
       </a>
-      <Show when={canPreview()}>
-        <Button
-          variant="ghost"
-          size="sm"
-          class="pr-preview-toggle h-6 px-1.5"
-          aria-expanded={open() ? 'true' : 'false'}
-          aria-controls={open() ? previewId : undefined}
-          onClick={() => togglePreview(props.session.id, props.pr.url)}
-        >
-          {open() ? icons.chevronDown() : icons.chevronRight()}
-          {previewLabel(open())}
-        </Button>
-      </Show>
       <Button
         variant="ghost"
         size="icon-xs"
@@ -351,50 +349,93 @@ function PrRow(props: { session: Session; pr: CardPr }): JSX.Element {
       >
         {icons.close()}
       </Button>
-      <Show when={open()}>
-        <PrPreview session={props.session} pr={props.pr} id={previewId} />
+    </>
+  );
+}
+
+// One PR the card holds. With `onPick` (a card with no branch and several PRs) its
+// state, number and title are a button that opens its changes; the link and × sit
+// beside it, so neither opens them.
+function PrRow(props: { session: Session; pr: CardPr; onPick?: () => void }): JSX.Element {
+  return (
+    <li class="pr-row flex flex-wrap items-center gap-2">
+      <Show when={props.onPick} fallback={<PrSummary pr={props.pr} />}>
+        {(onPick) => (
+          <Button
+            ref={focusWhen(props.pr.url)}
+            variant="ghost"
+            size="sm"
+            class="pr-pick h-auto min-w-0 flex-1 justify-start gap-2 whitespace-normal px-1.5 py-1 text-left font-normal"
+            onClick={() => onPick()()}
+          >
+            <PrSummary pr={props.pr} />
+            <span class="ml-auto text-muted-foreground">{icons.chevronRight()}</span>
+          </Button>
+        )}
       </Show>
+      <PrActions session={props.session} pr={props.pr} />
     </li>
   );
 }
 
-// The field that attaches a PR by its link. Attach (or Enter) asks the daemon; on
-// success the field clears, else the daemon's reason shows under it and the text stays.
-function AttachPr(props: { session: Session }): JSX.Element {
-  let input!: HTMLInputElement;
-  const busy = () => attaching(props.session.id);
-  const error = () => attachError(props.session.id);
-  const submit = async (e: SubmitEvent) => {
-    e.preventDefault();
-    const url = input.value.trim();
-    if (busy() || !url) return;
-    if (await attachPr(props.session, url)) input.value = '';
-  };
+// Rows are kept by URL, so a refreshed PR (the poll, another attach) updates its row
+// in place rather than making a new one, and focus on an item stays where it is.
+const byUrl = (pr: CardPr) => pr.url;
+
+// A card with no branch (#388): no PR, a hint; one, its row and its changes under it;
+// several, a list to pick one from, then that PR's changes under a head naming it,
+// with Back to the list.
+function PlainPrs(props: { session: Session }): JSX.Element {
+  const id = props.session.id;
+  const prs = () => props.session.card().prs;
+  const view = createMemo(() => plainPrView(prs(), picked().get(id) ?? null));
+  const prOf = (url: string) => prs().find((p) => p.url === url);
   return (
-    <form class="flex flex-col gap-1" onSubmit={(e) => void submit(e)}>
-      <div class="flex gap-2">
-        <Input
-          ref={input}
-          class="flex-1"
-          inputmode="url"
-          placeholder="https://github.com/owner/repo/pull/1"
-          autocomplete="off"
-          spellcheck="false"
-          aria-label="Pull request link"
-          aria-invalid={error() ? 'true' : undefined}
-        />
-        <Button type="submit" variant="outline" size="sm" class="h-8" disabled={busy()}>
-          Attach
-        </Button>
-      </div>
-      <Show when={error()}>
-        {(err) => (
-          <p role="alert" class="pr-attach-error m-0 wrap-anywhere text-destructive text-xs">
-            {err()}
-          </p>
+    <Switch>
+      <Match when={view().kind === 'none'}>
+        <p class={`${LABEL} pr-empty m-0`}>{NO_PRS_HINT}</p>
+      </Match>
+      <Match when={view().kind === 'list'}>
+        <ul aria-label="Pull requests" class="m-0 flex list-none flex-col gap-1 p-0">
+          <For each={prs()} keyed={byUrl}>
+            {(pr) => <PrRow session={props.session} pr={pr()} onPick={() => pick(id, pr().url, 'back')} />}
+          </For>
+        </ul>
+      </Match>
+      <Match when={view().kind === 'one' && prOf((view() as { url: string }).url)}>
+        {(pr) => (
+          <>
+            <ul aria-label="Pull requests" class="m-0 flex list-none flex-col gap-2 p-0">
+              <PrRow session={props.session} pr={pr()} />
+            </ul>
+            <PrPreview session={props.session} pr={pr()} />
+          </>
         )}
-      </Show>
-    </form>
+      </Match>
+      <Match when={view().kind === 'diff' && prOf((view() as { url: string }).url)}>
+        {(pr) => (
+          <>
+            <div class="pr-head flex flex-wrap items-center gap-2">
+              <Button
+                ref={focusWhen('back')}
+                variant="ghost"
+                size="sm"
+                class="h-6 px-1.5"
+                aria-label={BACK_LABEL}
+                title={BACK_LABEL}
+                onClick={() => pick(id, null, pr().url)}
+              >
+                {icons.back()}
+                Back
+              </Button>
+              <PrSummary pr={pr()} />
+              <PrActions session={props.session} pr={pr()} />
+            </div>
+            <PrPreview session={props.session} pr={pr()} />
+          </>
+        )}
+      </Match>
+    </Switch>
   );
 }
 
@@ -403,12 +444,22 @@ function PrCard(props: { session: Session }): JSX.Element {
   return (
     <div class="flex flex-col gap-4 p-4 text-[.8125rem]">
       <div class="flex flex-col gap-2">
-        <Show when={card().prs.length}>
-          <ul aria-label="Pull requests" class="m-0 flex list-none flex-col gap-2 p-0">
-            <For each={card().prs}>{(pr) => <PrRow session={props.session} pr={pr} />}</For>
-          </ul>
+        <Show when={card().branch} fallback={<PlainPrs session={props.session} />}>
+          <Show when={card().prs.length}>
+            <ul aria-label="Pull requests" class="m-0 flex list-none flex-col gap-2 p-0">
+              <For each={card().prs} keyed={byUrl}>
+                {(pr) => <PrRow session={props.session} pr={pr()} />}
+              </For>
+            </ul>
+          </Show>
         </Show>
-        <AttachPr session={props.session} />
+        <Show when={detachError(props.session.id)}>
+          {(err) => (
+            <p role="alert" class="pr-detach-error m-0 wrap-anywhere text-destructive text-xs">
+              {err()}
+            </p>
+          )}
+        </Show>
       </div>
       <Show when={card().branch}>
         {(branch) => (
@@ -464,6 +515,20 @@ export function PrBody(): JSX.Element {
       ticket++;
       setView(null);
     }
+  });
+  // On a card with no branch, the changes of the PR it shows (its one, or the one
+  // picked from several) are asked for as the tab is selected or another PR is picked,
+  // and not again while the same one stays on screen.
+  const previewed = createMemo(() => {
+    const s = active();
+    if (!shown() || !s || !previewsPrs(s.card().branch)) return null;
+    const v = plainPrView(s.card().prs, picked().get(s.id) ?? null);
+    return v.kind === 'one' || v.kind === 'diff' ? previewKey(s.id, v.url) : null;
+  });
+  createEffect(previewed, (key) => {
+    if (!key) return;
+    const at = key.indexOf(' ');
+    void loadPreview(key.slice(0, at), key.slice(at + 1));
   });
   return (
     <section id="pr" aria-label="Pull requests" hidden={!shown()} class="absolute inset-0 overflow-auto bg-background">
