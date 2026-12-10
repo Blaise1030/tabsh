@@ -58,10 +58,14 @@ exit 1
   return gh;
 }
 
+// Shows the board without the drawer. The Board button only opens the board
+// when it isn't showing: on a board already shown it steps the layout
+// (columns, list, Focus), so it is never pressed then.
 async function boardAlone(page: Page): Promise<void> {
-  if (await page.locator('#frame').isVisible()) {
-    await page.locator('#board-btn').click();
-  }
+  const button = page.locator('#board-btn');
+  await expect(button).toBeVisible();
+  if ((await button.getAttribute('aria-pressed')) !== 'true') await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
   const close = page.locator('#drawer-close');
   if (await close.isVisible()) await close.click();
   await expect(page.locator('#frame')).toBeHidden();
@@ -373,7 +377,10 @@ test("a merged PR's badge updates", async ({ page }) => {
     // Merged on GitHub; the reload is a session sync, which polls the card.
     writeFileSync(path.join(ghDir, 'state'), 'MERGED');
     await page.reload();
-    await boardAlone(page);
+    // The board comes back as it was, in columns (#392: a list row shows only a
+    // PR mark). Not boardAlone: its Board click would switch the layout.
+    await expect(target).toBeVisible();
+    await expect(page.locator('#board')).not.toContainClass('list');
     const badge = target.locator('a.pr-badge');
     await expect(badge).toHaveAttribute('data-state', 'merged');
     await expect(badge).toContainText('Merged');
