@@ -22,17 +22,23 @@ export function explorerItems(open: boolean): PanelItem[] {
   return open ? [{ kind: 'explorer' }] : [];
 }
 
-// The Pull request tab: one for the card, when it is open.
+// The Pull requests tab: one for the card, when it is open.
 export function prItems(open: boolean): PanelItem[] {
   return open ? [{ kind: 'pr' }] : [];
 }
 
-// The Pull request tab's label: the pull request's number ("#304") once the card has one,
-// the tab's name until then.
-export function prLabel(prUrl: string | null | undefined): string {
-  const n = prUrl?.match(/\/pull\/(\d+)(?:[/?#]|$)/)?.[1];
-  return n ? `#${n}` : 'Pull request';
+// The Pull requests tab's label: the number ("#304") of the one PR the card holds,
+// "<count> PRs" for several, and the tab's name for none.
+export function prLabel(prs: readonly { number: number }[]): string {
+  if (prs.length === 0) return 'Pull requests';
+  return prs.length === 1 ? `#${prs[0].number}` : `${prs.length} PRs`;
 }
+
+// A PR row's × names the PR it detaches.
+export const detachLabel = (pr: { number: number }): string => `Detach pull request #${pr.number}`;
+
+// The daemon path (under /api/sessions) that detaches `url` from card `id`.
+export const detachPath = (id: string, url: string): string => `/${id}/prs?url=${encodeURIComponent(url)}`;
 
 // A kind with one tab per card: picking it again selects that tab, never a second.
 export function isSingleton(kind: PanelKind): kind is 'explorer' | 'pr' {
@@ -51,7 +57,7 @@ export function withOpen(cards: ReadonlySet<string>, card: string, open: boolean
 }
 
 // A worktree card is one with a branch (what the card menu's Create PR tests). Merge
-// cleanup clears the branch, and the Pull request is then no longer offered.
+// cleanup clears the branch; its Pull requests tab then lists no changed files.
 export function isWorktree(branch: string | null | undefined): boolean {
   return !!branch;
 }
@@ -66,7 +72,7 @@ export function fileItems(paths: readonly string[]): PanelItem[] {
   return paths.map((path) => ({ kind: 'file', path }));
 }
 
-// A card's tabs in the strip's order: the Explorer, its terminals, its files, then its Pull request.
+// A card's tabs in the strip's order: the Explorer, its terminals, its files, then its Pull requests.
 export function panelItems(
   explorer: boolean,
   sideIds: readonly string[],
@@ -131,12 +137,12 @@ export type PanelEntry = { kind: PanelKind; label: string };
 const ENTRIES: readonly PanelEntry[] = [
   { kind: 'explorer', label: 'Explorer' },
   { kind: 'term', label: 'Terminal' },
+  { kind: 'pr', label: 'Pull requests' },
 ];
-const WORKTREE_ENTRIES: readonly PanelEntry[] = [...ENTRIES, { kind: 'pr', label: 'Pull request' }];
 
-// What the menu offers: the Pull request only on a worktree card.
-export function menuEntries(worktree = false): readonly PanelEntry[] {
-  return worktree ? WORKTREE_ENTRIES : ENTRIES;
+// What the menu offers, on every card: a plain card can hold PRs too.
+export function menuEntries(): readonly PanelEntry[] {
+  return ENTRIES;
 }
 
 // Tab bodies by the kind of their tab: each feature registers its own, so the

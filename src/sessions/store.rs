@@ -386,6 +386,15 @@ pub(crate) fn update_pr(db: &Connection, id: &str, pr: &CardPr) -> rusqlite::Res
     Ok(n > 0)
 }
 
+/// Drops the row card `id` holds for `url`. `true` when it held one.
+pub(crate) fn remove_pr(db: &Connection, id: &str, url: &str) -> rusqlite::Result<bool> {
+    let n = db.execute(
+        "DELETE FROM card_prs WHERE session_id = ?1 AND url = ?2",
+        params![id, url],
+    )?;
+    Ok(n > 0)
+}
+
 /// Deletes card (or side terminal) `id` and the PRs it holds, in one
 /// transaction: the one place a session row is deleted. The rows deleted.
 pub(crate) fn delete_card(db: &Connection, id: &str) -> rusqlite::Result<usize> {
