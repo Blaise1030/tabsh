@@ -692,6 +692,10 @@ async function withGhDaemon(
 test('F6.1: a worktree card with a PR shows the PR state, a link to it and the branch', async ({ page }) => {
   test.setTimeout(60_000);
   await withGhDaemon(page, async (daemon, repo) => {
+    const previewAsks: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().includes('/prs/changes')) previewAsks.push(r.url());
+    });
     const id = await openNewCard(page, repo, 'Has a PR', true);
     commitIn(daemon, id);
     await boardAlone(page);
@@ -722,6 +726,7 @@ test('F6.1: a worktree card with a PR shows the PR state, a link to it and the b
     await expect(rows.getByRole('listitem')).toContainText('Has a PR');
     // #388: a worktree card lists its own branch's changes; its PR rows have no preview toggle.
     await expect(rows.getByRole('button', { name: /changes/i })).toHaveCount(0);
+    expect(previewAsks).toEqual([]);
     const branch = prBody(page).locator('.pr-branch');
     const files = prBody(page).getByRole('list', { name: 'Changed files', exact: true });
     await expect(branch).toHaveText(`tabsh/${id}`);

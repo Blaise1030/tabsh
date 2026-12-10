@@ -668,6 +668,11 @@ test("a plain card previews each attached PR's changes", async ({ page }) => {
   try {
     writeFileSync(path.join(ghDir, 'diff-7'), DIFF_7);
     writeFileSync(path.join(ghDir, 'diff-8'), DIFF_8);
+    // Over the daemon's 2 MB: a small file, then one gh is still printing when the cap cuts it.
+    writeFileSync(
+      path.join(ghDir, 'diff-10'),
+      `${DIFF_8}diff --git a/huge.txt b/huge.txt\n--- a/huge.txt\n+++ b/huge.txt\n@@ -1 +1,70000 @@\n${'+0123456789012345678901234567890\n'.repeat(70_000)}`,
+    );
     await setOnboarded(page, daemon, true);
     const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
       headers: { Authorization: `Bearer ${daemon.token}` },
@@ -675,7 +680,7 @@ test("a plain card previews each attached PR's changes", async ({ page }) => {
     });
     expect(made.status()).toBe(200);
     const { id } = (await made.json()) as { id: string };
-    for (const n of [7, 8, 9]) {
+    for (const n of [7, 8, 9, 10]) {
       const added = await runCli(daemon, ['pr', 'add', pr(n)], id);
       expect(added.code, added.stderr).toBe(0);
     }
@@ -683,7 +688,7 @@ test("a plain card previews each attached PR's changes", async ({ page }) => {
     await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${id}&panel=pr#token=${daemon.token}`);
     const body = page.locator('#pr');
     const rows = body.getByRole('list', { name: 'Pull requests', exact: true }).locator(':scope > li');
-    await expect(rows).toHaveCount(3);
+    await expect(rows).toHaveCount(4);
     const toggle = (i: number) => rows.nth(i).getByRole('button', { name: /^(Show|Hide) changes$/ });
     const files = (n: number) => body.getByRole('list', { name: `Changed files in #${n}`, exact: true });
     const fileRow = (n: number, file: string) =>
@@ -748,6 +753,14 @@ test("a plain card previews each attached PR's changes", async ({ page }) => {
     // gh's own reason shows under a PR whose diff it could not get.
     await toggle(2).click();
     await expect(rows.nth(2).getByRole('alert')).toContainText('could not find pull request diff');
+
+    // A diff over 2 MB: what was read is listed, the cut file says why it has no lines,
+    // and the preview says later files are not listed.
+    await toggle(3).click();
+    await expect(diffLine(fileRow(10, 'docs.md'), 'change-addition')).toHaveText('# Docs');
+    await expect(fileRow(10, 'huge.txt')).toContainText('Too large to show');
+    await expect(rows.nth(3)).toContainText('The diff is over 2 MB: later files are not listed');
+    await expect(rows.nth(1)).not.toContainText('later files are not listed');
 
     // Clicking again hides #7's changes; #8's stay.
     await toggle(0).click();

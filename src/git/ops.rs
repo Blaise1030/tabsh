@@ -3161,4 +3161,35 @@ mod tests {
         let err = pr_diff(&gh, "https://github.com/o/no/pull/1").unwrap_err();
         assert_eq!(err.0, "no pull requests found");
     }
+
+    /// #388: the cap is `PATCH_BUDGET` (2 MB): a diff of exactly that many bytes is read
+    /// whole, one byte more is cut and `partial`.
+    #[test]
+    fn pr_diff_reads_exactly_2_mb_whole_and_cuts_one_byte_more() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_support::scratch();
+        let small = gh_section("a.txt", "", "-a\n+b\n");
+        let head = format!("{small}diff --git a/b.txt b/b.txt\n");
+        let fill = |n: usize| format!("{head}{}", "x".repeat(n - head.len() - 1) + "\n");
+        assert_eq!(PATCH_BUDGET, 2 * 1024 * 1024);
+        std::fs::write(dir.join("whole"), fill(PATCH_BUDGET)).unwrap();
+        std::fs::write(dir.join("over"), fill(PATCH_BUDGET + 1)).unwrap();
+        let gh = dir.join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\nfor last; do :; done\ncat '{}'/\"${{last##*/}}\"\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let whole = pr_diff(&gh, "https://github.com/o/r/pull/whole").unwrap();
+        assert!(!whole.partial);
+        assert_eq!(whole.files.len(), 2);
+        let over = pr_diff(&gh, "https://github.com/o/r/pull/over").unwrap();
+        assert!(over.partial);
+        assert_eq!(over.patch, small);
+        assert_eq!(over.skipped[0].path, "b.txt");
+    }
 }
