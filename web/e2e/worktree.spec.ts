@@ -1173,9 +1173,12 @@ test('files start closed with a gap between headers, and one button expands or c
     await expect(chevron('f.txt')).toBeVisible({ timeout: 20_000 });
     await expect(chevron('b.txt')).toBeVisible();
 
-    // C2: every file starts closed and draws no diff.
+    // The chevron's arrow turns down (rotate-90) only while its file is open.
+    const turned = (file: string) => chevron(file).locator('span').first();
+    // C2: every file starts closed, its chevron pointing right, and draws no diff.
     for (const file of ['b.txt', 'f.txt']) {
       await expect(chevron(file)).toHaveAttribute('aria-expanded', 'false');
+      await expect(turned(file)).not.toContainClass('rotate-90');
       await expect(drawn(file)).toHaveCount(0);
     }
     // C1: consecutive rows sit 4px apart.
@@ -1183,10 +1186,17 @@ test('files start closed with a gap between headers, and one button expands or c
     const boxF = (await changeRow(page, 'f.txt').boundingBox())!;
     expect(Math.round(boxF.y - (boxB.y + boxB.height))).toBe(4);
 
-    // C3: a chevron opens its file and draws its diff.
+    // C3: a chevron opens its file and draws its diff; the closed one, given that time to
+    // draw, still has none.
     await chevron('f.txt').click();
     await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(turned('f.txt')).toContainClass('rotate-90');
     await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited');
+    await expect(drawn('b.txt')).toHaveCount(0);
+    // C3: the choice is kept: Refresh leaves f.txt open and b.txt closed.
+    await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited');
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
     // C4: ticking Viewed closes it; C5: unticking leaves it closed.
     await viewed('f.txt').check();
     await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
@@ -1200,7 +1210,10 @@ test('files start closed with a gap between headers, and one button expands or c
     await expect(expandAll).toHaveAttribute('title', 'Expand all files');
     expect(await expandAll.evaluate((el) => el.nextElementSibling?.textContent)).toMatch(/^\d+ \/ \d+ viewed$/);
     const iconOf = (button: Locator) => button.locator('svg').evaluate((el) => el.innerHTML);
-    const expandIcon = await iconOf(expandAll);
+    // The drawer's Expand terminal button draws icons.expand: the same shape, by its paths.
+    const expandIcon = await iconOf(page.locator('#drawer-expand'));
+    expect(await iconOf(expandAll)).toBe(expandIcon);
+    await expect(collapseAll).toHaveCount(0);
     // Pressing it opens every file.
     await expandAll.click();
     await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'true');
@@ -1208,13 +1221,16 @@ test('files start closed with a gap between headers, and one button expands or c
     await expect(diffLine(changeRow(page, 'b.txt'), 'change-addition')).toHaveText('bee');
     await expect(collapseAll).toHaveAttribute('title', 'Collapse all files');
     expect(await iconOf(collapseAll)).not.toBe(expandIcon);
+    await expect(expandAll).toHaveCount(0);
     // C7: one chevron still closes its file alone, and the button expands again.
     await chevron('b.txt').click();
     await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
     await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
     await expect(expandAll).toBeVisible();
+    await expect(collapseAll).toHaveCount(0);
     await chevron('b.txt').click();
     await expect(collapseAll).toBeVisible();
+    await expect(expandAll).toHaveCount(0);
     // C6: pressing it with every file open closes them all.
     await collapseAll.click();
     for (const file of ['b.txt', 'f.txt']) {
