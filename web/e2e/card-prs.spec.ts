@@ -777,3 +777,46 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+// The Split / Stacked control is over a PR's files too, and is the same setting.
+test("a plain card's PR preview draws Split and Stacked", async ({ page }) => {
+  test.setTimeout(60_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-split-')));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-plain-')));
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGhOfMany(ghDir) } });
+  const pr = 'https://github.com/example/repo/pull/7';
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  try {
+    writeFileSync(path.join(ghDir, 'diff-7'), DIFF_7);
+    await setOnboarded(page, daemon, true);
+    // A panel wide enough for Split (its diff area over 640px at 1280px).
+    const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...now, panelWidth: 0.8 } });
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers,
+      data: { name: 'Plain card split', cwd: folder },
+    });
+    const { id } = (await made.json()) as { id: string };
+    const added = await runCli(daemon, ['pr', 'add', pr], id);
+    expect(added.code, added.stderr).toBe(0);
+    await openApp(page, daemon);
+    await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${id}&panel=pr#token=${daemon.token}`);
+    const body = page.locator('#pr');
+    const fileRow = (file: string) =>
+      body
+        .getByRole('list', { name: 'Changed files in #7', exact: true })
+        .getByRole('listitem')
+        .filter({ has: page.getByText(file, { exact: true }) });
+    const layout = body.getByRole('radiogroup', { name: 'Diff layout', exact: true });
+    const styleOf = fileRow('src/app.ts').locator('[data-diff-type]');
+    await expect(styleOf).toHaveAttribute('data-diff-type', 'single', { timeout: 20_000 });
+    await layout.getByRole('radio', { name: 'Split', exact: true }).click();
+    await expect(styleOf).toHaveAttribute('data-diff-type', 'split');
+    await layout.getByRole('radio', { name: 'Stacked', exact: true }).click();
+    await expect(styleOf).toHaveAttribute('data-diff-type', 'single');
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
