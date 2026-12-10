@@ -712,14 +712,25 @@ pub(crate) const PATCH_BUDGET: usize = 2 * 1024 * 1024;
 
 /// Reads `cmd`'s stdout, at most `cap` bytes, and stops the command if it has more
 /// (closing its pipe, then killing it, and waiting for it): the bytes read, and whether
-/// there was more. A command that fails on its own gives an error.
+/// there was more. A command that fails on its own gives an error: its stderr (the first
+/// `STDERR_LIMIT` bytes, trimmed) when it printed any.
 pub(crate) fn capped_output(cmd: &mut Command, cap: usize) -> std::io::Result<(Vec<u8>, bool)> {
     use std::io::Read;
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()?;
+    // Drained on its own thread so a command that fills the stderr pipe never stalls.
+    let mut err_pipe = child.stderr.take().expect("stderr is piped");
+    let errs = std::thread::spawn(move || {
+        let mut head = Vec::new();
+        let _ = (&mut err_pipe)
+            .take(STDERR_LIMIT as u64)
+            .read_to_end(&mut head);
+        let _ = std::io::copy(&mut err_pipe, &mut std::io::sink());
+        head
+    });
     let mut out = Vec::new();
     let mut pipe = child.stdout.take().expect("stdout is piped");
     // One byte past the cap tells "exactly the cap" from "more".
@@ -733,12 +744,21 @@ pub(crate) fn capped_output(cmd: &mut Command, cap: usize) -> std::io::Result<(V
     let status = child.wait()?;
     read?;
     if !more && !status.success() {
-        return Err(std::io::Error::other(format!(
-            "{cmd:?} exited with {status}"
-        )));
+        // Only a failure waits for stderr; otherwise its thread ends with the pipe.
+        let msg = String::from_utf8_lossy(&errs.join().unwrap_or_default())
+            .trim()
+            .to_owned();
+        return Err(std::io::Error::other(if msg.is_empty() {
+            format!("{cmd:?} exited with {status}")
+        } else {
+            msg
+        }));
     }
     Ok((out, more))
 }
+
+/// The most bytes of a failed command's stderr `capped_output` keeps for its error.
+const STDERR_LIMIT: usize = 4096;
 
 /// A diff cut into its files' sections, each from its `diff --git ` line. Only a line that
 /// starts with that text begins one: a changed line holding it starts with ` `, `+` or `-`.
@@ -1024,6 +1044,208 @@ pub(crate) fn changed_files(repo_root: &Path, worktree: &Path) -> Result<Changes
         patch,
         skipped,
     })
+}
+
+/// A pull request's changes, from `gh pr diff`, in the shape of `Changes`
+/// (no base: the PR's own base is GitHub's). Paths are the repo's.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct PrChanges {
+    /// The files the read patch has sections for, in path order, at most
+    /// `CHANGES_LIMIT`.
+    pub(crate) files: Vec<ChangedFile>,
+    /// How many more files than `CHANGES_LIMIT` the read patch had.
+    pub(crate) truncated: usize,
+    /// The sections of the files above that fit `PATCH_BUDGET` and are shown,
+    /// in path order.
+    pub(crate) patch: String,
+    /// Files with no lines in `patch`, and why, in path order.
+    pub(crate) skipped: Vec<Skipped>,
+    /// Whether `gh` printed more than `PATCH_BUDGET`: files after the cut
+    /// section are neither listed nor counted.
+    pub(crate) partial: bool,
+}
+
+/// A section's status (`A`, `M`, `D`, `R`) and a rename's old path, from its
+/// header lines (those before its first hunk or `--- ` line). A copy, a mode
+/// change and anything else are `M`.
+fn section_status(section: &str) -> (&'static str, Option<String>) {
+    let header = section
+        .lines()
+        .skip(1)
+        .take_while(|l| !l.starts_with("@@") && !l.starts_with("--- "));
+    for line in header {
+        if line.starts_with("new file mode ") {
+            return ("A", None);
+        }
+        if line.starts_with("deleted file mode ") {
+            return ("D", None);
+        }
+        if let Some(from) = line.strip_prefix("rename from ") {
+            return ("R", Some(git_name(from)));
+        }
+    }
+    ("M", None)
+}
+
+/// The path a section is for: a rename's or a copy's new name, else the
+/// header's `b/` name. GitHub quotes a name as git does by default (`"…"`, with
+/// C escapes and non-ASCII as octal bytes); it is decoded, as the diff view
+/// decodes it.
+fn pr_section_path(section: &str) -> Option<String> {
+    if let Some(to) = section.lines().find_map(|l| {
+        l.strip_prefix("copy to ")
+            .or_else(|| l.strip_prefix("rename to "))
+    }) {
+        return Some(git_name(to));
+    }
+    let head = section.strip_prefix("diff --git ")?.lines().next()?;
+    if !head.contains('"') {
+        return section_path(section.strip_prefix("diff --git ")?);
+    }
+    // One side quoted at least: the `b/` side is the last token.
+    let b = if head.ends_with('"') {
+        let mut start = None;
+        let bytes = head.as_bytes();
+        let mut i = bytes.len() - 1;
+        while i > 0 {
+            i -= 1;
+            if bytes[i] == b'"' && !escaped(bytes, i) {
+                start = Some(i);
+                break;
+            }
+        }
+        unquote(&head[start?..])?
+    } else {
+        head.rsplit_once(" b/").map(|(_, p)| format!("b/{p}"))?
+    };
+    b.strip_prefix("b/").map(str::to_owned)
+}
+
+/// Whether the byte at `i` follows an odd run of `\`.
+fn escaped(bytes: &[u8], i: usize) -> bool {
+    bytes[..i].iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 1
+}
+
+/// A name as a header line gives it: decoded when git quoted it.
+fn git_name(text: &str) -> String {
+    unquote(text).unwrap_or_else(|| text.to_owned())
+}
+
+/// A C-quoted name (`"caf\303\251"`) decoded, or `None` when `text` is not one.
+fn unquote(text: &str) -> Option<String> {
+    let inner = text.strip_prefix('"')?.strip_suffix('"')?;
+    let mut out = Vec::new();
+    let mut it = inner.bytes().peekable();
+    while let Some(c) = it.next() {
+        if c != b'\\' {
+            out.push(c);
+            continue;
+        }
+        let e = it.next()?;
+        out.push(match e {
+            b'a' => 7,
+            b'b' => 8,
+            b't' => b'\t',
+            b'n' => b'\n',
+            b'v' => 11,
+            b'f' => 12,
+            b'r' => b'\r',
+            b'0'..=b'7' => {
+                let mut v = u32::from(e - b'0');
+                for _ in 0..2 {
+                    match it.peek() {
+                        Some(d @ b'0'..=b'7') => {
+                            v = v * 8 + u32::from(d - b'0');
+                            it.next();
+                        }
+                        _ => break,
+                    }
+                }
+                u8::try_from(v).ok()?
+            }
+            other => other,
+        });
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// `text`, a pull request's unified diff as `gh pr diff` prints it, as the
+/// Pull requests tab's answer. `more` says `gh` printed more than was read:
+/// the last section, which the cap cut, is dropped and named. The files come
+/// from the sections' headers, in path order, capped at `CHANGES_LIMIT`; the
+/// patch spends `PATCH_BUDGET` on their sections in that order, and names
+/// what it leaves out as `changed_files` does. A section whose path git
+/// quoted (a tab, a `"`, a `\`) is not listed.
+pub(crate) fn pr_changes_of(text: &str, more: bool) -> PrChanges {
+    let mut parts = split_sections(text);
+    let cut = if more { parts.pop() } else { None };
+    let mut all: Vec<(ChangedFile, Result<&str, SkipReason>)> = parts
+        .into_iter()
+        .filter_map(|s| {
+            let path = pr_section_path(s)?;
+            let (status, from) = section_status(s);
+            let file = ChangedFile { path, status, from };
+            Some((file, tracked_reason(s).map_or(Ok(s), Err)))
+        })
+        .collect();
+    if let Some(s) = cut
+        && let Some(path) = pr_section_path(s)
+    {
+        let (status, from) = section_status(s);
+        let reason = if s.len() > PATCH_FILE_LIMIT {
+            SkipReason::TooLarge
+        } else {
+            SkipReason::Budget
+        };
+        all.push((ChangedFile { path, status, from }, Err(reason)));
+    }
+    all.sort_by(|a, b| a.0.path.cmp(&b.0.path));
+    let truncated = all.len().saturating_sub(CHANGES_LIMIT);
+    all.truncate(CHANGES_LIMIT);
+    let mut patch = String::new();
+    let mut skipped = Vec::new();
+    let mut spent = false;
+    for (f, section) in &all {
+        let reason = match section {
+            Err(reason) => Some(*reason),
+            Ok(s) if !spent && s.len() <= PATCH_BUDGET - patch.len() => {
+                patch.push_str(s);
+                None
+            }
+            Ok(_) => {
+                spent = true;
+                Some(SkipReason::Budget)
+            }
+        };
+        if let Some(reason) = reason {
+            skipped.push(Skipped {
+                path: f.path.clone(),
+                reason,
+            });
+        }
+    }
+    PrChanges {
+        files: all.into_iter().map(|(f, _)| f).collect(),
+        truncated,
+        patch,
+        skipped,
+        partial: more,
+    }
+}
+
+/// The changes of the PR at `url`, from one fixed `gh pr diff --color=never --
+/// <url>` run from `/` (never a shell; `gh` does not page into a pipe). Its
+/// output is read through `capped_output` at `PATCH_BUDGET`, `gh` stopped past
+/// it. A `gh` failure is its own message. The caller checks first that the
+/// card holds `url` and that `gh` is logged in to its host.
+pub(crate) fn pr_diff(gh: &Path, url: &str) -> Result<PrChanges, GitError> {
+    let mut cmd = Command::new(gh);
+    cmd.args(["pr", "diff", "--color=never", "--", url])
+        .current_dir("/")
+        .env("GH_PROMPT_DISABLED", "1");
+    let (bytes, more) =
+        capped_output(&mut cmd, PATCH_BUDGET).map_err(|e| GitError(e.to_string()))?;
+    Ok(pr_changes_of(&String::from_utf8_lossy(&bytes), more))
 }
 
 /// Where worktree cards' checkouts live: beside the database, as an
@@ -2818,5 +3040,279 @@ mod tests {
             worktrees_dir("/home/me/.tabsh/state.db"),
             std::path::Path::new("/home/me/.tabsh/worktrees")
         );
+    }
+
+    /// One file's section of a `gh pr diff`, with `header` lines after its
+    /// `diff --git ` line and one hunk of `body` lines.
+    fn gh_section(path: &str, header: &str, body: &str) -> String {
+        format!(
+            "diff --git a/{path} b/{path}\n{header}--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n{body}"
+        )
+    }
+
+    /// #388: each status comes from its section's header: a new file is `A`,
+    /// a deleted one `D`, a rename `R` with its old path, a copy and a mode
+    /// change `M`, anything else `M`. Files and sections are in path order.
+    #[test]
+    fn pr_changes_read_each_files_status_from_its_header_in_path_order() {
+        let text = [
+            gh_section("z.txt", "index 1..2 100644\n", "-a\n+b\n"),
+            "diff --git a/old.txt b/new.txt\nsimilarity index 90%\nrename from old.txt\nrename to new.txt\n--- a/old.txt\n+++ b/new.txt\n@@ -1 +1 @@\n-a\n+b\n".into(),
+            gh_section("added.txt", "new file mode 100644\nindex 0..1\n", "+x\n"),
+            gh_section("gone.txt", "deleted file mode 100644\nindex 1..0\n", "-x\n"),
+            "diff --git a/src.txt b/copy.txt\nsimilarity index 100%\ncopy from src.txt\ncopy to copy.txt\n".into(),
+            "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n".into(),
+        ]
+        .concat();
+        let c = pr_changes_of(&text, false);
+        assert_eq!(
+            c.files,
+            vec![
+                cf("added.txt", "A", None),
+                cf("copy.txt", "M", None),
+                cf("gone.txt", "D", None),
+                cf("new.txt", "R", Some("old.txt")),
+                cf("run.sh", "M", None),
+                cf("z.txt", "M", None),
+            ]
+        );
+        let order: Vec<&str> = split_sections(&c.patch)
+            .into_iter()
+            .map(|s| s.lines().next().unwrap())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "diff --git a/added.txt b/added.txt",
+                "diff --git a/src.txt b/copy.txt",
+                "diff --git a/gone.txt b/gone.txt",
+                "diff --git a/old.txt b/new.txt",
+                "diff --git a/run.sh b/run.sh",
+                "diff --git a/z.txt b/z.txt",
+            ]
+        );
+        assert_eq!(c.patch.len(), text.len());
+        assert!(c.skipped.is_empty() && c.truncated == 0 && !c.partial);
+    }
+
+    /// #388: GitHub quotes a path git would (non-ASCII as octal bytes, a `"`, a tab): the
+    /// file is listed by its real name, as the diff view decodes it, and so is a rename's.
+    #[test]
+    fn a_prs_quoted_paths_are_listed_by_their_real_names() {
+        let text = [
+            "diff --git \"a/caf\\303\\251.txt\" \"b/caf\\303\\251.txt\"\nnew file mode 100644\n--- /dev/null\n+++ \"b/caf\\303\\251.txt\"\n@@ -0,0 +1 @@\n+x\n",
+            "diff --git a/plain.txt \"b/tab\\there.txt\"\nsimilarity index 100%\nrename from plain.txt\nrename to \"tab\\there.txt\"\n",
+            "diff --git \"a/q\\\"uote.txt\" \"b/q\\\"uote.txt\"\n--- \"a/q\\\"uote.txt\"\n+++ \"b/q\\\"uote.txt\"\n@@ -1 +1 @@\n-a\n+b\n",
+        ]
+        .concat();
+        let c = pr_changes_of(&text, false);
+        assert_eq!(
+            c.files,
+            vec![
+                cf("café.txt", "A", None),
+                cf("q\"uote.txt", "M", None),
+                cf("tab\there.txt", "R", Some("plain.txt")),
+            ]
+        );
+        assert_eq!(c.patch.len(), text.len());
+    }
+
+    /// #388: a failed command's error is its own stderr, the first 4 KB of it, trimmed;
+    /// a command that floods stderr is still drained, so it never stalls.
+    #[test]
+    fn capped_output_errors_with_the_commands_own_stderr() {
+        let err = capped_output(
+            Command::new("sh").args(["-c", "echo ' no such PR ' >&2; exit 1"]),
+            1000,
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "no such PR");
+        let flood = within_ten_seconds(|| {
+            capped_output(
+                Command::new("sh")
+                    .args(["-c", "head -c 1000000 /dev/zero | tr '\\0' e >&2; exit 1"]),
+                1000,
+            )
+            .unwrap_err()
+            .to_string()
+        });
+        assert_eq!(flood.len(), STDERR_LIMIT);
+        let ok = capped_output(
+            Command::new("sh").args(["-c", "echo noise >&2; echo hi"]),
+            1000,
+        )
+        .unwrap();
+        assert_eq!(ok, (b"hi\n".to_vec(), false));
+    }
+
+    /// #388: a changed line that holds a diff header stays in its file's section.
+    #[test]
+    fn a_pr_line_that_mentions_a_diff_header_does_not_split_its_file() {
+        let text = gh_section("a.txt", "", "-x\n+diff --git a/b.txt b/b.txt\n");
+        let c = pr_changes_of(&text, false);
+        assert_eq!(c.files, vec![cf("a.txt", "M", None)]);
+        assert_eq!(c.patch, text);
+    }
+
+    /// #388: a binary file and a section over `PATCH_FILE_LIMIT` are listed
+    /// and named with their reason, with no lines; the rest are shown.
+    #[test]
+    fn a_prs_binary_and_too_large_files_are_named_with_no_lines() {
+        let big = format!("+{}\n", "x".repeat(PATCH_FILE_LIMIT));
+        let small = gh_section("c.txt", "", "-a\n+b\n");
+        let text = [
+            "diff --git a/a.png b/a.png\nnew file mode 100644\nindex 0..1\nBinary files /dev/null and b/a.png differ\n".into(),
+            gh_section("b.txt", "", &big),
+            small.clone(),
+        ]
+        .concat();
+        let c = pr_changes_of(&text, false);
+        assert_eq!(
+            c.files,
+            vec![
+                cf("a.png", "A", None),
+                cf("b.txt", "M", None),
+                cf("c.txt", "M", None)
+            ]
+        );
+        assert_eq!(
+            c.skipped,
+            vec![
+                Skipped {
+                    path: "a.png".into(),
+                    reason: SkipReason::Binary
+                },
+                Skipped {
+                    path: "b.txt".into(),
+                    reason: SkipReason::TooLarge
+                },
+            ]
+        );
+        assert_eq!(c.patch, small);
+    }
+
+    /// #388: when `gh` had more than was read, the section the cap cut is
+    /// dropped and named (`budget`, or `too-large` past the file limit), and
+    /// the answer says later files may be missing.
+    #[test]
+    fn a_pr_diff_cut_by_the_cap_drops_and_names_its_last_section() {
+        let whole = gh_section("a.txt", "", "-a\n+b\n");
+        let text = format!("{whole}{}", gh_section("b.txt", "", "-a\n+b"));
+        let c = pr_changes_of(&text, true);
+        assert_eq!(
+            c.files,
+            vec![cf("a.txt", "M", None), cf("b.txt", "M", None)]
+        );
+        assert_eq!(
+            c.skipped,
+            vec![Skipped {
+                path: "b.txt".into(),
+                reason: SkipReason::Budget
+            }]
+        );
+        assert_eq!(c.patch, whole);
+        assert!(c.partial);
+        let big = format!(
+            "{whole}{}",
+            gh_section("b.txt", "", &"+x\n".repeat(PATCH_FILE_LIMIT))
+        );
+        let c = pr_changes_of(&big, true);
+        assert_eq!(c.skipped[0].reason, SkipReason::TooLarge);
+        assert_eq!(c.patch, whole);
+    }
+
+    /// #388: of 502 files, the first 500 in path order are listed and have
+    /// sections; the other two are counted.
+    #[test]
+    fn of_a_prs_502_files_the_first_500_in_path_order_are_listed() {
+        let text: String = (0..502)
+            .rev()
+            .map(|i| gh_section(&format!("f{i:03}.txt"), "", "-a\n+b\n"))
+            .collect();
+        let c = pr_changes_of(&text, false);
+        assert_eq!(c.files.len(), CHANGES_LIMIT);
+        assert_eq!(c.truncated, 2);
+        assert_eq!(c.files[0].path, "f000.txt");
+        assert_eq!(c.files[499].path, "f499.txt");
+        assert_eq!(split_sections(&c.patch).len(), 500);
+        assert!(!c.patch.contains("f500.txt") && !c.patch.contains("f501.txt"));
+    }
+
+    /// #388: `gh pr diff` runs as one fixed argv from `/`, the URL after
+    /// `--`, its output read through the cap (a `gh` that never stops is
+    /// stopped), and a failing `gh`'s own message is the error.
+    #[test]
+    fn pr_diff_runs_fixed_argv_from_root_through_the_cap_and_reports_gh_s_message() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_support::scratch();
+        let gh = dir.join("gh");
+        let log = dir.join("log");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n{{ pwd; for a in \"$@\"; do echo \"$a\"; done; }} > '{}'\n\
+                 for last; do :; done\n\
+                 case \"$last\" in\n\
+                 *forever*) echo 'diff --git a/a b/a'; yes '+x';;\n\
+                 *ok*) printf 'diff --git a/a b/a\\n--- a/a\\n+++ b/a\\n@@ -1 +1 @@\\n-a\\n+b\\n';;\n\
+                 *) echo 'no pull requests found' >&2; exit 1;;\n\
+                 esac\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ok = pr_diff(&gh, "https://github.com/o/ok/pull/1").unwrap();
+        assert_eq!(ok.files, vec![cf("a", "M", None)]);
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "/\npr\ndiff\n--color=never\n--\nhttps://github.com/o/ok/pull/1\n"
+        );
+        let gh2 = gh.clone();
+        let forever =
+            within_ten_seconds(move || pr_diff(&gh2, "https://github.com/o/forever/pull/1"))
+                .unwrap();
+        assert!(forever.partial);
+        assert_eq!(
+            forever.skipped,
+            vec![Skipped {
+                path: "a".into(),
+                reason: SkipReason::TooLarge
+            }]
+        );
+        assert_eq!(forever.patch, "");
+        let err = pr_diff(&gh, "https://github.com/o/no/pull/1").unwrap_err();
+        assert_eq!(err.0, "no pull requests found");
+    }
+
+    /// #388: the cap is `PATCH_BUDGET` (2 MB): a diff of exactly that many bytes is read
+    /// whole, one byte more is cut and `partial`.
+    #[test]
+    fn pr_diff_reads_exactly_2_mb_whole_and_cuts_one_byte_more() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_support::scratch();
+        let small = gh_section("a.txt", "", "-a\n+b\n");
+        let head = format!("{small}diff --git a/b.txt b/b.txt\n");
+        let fill = |n: usize| format!("{head}{}", "x".repeat(n - head.len() - 1) + "\n");
+        assert_eq!(PATCH_BUDGET, 2 * 1024 * 1024);
+        std::fs::write(dir.join("whole"), fill(PATCH_BUDGET)).unwrap();
+        std::fs::write(dir.join("over"), fill(PATCH_BUDGET + 1)).unwrap();
+        let gh = dir.join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\nfor last; do :; done\ncat '{}'/\"${{last##*/}}\"\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let whole = pr_diff(&gh, "https://github.com/o/r/pull/whole").unwrap();
+        assert!(!whole.partial);
+        assert_eq!(whole.files.len(), 2);
+        let over = pr_diff(&gh, "https://github.com/o/r/pull/over").unwrap();
+        assert!(over.partial);
+        assert_eq!(over.patch, small);
+        assert_eq!(over.skipped[0].path, "b.txt");
     }
 }

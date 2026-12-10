@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   addPath,
+  BACK_LABEL,
   changeFile,
   changeNote,
   createRegistry,
@@ -14,7 +15,13 @@ import {
   isWorktree,
   itemKey,
   menuEntries,
+  NO_PRS_HINT,
   panelItems,
+  partialNote,
+  plainPrView,
+  prChangesPath,
+  previewsPrs,
+  prFilesLabel,
   prItems,
   prLabel,
   readStored,
@@ -374,4 +381,54 @@ test('F4.1: the × asks the daemon to detach the URL the row holds, encoded whol
     detachPath('x', 'https://h/o/r/pull/1&url=2#a?b'),
     '/x/prs?url=https%3A%2F%2Fh%2Fo%2Fr%2Fpull%2F1%26url%3D2%23a%3Fb',
   );
+});
+
+test('#388: a PR preview asks for the URL the row holds, encoded whole into one query value', () => {
+  assert.equal(
+    prChangesPath('abc-1', 'https://github.com/o/r/pull/7'),
+    '/abc-1/prs/changes?url=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F7',
+  );
+  assert.equal(
+    prChangesPath('x', 'https://h/o/r/pull/1&url=2#a?b'),
+    '/x/prs/changes?url=https%3A%2F%2Fh%2Fo%2Fr%2Fpull%2F1%26url%3D2%23a%3Fb',
+  );
+});
+
+test('#388: only a card with no branch previews its PRs; a worktree card lists its own changes', () => {
+  assert.equal(previewsPrs(null), true);
+  assert.equal(previewsPrs(undefined), true);
+  assert.equal(previewsPrs(''), true);
+  assert.equal(previewsPrs('tabsh/abc'), false);
+});
+
+test("#388: a PR's list of changed files is named for its PR, and Back says where it goes", () => {
+  assert.equal(prFilesLabel({ number: 7 }), 'Changed files in #7');
+  assert.equal(BACK_LABEL, 'Back to pull requests');
+});
+
+test('#388: a plain card with no PR shows a hint naming the two ways one is attached', () => {
+  assert.equal(plainPrView([], null).kind, 'none');
+  assert.equal(plainPrView([], 'https://h/o/r/pull/1').kind, 'none');
+  assert.match(NO_PRS_HINT, /tabsh pr add <url>/);
+  assert.match(NO_PRS_HINT, /Create PR/);
+});
+
+test("#388: a plain card with one PR shows that PR's changes, whatever was picked before", () => {
+  const one = [{ url: 'https://h/o/r/pull/7' }];
+  assert.deepEqual(plainPrView(one, null), { kind: 'one', url: 'https://h/o/r/pull/7' });
+  assert.deepEqual(plainPrView(one, 'https://h/o/r/pull/8'), { kind: 'one', url: 'https://h/o/r/pull/7' });
+  assert.deepEqual(plainPrView(one, 'https://h/o/r/pull/7'), { kind: 'one', url: 'https://h/o/r/pull/7' });
+});
+
+test('#388: a plain card with several PRs lists them until one is picked, then shows that one', () => {
+  const two = [{ url: 'https://h/o/r/pull/7' }, { url: 'https://h/o/r/pull/8' }];
+  assert.deepEqual(plainPrView(two, null), { kind: 'list' });
+  assert.deepEqual(plainPrView(two, 'https://h/o/r/pull/8'), { kind: 'diff', url: 'https://h/o/r/pull/8' });
+  // A picked PR the card no longer holds (detached) falls back to the list.
+  assert.deepEqual(plainPrView(two, 'https://h/o/r/pull/9'), { kind: 'list' });
+});
+
+test('#388: a PR diff cut at 2 MB says later files are not listed; a whole one says nothing', () => {
+  assert.equal(partialNote(false), null);
+  assert.equal(partialNote(true), 'The diff is over 2 MB: later files are not listed');
 });

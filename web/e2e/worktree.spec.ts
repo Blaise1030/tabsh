@@ -692,6 +692,10 @@ async function withGhDaemon(
 test('F6.1: a worktree card with a PR shows the PR state, a link to it and the branch', async ({ page }) => {
   test.setTimeout(60_000);
   await withGhDaemon(page, async (daemon, repo) => {
+    const previewAsks: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().includes('/prs/changes')) previewAsks.push(r.url());
+    });
     const id = await openNewCard(page, repo, 'Has a PR', true);
     commitIn(daemon, id);
     await boardAlone(page);
@@ -712,14 +716,17 @@ test('F6.1: a worktree card with a PR shows the PR state, a link to it and the b
     // A card with a PR has nothing left to create.
     await expect(prBody(page).getByRole('button', { name: 'Create PR' })).toHaveCount(0);
 
-    // F2.2: a worktree card's tab has the field and Attach too.
-    await expect(prBody(page).getByRole('textbox', { name: 'Pull request link', exact: true })).toBeVisible();
-    await expect(prBody(page).getByRole('button', { name: 'Attach', exact: true })).toBeVisible();
+    // #388: no card's tab has a field or Attach; only the CLI and Create PR attach.
+    await expect(prBody(page).getByRole('textbox')).toHaveCount(0);
+    await expect(prBody(page).getByRole('button', { name: 'Attach', exact: true })).toHaveCount(0);
     // F3.5: the PR is a row, and the Branch line and changed-files list are still there, below it.
     const rows = prBody(page).getByRole('list', { name: 'Pull requests', exact: true });
     await expect(rows.getByRole('listitem')).toHaveCount(1);
     await expect(rows.getByRole('listitem')).toContainText('#42');
     await expect(rows.getByRole('listitem')).toContainText('Has a PR');
+    // #388: a worktree card lists its own branch's changes; its PR rows have no preview toggle.
+    await expect(rows.getByRole('button', { name: /changes/i })).toHaveCount(0);
+    expect(previewAsks).toEqual([]);
     const branch = prBody(page).locator('.pr-branch');
     const files = prBody(page).getByRole('list', { name: 'Changed files', exact: true });
     await expect(branch).toHaveText(`tabsh/${id}`);
@@ -840,7 +847,7 @@ test('a link to the Pull requests tab selects it on a worktree card, and on a pl
 
     await open(plainId);
     await expect(panelTab(page, 'Pull requests')).toHaveAttribute('aria-selected', 'true');
-    await expect(prBody(page).getByRole('textbox', { name: 'Pull request link', exact: true })).toBeVisible();
+    await expect(prBody(page)).toContainText('No pull requests yet');
 
     // A reload of a link to the worktree card's Pull request brings its tab back, selected.
     await open(worktreeId);
