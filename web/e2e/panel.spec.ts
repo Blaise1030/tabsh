@@ -668,7 +668,7 @@ const link = async (page: Page, daemon: Daemon, card: string, query: string) => 
   await page.waitForTimeout(300);
   await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${card}${query ? `&${query}` : ''}#token=${daemon.token}`);
 };
-const strip = (page: Page) => panel(page).getByRole('tab');
+const strip = (page: Page) => panel(page).getByRole('tablist', { name: 'Panel tabs' }).getByRole('tab');
 const names = (page: Page) => strip(page).evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.trim()));
 const param = (page: Page, name: string) => new URL(page.url()).searchParams.get(name);
 
