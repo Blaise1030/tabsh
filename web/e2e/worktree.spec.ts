@@ -1081,6 +1081,7 @@ test("a file's chevron collapses its diff, and Viewed collapses it, is counted, 
 
     // The chevron hides the diff and shows it again, by click and by keyboard.
     await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(drawn('f.txt')).toHaveCount(1);
     await chevron('f.txt').click();
     await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
     await expect(drawn('f.txt')).toHaveCount(0);

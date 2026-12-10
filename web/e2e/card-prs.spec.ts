@@ -700,8 +700,8 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     await expect(body.getByRole('button', { name: /changes/i })).toHaveCount(0);
     await expect(back).toHaveCount(0);
     // The repo may not be on this disk: a file row opens nothing.
-    // (Its only buttons are the chevrons that hide a diff, which have no text.)
-    await expect(files(7).getByRole('button').filter({ hasText: /\S/ })).toHaveCount(0);
+    // (Its only buttons are the chevrons that hide a diff.)
+    await expect(files(7).getByRole('button', { name: /^(?!Diff of )/ })).toHaveCount(0);
     await fileRow(7, 'new.txt').click();
     await expect(page.locator('#panel').getByRole('tab', { name: 'new.txt', exact: true })).toHaveCount(0);
     // A plain card still has no branch of its own to list.
@@ -870,10 +870,22 @@ test("a plain card's PR preview remembers Viewed per PR and clears it when the f
     await expect(fileRow(7, 'src/app.ts').locator('[data-line]').first()).toBeVisible({ timeout: 20_000 });
     await expect(count).toHaveText('0 / 5 viewed');
 
+    // The chevron hides and shows a PR file's diff too.
+    const drawn = (file: string) => fileRow(7, file).locator('diffs-container');
+    await expect(drawn('src/app.ts')).toHaveCount(1);
+    await chevron(7, 'src/app.ts').click();
+    await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('src/app.ts')).toHaveCount(0);
+    await chevron(7, 'src/app.ts').click();
+    await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'true');
+    await expect(drawn('src/app.ts')).toHaveCount(1);
+
     await viewed(7, 'src/app.ts').check();
     await viewed(7, 'new.txt').check();
     await expect(count).toHaveText('2 / 5 viewed');
     await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('src/app.ts')).toHaveCount(0);
+    await expect(drawn('new.txt')).toHaveCount(0);
 
     // A reload keeps them ticked and collapsed.
     await page.reload();
@@ -902,6 +914,13 @@ test("a plain card's PR preview remembers Viewed per PR and clears it when the f
       'export { hello as hi };',
     ]);
     await expect(count).toHaveText('1 / 5 viewed');
+
+    // Closing the card drops its ticks from this browser.
+    const stored = () => page.evaluate(() => localStorage.getItem('tabsh.viewed') ?? '');
+    expect(await stored()).toContain(id);
+    const gone = await page.request.delete(`${daemon.baseUrl}/api/sessions/${id}`, { headers });
+    expect(gone.ok()).toBe(true);
+    await expect.poll(stored).not.toContain(id);
   } finally {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
