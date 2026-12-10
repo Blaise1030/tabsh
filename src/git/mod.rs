@@ -21,7 +21,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/git/repo", get(repo))
         .route("/api/sessions/{id}/pr", post(create_pr))
-        .route("/api/sessions/{id}/prs", post(attach_pr))
+        .route("/api/sessions/{id}/prs", post(attach_pr).delete(detach_pr))
         .route("/api/sessions/{id}/changes", get(changes))
 }
 
@@ -564,6 +564,38 @@ fn attach_pr_blocking(st: &AppState, id: &str, url: &str) -> Result<Json<Session
     let updated = updated.ok_or_else(|| api_err(StatusCode::NOT_FOUND, "no such card"))?;
     let _ = st.events.send(BoardEvent::Pr {
         pr: crate::board::PrEvent::of(id, updated.prs.clone()),
+    });
+    Ok(Json(updated))
+}
+
+/// Detaches the PR card `id` holds at `url`: the card stops holding it, so
+/// merge cleanup no longer acts on it (F6.3), and every page is told. Only
+/// the card's row changes; `gh` never runs and the PR on GitHub is untouched.
+/// `url` matches as attach dedupes: the held URL is the one `gh` reported,
+/// which has no trailing `/`, so one trailing `/` on `url` is dropped. A side
+/// terminal's id detaches from its card.
+async fn detach_pr(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<AttachPr>,
+) -> Result<Json<SessionInfo>, ApiErr> {
+    let err = |e: rusqlite::Error| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    let url = q.url.strip_suffix('/').unwrap_or(&q.url);
+    let updated = {
+        let db = st.db.lock().unwrap();
+        let info = store::info(&db, &id)
+            .map_err(err)?
+            .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "no such card"))?;
+        let id = info.parent.unwrap_or(info.id);
+        if !store::remove_pr(&db, &id, url).map_err(err)? {
+            return Err(api_err(StatusCode::NOT_FOUND, "not attached to this card"));
+        }
+        store::info(&db, &id)
+            .map_err(err)?
+            .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "no such card"))?
+    };
+    let _ = st.events.send(BoardEvent::Pr {
+        pr: crate::board::PrEvent::of(&updated.id, updated.prs.clone()),
     });
     Ok(Json(updated))
 }
@@ -1385,6 +1417,177 @@ mod tests {
         ];
         assert_eq!(urls_titles_states(&held(&st, &card.id)), want);
         assert_eq!(answered(&body), want, "the answer too");
+    }
+
+    async fn detach(st: &crate::AppState, id: &str, url: &str) -> (StatusCode, serde_json::Value) {
+        // Percent-encoded as the page's `encodeURIComponent` does.
+        let q: String = url
+            .bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect();
+        let req = Request::builder()
+            .method(Method::DELETE)
+            .uri(format!("/api/sessions/{id}/prs?url={q}"))
+            .header("Host", "127.0.0.1:7681")
+            .header("Authorization", format!("Bearer {}", st.token))
+            .extension(crate::test_support::loopback_peer())
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let res = router(st.clone()).oneshot(req).await.unwrap();
+        let code = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (code, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    /// The first `pr` event on `events`, if one was sent.
+    fn pr_event(
+        events: &mut tokio::sync::broadcast::Receiver<BoardEvent>,
+    ) -> Option<crate::board::PrEvent> {
+        loop {
+            match events.try_recv() {
+                Ok(BoardEvent::Pr { pr }) => return Some(pr),
+                Ok(_) => continue,
+                Err(_) => return None,
+            }
+        }
+    }
+
+    const PR_7: &str = "https://github.com/o/r/pull/7";
+    const PR_8: &str = "https://github.com/o/r/pull/8";
+
+    /// F4.1: detaching drops the PR from the card's list, answers the new
+    /// list and tells every page; `gh` never runs, so the PR on GitHub is
+    /// untouched.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn detach_route_drops_the_pr_tells_every_page_and_never_runs_gh() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, log) = fake_gh(&dir, "exit 0");
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        {
+            let db = st.db.lock().unwrap();
+            hold_pr(&db, &card.id, PR_7, "b7");
+            hold_pr(&db, &card.id, PR_8, "b8");
+        }
+        let mut events = st.events.subscribe();
+        let (code, body) = detach(&st, &card.id, PR_7).await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["id"], card.id.as_str());
+        assert_eq!(answered(&body), vec![row(PR_8, "Held", "open")]);
+        assert_eq!(body["pr_url"], PR_8, "the first PR is now 8");
+        assert_eq!(
+            urls_titles_states(&held(&st, &card.id)),
+            vec![row(PR_8, "Held", "open")]
+        );
+        let ev = pr_event(&mut events).expect("a pr event");
+        let ev = serde_json::to_value(&ev).unwrap();
+        assert_eq!(ev["session"], card.id.as_str());
+        assert_eq!(answered(&ev), vec![row(PR_8, "Held", "open")]);
+        assert!(!log.exists(), "gh never ran");
+
+        // The last one: an empty list, and no first PR.
+        let (code, body) = detach(&st, &card.id, PR_8).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["prs"], serde_json::json!([]));
+        assert!(body["pr_url"].is_null(), "{body}");
+        assert!(held(&st, &card.id).is_empty());
+    }
+
+    /// Matching as attach dedupes: the card holds the URL `gh` reported (no
+    /// trailing `/`), and the URL typed with one still finds it. A side
+    /// terminal's id detaches from its card.
+    #[tokio::test]
+    async fn detach_route_matches_a_trailing_slash_and_a_side_terminals_card() {
+        let st = crate::test_support::test_state();
+        let (card, side) = {
+            let db = st.db.lock().unwrap();
+            let card = store::insert_card(&db, &store::NewCard::default()).unwrap();
+            let side = store::insert_card(
+                &db,
+                &store::NewCard {
+                    parent: Some(&card.id),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            hold_pr(&db, &card.id, PR_7, "b7");
+            hold_pr(&db, &card.id, PR_8, "b8");
+            (card.id, side.id)
+        };
+        let mut events = st.events.subscribe();
+        let (code, body) = detach(&st, &side, &format!("{PR_7}/")).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["id"], card.as_str());
+        assert_eq!(
+            urls_titles_states(&held(&st, &card)),
+            vec![row(PR_8, "Held", "open")]
+        );
+        let ev = serde_json::to_value(pr_event(&mut events).expect("a pr event")).unwrap();
+        assert_eq!(ev["session"], card.as_str(), "told of the card");
+    }
+
+    /// F4.3: a URL the card does not hold is 404 "not attached to this
+    /// card", and nothing changes or is told. A card that is gone is 404
+    /// "no such card".
+    #[tokio::test]
+    async fn detach_route_refuses_a_url_the_card_does_not_hold() {
+        let st = crate::test_support::test_state();
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        hold_pr(&st.db.lock().unwrap(), &card.id, PR_7, "b7");
+        let mut events = st.events.subscribe();
+        for not_held in [
+            PR_8,
+            "https://github.com/o/s/pull/7",
+            "https://github.com/o/r/pull/7//",
+            "not-a-url",
+            "",
+        ] {
+            let (code, body) = detach(&st, &card.id, not_held).await;
+            assert_eq!(code, StatusCode::NOT_FOUND, "{not_held}: {body}");
+            assert_eq!(body["error"], "not attached to this card", "{not_held}");
+        }
+        assert_eq!(
+            urls_titles_states(&held(&st, &card.id)),
+            vec![row(PR_7, "Held", "open")]
+        );
+        assert!(pr_event(&mut events).is_none(), "no event");
+        let (code, body) = detach(&st, "missing", PR_7).await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+        assert_eq!(body["error"], "no such card");
+    }
+
+    /// The wrong object: another card holding the same PR keeps it when this
+    /// card detaches it, and a side terminal's own id never names another card.
+    #[tokio::test]
+    async fn detach_route_leaves_another_card_holding_the_same_pr_alone() {
+        let st = crate::test_support::test_state();
+        let (a, b) = {
+            let db = st.db.lock().unwrap();
+            let a = store::insert_card(&db, &store::NewCard::default()).unwrap();
+            let b = store::insert_card(&db, &store::NewCard::default()).unwrap();
+            hold_pr(&db, &a.id, PR_7, "b7");
+            hold_pr(&db, &b.id, PR_7, "b7");
+            (a.id, b.id)
+        };
+        let (code, body) = detach(&st, &a, PR_7).await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert!(held(&st, &a).is_empty());
+        assert_eq!(
+            urls_titles_states(&held(&st, &b)),
+            vec![row(PR_7, "Held", "open")],
+            "the other card still holds it"
+        );
     }
 
     /// F1.8: a side terminal's id attaches the PR to its card, and the board

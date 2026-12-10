@@ -690,12 +690,12 @@ test('F8.1: a reload brings back the same tabs with the same one selected; a del
     await link(page, daemon, id, `file=${encodeURIComponent(`${dir}/b.txt`)}`);
     await expect(panelTab(page, 'b.txt')).toHaveAttribute('aria-selected', 'true');
     await link(page, daemon, id, 'panel=pr');
-    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
-    const all = ['Explorer', 'Terminal 1', 'Terminal 2', 'a.txt', 'b.txt', 'Pull request'];
+    await expect(panelTab(page, 'Pull requests')).toHaveAttribute('aria-selected', 'true');
+    const all = ['Explorer', 'Terminal 1', 'Terminal 2', 'a.txt', 'b.txt', 'Pull requests'];
     await expect.poll(() => names(page)).toEqual(all);
 
     // The same tabs come back, whichever one was selected.
-    for (const name of ['a.txt', 'Terminal 2', 'Explorer', 'Pull request']) {
+    for (const name of ['a.txt', 'Terminal 2', 'Explorer', 'Pull requests']) {
       await panelTab(page, name).click();
       await expect(panelTab(page, name)).toHaveAttribute('aria-selected', 'true');
       const url = page.url();
@@ -709,8 +709,8 @@ test('F8.1: a reload brings back the same tabs with the same one selected; a del
     rmSync(path.join(dir, 'b.txt'));
     await page.request.delete(`${daemon.baseUrl}/api/sessions/${second}`, { headers: headers(daemon) });
     await page.reload();
-    await expect.poll(() => names(page)).toEqual(['Explorer', 'Terminal 1', 'a.txt', 'Pull request']);
-    await expect(selected(page)).toHaveText('Pull request');
+    await expect.poll(() => names(page)).toEqual(['Explorer', 'Terminal 1', 'a.txt', 'Pull requests']);
+    await expect(selected(page)).toHaveText('Pull requests');
     expect((await sessions(page, daemon)).filter((s) => s.parent === id).map((s) => s.id)).toEqual([first]);
   } finally {
     rmSync(repo, { recursive: true, force: true });
@@ -780,20 +780,18 @@ test('F8.3: each row of the link table selects what exists, and a link never cre
     await link(page, daemon, id, `explorer=1&term=${second}`);
     await on('Terminal 2');
 
-    // `panel=pr` on a worktree card selects the Pull request, on another card it is ignored.
+    // `panel=pr` selects the Pull requests tab, on a worktree card and on a plain one.
     await link(page, daemon, id, 'panel=pr');
-    await on('Pull request');
+    await on('Pull requests');
     await link(page, daemon, plain, 'panel=pr');
-    await expect(agent(page)).toBeVisible();
-    await expect(panelTab(page, 'Pull request')).toHaveCount(0);
-    await expect(panel(page)).toBeHidden();
-    await expect.poll(() => param(page, 'panel')).toBeNull();
+    await on('Pull requests');
+    await expect.poll(() => param(page, 'panel')).toBe('pr');
 
     // What the other card opened is its own: a link to this card with no panel in it finds all its tabs, from storage alone.
     await link(page, daemon, id, '');
     await expect
       .poll(() => names(page))
-      .toEqual(['Explorer', 'Terminal 1', 'Terminal 2', 'a.txt', 'b.txt', 'Pull request']);
+      .toEqual(['Explorer', 'Terminal 1', 'Terminal 2', 'a.txt', 'b.txt', 'Pull requests']);
 
     expect((await sessions(page, daemon)).length).toBe(before);
   } finally {
@@ -815,19 +813,19 @@ test('F8.1: a Pull request tab that was never opened is not there after a reload
     await expect(panelTab(page, 'Explorer')).toHaveAttribute('aria-selected', 'true');
     await page.reload();
     await expect(panelTab(page, 'Explorer')).toHaveAttribute('aria-selected', 'true');
-    await expect(panelTab(page, 'Pull request')).toHaveCount(0);
+    await expect(panelTab(page, 'Pull requests')).toHaveCount(0);
 
     await link(page, daemon, id, 'panel=pr');
-    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    await expect(panelTab(page, 'Pull requests')).toHaveAttribute('aria-selected', 'true');
     await page.reload();
-    await expect(panelTab(page, 'Pull request')).toHaveAttribute('aria-selected', 'true');
+    await expect(panelTab(page, 'Pull requests')).toHaveAttribute('aria-selected', 'true');
 
-    await panel(page).getByRole('button', { name: 'Close Pull request', exact: true }).click();
-    await expect(panelTab(page, 'Pull request')).toHaveCount(0);
+    await panel(page).getByRole('button', { name: 'Close Pull requests', exact: true }).click();
+    await expect(panelTab(page, 'Pull requests')).toHaveCount(0);
     await page.waitForTimeout(300); // as in `link`: the write reaches the browser's store
     await page.reload();
     await expect(panelTab(page, 'Explorer')).toBeVisible();
-    await expect(panelTab(page, 'Pull request')).toHaveCount(0);
+    await expect(panelTab(page, 'Pull requests')).toHaveCount(0);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

@@ -4,7 +4,7 @@
 // card's side terminals are its terminal tabs (the daemon's `sides`, so another
 // browser's show too); each file it has open is a File tab (kept in this
 // browser, tabs.ts); the Explorer is one tab per card, the file tree of
-// `explorer/`, and so is the Pull request (worktree cards only, pr.tsx). The tab
+// `explorer/`, and so are the Pull requests (any card's, pr.tsx). The tab
 // bodies live in a registry by kind, so a kind's feature registers its own.
 //
 // Which tab is selected is part of the place (`panel`, with `term` or `file`);
@@ -67,7 +67,6 @@ import {
   createRegistry,
   isResolved,
   isSingleton,
-  isWorktree,
   itemKey,
   menuEntries,
   type PanelItem,
@@ -297,9 +296,8 @@ const DOT_ON_BUTTON =
 const entryIcon = (kind: PanelKind): JSX.Element =>
   kind === 'explorer' ? icons.explorer() : kind === 'pr' ? icons.gitPullRequest() : icons.terminal();
 
-// What a card's panel can open (a worktree card's Pull request too, and one whose
-// branch merge cleanup cleared while its tab is open).
-const entriesFor = () => menuEntries(isWorktree(active()?.card().branch) || prOf(active()?.id ?? null));
+// What a card's panel can open: the same for every card.
+const entriesFor = () => menuEntries();
 
 // `tabs`: under 800px the strip is behind the agent, so the Panel button's menu
 // lists the open tabs too.
@@ -328,8 +326,7 @@ function Entries(props: { tabs?: boolean }): JSX.Element {
         </For>
         <DropdownMenuSeparator />
       </Show>
-      {/* Under 800px this menu is how an open tab is reached: the Pull request, though its card
-          has lost its branch (merge cleanup), stays on it while its tab is open. */}
+      {/* Under 800px this menu is how an open tab is reached, the Pull requests too. */}
       <For each={entriesFor()}>
         {(entry) => (
           <DropdownMenuItem onSelect={() => open(entry.kind)}>
@@ -628,8 +625,8 @@ export function Panel(): JSX.Element {
               <Show when={prOf(card())}>
                 <OneTab
                   kind="pr"
-                  label={prLabel(active()?.card().prs[0]?.url)}
-                  name={prLabel(active()?.card().prs[0]?.url).replace(/^#/, 'Pull request #')}
+                  label={prLabel(active()?.card().prs ?? [])}
+                  name={prLabel(active()?.card().prs ?? []).replace(/^#/, 'Pull request #')}
                   selected={panelPr}
                   close={() => {
                     const id = card();
@@ -747,8 +744,8 @@ function dropMissingFiles(card: string, selected: string | null): void {
 // The panel step: the place's selected tab becomes the panel's. A place that
 // names no open tab is corrected (an unknown terminal or file, or tabs open and
 // none selected, gives way to the card's last selection, else the first tab; no
-// tabs closes the panel). A file, the Explorer, or the Pull request (a worktree
-// card's only) the place names is opened for the card first: opening it and
+// tabs closes the panel). A file, the Explorer, or the Pull requests (any
+// card's) the place names is opened for the card first: opening it and
 // selecting it are one step. A terminal the user picked,
 // a new tab or a click, takes the keyboard; one the panel chose for itself, or
 // one a switch of card brings, does not.
@@ -811,8 +808,7 @@ export function initPanel(): void {
     if (card) dropMissingFiles(card.id, to.panel === 'file' ? to.file : null);
     if (card && to.panel === 'file' && to.file && !pending) addFile(card.id, to.file);
     if (card && to.panel === 'explorer') setExplorerOf(card.id, true);
-    // A link to the Pull request of a card with no branch selects nothing.
-    if (card && to.panel === 'pr' && isWorktree(card.card().branch)) setPrOf(card.id, true);
+    if (card && to.panel === 'pr') setPrOf(card.id, true);
     const files = card ? [...filesOf(card.id)] : [];
     if (pending && !files.includes(pending)) files.push(pending);
     const items = panelItems(
