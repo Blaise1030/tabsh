@@ -48,6 +48,7 @@ import {
   statusLabel,
   unlisted,
 } from './model.ts';
+import { CardDescriptions, PrDescription, PrTabs, prTab } from './pr-description.tsx';
 
 // Whether the tab is on screen (selected, in a panel that shows), set by the panel.
 const [shown, setShown] = syncSignal(false);
@@ -470,7 +471,7 @@ function PlainPrs(props: { session: Session }): JSX.Element {
             <ul aria-label="Pull requests" class="m-0 flex list-none flex-col gap-2 p-0">
               <PrRow session={props.session} pr={pr()} />
             </ul>
-            <PrPreview session={props.session} pr={pr()} />
+            <PrViews session={props.session} pr={pr()} />
           </>
         )}
       </Match>
@@ -493,7 +494,7 @@ function PlainPrs(props: { session: Session }): JSX.Element {
                 <PrActions session={props.session} pr={pr()} />
               </div>
             </div>
-            <PrPreview session={props.session} pr={pr()} />
+            <PrViews session={props.session} pr={pr()} />
           </>
         )}
       </Match>
@@ -501,7 +502,44 @@ function PlainPrs(props: { session: Session }): JSX.Element {
   );
 }
 
+// A plain card's PR view under its head (#403): Description | Files changed, its
+// body or its changes.
+function PrViews(props: { session: Session; pr: CardPr }): JSX.Element {
+  return (
+    <PrTabs
+      session={props.session}
+      files={() => <PrPreview session={props.session} pr={props.pr} />}
+      description={() => <PrDescription session={props.session} pr={props.pr} on={shown()} />}
+    />
+  );
+}
+
+// A worktree card's tab (#403): Description | Files changed above it; Files changed is
+// the tab as it was (`CardContent`), Description each PR's body under its summary.
 function PrCard(props: { session: Session }): JSX.Element {
+  return (
+    <Show when={props.session.card().branch} fallback={<CardContent session={props.session} />}>
+      <PrTabs
+        session={props.session}
+        class="gap-0 pt-3"
+        listClass="mx-4"
+        files={() => <CardContent session={props.session} />}
+        description={() => (
+          <div class="p-4">
+            <CardDescriptions
+              session={props.session}
+              prs={props.session.card().prs}
+              on={shown()}
+              header={(pr) => <PrSummary pr={pr} />}
+            />
+          </div>
+        )}
+      />
+    </Show>
+  );
+}
+
+function CardContent(props: { session: Session }): JSX.Element {
   const card = () => props.session.card();
   return (
     <div class="flex flex-col gap-4 p-4 text-[.8125rem]">
@@ -580,10 +618,10 @@ export function PrBody(): JSX.Element {
   });
   // On a card with no branch, the changes of the PR it shows (its one, or the one
   // picked from several) are asked for as the tab is selected or another PR is picked,
-  // and not again while the same one stays on screen.
+  // and not again while the same one stays on screen, nor while its Description is.
   const previewed = createMemo(() => {
     const s = active();
-    if (!shown() || !s || !previewsPrs(s.card().branch)) return null;
+    if (!shown() || !s || !previewsPrs(s.card().branch) || prTab(s.id) !== 'files') return null;
     const v = plainPrView(s.card().prs, picked().get(s.id) ?? null);
     return v.kind === 'one' || v.kind === 'diff' ? previewKey(s.id, v.url) : null;
   });

@@ -823,7 +823,7 @@ test('F2.3: picking Explorer or Pull request again selects the open tab, and Bac
   test.setTimeout(60_000);
   await withGhDaemon(page, async (_daemon, repo) => {
     await openNewCard(page, repo, 'Twice', true);
-    const tabs = panel(page).getByRole('tab');
+    const tabs = panel(page).getByRole('tablist', { name: 'Panel tabs' }).getByRole('tab');
     await pickPanelEntry(page, 'Explorer');
     await pickPanelEntry(page, 'Pull requests');
     await expect(tabs).toHaveCount(2);

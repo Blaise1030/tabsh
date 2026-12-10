@@ -250,6 +250,12 @@ if [ "$1" = auth ] && [ "$2" = status ]; then
 fi
 n=\${last#https://github.com/example/repo/pull/}
 n=\${n%/}
+# #403: a PR's description, from <dir>/body-<n> (the JSON gh prints), else gh's error.
+if [ "$1 $2 $3 $4" = 'pr view --json body' ]; then
+  [ -f '${dir}/body-'"$n" ] && { cat '${dir}/body-'"$n"; exit 0; }
+  echo "HTTP 502: could not read the description of $n" >&2
+  exit 1
+fi
 case "$1 $2 $n" in
   'pr view 7'|'pr view 8'|'pr view 9'|'pr view 10'|'pr view 11')
     title="PR $n"
@@ -799,6 +805,129 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
   }
 });
 
+// #403: a PR's description, under Description | Files changed tabs: on a plain card
+// in its one-PR view and the view of a PR picked from several, and on a worktree
+// card above the tab's content, one section per PR. Files changed is the default
+// and the choice is kept per card.
+const BODY_7 = `# Why
+
+- adds a thing
+- removes another
+
+See [the docs](https://docs.example.com/guide) and ![screen shot](https://images.example.com/shot.png).
+
+<img src="https://images.example.com/raw.png" alt="raw html">`;
+
+function writeBody(dir: string, n: number, body: string): void {
+  writeFileSync(path.join(dir, `body-${n}`), JSON.stringify({ body }));
+}
+
+test("a plain card's PR shows its description under Description, and its diff under Files changed", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-plain-')));
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGhOfMany(ghDir) } });
+  const pr = (n: number) => `https://github.com/example/repo/pull/${n}`;
+  const ghLog = () => readFileSync(path.join(ghDir, 'gh.log'), 'utf8');
+  // Nothing in a description is fetched from another host: no image, no link.
+  const remote: string[] = [];
+  page.on('request', (r) => {
+    if (/example\.com$/.test(new URL(r.url()).hostname)) remote.push(r.url());
+  });
+  try {
+    writeFileSync(path.join(ghDir, 'diff-7'), DIFF_8);
+    writeFileSync(path.join(ghDir, 'diff-8'), DIFF_8);
+    writeBody(ghDir, 7, BODY_7);
+    writeBody(ghDir, 8, '');
+    await setOnboarded(page, daemon, true);
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+      data: { name: 'Plain card with a described PR', cwd: folder },
+    });
+    expect(made.status()).toBe(200);
+    const { id } = (await made.json()) as { id: string };
+    const added = await runCli(daemon, ['pr', 'add', pr(7)], id);
+    expect(added.code, added.stderr).toBe(0);
+    await openApp(page, daemon);
+    await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${id}&panel=pr#token=${daemon.token}`);
+
+    const body = page.locator('#pr');
+    const views = body.getByRole('tablist', { name: 'Pull request view', exact: true });
+    const tab = (name: string) => views.getByRole('tab', { name, exact: true });
+    const description = (n: number) => body.getByRole('region', { name: `Description of #${n}`, exact: true });
+    const files = (n: number) => body.getByRole('list', { name: `Changed files in #${n}`, exact: true });
+    const rows = body.getByRole('list', { name: 'Pull requests', exact: true }).locator(':scope > li');
+
+    // One PR: its row, then the tabs, Files changed selected, showing the diff as before.
+    await expect(tab('Files changed')).toHaveAttribute('aria-selected', 'true');
+    await expect(tab('Description')).toHaveAttribute('aria-selected', 'false');
+    await expect(files(7).getByRole('listitem')).toHaveCount(1, { timeout: 20_000 });
+    const after = (el: Element, first: Element | SVGElement) =>
+      !!(first.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(await views.evaluate(after, await rows.first().elementHandle())).toBe(true);
+    expect(ghLog()).not.toContain('pr view --json body');
+
+    // Description: the body as markdown, its heading, list and link; the diff is gone.
+    await tab('Description').click();
+    await expect(tab('Description')).toHaveAttribute('aria-selected', 'true');
+    const d7 = description(7);
+    await expect(d7.getByRole('heading', { name: 'Why', exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(d7.getByRole('listitem')).toHaveText(['adds a thing', 'removes another']);
+    const docs = d7.getByRole('link', { name: 'the docs', exact: true });
+    await expect(docs).toHaveAttribute('href', 'https://docs.example.com/guide');
+    await expect(docs).toHaveAttribute('target', '_blank');
+    await expect(docs).toHaveAttribute('rel', /noopener/);
+    // An image is a link named by its alt text, never loaded; raw HTML is dropped.
+    await expect(d7.getByRole('link', { name: 'screen shot', exact: true })).toHaveAttribute(
+      'href',
+      'https://images.example.com/shot.png',
+    );
+    await expect(d7.locator('img')).toHaveCount(0);
+    await expect(d7).not.toContainText('raw html');
+    await expect(files(7)).toHaveCount(0);
+    expect(ghLog()).toContain(`pr view --json body -- ${pr(7)}`);
+
+    // Back to Files changed: the diff as before.
+    await tab('Files changed').click();
+    await expect(files(7).getByRole('listitem')).toHaveCount(1);
+    await expect(description(7)).toHaveCount(0);
+
+    // Several PRs: the list has no tabs; a picked PR has them under its head, and the
+    // card's last choice holds.
+    await tab('Description').click();
+    await expect(d7.getByRole('heading', { name: 'Why' })).toBeVisible();
+    for (const n of [8, 9]) {
+      const more = await runCli(daemon, ['pr', 'add', pr(n)], id);
+      expect(more.code, more.stderr).toBe(0);
+    }
+    await expect(rows).toHaveCount(3);
+    await expect(views).toHaveCount(0);
+    await rows.nth(1).getByRole('button', { name: /^Open #8\b/ }).click();
+    await expect(tab('Description')).toHaveAttribute('aria-selected', 'true');
+    expect(await views.evaluate(after, await body.locator('.pr-head').elementHandle())).toBe(true);
+    // An empty body says so.
+    await expect(description(8)).toContainText('No description provided.', { timeout: 20_000 });
+    await expect(files(8)).toHaveCount(0);
+    await tab('Files changed').click();
+    await expect(files(8).getByRole('listitem')).toHaveCount(1, { timeout: 20_000 });
+    await tab('Description').click();
+
+    // gh's own reason shows in place of the body.
+    await body.getByRole('button', { name: 'Back to pull requests', exact: true }).click();
+    await rows.nth(2).getByRole('button', { name: /^Open #9\b/ }).click();
+    await expect(description(9).getByRole('alert')).toContainText('HTTP 502: could not read the description of 9', {
+      timeout: 20_000,
+    });
+    expect(remote).toEqual([]);
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 // The Split / Stacked control is over a PR's files too, and is the same setting.
 test("a plain card's PR preview draws Split and Stacked", async ({ page }) => {
   test.setTimeout(60_000);
@@ -846,5 +975,92 @@ test("a plain card's PR preview draws Split and Stacked", async ({ page }) => {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
     rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a worktree card's Description shows each PR's body under its header; Files changed is the tab as before", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-desc-repo-')));
+  const git = (args: string[]) => execFileSync('git', args, { cwd: repo });
+  git(['init', '-q', '-b', 'main']);
+  git(['-c', 'user.email=t@t.t', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'init']);
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGhOfMany(ghDir) } });
+  const pr = (n: number) => `https://github.com/example/repo/pull/${n}`;
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const newCard = async (name: string) => {
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers,
+      data: { name, cwd: repo, worktree: true },
+    });
+    expect(made.status()).toBe(200);
+    return ((await made.json()) as { id: string }).id;
+  };
+  try {
+    writeBody(ghDir, 7, BODY_7);
+    writeBody(ghDir, 8, 'Second **change**.');
+    await setOnboarded(page, daemon, true);
+    const id = await newCard('Worktree with PRs');
+    const none = await newCard('Worktree with none');
+    writeFileSync(path.join(daemon.dir, 'worktrees', id, 'work.txt'), 'work\n');
+    for (const n of [7, 8]) {
+      const added = await runCli(daemon, ['pr', 'add', pr(n)], id);
+      expect(added.code, added.stderr).toBe(0);
+    }
+    await openApp(page, daemon);
+    await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${id}&panel=pr#token=${daemon.token}`);
+
+    const body = page.locator('#pr');
+    const views = body.getByRole('tablist', { name: 'Pull request view', exact: true });
+    const tab = (name: string) => views.getByRole('tab', { name, exact: true });
+    const description = (n: number) => body.getByRole('region', { name: `Description of #${n}`, exact: true });
+    const changed = body.getByRole('list', { name: 'Changed files', exact: true });
+    const rows = body.getByRole('list', { name: 'Pull requests', exact: true });
+
+    // Files changed, the default: the tab as before, its PR rows, branch and local changes.
+    await expect(tab('Files changed')).toHaveAttribute('aria-selected', 'true');
+    await expect(rows.getByRole('listitem')).toHaveCount(2);
+    await expect(body.locator('.pr-branch')).toHaveText(`tabsh/${id}`);
+    await expect(changed.getByRole('listitem')).toContainText('work.txt');
+    const below = (el: Element, first: Element | SVGElement) =>
+      !!(first.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(await rows.evaluate(below, await views.elementHandle())).toBe(true);
+
+    // Description: one section per PR in added order, each under its state, number and title.
+    await tab('Description').click();
+    await expect(changed).toHaveCount(0);
+    await expect(description(7).getByRole('heading', { name: 'Why' })).toBeVisible({ timeout: 20_000 });
+    await expect(description(8)).toContainText('Second change.', { timeout: 20_000 });
+    await expect(description(8).locator('strong')).toHaveText('change');
+    await expect(description(7).locator('.pr-number')).toHaveText('#7');
+    await expect(description(7)).toContainText('PR 7');
+    await expect(description(7).locator('.pr-badge')).toHaveAttribute('data-state', 'open');
+    await expect(description(8).locator('.pr-number')).toHaveText('#8');
+    expect(await description(8).evaluate(below, await description(7).elementHandle())).toBe(true);
+
+    // The choice is the card's: another card opens on Files changed, and on coming
+    // back (no reload) this one is still on Description.
+    const go = (to: string) =>
+      page.evaluate((tab) => navigation.navigate(`?view=terms&tab=${tab}&panel=pr`).finished, to);
+    await go(none);
+    await expect(tab('Files changed')).toHaveAttribute('aria-selected', 'true');
+    await tab('Description').click();
+    // A worktree card with no PR: Description says so.
+    await expect(body).toContainText('No pull request yet');
+    await tab('Files changed').click();
+    await go(id);
+    await expect(tab('Description')).toHaveAttribute('aria-selected', 'true');
+    await expect(description(8)).toContainText('Second change.');
+
+    // Back to Files changed: the local list as before.
+    await tab('Files changed').click();
+    await expect(changed.getByRole('listitem')).toContainText('work.txt');
+    await expect(description(7)).toHaveCount(0);
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
   }
 });

@@ -589,7 +589,8 @@ test('many panel tabs scroll the strip, and the arrow keys move along it', async
 });
 
 const entries = (page: Page) => page.evaluate(() => navigation.entries().length);
-const selected = (page: Page) => panel(page).getByRole('tab', { selected: true });
+const selected = (page: Page) =>
+  panel(page).getByRole('tablist', { name: 'Panel tabs' }).getByRole('tab', { selected: true });
 
 // F8.2: Back and Forward walk the selected panel tab; closing a tab is not a step.
 test('Back and Forward walk the selected panel tab, and closing a tab adds no step', async ({
@@ -668,7 +669,7 @@ const link = async (page: Page, daemon: Daemon, card: string, query: string) => 
   await page.waitForTimeout(300);
   await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${card}${query ? `&${query}` : ''}#token=${daemon.token}`);
 };
-const strip = (page: Page) => panel(page).getByRole('tab');
+const strip = (page: Page) => panel(page).getByRole('tablist', { name: 'Panel tabs' }).getByRole('tab');
 const names = (page: Page) => strip(page).evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.trim()));
 const param = (page: Page, name: string) => new URL(page.url()).searchParams.get(name);
 
