@@ -1221,6 +1221,9 @@ test("a PR in a row's hovercard opens its Pull requests tab", async ({ page, dae
   const PRS = [
     { url: 'https://github.com/example/repo/pull/7', number: 7, title: 'Fix it', head: 'fix/it', state: 'open' },
     { url: 'https://github.com/example/repo/pull/8', number: 8, title: '', head: 'docs/it', state: 'merged' },
+    // Past three, where a column card folds the rest into "+N".
+    { url: 'https://github.com/example/repo/pull/3', number: 3, title: 'Old', head: 'old/it', state: 'closed' },
+    { url: 'https://github.com/example/repo/pull/9', number: 9, title: 'More', head: 'more/it', state: 'open' },
   ];
   await page.route('**/api/sessions', async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
@@ -1263,7 +1266,7 @@ test("a PR in a row's hovercard opens its Pull requests tab", async ({ page, dae
       addEventListener('click', seen, { capture: true, once: true });
       addEventListener('auxclick', seen, { capture: true, once: true });
     });
-    const popup = page.context().waitForEvent('page');
+    const popup = page.context().waitForEvent('page', { timeout: 5_000 });
     await act();
     const tab = await popup;
     if (background) {
@@ -1277,13 +1280,23 @@ test("a PR in a row's hovercard opens its Pull requests tab", async ({ page, dae
     await expect(frame).toBeHidden();
   };
 
-  // F4.1: one badge per PR, in added order, each `#<n> <State>` in its state
-  // colour, followed by a ↗ named for GitHub.
+  // F4.1: one badge per PR (none folds into "+N"), in added order, each
+  // `#<n> <State>` in its state colour, followed by a ↗ named for GitHub.
   await hover();
   const badges = prs.locator('a.pr-badge');
-  await expect(badges).toHaveText(['#7 Open', '#8 Merged']);
-  await expect(badges.nth(0)).toHaveAttribute('data-state', 'open');
-  await expect(badges.nth(1)).toHaveAttribute('data-state', 'merged');
+  await expect(badges).toHaveText(['#7 Open', '#8 Merged', '#3 Closed', '#9 Open']);
+  await expect(prs.locator('.pr-more')).toHaveCount(0);
+  for (const [i, state] of ['open', 'merged', 'closed', 'open'].entries()) {
+    await expect(badges.nth(i)).toHaveAttribute('data-state', state);
+  }
+  // The state colours: three different ones, the two open badges alike, and
+  // each ↗ in its badge's.
+  const colours = (l: typeof badges) =>
+    l.evaluateAll((els) => els.map((el) => `${getComputedStyle(el).color} on ${getComputedStyle(el).backgroundColor}`));
+  const hovercardColours = await colours(badges);
+  expect(new Set(hovercardColours.slice(0, 3)).size).toBe(3);
+  expect(hovercardColours[3]).toBe(hovercardColours[0]);
+  expect(await colours(prs.getByRole('link', { name: /on GitHub$/ }))).toEqual(hovercardColours);
   for (const pr of PRS) {
     const out = prs.getByRole('link', { name: `Open #${pr.number} on GitHub`, exact: true });
     await expect(out).toHaveText('↗');
@@ -1291,16 +1304,50 @@ test("a PR in a row's hovercard opens its Pull requests tab", async ({ page, dae
   }
   expect(
     await prs.evaluate((dd) => [...dd.querySelectorAll('a')].map((a) => a.getAttribute('aria-label') ?? a.textContent)),
-  ).toEqual(['#7 Open', 'Open #7 on GitHub', '#8 Merged', 'Open #8 on GitHub']);
+  ).toEqual(PRS.flatMap((p, i) => [['#7 Open', '#8 Merged', '#3 Closed', '#9 Open'][i], `Open #${p.number} on GitHub`]));
 
   // F4.3, F4.5: ⌘-click (Ctrl-click off macOS) and middle-click on a label
   // open GitHub; the app doesn't move.
   await opensGitHub(PRS[0].url, () => badges.nth(0).click({ modifiers: ['ControlOrMeta'] }), true);
   await hover();
   await opensGitHub(PRS[1].url, () => badges.nth(1).click({ button: 'middle' }), true);
+  // The other of ⌘ and Ctrl, which this platform's real click can't send
+  // (Ctrl-click on macOS is a right click): the label leaves that click to
+  // the browser too.
+  await hover();
+  const was = page.url();
+  const otherKey = process.platform === 'darwin' ? { ctrlKey: true } : { metaKey: true };
+  const prevented = await badges.nth(0).evaluate((a, mods) => {
+    let seen: boolean | null = null;
+    // Runs after the label's own listener (added later, on the same link):
+    // what that left, and then the link isn't followed.
+    a.addEventListener(
+      'click',
+      (e) => {
+        seen = e.defaultPrevented;
+        e.preventDefault();
+      },
+      { once: true },
+    );
+    a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...mods }));
+    return seen;
+  }, otherKey);
+  expect(prevented).toBe(false);
+  await page.waitForTimeout(300);
+  expect(page.url()).toBe(was);
+  await expect(frame).toBeHidden();
   // F4.4, F4.5: the ↗ opens GitHub too.
   await hover();
   await opensGitHub(PRS[1].url, () => prs.getByRole('link', { name: 'Open #8 on GitHub', exact: true }).click());
+  // F4.5: a drag starting on a badge doesn't drag the row. (The badge sits
+  // outside the row, so none of its events reach it; a real mouse drag of a
+  // link hangs Playwright, so the drag is dispatched.)
+  await hover();
+  expect(await row.evaluate((r) => r.contains(document.querySelector('.row-hovercard a.pr-badge')))).toBe(false);
+  await badges.nth(0).dispatchEvent('dragstart');
+  await expect(row).not.toContainClass('dragging');
+  await expect(frame).toBeHidden();
+  expect(page.url()).toBe(was);
 
   // F4.2: a plain click on a label opens the card with its Pull requests tab
   // selected and on screen, and the hovercard closes: from another card in
@@ -1317,7 +1364,7 @@ test("a PR in a row's hovercard opens its Pull requests tab", async ({ page, dae
   await badges.nth(1).click();
   await expect(hovercard).toHaveCount(0);
   await expect(page.locator('#frame .drawer-title')).toContainText('PR row');
-  const tab = page.locator('#panel').getByRole('tab', { name: '2 PRs', exact: true });
+  const tab = page.locator('#panel').getByRole('tab', { name: '4 PRs', exact: true });
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#pr')).toBeVisible();
   await expect(page.locator('#pr')).toContainText('#8');
@@ -1336,16 +1383,20 @@ test("a PR in a row's hovercard opens its Pull requests tab", async ({ page, dae
   await expect(hovercard).toHaveCount(0);
   await expect(page.locator('#pr')).toBeVisible();
   await expect(page.locator('#pr')).toContainText('#7');
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  expect(context(page)).toEqual({ tab: id, panel: 'pr' });
   await page.setViewportSize({ width: 1100, height: 640 });
   await page.locator('#drawer-close').click();
   await expect(frame).toBeHidden();
 
-  // F4.6: a column card's badge still opens GitHub on a plain click.
+  // F4.6: a column card's badge still opens GitHub on a plain click. Its
+  // badges are drawn as the hovercard's (F4.1: "as PrBadges draws today").
   await page.keyboard.press(BOARD_KEY); // Focus
   await page.keyboard.press(BOARD_KEY); // columns
   await expect(page.locator('#board')).not.toContainClass('list');
   const column = card(page, 'PR row');
   await expect(column.getByRole('link', { name: /on GitHub$/ })).toHaveCount(0);
+  expect(await colours(column.locator('a.pr-badge'))).toEqual(hovercardColours.slice(0, 3));
   await opensGitHub(PRS[0].url, () => column.locator('a.pr-badge').first().click());
 });
 
