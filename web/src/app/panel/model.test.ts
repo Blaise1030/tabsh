@@ -3,16 +3,21 @@ import { test } from 'node:test';
 import {
   addPath,
   BACK_LABEL,
+  BRANCH_LIST,
   changeFile,
   changeNote,
   createRegistry,
+  type DiffShape,
   detachLabel,
   detachPath,
+  diffPrint,
   diffStyleFor,
+  diffToggleLabel,
   dropPath,
   explorerItems,
   fileItems,
   isResolved,
+  isViewed,
   isWorktree,
   itemKey,
   menuEntries,
@@ -25,7 +30,9 @@ import {
   prFilesLabel,
   prItems,
   prLabel,
+  pruneViewed,
   readStored,
+  readViewed,
   reconcile,
   renamePath,
   SPLIT_MIN_WIDTH,
@@ -35,8 +42,12 @@ import {
   tabLabels,
   termItems,
   unlisted,
+  viewedCount,
+  viewedPrint,
   withOpen,
+  withViewed,
   writeStored,
+  writeViewed,
 } from './model.ts';
 
 test('Split draws two columns only where the diff area is 640px or wider; elsewhere, and for Stacked, one', () => {
@@ -445,4 +456,89 @@ test('#388: a plain card with several PRs lists them until one is picked, then s
 test('#388: a PR diff cut at 2 MB says later files are not listed; a whole one says nothing', () => {
   assert.equal(partialNote(false), null);
   assert.equal(partialNote(true), 'The diff is over 2 MB: later files are not listed');
+});
+
+// Viewed: what a file's tick is keyed on, and how the ticks are kept.
+const section = (over: Partial<DiffShape> = {}): DiffShape => ({
+  name: 'f.txt',
+  type: 'change',
+  hunks: [{ additionStart: 1, additionCount: 2, deletionStart: 1, deletionCount: 1 }],
+  deletionLines: ['hi'],
+  additionLines: ['hi', 'edited'],
+  ...over,
+});
+const modified = { path: 'f.txt', status: 'M' as const };
+
+test("a file's diff print is the same for the same diff, and differs for any change to its lines, hunks or name", () => {
+  const print = diffPrint(modified, section(), undefined);
+  assert.equal(diffPrint(modified, section(), undefined), print);
+  assert.notEqual(diffPrint(modified, section({ additionLines: ['hi', 'edited again'] }), undefined), print);
+  assert.notEqual(diffPrint(modified, section({ deletionLines: ['ho'] }), undefined), print);
+  assert.notEqual(
+    diffPrint(
+      modified,
+      section({ hunks: [{ additionStart: 2, additionCount: 2, deletionStart: 2, deletionCount: 1 }] }),
+      undefined,
+    ),
+    print,
+  );
+  assert.notEqual(diffPrint(modified, section({ prevName: 'e.txt' }), undefined), print);
+  // Lines are not run together: ['ab', 'c'] is not ['a', 'bc'].
+  assert.notEqual(
+    diffPrint(modified, section({ additionLines: ['ab', 'c'] }), undefined),
+    diffPrint(modified, section({ additionLines: ['a', 'bc'] }), undefined),
+  );
+});
+
+test('a file with no lines in the patch is printed from its status and reason', () => {
+  const bin = { path: 'img.png', status: 'A' as const };
+  assert.equal(diffPrint(bin, undefined, 'binary'), diffPrint(bin, undefined, 'binary'));
+  assert.notEqual(diffPrint(bin, undefined, 'binary'), diffPrint(bin, undefined, 'too-large'));
+  assert.notEqual(diffPrint(bin, undefined, 'binary'), diffPrint({ ...bin, status: 'M' }, undefined, 'binary'));
+});
+
+test('a tick is set, replaced and cleared per card, list and file, and an empty list or card is dropped', () => {
+  const pr = 'https://h/o/r/pull/7';
+  let v = withViewed({}, 'c1', BRANCH_LIST, 'f.txt', 'p1');
+  assert.deepEqual(v, { c1: { [BRANCH_LIST]: { 'f.txt': 'p1' } } });
+  v = withViewed(v, 'c1', pr, 'f.txt', 'p2');
+  assert.equal(viewedPrint(v, 'c1', pr, 'f.txt'), 'p2');
+  assert.equal(viewedPrint(v, 'c1', BRANCH_LIST, 'f.txt'), 'p1');
+  assert.equal(viewedPrint(v, 'c2', BRANCH_LIST, 'f.txt'), null);
+  assert.equal(withViewed(v, 'c1', pr, 'f.txt', 'p2'), v, 'the same tick gives the same object back');
+  v = withViewed(v, 'c1', pr, 'f.txt', null);
+  assert.deepEqual(v, { c1: { [BRANCH_LIST]: { 'f.txt': 'p1' } } });
+  v = withViewed(v, 'c1', BRANCH_LIST, 'f.txt', null);
+  assert.deepEqual(v, {});
+  assert.equal(withViewed(v, 'c1', BRANCH_LIST, 'g.txt', null), v);
+});
+
+test('ticks of cards that are gone are dropped', () => {
+  const v = withViewed(withViewed({}, 'c1', BRANCH_LIST, 'a', 'p'), 'c2', BRANCH_LIST, 'b', 'q');
+  assert.deepEqual(pruneViewed(v, ['c2']), { c2: { [BRANCH_LIST]: { b: 'q' } } });
+  assert.equal(pruneViewed(v, ['c1', 'c2']), v);
+});
+
+test('stored ticks read back what was written, and bad entries are left out', () => {
+  const v = withViewed(withViewed({}, 'c1', BRANCH_LIST, 'a', 'p'), 'c1', 'https://h/o/r/pull/7', 'b', 'q');
+  assert.deepEqual(readViewed(writeViewed(v)), v);
+  assert.deepEqual(readViewed(null), {});
+  assert.deepEqual(readViewed('not json'), {});
+  assert.deepEqual(readViewed('[1]'), {});
+  assert.deepEqual(readViewed(JSON.stringify({ c1: { '': { a: 'p', b: 3 }, x: 'no' }, c2: 5, c3: { '': {} } })), {
+    c1: { '': { a: 'p' } },
+  });
+});
+
+test("a tick counts as viewed while its print matches the file's, or while the file's is not known yet", () => {
+  assert.equal(isViewed(null, 'p'), false);
+  assert.equal(isViewed('p', 'p'), true);
+  assert.equal(isViewed('p', 'q'), false);
+  assert.equal(isViewed('p', null), true);
+});
+
+test("the count says how many of the list's files are viewed, and the chevron names its file", () => {
+  assert.equal(viewedCount(0, 2), '0 / 2 viewed');
+  assert.equal(viewedCount(1, 5), '1 / 5 viewed');
+  assert.equal(diffToggleLabel('src/a.ts'), 'Diff of src/a.ts');
 });
