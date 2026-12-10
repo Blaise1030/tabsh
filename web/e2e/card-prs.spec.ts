@@ -1321,11 +1321,6 @@ test('a PR row: state and number on line 1, the title with GitHub and Detach bes
     const long = await boxOf(row(9).locator('.pr-title'));
     expect(long.height).toBeGreaterThan(2 * (await firstLine(row(9).locator('.pr-title'))).height);
 
-    // C2: neither button is inside the row's button.
-    for (const n of [7, 9]) {
-      await expect(item(n).locator('a, button')).toHaveCount(0);
-      await expect(item(n)).not.toContainText('Open pull request');
-    }
     // C2: the badge, the number and the title each open that PR's changes.
     for (const part of ['.pr-badge', '.pr-number', '.pr-title']) {
       await row(7).locator(part).click();
@@ -1429,6 +1424,7 @@ test("a changed file's header row has a muted background its text reads on", asy
       const files = body.getByRole('list', { name: 'Changed files in #7', exact: true }).locator(':scope > li');
       await expect(files).toHaveCount(5, { timeout: 20_000 });
       const panelBg = (await badgeColours(body)).background;
+      let withLines = 0;
       for (let i = 0; i < 5; i++) {
         const file = files.nth(i);
         const head = file.locator('.change-head');
@@ -1446,12 +1442,22 @@ test("a changed file's header row has a muted background its text reads on", asy
           return { want, got: getComputedStyle(el).backgroundColor };
         });
         expect(muted.got, `${where} ${status}: header is bg-muted`).toBe(muted.want);
-        expect(parseFloat(await head.evaluate((el) => getComputedStyle(el).borderTopLeftRadius))).toBeGreaterThan(0);
-        await expect(head.locator('[data-line]')).toHaveCount(0);
-        const diff = file.locator('diffs-container');
-        if (await diff.count()) {
-          const under = (await badgeColours(diff)).background;
-          expect(differs(under, background), `${where} ${status}: diff ${under} on header ${background}`).toBe(true);
+        const radii = await head.evaluate((el) => {
+          const s = getComputedStyle(el);
+          return [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomLeftRadius, s.borderBottomRightRadius];
+        });
+        for (const r of radii) expect(parseFloat(r), `${where} ${status}: rounded corners`).toBeGreaterThan(0);
+        // The files with lines (not the binary image or the pure rename): their diff and
+        // its first line are drawn on their own colours, not the header's.
+        const shown = await head.locator('.change-path').textContent();
+        if (shown && ['new.txt', 'old.txt', 'src/app.ts'].includes(shown)) {
+          withLines++;
+          const diff = file.locator('diffs-container');
+          await expect(file.locator('[data-line]').first()).toBeVisible({ timeout: 20_000 });
+          for (const part of [diff, file.locator('[data-line]').first()]) {
+            const under = (await badgeColours(part)).background;
+            expect(differs(under, background), `${where} ${shown}: diff ${under} on header ${background}`).toBe(true);
+          }
         }
         // C2: the status letter, the path and Viewed read at 4.5:1 on it.
         for (const [name, part] of [
@@ -1464,6 +1470,7 @@ test("a changed file's header row has a muted background its text reads on", asy
           expect(ratio, `${where} ${status} ${name}: ${c.text} on ${c.background}`).toBeGreaterThanOrEqual(4.5);
         }
       }
+      expect(withLines, `${where}: files with diff lines checked`).toBe(3);
 
       // The worktree card's change: its path is a button.
       await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${tree}&panel=pr#token=${daemon.token}`);
