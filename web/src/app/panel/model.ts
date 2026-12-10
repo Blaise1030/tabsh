@@ -37,6 +37,8 @@ export function prLabel(prs: readonly { number: number }[]): string {
 
 // A PR row's × names the PR it detaches.
 export const detachLabel = (pr: { number: number }): string => `Detach pull request #${pr.number}`;
+// The row's link shows only GitHub's mark, so its name says where it goes.
+export const openLabel = (pr: { number: number }): string => `Open pull request #${pr.number} on GitHub`;
 
 // The daemon path (under /api/sessions) that detaches `url` from card `id`.
 export const detachPath = (id: string, url: string): string => `/${id}/prs?url=${encodeURIComponent(url)}`;

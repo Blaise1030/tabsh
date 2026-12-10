@@ -1,6 +1,6 @@
 // The Pull requests tab's body, for any card: the PRs the card holds (attached by
 // `tabsh pr add` or Create PR only), each with its state, number, title, a link that
-// opens it and a × that detaches it (detach-pr.ts). Then a worktree card's branch;
+// opens it and a trash button that detaches it (detach-pr.ts). Then a worktree card's branch;
 // while the card holds no open or merged PR from its branch, Create PR / Create draft
 // PR, which are the card menu's own action (board/create-pr.ts). Below, the files the
 // branch changed since it left the default branch (the daemon's `/changes`), each a
@@ -39,6 +39,7 @@ import {
   diffToggleLabel,
   isViewed,
   NO_PRS_HINT,
+  openLabel,
   type PrChanges,
   partialNote,
   plainPrView,
@@ -52,6 +53,7 @@ import {
   unlisted,
   viewedCount,
 } from './model.ts';
+import { CardDescriptions, PrDescription, PrTabs, prTab } from './pr-description.tsx';
 import { setTick, tickOf } from './viewed.ts';
 
 // Whether the tab is on screen (selected, in a panel that shows), set by the panel.
@@ -495,24 +497,25 @@ function PrSummary(props: { pr: CardPr }): JSX.Element {
   );
 }
 
-// A "Pull request" link (an outline button) that opens the PR in a new tab, and its trash button ("Detach pull request #<number>"),
+// A link showing GitHub's mark (an outline icon button, named by `openLabel`) that opens the PR in a new tab, and its trash button ("Detach pull request #<number>"),
 // which takes it off the card only.
 function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
   return (
     <>
       <a
-        class={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'pr-link')}
+        class={cn(buttonVariants({ variant: 'outline', size: 'icon-xs' }), 'pr-link')}
+        aria-label={openLabel(props.pr)}
+        title={openLabel(props.pr)}
         href={props.pr.url}
         target="_blank"
         rel="noopener noreferrer"
       >
-        Pull request
-        {icons.arrowUpRight()}
+        {icons.github()}
       </a>
       <Button
         variant="outline"
         size="icon-xs"
-        class="pr-detach ml-auto"
+        class="pr-detach"
         aria-label={detachLabel(props.pr)}
         title={detachLabel(props.pr)}
         disabled={detaching(props.session.id, props.pr.url)}
@@ -525,18 +528,25 @@ function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
 }
 
 // One PR the card holds. With `onPick` (a card with no branch and several PRs) its
-// state, number and title are a button that opens its changes; the link and × sit
-// beside it, so neither opens them.
+// state, number and title are a button that opens its changes; the link and the trash sit
+// on a second line under it, so neither opens them.
 function PrRow(props: { session: Session; pr: CardPr; onPick?: () => void }): JSX.Element {
   return (
-    <li class="pr-row flex flex-wrap items-center gap-2">
-      <Show when={props.onPick} fallback={<PrSummary pr={props.pr} />}>
+    <li class="pr-row flex flex-col gap-1.5">
+      <Show
+        when={props.onPick}
+        fallback={
+          <div class="flex flex-wrap items-center gap-2">
+            <PrSummary pr={props.pr} />
+          </div>
+        }
+      >
         {(onPick) => (
           <Button
             ref={(el: HTMLElement) => focusWhen(props.pr.url)(el)}
             variant="ghost"
             size="sm"
-            class="pr-pick h-auto min-w-0 flex-1 justify-start gap-2 whitespace-normal px-1.5 py-1 text-left font-normal"
+            class="pr-pick h-auto min-w-0 justify-start gap-2 whitespace-normal px-1.5 py-1 text-left font-normal"
             onClick={() => onPick()()}
           >
             <PrSummary pr={props.pr} />
@@ -544,7 +554,9 @@ function PrRow(props: { session: Session; pr: CardPr; onPick?: () => void }): JS
           </Button>
         )}
       </Show>
-      <PrActions session={props.session} pr={props.pr} />
+      <div class="pr-actions flex items-center gap-2">
+        <PrActions session={props.session} pr={props.pr} />
+      </div>
     </li>
   );
 }
@@ -579,7 +591,7 @@ function PlainPrs(props: { session: Session }): JSX.Element {
             <ul aria-label="Pull requests" class="m-0 flex list-none flex-col gap-2 p-0">
               <PrRow session={props.session} pr={pr()} />
             </ul>
-            <PrPreview session={props.session} pr={pr()} />
+            <PrViews session={props.session} pr={pr()} />
           </>
         )}
       </Match>
@@ -589,20 +601,20 @@ function PlainPrs(props: { session: Session }): JSX.Element {
             <div class="pr-head flex flex-wrap items-center gap-2">
               <Button
                 ref={focusWhen('back')}
-                variant="ghost"
-                size="sm"
-                class="h-6 px-1.5"
+                variant="outline"
+                size="icon-xs"
                 aria-label={BACK_LABEL}
                 title={BACK_LABEL}
                 onClick={() => pick(id, null, pr().url)}
               >
-                {icons.back()}
-                Back
+                {icons.chevronLeft()}
               </Button>
               <PrSummary pr={pr()} />
-              <PrActions session={props.session} pr={pr()} />
+              <div class="pr-actions flex basis-full items-center gap-2">
+                <PrActions session={props.session} pr={pr()} />
+              </div>
             </div>
-            <PrPreview session={props.session} pr={pr()} />
+            <PrViews session={props.session} pr={pr()} />
           </>
         )}
       </Match>
@@ -610,7 +622,44 @@ function PlainPrs(props: { session: Session }): JSX.Element {
   );
 }
 
+// A plain card's PR view under its head (#403): Description | Files changed, its
+// body or its changes.
+function PrViews(props: { session: Session; pr: CardPr }): JSX.Element {
+  return (
+    <PrTabs
+      session={props.session}
+      files={() => <PrPreview session={props.session} pr={props.pr} />}
+      description={() => <PrDescription session={props.session} pr={props.pr} on={shown()} />}
+    />
+  );
+}
+
+// A worktree card's tab (#403): Description | Files changed above it; Files changed is
+// the tab as it was (`CardContent`), Description each PR's body under its summary.
 function PrCard(props: { session: Session }): JSX.Element {
+  return (
+    <Show when={props.session.card().branch} fallback={<CardContent session={props.session} />}>
+      <PrTabs
+        session={props.session}
+        class="gap-0 pt-3"
+        listClass="mx-4"
+        files={() => <CardContent session={props.session} />}
+        description={() => (
+          <div class="p-4">
+            <CardDescriptions
+              session={props.session}
+              prs={props.session.card().prs}
+              on={shown()}
+              header={(pr) => <PrSummary pr={pr} />}
+            />
+          </div>
+        )}
+      />
+    </Show>
+  );
+}
+
+function CardContent(props: { session: Session }): JSX.Element {
   const card = () => props.session.card();
   return (
     <div class="flex flex-col gap-4 p-4 text-[.8125rem]">
@@ -689,10 +738,10 @@ export function PrBody(): JSX.Element {
   });
   // On a card with no branch, the changes of the PR it shows (its one, or the one
   // picked from several) are asked for as the tab is selected or another PR is picked,
-  // and not again while the same one stays on screen.
+  // and not again while the same one stays on screen, nor while its Description is.
   const previewed = createMemo(() => {
     const s = active();
-    if (!shown() || !s || !previewsPrs(s.card().branch)) return null;
+    if (!shown() || !s || !previewsPrs(s.card().branch) || prTab(s.id) !== 'files') return null;
     const v = plainPrView(s.card().prs, picked().get(s.id) ?? null);
     return v.kind === 'one' || v.kind === 'diff' ? previewKey(s.id, v.url) : null;
   });

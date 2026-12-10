@@ -1,7 +1,7 @@
 // Pull requests on any card (#367). Slice 1: an agent in a plain card's
 // terminal attaches the PR it opened with `tabsh pr add <url>`, and the board
 // shows that PR's badge without a reload. Slice 2: the card's Pull requests tab
-// lists them (#388 took out its attach field: only the CLI and Create PR attach). Slice 4: a PR is detached by its row's × or
+// lists them (#388 took out its attach field: only the CLI and Create PR attach). Slice 4: a PR is detached by its row's trash button or
 // `tabsh pr remove <url>`. `gh` is faked through TABSH_GH.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -182,7 +182,10 @@ test("a plain card's tab lists the PRs the CLI attached, and has no field to att
     await expect(row.locator('.pr-badge')).toHaveText('Open');
     await expect(row).toContainText('#7');
     await expect(row).toContainText('Fix it');
-    const link = row.getByRole('link', { name: 'Pull request', exact: true });
+    const link = row.getByRole('link', { name: 'Open pull request #7 on GitHub', exact: true });
+    // The link is an icon: GitHub's mark, no words.
+    await expect(link).toHaveText('');
+    await expect(link.locator('svg')).toHaveCount(1);
     await expect(link).toHaveAttribute('href', PR_URL);
     await expect(link).toHaveAttribute('target', '_blank');
     // F3.4: one PR labels the tab with its number.
@@ -202,13 +205,24 @@ test("a plain card's tab lists the PRs the CLI attached, and has no field to att
     await expect(rows.nth(1)).toContainText('#8');
     await expect(rows.nth(1).locator('.pr-badge')).toHaveAttribute('data-state', 'merged');
     // The row holds the badge, the number and the link, and nothing in place of a title.
-    await expect(rows.nth(1)).toHaveText(/^\s*Merged\s*#8\s*Pull request\s*$/);
-    const second = rows.nth(1).getByRole('link', { name: 'Pull request', exact: true });
+    await expect(rows.nth(1)).toHaveText(/^\s*Merged\s*#8\s*$/);
+    const second = rows.nth(1).getByRole('link', { name: 'Open pull request #8 on GitHub', exact: true });
     await expect(second).toHaveAttribute('href', PR_URL_2);
     // Added order, not number order: #3, attached last, is the last row.
     await expect(rows.nth(2)).toContainText('#3');
     await expect(rows.nth(2)).toContainText('Docs');
     await expect(panel.getByRole('tab', { name: '3 PRs', exact: true })).toHaveAttribute('aria-selected', 'true');
+    // The link and the trash sit on a second line, under the PR's summary, side by side.
+    for (const i of [0, 1, 2]) {
+      const r = rows.nth(i);
+      const summary = await r.locator('.pr-pick').boundingBox();
+      const pull = await r.locator('a.pr-link').boundingBox();
+      const trash = await r.locator('.pr-detach').boundingBox();
+      if (!summary || !pull || !trash) throw new Error(`row ${i} is not laid out`);
+      expect(pull.y).toBeGreaterThanOrEqual(summary.y + summary.height);
+      expect(Math.abs(trash.y + trash.height / 2 - (pull.y + pull.height / 2))).toBeLessThan(2);
+      expect(trash.x - (pull.x + pull.width)).toBeLessThan(24);
+    }
     await expect(body.getByRole('textbox')).toHaveCount(0);
   } finally {
     await daemon.cleanup();
@@ -236,6 +250,12 @@ if [ "$1" = auth ] && [ "$2" = status ]; then
 fi
 n=\${last#https://github.com/example/repo/pull/}
 n=\${n%/}
+# #403: a PR's description, from <dir>/body-<n> (the JSON gh prints), else gh's error.
+if [ "$1 $2 $3 $4" = 'pr view --json body' ]; then
+  [ -f '${dir}/body-'"$n" ] && { cat '${dir}/body-'"$n"; exit 0; }
+  echo "HTTP 502: could not read the description of $n" >&2
+  exit 1
+fi
 case "$1 $2 $n" in
   'pr view 7'|'pr view 8'|'pr view 9'|'pr view 10'|'pr view 11')
     title="PR $n"
@@ -399,7 +419,7 @@ test('detach a PR', async ({ page }) => {
     const rows = body.getByRole('list', { name: 'Pull requests', exact: true }).getByRole('listitem');
     await expect(rows).toHaveCount(2);
 
-    // F4.1: the row's × detaches it; the other row and its board badge stay.
+    // F4.1: the row's trash button detaches it; the other row and its board badge stay.
     await body.getByRole('button', { name: 'Detach pull request #7', exact: true }).click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('#8');
@@ -407,7 +427,7 @@ test('detach a PR', async ({ page }) => {
     await expect(badges.first()).toHaveAttribute('href', pr(8));
     // The PR on GitHub is untouched: gh was only asked who it is logged in as and to view.
     // The tab reads the one PR left's diff on its own (#388): a read, left out here, so
-    // the checks below would not see a diff fetch the × or `pr remove` made.
+    // the checks below would not see a diff fetch the trash button or `pr remove` made.
     const ghCalls = () =>
       readFileSync(path.join(ghDir, 'gh.log'), 'utf8')
         .trim()
@@ -434,7 +454,7 @@ test('detach a PR', async ({ page }) => {
     expect(again.code).toBe(1);
     expect(again.stderr).toContain('not attached to this card');
     await expect(badges).toHaveCount(0);
-    // Neither the × nor `pr remove` ran gh at all.
+    // Neither the trash button nor `pr remove` ran gh at all.
     expect(ghCalls()).toEqual(attachCalls);
   } finally {
     await daemon.cleanup();
@@ -691,7 +711,7 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     await expect(fileRow(7, 'img.png')).toContainText('Binary file');
     await expect(diffLine(fileRow(7, 'new.txt'), 'change-addition')).toHaveText('brand new');
     await expect(diffLine(fileRow(7, 'old.txt'), 'change-deletion')).toHaveText('goes away');
-    // The files sit under the PR's row, which keeps its ×.
+    // The files sit under the PR's row, which keeps its trash button.
     const after = (el: Element, first: Element | SVGElement) =>
       !!(first.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(await files(7).evaluate(after, await rows.first().elementHandle())).toBe(true);
@@ -718,11 +738,11 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     for (const n of [7, 8, 9, 10]) await expect(item(n)).toBeVisible();
     await expect(back).toHaveCount(0);
 
-    // An item's link and × sit beside it, not inside it, so neither opens its changes.
+    // An item's link and trash button sit on a second line, not inside it, so neither opens its changes.
     await expect(item(7).locator('a, button')).toHaveCount(0);
     await page.context().route('https://github.com/**', (route) => route.fulfill({ body: 'PR page' }));
     const popup = page.waitForEvent('popup');
-    await rows.nth(0).getByRole('link', { name: 'Pull request', exact: true }).click();
+    await rows.nth(0).getByRole('link', { name: /^Open pull request #\d+ on GitHub$/ }).click();
     await (await popup).close();
     await expect(rows).toHaveCount(4);
     await expect(back).toHaveCount(0);
@@ -730,11 +750,15 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     // Clicking #8 opens a view of its changes, headed by the PR, with Back focused.
     await item(8).click();
     await expect(back).toBeFocused();
+    // Back is an outline icon button: a chevron, no word.
+    await expect(back).toHaveAttribute('data-variant', 'outline');
+    await expect(back).toHaveText('');
+    await expect(back.locator('svg')).toHaveCount(1);
     await expect(rows).toHaveCount(0);
     const head = body.locator('.pr-head');
     await expect(head).toContainText('#8');
     await expect(head).toContainText('PR 8');
-    await expect(head.getByRole('link', { name: 'Pull request', exact: true })).toHaveAttribute('href', pr(8));
+    await expect(head.getByRole('link', { name: 'Open pull request #8 on GitHub', exact: true })).toHaveAttribute('href', pr(8));
     await expect(diffLine(fileRow(8, 'docs.md'), 'change-addition')).toHaveText('# Docs', { timeout: 20_000 });
     await expect(files(8).getByRole('listitem')).toHaveCount(1);
     await expect(files(7)).toHaveCount(0);
@@ -769,12 +793,135 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     await expect(rows).toHaveCount(3);
     await expect(back).toHaveCount(0);
     await expect(body).not.toContainText('later files are not listed');
-    // A list item's × detaches it and stays on the list.
+    // A list item's trash button detaches it and stays on the list.
     const asked = diffAsks();
     await rows.nth(2).getByRole('button', { name: 'Detach pull request #9', exact: true }).click();
     await expect(rows).toHaveCount(2);
     await expect(back).toHaveCount(0);
     expect(diffAsks()).toBe(asked);
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+// #403: a PR's description, under Description | Files changed tabs: on a plain card
+// in its one-PR view and the view of a PR picked from several, and on a worktree
+// card above the tab's content, one section per PR. Files changed is the default
+// and the choice is kept per card.
+const BODY_7 = `# Why
+
+- adds a thing
+- removes another
+
+See [the docs](https://docs.example.com/guide) and ![screen shot](https://images.example.com/shot.png).
+
+<img src="https://images.example.com/raw.png" alt="raw html">`;
+
+function writeBody(dir: string, n: number, body: string): void {
+  writeFileSync(path.join(dir, `body-${n}`), JSON.stringify({ body }));
+}
+
+test("a plain card's PR shows its description under Description, and its diff under Files changed", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-plain-')));
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGhOfMany(ghDir) } });
+  const pr = (n: number) => `https://github.com/example/repo/pull/${n}`;
+  const ghLog = () => readFileSync(path.join(ghDir, 'gh.log'), 'utf8');
+  // Nothing in a description is fetched from another host: no image, no link.
+  const remote: string[] = [];
+  page.on('request', (r) => {
+    if (/example\.com$/.test(new URL(r.url()).hostname)) remote.push(r.url());
+  });
+  try {
+    writeFileSync(path.join(ghDir, 'diff-7'), DIFF_8);
+    writeFileSync(path.join(ghDir, 'diff-8'), DIFF_8);
+    writeBody(ghDir, 7, BODY_7);
+    writeBody(ghDir, 8, '');
+    await setOnboarded(page, daemon, true);
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+      data: { name: 'Plain card with a described PR', cwd: folder },
+    });
+    expect(made.status()).toBe(200);
+    const { id } = (await made.json()) as { id: string };
+    const added = await runCli(daemon, ['pr', 'add', pr(7)], id);
+    expect(added.code, added.stderr).toBe(0);
+    await openApp(page, daemon);
+    await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${id}&panel=pr#token=${daemon.token}`);
+
+    const body = page.locator('#pr');
+    const views = body.getByRole('tablist', { name: 'Pull request view', exact: true });
+    const tab = (name: string) => views.getByRole('tab', { name, exact: true });
+    const description = (n: number) => body.getByRole('region', { name: `Description of #${n}`, exact: true });
+    const files = (n: number) => body.getByRole('list', { name: `Changed files in #${n}`, exact: true });
+    const rows = body.getByRole('list', { name: 'Pull requests', exact: true }).locator(':scope > li');
+
+    // One PR: its row, then the tabs, Files changed selected, showing the diff as before.
+    await expect(tab('Files changed')).toHaveAttribute('aria-selected', 'true');
+    await expect(tab('Description')).toHaveAttribute('aria-selected', 'false');
+    await expect(files(7).getByRole('listitem')).toHaveCount(1, { timeout: 20_000 });
+    const after = (el: Element, first: Element | SVGElement) =>
+      !!(first.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(await views.evaluate(after, await rows.first().elementHandle())).toBe(true);
+    expect(ghLog()).not.toContain('pr view --json body');
+
+    // Description: the body as markdown, its heading, list and link; the diff is gone.
+    await tab('Description').click();
+    await expect(tab('Description')).toHaveAttribute('aria-selected', 'true');
+    const d7 = description(7);
+    await expect(d7.getByRole('heading', { name: 'Why', exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(d7.getByRole('listitem')).toHaveText(['adds a thing', 'removes another']);
+    const docs = d7.getByRole('link', { name: 'the docs', exact: true });
+    await expect(docs).toHaveAttribute('href', 'https://docs.example.com/guide');
+    await expect(docs).toHaveAttribute('target', '_blank');
+    await expect(docs).toHaveAttribute('rel', /noopener/);
+    // An image is a link named by its alt text, never loaded; raw HTML is dropped.
+    await expect(d7.getByRole('link', { name: 'screen shot', exact: true })).toHaveAttribute(
+      'href',
+      'https://images.example.com/shot.png',
+    );
+    await expect(d7.locator('img')).toHaveCount(0);
+    await expect(d7).not.toContainText('raw html');
+    await expect(files(7)).toHaveCount(0);
+    expect(ghLog()).toContain(`pr view --json body -- ${pr(7)}`);
+
+    // Back to Files changed: the diff as before.
+    await tab('Files changed').click();
+    await expect(files(7).getByRole('listitem')).toHaveCount(1);
+    await expect(description(7)).toHaveCount(0);
+
+    // Several PRs: the list has no tabs; a picked PR has them under its head, and the
+    // card's last choice holds.
+    await tab('Description').click();
+    await expect(d7.getByRole('heading', { name: 'Why' })).toBeVisible();
+    for (const n of [8, 9]) {
+      const more = await runCli(daemon, ['pr', 'add', pr(n)], id);
+      expect(more.code, more.stderr).toBe(0);
+    }
+    await expect(rows).toHaveCount(3);
+    await expect(views).toHaveCount(0);
+    await rows.nth(1).getByRole('button', { name: /^Open #8\b/ }).click();
+    await expect(tab('Description')).toHaveAttribute('aria-selected', 'true');
+    expect(await views.evaluate(after, await body.locator('.pr-head').elementHandle())).toBe(true);
+    // An empty body says so.
+    await expect(description(8)).toContainText('No description provided.', { timeout: 20_000 });
+    await expect(files(8)).toHaveCount(0);
+    await tab('Files changed').click();
+    await expect(files(8).getByRole('listitem')).toHaveCount(1, { timeout: 20_000 });
+    await tab('Description').click();
+
+    // gh's own reason shows in place of the body.
+    await body.getByRole('button', { name: 'Back to pull requests', exact: true }).click();
+    await rows.nth(2).getByRole('button', { name: /^Open #9\b/ }).click();
+    await expect(description(9).getByRole('alert')).toContainText('HTTP 502: could not read the description of 9', {
+      timeout: 20_000,
+    });
+    expect(remote).toEqual([]);
   } finally {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
@@ -927,5 +1074,92 @@ test("a plain card's PR preview remembers Viewed per PR and clears it when the f
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
     rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a worktree card's Description shows each PR's body under its header; Files changed is the tab as before", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-desc-repo-')));
+  const git = (args: string[]) => execFileSync('git', args, { cwd: repo });
+  git(['init', '-q', '-b', 'main']);
+  git(['-c', 'user.email=t@t.t', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'init']);
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGhOfMany(ghDir) } });
+  const pr = (n: number) => `https://github.com/example/repo/pull/${n}`;
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const newCard = async (name: string) => {
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers,
+      data: { name, cwd: repo, worktree: true },
+    });
+    expect(made.status()).toBe(200);
+    return ((await made.json()) as { id: string }).id;
+  };
+  try {
+    writeBody(ghDir, 7, BODY_7);
+    writeBody(ghDir, 8, 'Second **change**.');
+    await setOnboarded(page, daemon, true);
+    const id = await newCard('Worktree with PRs');
+    const none = await newCard('Worktree with none');
+    writeFileSync(path.join(daemon.dir, 'worktrees', id, 'work.txt'), 'work\n');
+    for (const n of [7, 8]) {
+      const added = await runCli(daemon, ['pr', 'add', pr(n)], id);
+      expect(added.code, added.stderr).toBe(0);
+    }
+    await openApp(page, daemon);
+    await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${id}&panel=pr#token=${daemon.token}`);
+
+    const body = page.locator('#pr');
+    const views = body.getByRole('tablist', { name: 'Pull request view', exact: true });
+    const tab = (name: string) => views.getByRole('tab', { name, exact: true });
+    const description = (n: number) => body.getByRole('region', { name: `Description of #${n}`, exact: true });
+    const changed = body.getByRole('list', { name: 'Changed files', exact: true });
+    const rows = body.getByRole('list', { name: 'Pull requests', exact: true });
+
+    // Files changed, the default: the tab as before, its PR rows, branch and local changes.
+    await expect(tab('Files changed')).toHaveAttribute('aria-selected', 'true');
+    await expect(rows.getByRole('listitem')).toHaveCount(2);
+    await expect(body.locator('.pr-branch')).toHaveText(`tabsh/${id}`);
+    await expect(changed.getByRole('listitem')).toContainText('work.txt');
+    const below = (el: Element, first: Element | SVGElement) =>
+      !!(first.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(await rows.evaluate(below, await views.elementHandle())).toBe(true);
+
+    // Description: one section per PR in added order, each under its state, number and title.
+    await tab('Description').click();
+    await expect(changed).toHaveCount(0);
+    await expect(description(7).getByRole('heading', { name: 'Why' })).toBeVisible({ timeout: 20_000 });
+    await expect(description(8)).toContainText('Second change.', { timeout: 20_000 });
+    await expect(description(8).locator('strong')).toHaveText('change');
+    await expect(description(7).locator('.pr-number')).toHaveText('#7');
+    await expect(description(7)).toContainText('PR 7');
+    await expect(description(7).locator('.pr-badge')).toHaveAttribute('data-state', 'open');
+    await expect(description(8).locator('.pr-number')).toHaveText('#8');
+    expect(await description(8).evaluate(below, await description(7).elementHandle())).toBe(true);
+
+    // The choice is the card's: another card opens on Files changed, and on coming
+    // back (no reload) this one is still on Description.
+    const go = (to: string) =>
+      page.evaluate((tab) => navigation.navigate(`?view=terms&tab=${tab}&panel=pr`).finished, to);
+    await go(none);
+    await expect(tab('Files changed')).toHaveAttribute('aria-selected', 'true');
+    await tab('Description').click();
+    // A worktree card with no PR: Description says so.
+    await expect(body).toContainText('No pull request yet');
+    await tab('Files changed').click();
+    await go(id);
+    await expect(tab('Description')).toHaveAttribute('aria-selected', 'true');
+    await expect(description(8)).toContainText('Second change.');
+
+    // Back to Files changed: the local list as before.
+    await tab('Files changed').click();
+    await expect(changed.getByRole('listitem')).toContainText('work.txt');
+    await expect(description(7)).toHaveCount(0);
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
   }
 });

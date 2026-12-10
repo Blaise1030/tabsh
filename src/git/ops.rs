@@ -1248,6 +1248,34 @@ pub(crate) fn pr_diff(gh: &Path, url: &str) -> Result<PrChanges, GitError> {
     Ok(pr_changes_of(&String::from_utf8_lossy(&bytes), more))
 }
 
+/// The most bytes of `gh pr view --json body`'s output the daemon reads for a
+/// PR's description.
+pub(crate) const BODY_LIMIT: usize = 1024 * 1024;
+
+/// The description of the PR at `url`, from one fixed `gh pr view --json body --
+/// <url>` run from `/` (never a shell). Its output is read through `capped_output`
+/// at `BODY_LIMIT`, `gh` stopped past it, and a longer one is refused rather than
+/// cut (cut JSON does not parse). A `gh` failure is its own message. The caller
+/// checks first that the card holds `url` and that `gh` is logged in to its host.
+pub(crate) fn pr_body(gh: &Path, url: &str) -> Result<String, GitError> {
+    #[derive(serde::Deserialize)]
+    struct Body {
+        #[serde(default)]
+        body: Option<String>,
+    }
+    let mut cmd = Command::new(gh);
+    cmd.args(["pr", "view", "--json", "body", "--", url])
+        .current_dir("/")
+        .env("GH_PROMPT_DISABLED", "1");
+    let (bytes, more) = capped_output(&mut cmd, BODY_LIMIT).map_err(|e| GitError(e.to_string()))?;
+    if more {
+        return Err(GitError("the description is over 1 MB".into()));
+    }
+    let parsed: Body = serde_json::from_slice(&bytes)
+        .map_err(|e| GitError(format!("gh pr view printed no description: {e}")))?;
+    Ok(parsed.body.unwrap_or_default())
+}
+
 /// Where worktree cards' checkouts live: beside the database, as an
 /// absolute path even when `TABSH_DB` is relative, so a card's worktree
 /// never lands under some session's cwd (#269).
@@ -3314,5 +3342,76 @@ mod tests {
         assert!(over.partial);
         assert_eq!(over.patch, small);
         assert_eq!(over.skipped[0].path, "b.txt");
+    }
+
+    /// #403: a PR's description comes from one fixed `gh pr view --json body
+    /// -- <url>` run from `/`: the body `gh` reports, a failing `gh`'s own
+    /// message as the error, and a `gh` that never stops is stopped at the cap.
+    #[test]
+    fn pr_body_runs_fixed_argv_from_root_and_reports_gh_s_message() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_support::scratch();
+        let gh = dir.join("gh");
+        let log = dir.join("log");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n{{ pwd; for a in \"$@\"; do echo \"$a\"; done; }} > '{}'\n\
+                 for last; do :; done\n\
+                 case \"$last\" in\n\
+                 *forever*) yes 'x';;\n\
+                 *empty*) echo '{{\"body\":\"\"}}';;\n\
+                 *ok*) printf '%s\\n' '{{\"body\":\"# Why\\n\\n- one\"}}';;\n\
+                 *) echo 'no pull requests found' >&2; exit 1;;\n\
+                 esac\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ok = pr_body(&gh, "https://github.com/o/ok/pull/1").unwrap();
+        assert_eq!(ok, "# Why\n\n- one");
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "/\npr\nview\n--json\nbody\n--\nhttps://github.com/o/ok/pull/1\n"
+        );
+        assert_eq!(
+            pr_body(&gh, "https://github.com/o/empty/pull/1").unwrap(),
+            ""
+        );
+        let gh2 = gh.clone();
+        let forever =
+            within_ten_seconds(move || pr_body(&gh2, "https://github.com/o/forever/pull/1"))
+                .unwrap_err();
+        assert_eq!(forever.0, "the description is over 1 MB");
+        let err = pr_body(&gh, "https://github.com/o/no/pull/1").unwrap_err();
+        assert_eq!(err.0, "no pull requests found");
+    }
+
+    /// #403: the cap is `BODY_LIMIT` (1 MB) of `gh`'s output: exactly that many
+    /// bytes are read whole, one byte more is refused.
+    #[test]
+    fn pr_body_reads_exactly_1_mb_whole_and_refuses_one_byte_more() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_support::scratch();
+        assert_eq!(BODY_LIMIT, 1024 * 1024);
+        // `{"body":"` and `"}` are 11 bytes.
+        let fill = |n: usize| format!("{{\"body\":\"{}\"}}", "x".repeat(n - 11));
+        std::fs::write(dir.join("whole"), fill(BODY_LIMIT)).unwrap();
+        std::fs::write(dir.join("over"), fill(BODY_LIMIT + 1)).unwrap();
+        let gh = dir.join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\nfor last; do :; done\ncat '{}'/\"${{last##*/}}\"\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let whole = pr_body(&gh, "https://github.com/o/r/pull/whole").unwrap();
+        assert_eq!(whole.len(), BODY_LIMIT - 11);
+        let over = pr_body(&gh, "https://github.com/o/r/pull/over").unwrap_err();
+        assert_eq!(over.0, "the description is over 1 MB");
     }
 }

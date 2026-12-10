@@ -16,11 +16,18 @@ import { encodeFileHref, parseFileHref, parseIncremental } from './markdown.ts';
 const BODY = 'chat-md flex min-w-0 flex-col gap-2';
 const HEADING = 'text-[1.1em] font-semibold';
 
-export function Markdown(props: { text: string; class?: string; sessionId?: string }): JSX.Element {
+// `parse` is how a text becomes its tree (`chatTree` when not given); the Pull
+// requests tab passes a stricter one for a PR's description.
+export function Markdown(props: {
+  text: string;
+  class?: string;
+  sessionId?: string;
+  parse?: (text: string) => Root;
+}): JSX.Element {
   // The previous text and its tree, kept here so markdown.ts stays pure.
   const parsed = createMemo<{ text: string; tree: Root }>((prev) => {
     const text = props.text;
-    return { text, tree: parseIncremental(prev ?? null, text) };
+    return { text, tree: parseIncremental(prev ?? null, text, props.parse) };
   });
   return (
     <div class={props.class ? `${BODY} ${props.class}` : BODY}>
