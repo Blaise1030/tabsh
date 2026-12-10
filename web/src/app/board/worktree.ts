@@ -56,6 +56,8 @@ export function createdPr(card: { branch: string | null; prs: readonly CardPr[] 
 }
 
 // A worktree card's pull request, in its state's colour: its look on a card and in
-// the panel's Pull request tab.
+// the panel's Pull request tab. A dark theme (`dark` on the root) swaps the
+// text for a light shade (Tailwind's green, violet and rose 200), so it reads at
+// 4.5:1 or more on the tint over every theme's card (worktree.test.ts, #381).
 export const PR_BADGE =
-  'pr-badge inline-flex w-fit items-center rounded-sm px-[.45rem] py-[.2rem] text-[.6875rem] leading-none font-medium no-underline data-[state=closed]:bg-[color-mix(in_srgb,#f43f5e_18%,transparent)] data-[state=closed]:text-[#9f1239] data-[state=merged]:bg-[color-mix(in_srgb,#8b5cf6_18%,transparent)] data-[state=merged]:text-[#5b21b6] data-[state=open]:bg-[color-mix(in_srgb,#22c55e_18%,transparent)] data-[state=open]:text-[#166534]';
+  'pr-badge inline-flex w-fit items-center rounded-sm px-[.45rem] py-[.2rem] text-[.6875rem] leading-none font-medium no-underline data-[state=closed]:bg-[color-mix(in_srgb,#f43f5e_18%,transparent)] data-[state=closed]:text-[#9f1239] dark:data-[state=closed]:text-[#fecdd3] data-[state=merged]:bg-[color-mix(in_srgb,#8b5cf6_18%,transparent)] data-[state=merged]:text-[#5b21b6] dark:data-[state=merged]:text-[#ddd6fe] data-[state=open]:bg-[color-mix(in_srgb,#22c55e_18%,transparent)] data-[state=open]:text-[#166534] dark:data-[state=open]:text-[#bbf7d0]';
