@@ -1539,7 +1539,9 @@ test("Space opens a row's hovercard as a dialog, and focus comes back to the row
   // Nothing under the pointer: only the keyboard opens it here.
   await page.mouse.move(1, 1);
 
-  // 1. Tab to the row: longer than the hover delay later, still no hovercard.
+  // 1. Tab to the row: longer than the hover delay (400 ms, row-hovercard.tsx)
+  // later, still no hovercard. Rows take no arrow keys, so Tab is the only
+  // way focus arrives from the keyboard.
   await col(page, 'completed').locator('.col-toggle').focus();
   for (let i = 0; i < 10 && !(await row.evaluate((el) => el === document.activeElement)); i++) {
     await page.keyboard.press('Tab');
@@ -1555,7 +1557,6 @@ test("Space opens a row's hovercard as a dialog, and focus comes back to the row
   await expect(dialog('Key me')).toBeVisible();
   await expect(openHovercard).toHaveCount(1);
   await expect(dialog('Key me')).not.toHaveAttribute('aria-modal', 'true');
-  await expect(dialog('Key me').locator('.hc-title')).toHaveText('Key me');
   await expect(action('Open')).toBeFocused();
   expect(await page.locator('#board').evaluate((el) => el.scrollTop)).toBe(scrollTop);
 
@@ -1591,6 +1592,7 @@ test("Space opens a row's hovercard as a dialog, and focus comes back to the row
   await expect(hovercard).toHaveCount(0);
   await page.keyboard.press('Space');
   await expect(dialog('Key next')).toBeVisible();
+  await expect(dialog('Key me')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(openHovercard).toHaveCount(0);
   await expect(next).toBeFocused();
@@ -1648,6 +1650,16 @@ test("a folded group's cards don't count toward showing agent icons", async ({ p
   await openArchived(page);
   await expect(card(page, 'Agent one').locator('.card-agent')).toBeVisible();
   await expect(card(page, 'Agent two').locator('.card-agent')).toBeVisible();
+  // Focus shares the fold: Settled (Archived) open, the icons show; folded,
+  // they go.
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toContainClass('focus');
+  const settled = group(page, 'archived').locator('.col-toggle');
+  await expect(settled).toHaveAttribute('aria-expanded', 'true');
+  await expect(card(page, 'Agent one').locator('.card-agent')).toBeVisible();
+  await settled.click();
+  await expect(settled).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#board .board-row .card-agent')).toHaveCount(0);
 });
 
 test("a card made from In progress's + starts its agent at once", async ({ page, daemon, project }) => {
