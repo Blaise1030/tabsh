@@ -1597,6 +1597,20 @@ test("Space opens a row's hovercard as a dialog, and focus comes back to the row
   await expect(openHovercard).toHaveCount(0);
   await expect(next).toBeFocused();
 
+  // 6b. With the pointer resting on the other row (its hovercard open), Space
+  // on this row opens this row's, and Esc puts focus back on this row, not on
+  // the one under the pointer.
+  await next.locator('.card-title').hover();
+  await expect(dialog('Key next')).toBeVisible();
+  await row.focus();
+  await page.keyboard.press('Space');
+  await expect(dialog('Key me')).toBeVisible();
+  await expect(action('Open')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(openHovercard).toHaveCount(0);
+  await expect(row).toBeFocused();
+  await page.mouse.move(1, 1);
+
   // 7. Its Archive puts focus on the card in Archived (opened first, so its
   // rows show), and Restore on the card in Backlog, as the card menu's do.
   const archivedToggle = col(page, 'archived').locator('.col-toggle');
