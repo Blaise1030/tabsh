@@ -212,16 +212,10 @@ test("a plain card's tab lists the PRs the CLI attached, and has no field to att
     await expect(rows.nth(2)).toContainText('#3');
     await expect(rows.nth(2)).toContainText('Docs');
     await expect(panel.getByRole('tab', { name: '3 PRs', exact: true })).toHaveAttribute('aria-selected', 'true');
-    // The link and the trash sit on a second line, under the PR's summary, side by side.
+    // #411: the link and the trash sit beside the title on line 2, under the badge and
+    // number, side by side (was: on a line of their own under the summary).
     for (const i of [0, 1, 2]) {
-      const r = rows.nth(i);
-      const summary = await r.locator('.pr-pick').boundingBox();
-      const pull = await r.locator('a.pr-link').boundingBox();
-      const trash = await r.locator('.pr-detach').boundingBox();
-      if (!summary || !pull || !trash) throw new Error(`row ${i} is not laid out`);
-      expect(pull.y).toBeGreaterThanOrEqual(summary.y + summary.height);
-      expect(Math.abs(trash.y + trash.height / 2 - (pull.y + pull.height / 2))).toBeLessThan(2);
-      expect(trash.x - (pull.x + pull.width)).toBeLessThan(24);
+      await expectTwoLines(`row ${i}`, rows.nth(i), { chevron: true, title: i !== 1 });
     }
     await expect(body.getByRole('textbox')).toHaveCount(0);
   } finally {
@@ -470,7 +464,9 @@ test('detach a PR', async ({ page }) => {
 async function badgeColours(badge: Locator): Promise<{ text: Rgb; background: Rgb }> {
   return badge.evaluate(async (el) => {
     const chain: Element[] = [];
-    for (let n: Element | null = el; n; n = n.parentElement) chain.push(n);
+    // Up through shadow roots too (a diff line sits in one, #412).
+    for (let n: Element | null = el; n; n = n.parentElement ?? ((n.getRootNode() as ShadowRoot).host || null))
+      chain.push(n);
     // A colour read mid-transition is the in-between one: wait for the
     // finite animations on the badge and its ancestors (hover, theme change).
     const running = chain.flatMap((n) => n.getAnimations()).filter((a) => a.effect?.getTiming().iterations !== Infinity);
@@ -738,7 +734,7 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     for (const n of [7, 8, 9, 10]) await expect(item(n)).toBeVisible();
     await expect(back).toHaveCount(0);
 
-    // An item's link and trash button sit on a second line, not inside it, so neither opens its changes.
+    // An item's link and trash button sit beside its title but outside it, so neither opens its changes.
     await expect(item(7).locator('a, button')).toHaveCount(0);
     await page.context().route('https://github.com/**', (route) => route.fulfill({ body: 'PR page' }));
     const popup = page.waitForEvent('popup');
@@ -1160,6 +1156,354 @@ test("a worktree card's Description shows each PR's body under its header; Files
   } finally {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+// #411: a PR row is two lines. Line 1 is the state badge and `#<number>`; line 2 is
+// the title, then the GitHub link and the Detach button on its right, then (on a row
+// that opens the PR's changes) the chevron. The link and Detach sit outside the row's
+// button, so each does only its own thing.
+type Box = { x: number; y: number; width: number; height: number };
+const mid = (b: Box) => b.y + b.height / 2;
+const right = (b: Box) => b.x + b.width;
+const bottom = (b: Box) => b.y + b.height;
+
+async function boxOf(l: Locator): Promise<Box> {
+  const b = await l.boundingBox({ timeout: 5_000 });
+  if (!b) throw new Error(`${l} is not laid out`);
+  return b;
+}
+
+// The box of the first line of `title`'s text.
+async function firstLine(title: Locator): Promise<Box> {
+  return title.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const r = range.getClientRects()[0];
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  });
+}
+
+// Checks a PR row is laid out in the two
+// lines above; `chevron` whether it ends in one.
+async function expectTwoLines(
+  where: string,
+  row: Locator,
+  opts: { chevron: boolean; title: boolean },
+): Promise<void> {
+  const badge = await boxOf(row.locator('.pr-badge'));
+  const number = await boxOf(row.locator('.pr-number'));
+  const link = await boxOf(row.locator('a.pr-link'));
+  const trash = await boxOf(row.locator('.pr-detach'));
+  // Line 1: the badge, then the number beside it.
+  expect(Math.abs(mid(number) - mid(badge)), `${where}: number beside badge`).toBeLessThan(3);
+  expect(number.x, `${where}: number after badge`).toBeGreaterThan(right(badge));
+  // Line 2: the link and the trash side by side, under line 1, at the right.
+  expect(link.y, `${where}: GitHub under line 1`).toBeGreaterThanOrEqual(bottom(badge) - 1);
+  expect(Math.abs(mid(trash) - mid(link)), `${where}: Detach beside GitHub`).toBeLessThan(2);
+  expect(trash.x, `${where}: Detach after GitHub`).toBeGreaterThan(right(link));
+  const rowBox = await boxOf(row);
+  expect(link.x, `${where}: the buttons sit on the right`).toBeGreaterThan(rowBox.x + rowBox.width / 2);
+  if (opts.title) {
+    const title = row.locator('.pr-title');
+    const box = await boxOf(title);
+    const first = await firstLine(title);
+    expect(box.y, `${where}: title under line 1`).toBeGreaterThanOrEqual(bottom(badge) - 1);
+    expect(Math.abs(first.x - badge.x), `${where}: title starts under the badge`).toBeLessThan(3);
+    expect(link.x, `${where}: GitHub right of the title`).toBeGreaterThanOrEqual(right(box) - 1);
+    // The buttons share the title's first line.
+    expect(link.y, `${where}: GitHub on the title's first line`).toBeLessThan(bottom(first));
+    expect(bottom(link), `${where}: GitHub on the title's first line`).toBeGreaterThan(first.y);
+  }
+  const chevron = row.locator('.pr-chevron');
+  // The row draws no icon but GitHub's, the trash's and, when it has one, the chevron.
+  await expect(row.locator('svg'), `${where}: icons`).toHaveCount(opts.chevron ? 3 : 2);
+  if (opts.chevron) {
+    const c = await boxOf(chevron);
+    expect(c.x, `${where}: chevron after Detach`).toBeGreaterThanOrEqual(right(trash));
+    expect(Math.abs(mid(c) - mid(trash)), `${where}: chevron on line 2`).toBeLessThan(3);
+    // Only the row button's own padding past the chevron.
+    expect(right(rowBox) - right(c), `${where}: chevron ends the row`).toBeLessThan(10);
+  } else {
+    await expect(chevron, `${where}: no chevron`).toHaveCount(0);
+    expect(right(rowBox) - right(trash), `${where}: Detach ends the row`).toBeLessThan(2);
+  }
+}
+
+// Checks the head above a picked PR's changes is one line: Back, the badge, the number
+// and the title's first line, then GitHub and Detach at its end.
+async function expectOneLine(where: string, head: Locator, back: Locator): Promise<void> {
+  const b = await boxOf(back);
+  const badge = await boxOf(head.locator('.pr-badge'));
+  const number = await boxOf(head.locator('.pr-number'));
+  const title = head.locator('.pr-title');
+  const box = await boxOf(title);
+  const first = await firstLine(title);
+  const link = await boxOf(head.locator('a.pr-link'));
+  const trash = await boxOf(head.locator('.pr-detach'));
+  const line = mid(b);
+  for (const [name, m] of [
+    ['badge', mid(badge)],
+    ['number', mid(number)],
+    ["title's first line", mid(first)],
+    ['GitHub', mid(link)],
+    ['Detach', mid(trash)],
+  ] as const) {
+    expect(Math.abs(m - line), `${where}: ${name} on Back's line`).toBeLessThan(3);
+  }
+  expect(badge.x, `${where}: badge after Back`).toBeGreaterThan(right(b));
+  expect(number.x, `${where}: number after badge`).toBeGreaterThan(right(badge));
+  expect(box.x, `${where}: title after number`).toBeGreaterThan(right(number));
+  expect(link.x, `${where}: GitHub after the title`).toBeGreaterThanOrEqual(right(box) - 1);
+  expect(trash.x, `${where}: Detach after GitHub`).toBeGreaterThan(right(link));
+  const headBox = await boxOf(head);
+  expect(right(headBox) - right(trash), `${where}: the buttons end the line`).toBeLessThan(2);
+}
+
+test('a PR row: state and number on line 1, the title with GitHub and Detach beside it on line 2', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-plain-')));
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-rows-repo-')));
+  const git = (args: string[]) => execFileSync('git', args, { cwd: repo });
+  git(['init', '-q', '-b', 'main']);
+  git(['-c', 'user.email=t@t.t', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'init']);
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGhOfMany(ghDir) } });
+  const pr = (n: number) => `https://github.com/example/repo/pull/${n}`;
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const newCard = async (data: Record<string, unknown>) => {
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, { headers, data });
+    expect(made.status()).toBe(200);
+    return ((await made.json()) as { id: string }).id;
+  };
+  const attach = async (id: string, ns: number[]) => {
+    for (const n of ns) {
+      const added = await runCli(daemon, ['pr', 'add', pr(n)], id);
+      expect(added.code, added.stderr).toBe(0);
+    }
+  };
+  try {
+    writeFileSync(path.join(ghDir, 'title-8'), '');
+    writeFileSync(path.join(ghDir, 'title-9'), `A long title that wraps ${'onto more lines '.repeat(20)}`);
+    writeFileSync(path.join(ghDir, 'state-10'), 'MERGED');
+    await setOnboarded(page, daemon, true);
+    const several = await newCard({ name: 'Plain card with several PRs', cwd: folder });
+    const one = await newCard({ name: 'Plain card with one PR', cwd: folder });
+    const tree = await newCard({ name: 'Worktree card with PRs', cwd: repo, worktree: true });
+    await attach(several, [7, 8, 9, 10, 11]);
+    await attach(one, [7]);
+    await attach(tree, [7, 9]);
+    await openApp(page, daemon);
+    const go = (id: string) => page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${id}&panel=pr#token=${daemon.token}`);
+
+    await go(several);
+    const body = page.locator('#pr');
+    const rows = body.getByRole('list', { name: 'Pull requests', exact: true }).locator(':scope > li');
+    const back = body.getByRole('button', { name: 'Back to pull requests', exact: true });
+    const named = (n: number) => page.getByRole('button', { name: new RegExp(`^(Open|Merged) #${n}\\b`) });
+    const item = (n: number) => rows.locator(named(n));
+    const row = (n: number) => rows.filter({ has: named(n) });
+    await expect(rows).toHaveCount(5);
+
+    // C1, C4, C5: every row, including #8 (no title) and #9 (a title longer than the panel).
+    for (const n of [7, 8, 9, 10, 11]) {
+      await expectTwoLines(`several, #${n}`, row(n), { chevron: true, title: n !== 8 });
+    }
+    // C4: #8's line 2 holds only the two buttons (and the chevron): no text but line 1's.
+    await expect(row(8).locator('.pr-title')).toHaveCount(0);
+    await expect(row(8)).toHaveText(/^\s*Open\s*#8\s*$/);
+    // C2: every row's link and trash are outside its button.
+    for (const n of [7, 8, 9, 10, 11]) await expect(item(n).locator('a, button')).toHaveCount(0);
+    // C5: #9's title wraps, and stays left of the buttons.
+    const long = await boxOf(row(9).locator('.pr-title'));
+    expect(long.height).toBeGreaterThan(2 * (await firstLine(row(9).locator('.pr-title'))).height);
+
+    // C2: the badge, the number and the title each open that PR's changes.
+    for (const part of ['.pr-badge', '.pr-number', '.pr-title']) {
+      await row(7).locator(part).click();
+      await expect(back, `${part} opens the changes`).toBeVisible();
+      const head = body.locator('.pr-head');
+      await expect(head).toContainText('#7');
+      // C6: the head is one line, Back first, the buttons at its end.
+      await expectOneLine(`head from ${part}`, head, back);
+      await back.click();
+      await expect(rows).toHaveCount(5);
+    }
+    // C6: a long title in the head wraps, and the buttons stay at the end of its first line.
+    await item(9).click();
+    await expectOneLine('head of #9', body.locator('.pr-head'), back);
+    const wrapped = body.locator('.pr-head .pr-title');
+    expect((await boxOf(wrapped)).height).toBeGreaterThan(2 * (await firstLine(wrapped)).height);
+    await back.click();
+    await expect(rows).toHaveCount(5);
+    // C2: GitHub opens a new tab and nothing else.
+    await page.context().route('https://github.com/**', (route) => route.fulfill({ body: 'PR page' }));
+    const popup = page.waitForEvent('popup');
+    await row(9).getByRole('link', { name: 'Open pull request #9 on GitHub', exact: true }).click();
+    expect((await popup).url()).toBe(pr(9));
+    await expect(rows).toHaveCount(5);
+    await expect(back).toHaveCount(0);
+    // C2: Detach detaches the PR and nothing else.
+    await row(11).getByRole('button', { name: 'Detach pull request #11', exact: true }).click();
+    await expect(rows).toHaveCount(4);
+    await expect(back).toHaveCount(0);
+    await expect(row(11)).toHaveCount(0);
+    for (const n of [7, 8, 9, 10]) await expect(row(n)).toHaveCount(1);
+
+    // C3: a plain card with one PR, and a worktree card's PRs: the same two lines, no chevron.
+    await go(one);
+    await expect(rows).toHaveCount(1);
+    await expectTwoLines('one PR', rows.first(), { chevron: false, title: true });
+    await go(tree);
+    await expect(rows).toHaveCount(2);
+    for (const i of [0, 1]) {
+      await expectTwoLines(`worktree, row ${i}`, rows.nth(i), { chevron: false, title: true });
+    }
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+// #412: in Files changed, each file's header row (chevron, status letter, path,
+// Viewed) has a muted background with rounded corners, its text reads at 4.5:1 on it
+// in dark and light themes, and hovering or focusing the path still shows.
+test("a changed file's header row has a muted background its text reads on", async ({ page }) => {
+  test.setTimeout(180_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-plain-')));
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-head-repo-')));
+  const git = (args: string[]) => execFileSync('git', args, { cwd: repo });
+  git(['init', '-q', '-b', 'main']);
+  git(['-c', 'user.email=t@t.t', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'init']);
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGhOfMany(ghDir) } });
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const newCard = async (data: Record<string, unknown>) => {
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, { headers, data });
+    expect(made.status()).toBe(200);
+    return ((await made.json()) as { id: string }).id;
+  };
+  // Whether two colours differ enough to see: one channel by 6 or more of 255.
+  const differs = (a: Rgb, b: Rgb) => Math.max(...a.map((v, i) => Math.abs(v - b[i]))) >= 6;
+  try {
+    writeFileSync(path.join(ghDir, 'diff-7'), DIFF_7);
+    await setOnboarded(page, daemon, true);
+    // A plain card's PR (every status letter: R, A, D, M), and a worktree card's own
+    // change, whose path is a button that opens the file.
+    const plain = await newCard({ name: 'Plain card with a PR', cwd: folder });
+    const added = await runCli(daemon, ['pr', 'add', 'https://github.com/example/repo/pull/7'], plain);
+    expect(added.code, added.stderr).toBe(0);
+    const tree = await newCard({ name: 'Worktree with a change', cwd: repo, worktree: true });
+    writeFileSync(path.join(daemon.dir, 'worktrees', tree, 'work.txt'), 'work\n');
+
+    const themes = [
+      { theme: 'tabsh', scheme: 'dark', dark: true },
+      { theme: 'default-dark', scheme: 'light', dark: true },
+      { theme: 'tabsh', scheme: 'light', dark: false },
+      { theme: 'github-light', scheme: 'dark', dark: false },
+    ] as const;
+    for (const t of themes) {
+      const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+      const saved = await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...now, theme: t.theme } });
+      expect(saved.ok()).toBe(true);
+      await page.emulateMedia({ colorScheme: t.scheme });
+      const html = page.locator('html');
+      const body = page.locator('#pr');
+      const where = `${t.theme} (${t.scheme})`;
+      await openApp(page, daemon);
+
+      // The plain card's PR: every file's header.
+      await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${plain}&panel=pr#token=${daemon.token}`);
+      if (t.dark) await expect(html).toContainClass('dark');
+      else await expect(html).not.toContainClass('dark');
+      const files = body.getByRole('list', { name: 'Changed files in #7', exact: true }).locator(':scope > li');
+      await expect(files).toHaveCount(5, { timeout: 20_000 });
+      const panelBg = (await badgeColours(body)).background;
+      let withLines = 0;
+      for (let i = 0; i < 5; i++) {
+        const file = files.nth(i);
+        const head = file.locator('.change-head');
+        const status = await file.getAttribute('data-status');
+        // C1: the theme's muted background, unlike the panel's, with rounded corners;
+        // the diff under it is outside the header and not drawn on that background.
+        const { background } = await badgeColours(head);
+        expect(differs(background, panelBg), `${where} ${status}: header ${background} on panel ${panelBg}`).toBe(true);
+        const muted = await head.evaluate((el) => {
+          const probe = document.createElement('div');
+          probe.className = 'bg-muted';
+          el.parentElement?.append(probe);
+          const want = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return { want, got: getComputedStyle(el).backgroundColor };
+        });
+        expect(muted.got, `${where} ${status}: header is bg-muted`).toBe(muted.want);
+        const radii = await head.evaluate((el) => {
+          const s = getComputedStyle(el);
+          return [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomLeftRadius, s.borderBottomRightRadius];
+        });
+        for (const r of radii) expect(parseFloat(r), `${where} ${status}: rounded corners`).toBeGreaterThan(0);
+        // The files with lines (not the binary image or the pure rename): their diff and
+        // its first line are drawn on their own colours, not the header's.
+        const shown = await head.locator('.change-path').textContent();
+        if (shown && ['new.txt', 'old.txt', 'src/app.ts'].includes(shown)) {
+          withLines++;
+          const diff = file.locator('diffs-container');
+          await expect(file.locator('[data-line]').first()).toBeVisible({ timeout: 20_000 });
+          for (const part of [diff, file.locator('[data-line]').first()]) {
+            const under = (await badgeColours(part)).background;
+            expect(differs(under, background), `${where} ${shown}: diff ${under} on header ${background}`).toBe(true);
+          }
+        }
+        // C2: the status letter, the path and Viewed read at 4.5:1 on it.
+        for (const [name, part] of [
+          ['status', head.locator('[data-status]')],
+          ['path', head.locator('.change-path')],
+          ['Viewed', head.locator('.change-viewed')],
+        ] as const) {
+          const c = await badgeColours(part);
+          const ratio = contrastRatio(c.text, c.background);
+          expect(ratio, `${where} ${status} ${name}: ${c.text} on ${c.background}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      expect(withLines, `${where}: files with diff lines checked`).toBe(3);
+
+      // The worktree card's change: its path is a button.
+      await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${tree}&panel=pr#token=${daemon.token}`);
+      const change = body.getByRole('list', { name: 'Changed files', exact: true }).locator(':scope > li');
+      await expect(change).toHaveCount(1, { timeout: 20_000 });
+      const head = change.locator('.change-head');
+      const open = head.getByRole('button', { name: /^(?!Diff of ).*work\.txt/ });
+      await page.mouse.move(0, 0);
+      const rest = (await badgeColours(open)).background;
+      expect(differs(rest, panelBg), `${where} worktree header`).toBe(true);
+      for (const part of [head.locator('[data-status]'), head.locator('.change-path'), head.locator('.change-viewed')]) {
+        const c = await badgeColours(part);
+        expect(contrastRatio(c.text, c.background), `${where} worktree: ${c.text} on ${c.background}`).toBeGreaterThanOrEqual(4.5);
+      }
+      // C3: hovering the path shows on top of the header's background, and its text still reads.
+      await open.hover({ timeout: 10_000 });
+      const hovered = await badgeColours(open);
+      expect(differs(hovered.background, rest), `${where}: hover ${hovered.background} on ${rest}`).toBe(true);
+      const path_ = await badgeColours(head.locator('.change-path'));
+      expect(contrastRatio(path_.text, path_.background), `${where}: hovered path`).toBeGreaterThanOrEqual(4.5);
+      await page.mouse.move(0, 0);
+      // C3: so does focusing it from the keyboard: a ring it has not at rest.
+      const ring = () => open.evaluate((el) => `${getComputedStyle(el).boxShadow} | ${getComputedStyle(el).outline}`);
+      const unfocused = await ring();
+      await head.getByRole('button', { name: /^Diff of / }).focus();
+      await page.keyboard.press('Tab');
+      await expect(open).toBeFocused();
+      expect(await ring(), `${where}: focus ring`).not.toBe(unfocused);
+    }
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
   }
 });

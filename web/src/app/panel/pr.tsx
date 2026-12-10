@@ -84,8 +84,18 @@ async function load(id: string): Promise<void> {
 }
 
 const LABEL = 'text-muted-foreground text-xs';
+// A file's status letter; in a dark theme the light tints the PR badges use (#412).
 const STATUS =
-  'inline-block w-4 shrink-0 text-center font-mono text-xs font-semibold data-[status=A]:text-[#166534] data-[status=D]:text-[#9f1239] data-[status=M]:text-[#92400e] data-[status=R]:text-[#5b21b6]';
+  'inline-block w-4 shrink-0 text-center font-mono text-xs font-semibold data-[status=A]:text-[#166534] data-[status=D]:text-[#9f1239] data-[status=M]:text-[#92400e] data-[status=R]:text-[#5b21b6] dark:data-[status=A]:text-[#bbf7d0] dark:data-[status=D]:text-[#fecdd3] dark:data-[status=M]:text-[#fde68a] dark:data-[status=R]:text-[#ddd6fe]';
+
+// A file's header row (#412): a muted fill with rounded corners, so each file's start
+// stands out from the diff lines under it. Its muted text is mixed stronger, as the
+// board's current row does, to read at 4.5:1 on that fill.
+const HEAD =
+  'change-head flex items-center gap-1 rounded-md bg-muted [--muted-foreground:color-mix(in_srgb,var(--foreground)_75%,var(--background))]';
+// A ghost button's hover on a file's header row (#412), which is already `bg-muted`:
+// a tint of the text colour, so the hover shows on top of it.
+const ON_HEAD = 'hover:bg-foreground/10 aria-expanded:hover:bg-foreground/10 dark:hover:bg-foreground/10';
 
 // The diff view's code, loaded when a card's changes first have a patch: it holds the
 // library, which the page doesn't carry (F4.4).
@@ -136,18 +146,21 @@ function ChangeRow(props: {
       <span role="img" aria-label={statusLabel(props.file.status)} class={STATUS} data-status={props.file.status}>
         {props.file.status}
       </span>
-      <span class="min-w-0 break-all text-left">{props.file.path}</span>
+      <span class="change-path min-w-0 break-all text-left">{props.file.path}</span>
       <Show when={changeNote(props.file)}>{(note) => <span class={`${LABEL} shrink-0`}>{note()}</span>}</Show>
     </>
   );
   return (
     <li data-status={props.file.status} class="change-row flex flex-col">
-      <div class="flex items-center gap-1">
+      <div class={HEAD}>
         <Button
           variant="ghost"
           size="icon-xs"
           // Not the kit's open-menu fill: an open file is the usual state.
-          class="change-toggle shrink-0 text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:bg-muted aria-expanded:hover:text-foreground"
+          class={cn(
+            'change-toggle shrink-0 text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:text-foreground',
+            ON_HEAD,
+          )}
           aria-label={diffToggleLabel(props.file.path)}
           title={diffToggleLabel(props.file.path)}
           aria-expanded={props.open ? 'true' : 'false'}
@@ -170,7 +183,7 @@ function ChangeRow(props: {
               <Button
                 variant="ghost"
                 size="sm"
-                class="h-auto w-full justify-start gap-2 whitespace-normal px-2 py-1 font-normal"
+                class={cn('h-auto w-full justify-start gap-2 whitespace-normal px-2 py-1 font-normal', ON_HEAD)}
                 onClick={() => openInPane(props.session, { text: abs() })}
               >
                 {body}
@@ -480,8 +493,8 @@ function PrPreview(props: { session: Session; pr: CardPr }): JSX.Element {
   );
 }
 
-// A PR's state, number and title (none when empty).
-function PrSummary(props: { pr: CardPr }): JSX.Element {
+// A PR's state badge and number: a row's line 1.
+function PrState(props: { pr: CardPr }): JSX.Element {
   return (
     <>
       <Show when={prBadge(props.pr.state)}>
@@ -492,7 +505,25 @@ function PrSummary(props: { pr: CardPr }): JSX.Element {
         )}
       </Show>
       <span class="pr-number font-mono">#{props.pr.number}</span>
-      <Show when={props.pr.title}>{(title) => <span class="pr-title min-w-0 break-words">{title()}</span>}</Show>
+    </>
+  );
+}
+
+// A PR's title, none when empty: a row's line 2, wrapping onto as many lines as it needs.
+function PrTitle(props: { pr: CardPr; class?: string }): JSX.Element {
+  return (
+    <Show when={props.pr.title}>
+      {(title) => <span class={cn('pr-title min-w-0 break-words', props.class)}>{title()}</span>}
+    </Show>
+  );
+}
+
+// A PR's state, number and title on one line: a description's header.
+function PrSummary(props: { pr: CardPr }): JSX.Element {
+  return (
+    <>
+      <PrState pr={props.pr} />
+      <PrTitle pr={props.pr} />
     </>
   );
 }
@@ -527,37 +558,60 @@ function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
   );
 }
 
-// One PR the card holds. With `onPick` (a card with no branch and several PRs) its
-// state, number and title are a button that opens its changes; the link and the trash sit
-// on a second line under it, so neither opens them.
+// The two lines of a PR row (#411), on a grid: line 1 the state and number; line 2
+// the title, then the link and the trash on the right of its first line (the title is
+// padded to their height).
+const LINES = 'grid items-start gap-x-2 gap-y-1';
+const LINE_1 = 'row-start-1 flex flex-wrap items-center gap-2';
+const TITLE = 'row-start-2 py-0.5';
+const ACTIONS = 'pr-actions row-start-2 flex items-center gap-2';
+
+// One PR the card holds, in two lines. With `onPick` (a card with no branch and several
+// PRs) a button under both lines (the state, number, title and a chevron) opens its
+// changes. The link and the trash sit beside the title but outside that button, so
+// neither opens them: the button spans the row's grid as a subgrid, and they lie over it.
 function PrRow(props: { session: Session; pr: CardPr; onPick?: () => void }): JSX.Element {
   return (
-    <li class="pr-row flex flex-col gap-1.5">
-      <Show
-        when={props.onPick}
-        fallback={
-          <div class="flex flex-wrap items-center gap-2">
-            <PrSummary pr={props.pr} />
+    <Show
+      when={props.onPick}
+      fallback={
+        <li class={cn('pr-row grid-cols-[minmax(0,1fr)_auto]', LINES)}>
+          <span class={cn('col-start-1', LINE_1)}>
+            <PrState pr={props.pr} />
+          </span>
+          <PrTitle pr={props.pr} class={cn('col-start-1', TITLE)} />
+          <div class={cn('col-start-2', ACTIONS)}>
+            <PrActions session={props.session} pr={props.pr} />
           </div>
-        }
-      >
-        {(onPick) => (
+        </li>
+      }
+    >
+      {(onPick) => (
+        <li class={cn('pr-row grid-cols-[minmax(0,1fr)_auto_auto]', LINES)}>
           <Button
             ref={(el: HTMLElement) => focusWhen(props.pr.url)(el)}
             variant="ghost"
             size="sm"
-            class="pr-pick h-auto min-w-0 justify-start gap-2 whitespace-normal px-1.5 py-1 text-left font-normal"
+            class={cn(
+              'pr-pick col-span-full col-start-1 row-span-2 row-start-1 grid h-auto grid-cols-subgrid grid-rows-subgrid whitespace-normal px-1.5 py-1 text-left font-normal',
+              LINES,
+            )}
             onClick={() => onPick()()}
           >
-            <PrSummary pr={props.pr} />
-            <span class="ml-auto text-muted-foreground">{icons.chevronRight()}</span>
+            <span class={cn('col-start-1', LINE_1)}>
+              <PrState pr={props.pr} />
+            </span>
+            <PrTitle pr={props.pr} class={cn('col-start-1', TITLE)} />
+            <span class="pr-chevron col-start-3 row-start-2 flex h-6 items-center text-muted-foreground">
+              {icons.chevronRight()}
+            </span>
           </Button>
-        )}
-      </Show>
-      <div class="pr-actions flex items-center gap-2">
-        <PrActions session={props.session} pr={props.pr} />
-      </div>
-    </li>
+          <div class={cn('relative col-start-2', ACTIONS)}>
+            <PrActions session={props.session} pr={props.pr} />
+          </div>
+        </li>
+      )}
+    </Show>
   );
 }
 
@@ -598,7 +652,7 @@ function PlainPrs(props: { session: Session }): JSX.Element {
       <Match when={view().kind === 'diff' && prOf((view() as { url: string }).url)}>
         {(pr) => (
           <>
-            <div class="pr-head flex flex-wrap items-center gap-2">
+            <div class="pr-head flex items-start gap-2">
               <Button
                 ref={focusWhen('back')}
                 variant="outline"
@@ -609,8 +663,11 @@ function PlainPrs(props: { session: Session }): JSX.Element {
               >
                 {icons.chevronLeft()}
               </Button>
-              <PrSummary pr={pr()} />
-              <div class="pr-actions flex basis-full items-center gap-2">
+              <span class="flex h-6 shrink-0 items-center gap-2">
+                <PrState pr={pr()} />
+              </span>
+              <PrTitle pr={pr()} class="flex-1 py-0.5" />
+              <div class="pr-actions ml-auto flex shrink-0 items-center gap-2">
                 <PrActions session={props.session} pr={pr()} />
               </div>
             </div>
