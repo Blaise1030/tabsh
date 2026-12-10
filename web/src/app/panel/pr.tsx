@@ -84,8 +84,18 @@ async function load(id: string): Promise<void> {
 }
 
 const LABEL = 'text-muted-foreground text-xs';
+// A file's status letter; in a dark theme the light tints the PR badges use (#412).
 const STATUS =
-  'inline-block w-4 shrink-0 text-center font-mono text-xs font-semibold data-[status=A]:text-[#166534] data-[status=D]:text-[#9f1239] data-[status=M]:text-[#92400e] data-[status=R]:text-[#5b21b6]';
+  'inline-block w-4 shrink-0 text-center font-mono text-xs font-semibold data-[status=A]:text-[#166534] data-[status=D]:text-[#9f1239] data-[status=M]:text-[#92400e] data-[status=R]:text-[#5b21b6] dark:data-[status=A]:text-[#bbf7d0] dark:data-[status=D]:text-[#fecdd3] dark:data-[status=M]:text-[#fde68a] dark:data-[status=R]:text-[#ddd6fe]';
+
+// A file's header row (#412): a muted fill with rounded corners, so each file's start
+// stands out from the diff lines under it. Its muted text is mixed stronger, as the
+// board's current row does, to read at 4.5:1 on that fill.
+const HEAD =
+  'change-head flex items-center gap-1 rounded-md bg-muted [--muted-foreground:color-mix(in_srgb,var(--foreground)_75%,var(--background))]';
+// A ghost button's hover on a file's header row (#412), which is already `bg-muted`:
+// a tint of the text colour, so the hover shows on top of it.
+const ON_HEAD = 'hover:bg-foreground/10 aria-expanded:hover:bg-foreground/10 dark:hover:bg-foreground/10';
 
 // The diff view's code, loaded when a card's changes first have a patch: it holds the
 // library, which the page doesn't carry (F4.4).
@@ -136,18 +146,21 @@ function ChangeRow(props: {
       <span role="img" aria-label={statusLabel(props.file.status)} class={STATUS} data-status={props.file.status}>
         {props.file.status}
       </span>
-      <span class="min-w-0 break-all text-left">{props.file.path}</span>
+      <span class="change-path min-w-0 break-all text-left">{props.file.path}</span>
       <Show when={changeNote(props.file)}>{(note) => <span class={`${LABEL} shrink-0`}>{note()}</span>}</Show>
     </>
   );
   return (
     <li data-status={props.file.status} class="change-row flex flex-col">
-      <div class="flex items-center gap-1">
+      <div class={HEAD}>
         <Button
           variant="ghost"
           size="icon-xs"
           // Not the kit's open-menu fill: an open file is the usual state.
-          class="change-toggle shrink-0 text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:bg-muted aria-expanded:hover:text-foreground"
+          class={cn(
+            'change-toggle shrink-0 text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:text-foreground',
+            ON_HEAD,
+          )}
           aria-label={diffToggleLabel(props.file.path)}
           title={diffToggleLabel(props.file.path)}
           aria-expanded={props.open ? 'true' : 'false'}
@@ -170,7 +183,7 @@ function ChangeRow(props: {
               <Button
                 variant="ghost"
                 size="sm"
-                class="h-auto w-full justify-start gap-2 whitespace-normal px-2 py-1 font-normal"
+                class={cn('h-auto w-full justify-start gap-2 whitespace-normal px-2 py-1 font-normal', ON_HEAD)}
                 onClick={() => openInPane(props.session, { text: abs() })}
               >
                 {body}
