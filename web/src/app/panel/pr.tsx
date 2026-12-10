@@ -31,6 +31,7 @@ import {
   changeNote,
   detachLabel,
   NO_PRS_HINT,
+  openLabel,
   type PrChanges,
   partialNote,
   plainPrView,
@@ -325,19 +326,20 @@ function PrSummary(props: { pr: CardPr }): JSX.Element {
   );
 }
 
-// A "Pull request" link (an outline button) that opens the PR in a new tab, and its trash button ("Detach pull request #<number>"),
+// A link showing GitHub's mark (an outline icon button, named by `openLabel`) that opens the PR in a new tab, and its trash button ("Detach pull request #<number>"),
 // which takes it off the card only.
 function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
   return (
     <>
       <a
-        class={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'pr-link')}
+        class={cn(buttonVariants({ variant: 'outline', size: 'icon-xs' }), 'pr-link')}
+        aria-label={openLabel(props.pr)}
+        title={openLabel(props.pr)}
         href={props.pr.url}
         target="_blank"
         rel="noopener noreferrer"
       >
-        Pull request
-        {icons.arrowUpRight()}
+        {icons.github()}
       </a>
       <Button
         variant="outline"

@@ -16,6 +16,7 @@ import {
   itemKey,
   menuEntries,
   NO_PRS_HINT,
+  openLabel,
   panelItems,
   partialNote,
   plainPrView,
@@ -369,6 +370,11 @@ test('F3.4: the Pull requests tab is labelled #<number> for one PR, <count> PRs 
 test("F4.1: a PR row's × is named for its number, so a screen reader tells the rows apart", () => {
   assert.equal(detachLabel({ number: 7 }), 'Detach pull request #7');
   assert.equal(detachLabel({ number: 304 }), 'Detach pull request #304');
+});
+
+test("a PR row's GitHub link is named for its number, since it shows only GitHub's mark", () => {
+  assert.equal(openLabel({ number: 7 }), 'Open pull request #7 on GitHub');
+  assert.equal(openLabel({ number: 304 }), 'Open pull request #304 on GitHub');
 });
 
 test('F4.1: the × asks the daemon to detach the URL the row holds, encoded whole into one query value', () => {
