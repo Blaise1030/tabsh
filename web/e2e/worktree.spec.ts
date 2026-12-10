@@ -720,6 +720,8 @@ test('F6.1: a worktree card with a PR shows the PR state, a link to it and the b
     await expect(rows.getByRole('listitem')).toHaveCount(1);
     await expect(rows.getByRole('listitem')).toContainText('#42');
     await expect(rows.getByRole('listitem')).toContainText('Has a PR');
+    // #388: a worktree card lists its own branch's changes; its PR rows have no preview toggle.
+    await expect(rows.getByRole('button', { name: /changes/i })).toHaveCount(0);
     const branch = prBody(page).locator('.pr-branch');
     const files = prBody(page).getByRole('list', { name: 'Changed files', exact: true });
     await expect(branch).toHaveText(`tabsh/${id}`);

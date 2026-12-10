@@ -232,8 +232,9 @@ test('the user attaches a PR in the tab', async ({ page }) => {
     await expect(rows.nth(1)).toContainText('#8');
     await expect(rows.nth(1).locator('.pr-badge')).toHaveAttribute('data-state', 'merged');
     await expect(field).toHaveValue('');
-    // The row holds the badge, the number and the link, and nothing in place of a title.
-    await expect(rows.nth(1)).toHaveText(/^\s*Merged\s*#8\s*Open pull request\s*$/);
+    // The row holds the badge, the number and the link, and nothing in place of a title;
+    // on this plain card, its preview toggle too (#388).
+    await expect(rows.nth(1)).toHaveText(/^\s*Merged\s*#8\s*Open pull request\s*Show changes\s*$/);
     const second = rows.nth(1).getByRole('link', { name: 'Open pull request', exact: true });
     await expect(second).toHaveAttribute('href', PR_URL_2);
     await expect(second).toHaveAttribute('target', '_blank');
@@ -261,7 +262,9 @@ test('the user attaches a PR in the tab', async ({ page }) => {
 // A `gh` logged in to github.com that views PRs 7–11 of example/repo (with or
 // without a trailing `/`), each titled from `<dir>/title-<n>` and in the state
 // in `<dir>/state-<n>` when those exist, else "PR <n>" and open; anything else
-// fails like gh. Each call's arguments go to `<dir>/gh.log`, one line per call.
+// fails like gh. `gh pr diff` of one of them prints `<dir>/diff-<n>`, or fails
+// like gh when there is none. Each call's arguments go to `<dir>/gh.log`, one
+// line per call.
 function fakeGhOfMany(dir: string): string {
   const gh = path.join(dir, 'fake-gh');
   writeFileSync(
@@ -283,6 +286,10 @@ case "$1 $2 $n" in
     [ -f '${dir}/state-'"$n" ] && state=$(cat '${dir}/state-'"$n")
     echo '{"state":"'"$state"'","url":"https://github.com/example/repo/pull/'"$n"'","number":'"$n"',"title":"'"$title"'","headRefName":"b'"$n"'","baseRefName":"main","headRefOid":"abc"}'
     exit 0;;
+  'pr diff 7'|'pr diff 8'|'pr diff 9'|'pr diff 10'|'pr diff 11')
+    [ -f '${dir}/diff-'"$n" ] && { cat '${dir}/diff-'"$n"; exit 0; }
+    echo "could not find pull request diff: HTTP 406" >&2
+    exit 1;;
 esac
 echo 'GraphQL: Could not resolve to a PullRequest' >&2
 exit 1
@@ -604,5 +611,153 @@ test('PR badges read at 4.5:1 in dark and light themes, on the card and in the P
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
     rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+// #388: a plain card has no branch to diff, so each PR it holds previews its own
+// changes from `gh pr diff`, under its row: status and diff only, no File tab.
+const DIFF_7 = `diff --git a/a.txt b/b.txt
+similarity index 100%
+rename from a.txt
+rename to b.txt
+diff --git a/img.png b/img.png
+new file mode 100644
+index 0000000..1111111
+Binary files /dev/null and b/img.png differ
+diff --git a/new.txt b/new.txt
+new file mode 100644
+index 0000000..2222222
+--- /dev/null
++++ b/new.txt
+@@ -0,0 +1 @@
++brand new
+diff --git a/old.txt b/old.txt
+deleted file mode 100644
+index 3333333..0000000
+--- a/old.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-goes away
+diff --git a/src/app.ts b/src/app.ts
+index 4444444..5555555 100644
+--- a/src/app.ts
++++ b/src/app.ts
+@@ -1 +1,2 @@
+-const hi = 1;
++const hello = 1;
++export { hello };
+`;
+const DIFF_8 = `diff --git a/docs.md b/docs.md
+new file mode 100644
+index 0000000..6666666
+--- /dev/null
++++ b/docs.md
+@@ -0,0 +1 @@
++# Docs
+`;
+
+test("a plain card previews each attached PR's changes", async ({ page }) => {
+  test.setTimeout(60_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-plain-')));
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGhOfMany(ghDir) } });
+  const pr = (n: number) => `https://github.com/example/repo/pull/${n}`;
+  const problems: string[] = [];
+  page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+  page.on('pageerror', (e) => problems.push(String(e)));
+  try {
+    writeFileSync(path.join(ghDir, 'diff-7'), DIFF_7);
+    writeFileSync(path.join(ghDir, 'diff-8'), DIFF_8);
+    await setOnboarded(page, daemon, true);
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+      data: { name: 'Plain card with PRs to preview', cwd: folder },
+    });
+    expect(made.status()).toBe(200);
+    const { id } = (await made.json()) as { id: string };
+    for (const n of [7, 8, 9]) {
+      const added = await runCli(daemon, ['pr', 'add', pr(n)], id);
+      expect(added.code, added.stderr).toBe(0);
+    }
+    await openApp(page, daemon);
+    await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${id}&panel=pr#token=${daemon.token}`);
+    const body = page.locator('#pr');
+    const rows = body.getByRole('list', { name: 'Pull requests', exact: true }).locator(':scope > li');
+    await expect(rows).toHaveCount(3);
+    const toggle = (i: number) => rows.nth(i).getByRole('button', { name: /^(Show|Hide) changes$/ });
+    const files = (n: number) => body.getByRole('list', { name: `Changed files in #${n}`, exact: true });
+    const fileRow = (n: number, file: string) =>
+      files(n)
+        .getByRole('listitem')
+        .filter({ has: page.getByText(file, { exact: true }) });
+    const diffLine = (row: Locator, type: 'change-addition' | 'change-deletion') =>
+      row.locator(`[data-line][data-line-type="${type}"]`);
+
+    // Nothing is fetched until asked.
+    await expect(toggle(0)).toHaveText('Show changes');
+    await expect(toggle(0)).toHaveAttribute('aria-expanded', 'false');
+    await expect(files(7)).toHaveCount(0);
+    expect(readFileSync(path.join(ghDir, 'gh.log'), 'utf8')).not.toContain('pr diff');
+
+    // AC1: Show changes lists #7's files, each with its status, and draws their diff under the row.
+    await toggle(0).click();
+    await expect(toggle(0)).toHaveText('Hide changes');
+    await expect(toggle(0)).toHaveAttribute('aria-expanded', 'true');
+    await expect(diffLine(fileRow(7, 'src/app.ts'), 'change-deletion')).toHaveText('const hi = 1;', {
+      timeout: 20_000,
+    });
+    await expect(diffLine(fileRow(7, 'src/app.ts'), 'change-addition')).toHaveText([
+      'const hello = 1;',
+      'export { hello };',
+    ]);
+    await expect(files(7).getByRole('listitem')).toHaveCount(5);
+    const want: [string, string, string][] = [
+      ['b.txt', 'R', 'Renamed'],
+      ['img.png', 'A', 'Added'],
+      ['new.txt', 'A', 'Added'],
+      ['old.txt', 'D', 'Deleted'],
+      ['src/app.ts', 'M', 'Modified'],
+    ];
+    for (const [file, status, label] of want) {
+      await expect(fileRow(7, file)).toHaveAttribute('data-status', status);
+      await expect(fileRow(7, file).getByLabel(label)).toBeVisible();
+    }
+    await expect(fileRow(7, 'b.txt')).toContainText('from a.txt');
+    await expect(fileRow(7, 'img.png')).toContainText('Binary file');
+    await expect(diffLine(fileRow(7, 'new.txt'), 'change-addition')).toHaveText('brand new');
+    await expect(diffLine(fileRow(7, 'old.txt'), 'change-deletion')).toHaveText('goes away');
+    // The repo may not be on this disk: a file row opens nothing.
+    await expect(files(7).getByRole('button')).toHaveCount(0);
+    await fileRow(7, 'new.txt').click();
+    await expect(page.locator('#panel').getByRole('tab', { name: 'new.txt', exact: true })).toHaveCount(0);
+    // A plain card still has no branch of its own to list.
+    await expect(body.getByRole('list', { name: 'Changed files', exact: true })).toHaveCount(0);
+    await expect(body).toContainText('No worktree');
+
+    // Several PRs: #8 opens beside #7, with its own files; gh is asked for each by its URL.
+    await toggle(1).click();
+    await expect(diffLine(fileRow(8, 'docs.md'), 'change-addition')).toHaveText('# Docs');
+    await expect(files(8).getByRole('listitem')).toHaveCount(1);
+    await expect(files(7).getByRole('listitem')).toHaveCount(5);
+    const log = readFileSync(path.join(ghDir, 'gh.log'), 'utf8');
+    expect(log).toContain(`pr diff --color=never -- ${pr(7)}`);
+    expect(log).toContain(`pr diff --color=never -- ${pr(8)}`);
+
+    expect(problems).toEqual([]);
+
+    // gh's own reason shows under a PR whose diff it could not get.
+    await toggle(2).click();
+    await expect(rows.nth(2).getByRole('alert')).toContainText('could not find pull request diff');
+
+    // Clicking again hides #7's changes; #8's stay.
+    await toggle(0).click();
+    await expect(toggle(0)).toHaveText('Show changes');
+    await expect(toggle(0)).toHaveAttribute('aria-expanded', 'false');
+    await expect(files(7)).toHaveCount(0);
+    await expect(files(8)).toBeVisible();
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
   }
 });

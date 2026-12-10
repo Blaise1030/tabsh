@@ -23,6 +23,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/sessions/{id}/pr", post(create_pr))
         .route("/api/sessions/{id}/prs", post(attach_pr).delete(detach_pr))
         .route("/api/sessions/{id}/changes", get(changes))
+        .route("/api/sessions/{id}/prs/changes", get(pr_changes))
 }
 
 /// Throttled merge-state poll over every card holding a PR to view (F5.3):
@@ -640,6 +641,71 @@ fn changes_blocking(st: &AppState, id: &str) -> Result<Json<serde_json::Value>, 
         "truncated": changes.truncated,
         "patch": changes.patch,
         "skipped": changes.skipped,
+    })))
+}
+
+/// The changes of a PR card `id` holds at `url`, for a card with no branch to
+/// compare (#388): `ops::pr_diff`'s `gh pr diff -- <url>`. Before `gh` runs,
+/// `url` must be one the card holds (matched as detach matches it: exact,
+/// after one trailing `/` is dropped) else 404, and `gh` must be logged in to
+/// its host else 400, as attach checks: `gh` sends a GitHub Enterprise token
+/// to whatever host it is pointed at. Only the held URL reaches `gh`. A side
+/// terminal's id is its card's. Reads only.
+async fn pr_changes(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<AttachPr>,
+) -> Result<Json<serde_json::Value>, ApiErr> {
+    tokio::task::spawn_blocking(move || pr_changes_blocking(&st, &id, &q.url))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+}
+
+fn pr_changes_blocking(
+    st: &AppState,
+    id: &str,
+    url: &str,
+) -> Result<Json<serde_json::Value>, ApiErr> {
+    let err = |e: rusqlite::Error| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    let asked = url.strip_suffix('/').unwrap_or(url);
+    let held = {
+        let db = st.db.lock().unwrap();
+        let info = store::info(&db, id)
+            .map_err(err)?
+            .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "no such card"))?;
+        let card = info.parent.unwrap_or(info.id);
+        store::prs(&db, &card)
+            .map_err(err)?
+            .into_iter()
+            .find(|p| p.url == asked)
+            .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "not attached to this card"))?
+    };
+    // Held URLs passed `is_pr_url` when attached; checked again before `gh` sees one.
+    if !is_pr_url(&held.url) {
+        return Err(api_err(StatusCode::BAD_REQUEST, "not a pull request URL"));
+    }
+    let host = held
+        .url
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    let gh = ops::gh_path();
+    if !ops::gh_logged_in(&gh, host) {
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            "not a GitHub host gh is logged in to",
+        ));
+    }
+    let changes =
+        ops::pr_diff(&gh, &held.url).map_err(|e| api_err(StatusCode::BAD_REQUEST, e.0))?;
+    Ok(Json(serde_json::json!({
+        "url": held.url,
+        "files": changes.files,
+        "truncated": changes.truncated,
+        "patch": changes.patch,
+        "skipped": changes.skipped,
+        "partial": changes.partial,
     })))
 }
 
@@ -3070,5 +3136,203 @@ mod tests {
         url_gh(&dir, &[(url, Some("MERGED"))]);
         poll(&st, &gh);
         assert_eq!(states(&st, &id), [(url.to_owned(), "merged".to_owned())]);
+    }
+
+    /// What `gh pr diff` prints for PR #7 in the tests below: `b.txt` before
+    /// `a.txt`, as GitHub may order them.
+    const PR_7_DIFF: &str = "diff --git a/b.txt b/b.txt\n\
+        new file mode 100644\n\
+        index 0000000..1111111\n\
+        --- /dev/null\n\
+        +++ b/b.txt\n\
+        @@ -0,0 +1 @@\n\
+        +bee\n\
+        diff --git a/a.txt b/a.txt\n\
+        index 2222222..3333333 100644\n\
+        --- a/a.txt\n\
+        +++ b/a.txt\n\
+        @@ -1 +1 @@\n\
+        -old\n\
+        +new\n";
+
+    /// A `gh` logged in to github.com only, whose `pr diff` of `PR_7` prints
+    /// `PR_7_DIFF` and of anything else fails as `gh` does. Its argv is logged.
+    fn diff_gh(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        let patch = dir.join("diff-7");
+        std::fs::write(&patch, PR_7_DIFF).unwrap();
+        fake_gh(
+            dir,
+            &format!(
+                "for last; do :; done\n\
+                 if [ \"$1\" = auth ] && [ \"$2\" = status ]; then [ \"$last\" = github.com ] && exit 0; echo \"not logged in to $last\" >&2; exit 1; fi\n\
+                 if [ \"$1\" = pr ] && [ \"$2\" = diff ] && [ \"$last\" = {PR_7} ]; then cat '{}'; exit 0; fi\n\
+                 echo 'could not find pull request diff: HTTP 404' >&2\nexit 1",
+                patch.display()
+            ),
+        )
+    }
+
+    async fn pr_changes(
+        st: &crate::AppState,
+        id: &str,
+        url: &str,
+    ) -> (StatusCode, serde_json::Value) {
+        // Percent-encoded as the page's `encodeURIComponent` does.
+        let q: String = url
+            .bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect();
+        get_changes_at(st, &format!("/api/sessions/{id}/prs/changes?url={q}")).await
+    }
+
+    /// #388: a plain card's held PR answers in the shape of `/changes`, from
+    /// one fixed `gh pr diff --color=never -- <url>`: the files from the
+    /// patch's headers in path order, the patch in path order, nothing skipped.
+    /// Typed with a trailing `/`, or from a side terminal, it is the card's PR.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn pr_changes_route_answers_what_gh_pr_diff_prints_for_a_held_pr() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, log) = diff_gh(&dir);
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let (card, side) = {
+            let db = st.db.lock().unwrap();
+            let card = store::insert_card(&db, &store::NewCard::default()).unwrap();
+            let side = store::insert_card(
+                &db,
+                &store::NewCard {
+                    parent: Some(&card.id),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            hold_pr(&db, &card.id, PR_7, "b7");
+            (card.id, side.id)
+        };
+        let (code, body) = pr_changes(&st, &card, PR_7).await;
+        let (side_code, side_body) = pr_changes(&st, &side, &format!("{PR_7}/")).await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(
+            body["files"],
+            serde_json::json!([
+                {"path": "a.txt", "status": "M"},
+                {"path": "b.txt", "status": "A"},
+            ])
+        );
+        let patch = body["patch"].as_str().unwrap();
+        assert!(patch.starts_with("diff --git a/a.txt b/a.txt\n"), "{patch}");
+        assert!(patch.ends_with("+bee\n"), "{patch}");
+        assert_eq!(patch.len(), PR_7_DIFF.len());
+        assert_eq!(body["skipped"], serde_json::json!([]));
+        assert_eq!(body["truncated"], 0);
+        assert_eq!(body["partial"], false);
+        assert_eq!(body["url"], PR_7);
+        assert_eq!(side_code, StatusCode::OK, "{side_body}");
+        assert_eq!(side_body, body);
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            calls.contains(&format!("---\npr\ndiff\n--color=never\n--\n{PR_7}\n")),
+            "{calls}"
+        );
+        assert!(
+            calls.contains("---\nauth\nstatus\n--hostname\ngithub.com\n"),
+            "{calls}"
+        );
+    }
+
+    /// #388: a URL the card does not hold is 404 "not attached to this card"
+    /// and `gh` never runs, whatever the URL: another card's PR, another
+    /// repo's, a host never attached, an option. An unknown card is 404 too.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn pr_changes_route_refuses_a_url_the_card_does_not_hold_before_gh_runs() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, log) = diff_gh(&dir);
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let a = {
+            let db = st.db.lock().unwrap();
+            let a = store::insert_card(&db, &store::NewCard::default()).unwrap();
+            let b = store::insert_card(&db, &store::NewCard::default()).unwrap();
+            hold_pr(&db, &a.id, PR_8, "b8");
+            hold_pr(&db, &b.id, PR_7, "b7");
+            a.id
+        };
+        let mut seen = Vec::new();
+        for not_held in [
+            PR_7,
+            "https://github.com/o/s/pull/8",
+            "https://github.com/o/r/pull/8//",
+            "https://attacker.example/o/r/pull/8",
+            "--help",
+            "",
+        ] {
+            seen.push((not_held, pr_changes(&st, &a, not_held).await));
+        }
+        let missing = pr_changes(&st, "missing", PR_7).await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        for (url, (code, body)) in seen {
+            assert_eq!(code, StatusCode::NOT_FOUND, "{url}: {body}");
+            assert_eq!(body["error"], "not attached to this card", "{url}");
+        }
+        assert_eq!(missing.0, StatusCode::NOT_FOUND);
+        assert_eq!(missing.1["error"], "no such card");
+        assert!(
+            !log.exists(),
+            "gh never ran: {:?}",
+            std::fs::read_to_string(&log)
+        );
+    }
+
+    /// #388: `gh` sends a GitHub Enterprise token to any host it is pointed
+    /// at, so a held PR on a host `gh` is not logged in to is 400 before
+    /// `gh pr diff` runs.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn pr_changes_route_refuses_a_host_gh_is_not_logged_in_to_before_diffing() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, log) = diff_gh(&dir);
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let foreign = "https://ghe.example/o/r/pull/1";
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        hold_pr(&st.db.lock().unwrap(), &card.id, foreign, "b1");
+        let (code, body) = pr_changes(&st, &card.id, foreign).await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], "not a GitHub host gh is logged in to");
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(!calls.contains("diff"), "gh pr diff never ran: {calls}");
+        assert!(
+            calls.contains("auth\nstatus\n--hostname\nghe.example\n"),
+            "{calls}"
+        );
+    }
+
+    /// #388: a held PR `gh` cannot diff is 400 with `gh`'s own message.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn pr_changes_route_answers_gh_s_own_reason_when_it_cannot_diff() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, _log) = diff_gh(&dir);
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        hold_pr(&st.db.lock().unwrap(), &card.id, PR_8, "b8");
+        let (code, body) = pr_changes(&st, &card.id, PR_8).await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], "could not find pull request diff: HTTP 404");
     }
 }

@@ -15,6 +15,11 @@ import {
   itemKey,
   menuEntries,
   panelItems,
+  partialNote,
+  prChangesPath,
+  previewLabel,
+  previewsPrs,
+  prFilesLabel,
   prItems,
   prLabel,
   readStored,
@@ -374,4 +379,33 @@ test('F4.1: the × asks the daemon to detach the URL the row holds, encoded whol
     detachPath('x', 'https://h/o/r/pull/1&url=2#a?b'),
     '/x/prs?url=https%3A%2F%2Fh%2Fo%2Fr%2Fpull%2F1%26url%3D2%23a%3Fb',
   );
+});
+
+test('#388: a PR preview asks for the URL the row holds, encoded whole into one query value', () => {
+  assert.equal(
+    prChangesPath('abc-1', 'https://github.com/o/r/pull/7'),
+    '/abc-1/prs/changes?url=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F7',
+  );
+  assert.equal(
+    prChangesPath('x', 'https://h/o/r/pull/1&url=2#a?b'),
+    '/x/prs/changes?url=https%3A%2F%2Fh%2Fo%2Fr%2Fpull%2F1%26url%3D2%23a%3Fb',
+  );
+});
+
+test('#388: only a card with no branch previews its PRs; a worktree card lists its own changes', () => {
+  assert.equal(previewsPrs(null), true);
+  assert.equal(previewsPrs(undefined), true);
+  assert.equal(previewsPrs(''), true);
+  assert.equal(previewsPrs('tabsh/abc'), false);
+});
+
+test('#388: the toggle says what a click does, and the list is named for its PR', () => {
+  assert.equal(previewLabel(false), 'Show changes');
+  assert.equal(previewLabel(true), 'Hide changes');
+  assert.equal(prFilesLabel({ number: 7 }), 'Changed files in #7');
+});
+
+test('#388: a PR diff cut at 2 MB says later files are not listed; a whole one says nothing', () => {
+  assert.equal(partialNote(false), null);
+  assert.equal(partialNote(true), 'The diff is over 2 MB: later files are not listed');
 });

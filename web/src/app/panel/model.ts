@@ -40,6 +40,23 @@ export const detachLabel = (pr: { number: number }): string => `Detach pull requ
 // The daemon path (under /api/sessions) that detaches `url` from card `id`.
 export const detachPath = (id: string, url: string): string => `/${id}/prs?url=${encodeURIComponent(url)}`;
 
+// A card with no branch previews each PR it holds from `gh pr diff`, under its row
+// (#388); a worktree card lists its own branch's changes instead.
+export const previewsPrs = (branch: string | null | undefined): boolean => !isWorktree(branch);
+
+// The daemon path (under /api/sessions) of the changes of the PR card `id` holds at `url`.
+export const prChangesPath = (id: string, url: string): string => `/${id}/prs/changes?url=${encodeURIComponent(url)}`;
+
+// A PR row's toggle says what a click does.
+export const previewLabel = (open: boolean): string => (open ? 'Hide changes' : 'Show changes');
+
+// The name of a PR's list of changed files.
+export const prFilesLabel = (pr: { number: number }): string => `Changed files in #${pr.number}`;
+
+// What a PR's preview says when gh printed more than the daemon reads; null when it read it all.
+export const partialNote = (partial: boolean): string | null =>
+  partial ? 'The diff is over 2 MB: later files are not listed' : null;
+
 // A kind with one tab per card: picking it again selects that tab, never a second.
 export function isSingleton(kind: PanelKind): kind is 'explorer' | 'pr' {
   return kind === 'explorer' || kind === 'pr';
@@ -101,6 +118,13 @@ export interface Changes {
   patch: string;
   skipped: { path: string; reason: SkipReason }[];
 }
+// A PR's changes, as `GET /api/sessions/{id}/prs/changes?url=<url>` answers from
+// `gh pr diff`: the same list, patch and reasons, with paths the repo's (it may not be
+// on this disk), and whether gh printed more than the daemon reads.
+export type PrChanges = Pick<Changes, 'files' | 'truncated' | 'patch' | 'skipped'> & {
+  url: string;
+  partial: boolean;
+};
 // Why a changed file has no lines in the patch.
 export type SkipReason = 'binary' | 'too-large' | 'budget' | 'not-a-file';
 
