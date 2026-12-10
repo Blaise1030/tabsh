@@ -903,6 +903,9 @@ function changeWorktree(wt: string): void {
   writeFileSync(path.join(wt, 'loose.txt'), 'loose\n');
 }
 
+// The button that opens a changed file (its header's name), not its chevron, which has no text.
+const fileButton = (page: Page, file: string) => changeRow(page, file).getByRole('button').filter({ hasText: file });
+
 // A diff line of a changed file's section: its code row, not the line number beside it.
 const diffLine = (row: Locator, type: 'change-addition' | 'change-deletion') =>
   row.locator(`[data-line][data-line-type="${type}"]`);
@@ -984,19 +987,19 @@ test('F6.3, F6.4: the tab lists what the branch changed with a status each and i
         .locator('#panel .pane-view')
         .filter({ has: page.locator('.pane-head', { hasText: name }) })
         .locator('.cm-content');
-    await changeRow(page, 'f.txt').getByRole('button').click();
+    await fileButton(page, 'f.txt').click();
     await expect(panelTab(page, 'f.txt')).toHaveAttribute('aria-selected', 'true');
     await expect(view('f.txt')).toContainText('edited');
     await expect(panelTab(page, 'Pull requests')).toBeVisible();
     await panelTab(page, 'Pull requests').click();
     await expect(changeList(page)).toBeVisible();
-    await changeRow(page, 'sub/work.txt').getByRole('button').click();
+    await fileButton(page, 'sub/work.txt').click();
     await expect(panelTab(page, 'work.txt')).toHaveAttribute('aria-selected', 'true');
     await expect(view('work.txt')).toContainText('work');
     await panelTab(page, 'Pull requests').click();
 
     // A deleted file is on no disk: its row has nothing to click.
-    await expect(changeRow(page, 'gone.txt').getByRole('button')).toHaveCount(0);
+    await expect(fileButton(page, 'gone.txt')).toHaveCount(0);
     await changeRow(page, 'gone.txt').click();
     await expect(panelTab(page, 'gone.txt')).toHaveCount(0);
     await expect(panelTab(page, 'Pull requests')).toHaveAttribute('aria-selected', 'true');
@@ -1053,6 +1056,87 @@ test('F1.3: Refresh redraws a file whose diff was already shown', async ({ page 
     writeFileSync(path.join(wt, 'f.txt'), 'hi\nedited again\nand more\n');
     await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
     await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText(['edited again', 'and more']);
+  });
+});
+
+// Each file's chevron hides and shows its diff; Viewed collapses it, is counted, is kept
+// over a reload, and clears when that file's diff changes (a new edit, then Refresh).
+test("a file's chevron collapses its diff, and Viewed collapses it, is counted, survives a reload and clears when the diff changes", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    const id = await openNewCard(page, repo, 'Viewed files', true);
+    const wt = wtOf(daemon, id);
+    writeFileSync(path.join(wt, 'f.txt'), 'hi\nedited\n');
+    writeFileSync(path.join(wt, 'b.txt'), 'bee\n');
+    await pickPanelEntry(page, 'Pull requests');
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
+    await expect(diffLine(changeRow(page, 'b.txt'), 'change-addition')).toHaveText('bee');
+    const chevron = (file: string) => changeRow(page, file).getByRole('button', { name: `Diff of ${file}`, exact: true });
+    const viewed = (file: string) => changeRow(page, file).getByRole('checkbox', { name: 'Viewed', exact: true });
+    const drawn = (file: string) => changeRow(page, file).locator('diffs-container');
+    const count = prBody(page).getByText(/^\d+ \/ \d+ viewed$/);
+    await expect(count).toHaveText('0 / 2 viewed');
+
+    // The chevron hides the diff and shows it again, by click and by keyboard.
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(drawn('f.txt')).toHaveCount(1);
+    await chevron('f.txt').click();
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('f.txt')).toHaveCount(0);
+    await chevron('f.txt').click();
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited');
+    await chevron('f.txt').press('Enter');
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
+    await chevron('f.txt').press('Space');
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    // Collapsing alone marks nothing viewed.
+    await expect(count).toHaveText('0 / 2 viewed');
+
+    // Viewed collapses the file and counts it; unticking shows it again.
+    await viewed('b.txt').check();
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('b.txt')).toHaveCount(0);
+    await expect(count).toHaveText('1 / 2 viewed');
+    await viewed('b.txt').uncheck();
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(diffLine(changeRow(page, 'b.txt'), 'change-addition')).toHaveText('bee');
+    await expect(count).toHaveText('0 / 2 viewed');
+    await viewed('f.txt').check();
+    await viewed('b.txt').check();
+    await expect(count).toHaveText('2 / 2 viewed');
+
+    // A reload keeps both ticked and collapsed, and draws neither diff.
+    await page.reload();
+    await expect(viewed('f.txt')).toBeChecked({ timeout: 20_000 });
+    await expect(viewed('b.txt')).toBeChecked();
+    await expect(count).toHaveText('2 / 2 viewed');
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
+    // Expanding a ticked file draws its diff and leaves it ticked.
+    await chevron('b.txt').click();
+    await expect(diffLine(changeRow(page, 'b.txt'), 'change-addition')).toHaveText('bee');
+    await expect(viewed('b.txt')).toBeChecked();
+    await chevron('b.txt').click();
+    await expect(drawn('f.txt')).toHaveCount(0);
+    await expect(drawn('b.txt')).toHaveCount(0);
+
+    // A new edit to f.txt: after Refresh it is no longer ticked and is shown; b.txt,
+    // whose diff is the same, stays ticked.
+    writeFileSync(path.join(wt, 'f.txt'), 'hi\nedited\nmore\n');
+    await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(viewed('f.txt')).not.toBeChecked();
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText(['edited', 'more']);
+    await expect(viewed('b.txt')).toBeChecked();
+    await expect(count).toHaveText('1 / 2 viewed');
+    // And it stays cleared over a reload.
+    await page.reload();
+    await expect(viewed('b.txt')).toBeChecked({ timeout: 20_000 });
+    await expect(viewed('f.txt')).not.toBeChecked();
+    await expect(count).toHaveText('1 / 2 viewed');
   });
 });
 
@@ -1346,7 +1430,7 @@ test('F3.1, F3.2: a binary file and a 300 KB one are named with a reason, the ot
     }
     // The file that shows has no note, and the big one's name still opens its File tab (F2).
     await expect(changeRow(page, 'c-small.txt')).not.toContainText('Too large');
-    await changeRow(page, 'b-big.txt').getByRole('button').click();
+    await fileButton(page, 'b-big.txt').click();
     await expect(panelTab(page, 'b-big.txt')).toHaveAttribute('aria-selected', 'true');
     await expect(panelTab(page, 'Pull requests')).toBeVisible();
   });

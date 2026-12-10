@@ -720,7 +720,8 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     await expect(body.getByRole('button', { name: /changes/i })).toHaveCount(0);
     await expect(back).toHaveCount(0);
     // The repo may not be on this disk: a file row opens nothing.
-    await expect(files(7).getByRole('button')).toHaveCount(0);
+    // (Its only buttons are the chevrons that hide a diff.)
+    await expect(files(7).getByRole('button', { name: /^(?!Diff of )/ })).toHaveCount(0);
     await fileRow(7, 'new.txt').click();
     await expect(page.locator('#panel').getByRole('tab', { name: 'new.txt', exact: true })).toHaveCount(0);
     // A plain card still has no branch of its own to list.
@@ -971,6 +972,104 @@ test("a plain card's PR preview draws Split and Stacked", async ({ page }) => {
     await expect(styleOf).toHaveAttribute('data-diff-type', 'split');
     await layout.getByRole('radio', { name: 'Stacked', exact: true }).click();
     await expect(styleOf).toHaveAttribute('data-diff-type', 'single');
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+// Viewed on a PR's preview is kept per card, PR and file: a reload keeps it, another PR
+// of the card has its own, and a new diff of the file (gh's answer changed) clears it.
+test("a plain card's PR preview remembers Viewed per PR and clears it when the file's diff changes", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-viewed-')));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-plain-')));
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGhOfMany(ghDir) } });
+  const pr = (n: number) => `https://github.com/example/repo/pull/${n}`;
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  try {
+    writeFileSync(path.join(ghDir, 'diff-7'), DIFF_7);
+    writeFileSync(path.join(ghDir, 'diff-8'), DIFF_7);
+    await setOnboarded(page, daemon, true);
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers,
+      data: { name: 'Plain card viewed', cwd: folder },
+    });
+    const { id } = (await made.json()) as { id: string };
+    const added = await runCli(daemon, ['pr', 'add', pr(7)], id);
+    expect(added.code, added.stderr).toBe(0);
+    await openApp(page, daemon);
+    await page.goto(`${daemon.baseUrl}/app/?view=terms&tab=${id}&panel=pr#token=${daemon.token}`);
+    const body = page.locator('#pr');
+    const fileRow = (n: number, file: string) =>
+      body
+        .getByRole('list', { name: `Changed files in #${n}`, exact: true })
+        .getByRole('listitem')
+        .filter({ has: page.getByText(file, { exact: true }) });
+    const viewed = (n: number, file: string) =>
+      fileRow(n, file).getByRole('checkbox', { name: 'Viewed', exact: true });
+    const chevron = (n: number, file: string) =>
+      fileRow(n, file).getByRole('button', { name: `Diff of ${file}`, exact: true });
+    const count = body.getByText(/^\d+ \/ \d+ viewed$/);
+    await expect(fileRow(7, 'src/app.ts').locator('[data-line]').first()).toBeVisible({ timeout: 20_000 });
+    await expect(count).toHaveText('0 / 5 viewed');
+
+    // The chevron hides and shows a PR file's diff too.
+    const drawn = (file: string) => fileRow(7, file).locator('diffs-container');
+    await expect(drawn('src/app.ts')).toHaveCount(1);
+    await chevron(7, 'src/app.ts').click();
+    await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('src/app.ts')).toHaveCount(0);
+    await chevron(7, 'src/app.ts').click();
+    await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'true');
+    await expect(drawn('src/app.ts')).toHaveCount(1);
+
+    await viewed(7, 'src/app.ts').check();
+    await viewed(7, 'new.txt').check();
+    await expect(count).toHaveText('2 / 5 viewed');
+    await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('src/app.ts')).toHaveCount(0);
+    await expect(drawn('new.txt')).toHaveCount(0);
+
+    // A reload keeps them ticked and collapsed.
+    await page.reload();
+    await expect(viewed(7, 'src/app.ts')).toBeChecked({ timeout: 20_000 });
+    await expect(viewed(7, 'new.txt')).toBeChecked();
+    await expect(count).toHaveText('2 / 5 viewed');
+    await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'false');
+    // Once an unticked file's diff is drawn, the ticked one has had its chance to draw too.
+    await expect(fileRow(7, 'old.txt').locator('[data-line]').first()).toBeVisible({ timeout: 20_000 });
+    await expect(fileRow(7, 'src/app.ts').locator('diffs-container')).toHaveCount(0);
+
+    // Another PR of the card, with the same files, has its own ticks.
+    const more = await runCli(daemon, ['pr', 'add', pr(8)], id);
+    expect(more.code, more.stderr).toBe(0);
+    await body.getByRole('button', { name: /^Open #8\b/ }).click();
+    await expect(fileRow(8, 'src/app.ts').locator('[data-line]').first()).toBeVisible({ timeout: 20_000 });
+    await expect(viewed(8, 'src/app.ts')).not.toBeChecked();
+    await expect(count).toHaveText('0 / 5 viewed');
+
+    // gh now answers #7 with another change to src/app.ts: its tick clears, new.txt's stays.
+    writeFileSync(path.join(ghDir, 'diff-7'), DIFF_7.replace('+export { hello };', '+export { hello as hi };'));
+    await body.getByRole('button', { name: 'Back to pull requests', exact: true }).click();
+    await body.getByRole('button', { name: /^Open #7\b/ }).click();
+    await expect(viewed(7, 'new.txt')).toBeChecked({ timeout: 20_000 });
+    await expect(viewed(7, 'src/app.ts')).not.toBeChecked();
+    await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'true');
+    await expect(fileRow(7, 'src/app.ts').locator('[data-line-type="change-addition"]')).toContainText([
+      'export { hello as hi };',
+    ]);
+    await expect(count).toHaveText('1 / 5 viewed');
+
+    // Closing the card drops its ticks from this browser.
+    const stored = () => page.evaluate(() => localStorage.getItem('tabsh.viewed') ?? '');
+    expect(await stored()).toContain(id);
+    const gone = await page.request.delete(`${daemon.baseUrl}/api/sessions/${id}`, { headers });
+    expect(gone.ok()).toBe(true);
+    await expect.poll(stored).not.toContain(id);
   } finally {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });

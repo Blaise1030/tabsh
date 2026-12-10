@@ -28,12 +28,16 @@ import { detachError, detaching, detachPr } from './detach-pr.ts';
 import type { Section } from './diffs.tsx';
 import {
   BACK_LABEL,
+  BRANCH_LIST,
   type ChangedFile,
   type Changes,
   changeFile,
   changeNote,
   detachLabel,
+  diffPrint,
   diffStyleFor,
+  diffToggleLabel,
+  isViewed,
   NO_PRS_HINT,
   openLabel,
   type PrChanges,
@@ -47,8 +51,10 @@ import {
   skippedNote,
   statusLabel,
   unlisted,
+  viewedCount,
 } from './model.ts';
 import { CardDescriptions, PrDescription, PrTabs, prTab } from './pr-description.tsx';
+import { setTick, tickOf } from './viewed.ts';
 
 // Whether the tab is on screen (selected, in a panel that shows), set by the panel.
 const [shown, setShown] = syncSignal(false);
@@ -104,10 +110,11 @@ function loadDiffs(): void {
 const [layout, setLayout] = syncSignal<DiffLayout>(current.saved.diffLayout);
 onSaved((s) => setLayout(s.diffLayout));
 
-// One changed file: its status, path (and a rename's old one), the reason it has no lines,
-// and its diff, drawn in `diffStyle`. With a `root` (a worktree card's own changes) it opens the file in a File
-// tab, but for a deleted file; with none (a PR's, whose repo may not be on this disk) it
-// opens nothing.
+// One changed file: its chevron (which hides and shows its diff), status, path (and a
+// rename's old one) and Viewed tick, then the reason it has no lines and its diff, drawn in
+// `diffStyle`, while it is open: a closed file draws nothing. With a `root` (a worktree
+// card's own changes) its name opens the file in a File tab, but for a deleted file; with
+// none (a PR's, whose repo may not be on this disk) it opens nothing.
 function ChangeRow(props: {
   session: Session;
   root: string | null;
@@ -115,9 +122,15 @@ function ChangeRow(props: {
   section: Section | undefined;
   skipped: SkipReason | undefined;
   diffStyle: DiffLayout;
+  open: boolean;
+  onToggle: () => void;
+  viewed: boolean;
+  // Null while the file's print is not known yet: the tick can't be set then.
+  onViewed: ((on: boolean) => void) | null;
 }): JSX.Element {
   const path = () => (props.root === null ? null : changeFile(props.root, props.file));
   const struck = () => props.file.status === 'D';
+  let box!: HTMLInputElement;
   const body = (
     <>
       <span role="img" aria-label={statusLabel(props.file.status)} class={STATUS} data-status={props.file.status}>
@@ -129,45 +142,80 @@ function ChangeRow(props: {
   );
   return (
     <li data-status={props.file.status} class="change-row flex flex-col">
-      <Show
-        when={path()}
-        fallback={
-          <div class={`flex items-baseline gap-2 px-2 py-1 text-muted-foreground${struck() ? ' line-through' : ''}`}>
-            {body}
-          </div>
-        }
-      >
-        {(abs) => (
-          <Button
-            variant="ghost"
-            size="sm"
-            class="h-auto w-full justify-start gap-2 whitespace-normal px-2 py-1 font-normal"
-            onClick={() => openInPane(props.session, { text: abs() })}
+      <div class="flex items-center gap-1">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          // Not the kit's open-menu fill: an open file is the usual state.
+          class="change-toggle shrink-0 text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:bg-muted aria-expanded:hover:text-foreground"
+          aria-label={diffToggleLabel(props.file.path)}
+          title={diffToggleLabel(props.file.path)}
+          aria-expanded={props.open ? 'true' : 'false'}
+          onClick={() => props.onToggle()}
+        >
+          <span class={cn('flex transition-transform', props.open && 'rotate-90')}>{icons.chevronRight()}</span>
+        </Button>
+        <div class="min-w-0 flex-1">
+          <Show
+            when={path()}
+            fallback={
+              <div
+                class={`flex items-baseline gap-2 px-2 py-1 text-muted-foreground${struck() ? ' line-through' : ''}`}
+              >
+                {body}
+              </div>
+            }
           >
-            {body}
-          </Button>
-        )}
-      </Show>
-      <Show when={props.skipped}>
-        {(reason) => <p class="change-skipped m-0 px-2 pb-1 text-muted-foreground text-xs">{skippedNote(reason())}</p>}
-      </Show>
-      <Show when={props.section}>
-        {(section) => (
-          <Show when={diffs()}>
-            {(m) => <Dynamic component={m().DiffBody} section={section()} diffStyle={props.diffStyle} />}
+            {(abs) => (
+              <Button
+                variant="ghost"
+                size="sm"
+                class="h-auto w-full justify-start gap-2 whitespace-normal px-2 py-1 font-normal"
+                onClick={() => openInPane(props.session, { text: abs() })}
+              >
+                {body}
+              </Button>
+            )}
           </Show>
-        )}
+        </div>
+        <label class={`${LABEL} change-viewed flex shrink-0 cursor-default items-center gap-1.5 px-1`}>
+          <input
+            ref={box}
+            type="checkbox"
+            class="m-0 size-3.5 accent-primary"
+            checked={props.viewed}
+            disabled={!props.onViewed}
+            onChange={() => props.onViewed?.(box.checked)}
+          />
+          Viewed
+        </label>
+      </div>
+      <Show when={props.open}>
+        <Show when={props.skipped}>
+          {(reason) => (
+            <p class="change-skipped m-0 px-2 pb-1 text-muted-foreground text-xs">{skippedNote(reason())}</p>
+          )}
+        </Show>
+        <Show when={props.section}>
+          {(section) => (
+            <Show when={diffs()}>
+              {(m) => <Dynamic component={m().DiffBody} section={section()} diffStyle={props.diffStyle} />}
+            </Show>
+          )}
+        </Show>
       </Show>
     </li>
   );
 }
 
 // A list of changed files, each with its diff from `patch` and the reason it has none,
-// under the Split / Stacked control, then how many more the daemon did not list. Shared by a worktree card's own changes
-// and a PR's preview.
+// under the Split / Stacked control and the count of files viewed, then how many more the
+// daemon did not list. Shared by a worktree card's own changes (`list` BRANCH_LIST) and a
+// PR's preview (`list` its URL): the Viewed ticks are kept per card, list and file.
 function FileList(props: {
   session: Session;
   label: string;
+  list: string;
   root: string | null;
   data: Pick<Changes, 'files' | 'truncated' | 'patch' | 'skipped'>;
 }): JSX.Element {
@@ -179,6 +227,49 @@ function FileList(props: {
   });
   // The files the patch has no lines for, by path, with the reason.
   const skippedBy = createMemo(() => new Map(props.data.skipped.map((s) => [s.path, s.reason])));
+  // Each file's diff print, by path; null until the sections can be read (a patch with
+  // the diff view's code still loading), when a tick can be neither set nor checked.
+  const prints = createMemo(() => {
+    if (props.data.patch && !diffs()) return null;
+    const by = sections();
+    const skipped = skippedBy();
+    return new Map(props.data.files.map((f) => [f.path, diffPrint(f, by.get(f.path), skipped.get(f.path))]));
+  });
+  const card = props.session.id;
+  const printOf = (path: string) => prints()?.get(path) ?? null;
+  const viewedOf = (path: string) => isViewed(tickOf(card, props.list, path), printOf(path));
+  const viewedN = () => props.data.files.filter((f) => viewedOf(f.path)).length;
+  // A chevron's choice, by list and path, while the page lives; with none a file is open
+  // unless it is viewed. A tick, an untick or a stale tick clears the choice.
+  const [chosen, setChosen] = syncSignal<ReadonlyMap<string, boolean>>(new Map());
+  const choiceKey = (path: string) => `${props.list}\n${path}`;
+  const choose = (path: string, open: boolean | null, list = props.list) => {
+    const key = `${list}\n${path}`;
+    const next = new Map(chosen());
+    if (open === null) next.delete(key);
+    else next.set(key, open);
+    setChosen(next);
+  };
+  // A tick whose print no longer matches its file's (the diff changed) is cleared, and the
+  // file is shown again.
+  createEffect(
+    () => {
+      const p = prints();
+      const list = props.list;
+      if (!p) return { list, stale: [] };
+      const stale = props.data.files.flatMap((f) => {
+        const tick = tickOf(card, list, f.path);
+        return tick !== null && tick !== p.get(f.path) ? [f.path] : [];
+      });
+      return { list, stale };
+    },
+    ({ list, stale }) => {
+      for (const path of stale) {
+        setTick(card, list, path, null);
+        choose(path, null, list);
+      }
+    },
+  );
   // The list's width, so a narrow panel draws Stacked whatever was chosen.
   const [width, setWidth] = syncSignal(0);
   const sized = new ResizeObserver((entries) => {
@@ -222,19 +313,40 @@ function FileList(props: {
           <Show when={layout() === 'split' && !fits()}>
             <span class={`${LABEL} diff-layout-hint`}>{SPLIT_NARROW_HINT}</span>
           </Show>
+          <span class={`${LABEL} viewed-count ml-auto`}>{viewedCount(viewedN(), props.data.files.length)}</span>
         </div>
         <ul aria-label={props.label} class="m-0 flex list-none flex-col p-0">
           <For each={props.data.files}>
-            {(file) => (
-              <ChangeRow
-                session={props.session}
-                root={props.root}
-                file={file}
-                section={sections().get(file.path)}
-                skipped={skippedBy().get(file.path)}
-                diffStyle={diffStyle()}
-              />
-            )}
+            {(file) => {
+              // The row's print, tick and open state in one memo: a list of hundreds then
+              // reads each shared signal once per row.
+              const row = createMemo(() => {
+                const print = printOf(file.path);
+                const viewed = isViewed(tickOf(card, props.list, file.path), print);
+                return { print, viewed, open: chosen().get(choiceKey(file.path)) ?? !viewed };
+              });
+              return (
+                <ChangeRow
+                  session={props.session}
+                  root={props.root}
+                  file={file}
+                  section={sections().get(file.path)}
+                  skipped={skippedBy().get(file.path)}
+                  diffStyle={diffStyle()}
+                  open={row().open}
+                  onToggle={() => choose(file.path, !row().open)}
+                  viewed={row().viewed}
+                  onViewed={
+                    row().print === null
+                      ? null
+                      : (on: boolean) => {
+                          setTick(card, props.list, file.path, on ? row().print : null);
+                          choose(file.path, null);
+                        }
+                  }
+                />
+              );
+            }}
           </For>
         </ul>
       </Show>
@@ -274,7 +386,9 @@ function ChangedFiles(props: { session: Session }): JSX.Element {
         )}
       </Show>
       <Show when={mine()?.data}>
-        {(data) => <FileList session={props.session} label="Changed files" root={data().root} data={data()} />}
+        {(data) => (
+          <FileList session={props.session} label="Changed files" list={BRANCH_LIST} root={data().root} data={data()} />
+        )}
       </Show>
       <Show when={mine()?.loading && !mine()?.data}>
         <p class={`${LABEL} m-0`}>Loading</p>
@@ -348,7 +462,13 @@ function PrPreview(props: { session: Session; pr: CardPr }): JSX.Element {
       <Show when={mine()?.data}>
         {(data) => (
           <>
-            <FileList session={props.session} label={prFilesLabel(props.pr)} root={null} data={data()} />
+            <FileList
+              session={props.session}
+              label={prFilesLabel(props.pr)}
+              list={props.pr.url}
+              root={null}
+              data={data()}
+            />
             <Show when={partialNote(data().partial)}>{(text) => <p class={`${LABEL} m-0`}>{text()}</p>}</Show>
           </>
         )}

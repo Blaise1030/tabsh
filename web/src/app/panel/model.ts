@@ -183,6 +183,119 @@ export function unlisted(truncated: number): string | null {
   return `${truncated} more ${truncated === 1 ? 'file' : 'files'} not shown`;
 }
 
+// Viewed: a changed file the user ticked as reviewed, kept in this browser
+// (`tabsh.viewed`) per card, per list (`BRANCH_LIST` for a worktree card's own
+// changes, else the PR's URL) and per file, as the print of the diff it had when
+// ticked. A tick whose print no longer matches the file's (a new commit or edit
+// touched it) is cleared.
+export const BRANCH_LIST = '';
+export type Viewed = Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, string>>>>>>;
+
+// The parts of a parsed diff section (@pierre/diffs' FileDiffMetadata) its print reads.
+export interface DiffShape {
+  name: string;
+  prevName?: string;
+  type: string;
+  mode?: string;
+  prevMode?: string;
+  hunks: readonly { additionStart: number; additionCount: number; deletionStart: number; deletionCount: number }[];
+  deletionLines: readonly string[];
+  additionLines: readonly string[];
+}
+
+// A 53-bit string hash (cyrb53), as 14 hex digits: a fingerprint, not a secret.
+function hash53(text: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
+}
+
+// A file's diff print: its section's names, modes, hunk ranges and lines; for a file the
+// patch has no lines for, its status, old path and the reason.
+export function diffPrint(file: ChangedFile, section: DiffShape | undefined, skipped: SkipReason | undefined): string {
+  const parts = section
+    ? [
+        section.name,
+        section.prevName ?? '',
+        section.type,
+        section.mode ?? '',
+        section.prevMode ?? '',
+        JSON.stringify(section.hunks.map((h) => [h.deletionStart, h.deletionCount, h.additionStart, h.additionCount])),
+        JSON.stringify(section.deletionLines),
+        JSON.stringify(section.additionLines),
+      ]
+    : [file.path, file.status, file.from ?? '', skipped ?? ''];
+  return hash53(JSON.stringify(parts));
+}
+
+// Viewed while the stored print matches the file's; while the file's is not known yet
+// (the diff view's code is still loading), the tick alone.
+export const isViewed = (stored: string | null, print: string | null): boolean =>
+  stored !== null && (print === null || stored === print);
+
+// Own keys only: a file named `constructor` or `__proto__` must not read an inherited property.
+const own = <T>(o: Readonly<Record<string, T>> | undefined, key: string): T | undefined =>
+  o && Object.hasOwn(o, key) ? o[key] : undefined;
+
+export const viewedPrint = (v: Viewed, card: string, list: string, path: string): string | null =>
+  own(own(own(v, card), list), path) ?? null;
+
+// `o` with `key` set to `value`, or left out for undefined: built from entries, so a key
+// such as `__proto__` is an own property, never the prototype.
+function withKey<T>(o: Readonly<Record<string, T>> | undefined, key: string, value: T | undefined): Record<string, T> {
+  const rest = Object.entries(o ?? {}).filter(([k]) => k !== key);
+  return Object.fromEntries(value === undefined ? rest : [...rest, [key, value]]);
+}
+const isEmptyRecord = (o: object): boolean => Object.keys(o).length === 0;
+
+// `v` with the file's tick set to `print`, or cleared for null; an emptied list or card
+// is dropped, and nothing changed gives `v` back.
+export function withViewed(v: Viewed, card: string, list: string, path: string, print: string | null): Viewed {
+  if (viewedPrint(v, card, list, path) === print) return v;
+  const lists = own(v, card);
+  const files = withKey(own(lists, list), path, print ?? undefined);
+  const nextLists = withKey(lists, list, isEmptyRecord(files) ? undefined : files);
+  return withKey(v, card, isEmptyRecord(nextLists) ? undefined : nextLists);
+}
+
+// `v` without the cards not in `cardIds`; `v` itself when none is gone.
+export function pruneViewed(v: Viewed, cardIds: readonly string[]): Viewed {
+  const kept = Object.entries(v).filter(([card]) => cardIds.includes(card));
+  return kept.length === Object.keys(v).length ? v : Object.fromEntries(kept);
+}
+
+export function readViewed(text: string | null): Viewed {
+  const all = parseJson(text);
+  if (!isRecord(all)) return {};
+  const cards: [string, Record<string, Record<string, string>>][] = [];
+  for (const [card, lists] of Object.entries(all)) {
+    if (!isRecord(lists)) continue;
+    const kept: [string, Record<string, string>][] = [];
+    for (const [list, files] of Object.entries(lists)) {
+      if (!isRecord(files)) continue;
+      const ok = Object.entries(files).filter(
+        (e): e is [string, string] => typeof e[1] === 'string' && !!e[0] && e[0].length <= MAX_PATH,
+      );
+      if (ok.length) kept.push([list, Object.fromEntries(ok)]);
+    }
+    if (kept.length) cards.push([card, Object.fromEntries(kept)]);
+  }
+  return Object.fromEntries(cards);
+}
+
+export const writeViewed = (v: Viewed): string => JSON.stringify(v);
+
+export const viewedCount = (viewed: number, files: number): string => `${viewed} / ${files} viewed`;
+// The chevron that hides and shows a file's diff (its state is aria-expanded).
+export const diffToggleLabel = (path: string): string => `Diff of ${path}`;
+
 // An entry of the Panel menu: picking it opens a tab of `kind`.
 export type PanelEntry = { kind: PanelKind; label: string };
 

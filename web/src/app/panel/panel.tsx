@@ -89,6 +89,7 @@ import {
   setLastPick,
   setPrOf,
 } from './tabs.ts';
+import { pruneViewedCards } from './viewed.ts';
 
 type Body = (props: { item: PanelItem }) => JSX.Element;
 const bodies = createRegistry<Body>();
@@ -923,11 +924,13 @@ export function initPanel(): void {
     (on) => showPr(on),
   );
 
-  // Cards that are closed take their files with them, once the sessions are known.
+  // Cards that are closed take their files and Viewed ticks with them, once the sessions are known.
   createEffect(
     () => (known() ? sessionList().map((s) => s.id) : null),
     (ids) => {
-      if (ids) pruneFiles(ids);
+      if (!ids) return;
+      pruneFiles(ids);
+      pruneViewedCards(ids);
     },
   );
 }
