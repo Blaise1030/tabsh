@@ -65,7 +65,8 @@ export interface PaletteSession {
 export interface TextEdit {
   value: string;
   placeholder: string;
-  save(value: string): { problem: string } | { next: string };
+  // `next` is the page to show after saving; null closes the palette.
+  save(value: string): { problem: string } | { next: string | null };
 }
 export interface PalettePage {
   placeholder: string;
@@ -101,6 +102,9 @@ export function pages(ctx: {
   // The cards, most recent first, and going to one.
   sessions: PaletteSession[];
   goToSession(id: string): void;
+  // The open tab's name, and renaming it; null with no tab open.
+  activeName: string | null;
+  renameActive(name: string): void;
 }): Record<string, () => PalettePage> {
   const { saved } = current;
   return {
@@ -176,6 +180,26 @@ export function pages(ctx: {
         {
           heading: 'Tabs',
           items: [
+            ...(ctx.activeName !== null
+              ? [
+                  {
+                    label: 'Rename session…',
+                    icon: icons.edit,
+                    hint: ctx.activeName,
+                    keywords: 'rename title name tab card',
+                    edit: {
+                      value: ctx.activeName,
+                      placeholder: 'Name, then Enter  (Esc to cancel)',
+                      save: (name: string) => {
+                        const v = name.trim();
+                        if (!v) return { problem: 'The name can’t be empty' };
+                        ctx.renameActive(v);
+                        return { next: null };
+                      },
+                    },
+                  },
+                ]
+              : []),
             {
               label: 'Toggle board',
               icon: icons.boardPage,

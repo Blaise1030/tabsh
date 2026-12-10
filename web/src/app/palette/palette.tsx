@@ -33,6 +33,7 @@ import {
   toggleSharing,
 } from '../remote/share.ts';
 import { isChatCard, store } from '../sessions/store.ts';
+import { renameSession } from '../sessions/tabs.ts';
 import { comboFromEvent, comboProblem, type KeyId } from '../settings/keys.ts';
 import type { Settings } from '../settings/schema.ts';
 import { applySettings, current, saveSetting, setPreviewing } from '../settings/settings.ts';
@@ -113,6 +114,11 @@ function palettePages(): ReturnType<typeof pages> {
     sessions: paletteSessions(),
     // Its tab; on the board, its card in the drawer (the terminals view has none).
     goToSession: (id) => go({ tab: id, drawer: true }),
+    activeName: active ? active.name() : null,
+    // The tab open when Enter is pressed, not when the page was built.
+    renameActive: (name) => {
+      if (store.active) renameSession(store.active, name);
+    },
   });
 }
 
@@ -380,7 +386,8 @@ export function editKey(e: KeyboardEvent): void {
     return;
   }
   // The same page again is redrawn in place, with the saved value.
-  if (result.next === at) showPage(at);
+  if (result.next === null) closePalette();
+  else if (result.next === at) showPage(at);
   else go({ palette: result.next }, 'replace');
 }
 
