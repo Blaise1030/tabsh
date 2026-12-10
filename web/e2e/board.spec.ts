@@ -8,6 +8,7 @@
 // attached images reach the agent's prompt as paths.
 // A new card is titled by its prompt, so cards are found by their prompts.
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
@@ -600,15 +601,21 @@ test('Focus lists Needs input then Completed on top, newest first', async ({ pag
   await expect(topList(page).locator('header')).toHaveCount(0);
   await expect(topList(page).getByText('Nothing needs you')).toHaveCount(0);
 
-  // A row is the list's row: glyph, name, note, tags, folder, agent, time.
+  // A row is the list's row: glyph, name and time, then the note and tag dots;
+  // the folder and agent wait in its hovercard.
   const row = topList(page).locator('.board-row').filter({ hasText: 'Wait A' });
   await expect(row.locator('i[data-status="needs_input"]')).toBeVisible();
   await expect(row.locator('.card-title')).toHaveText('Wait A');
-  await expect(row.locator('.row-note')).toHaveText('Pick a branch');
-  await expect(row.locator('.card-tags')).toContainText('ship');
-  await expect(row.locator('.row-folder')).toHaveText(project.split('/').pop() as string);
-  await expect(row.locator('.card-agent')).toHaveAttribute('title', 'true');
+  await expect(row.locator('.row-line2-text')).toHaveText('Pick a branch');
+  await expect(row.locator('.row-tag-dots')).toHaveAttribute('title', 'ship');
+  await expect(row.locator('.row-folder')).toHaveCount(0);
+  await expect(row.locator('.card-agent')).toHaveCount(0);
   await expect(row.locator('.row-since')).toHaveText(/^(now|\d+[smhd])$/);
+  await row.locator('.card-title').hover();
+  await expect(page.locator('.row-hovercard dt:text-is("Folder") + dd')).toHaveText(
+    project.replace(/^\/(Users|home)\/[^/]+/, '~'),
+  );
+  await expect(page.locator('.row-hovercard dt:text-is("Agent") + dd')).toContainText('true');
   await row.click();
   await expect(page.locator('#frame .drawer-title')).toHaveText('Wait A');
   await page.locator('#drawer-close').click();
@@ -698,15 +705,10 @@ test('Focus parks Working, Backlog and Settled in folding groups', async ({ page
   await expect(group(page, 'in_progress').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'false');
   await group(page, 'archived').locator('.col-toggle').click();
   await expect(group(page, 'archived').locator('.board-row')).toBeVisible();
-  // Its rows were measured on first open: the folder shows and the tags fit.
+  // Its rows show on first open: one dot per tag, every tag named in the dots' title.
   const old = group(page, 'archived').locator('.board-row').filter({ hasText: 'Old one' });
-  await expect(old.locator('.row-folder')).toBeVisible();
-  await expect(old.locator('.row-folder span')).toHaveText(project.split('/').pop() as string);
-  const tagBox = old.locator('.row-end .card-tags');
-  await expect(tagBox).toBeVisible();
-  await expect
-    .poll(async () => tagBox.evaluate((b) => b.scrollWidth <= b.clientWidth + 1 && b.querySelectorAll('.tag-badge:not([hidden])').length > 0))
-    .toBe(true);
+  await expect(old.locator('.row-tag-dots i')).toHaveCount(4);
+  await expect(old.locator('.row-tag-dots')).toHaveAttribute('title', 'ship, docs, release, review');
   await page.reload();
   await expect(focusBoardEl(page)).toBeVisible();
   await expect(group(page, 'in_progress').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'false');
@@ -921,6 +923,9 @@ test('a list heading folds its rows as a Collapsible and each row is an Item', a
   // shows that agent.
   await newCard(page, 'Row me', project);
   await expect(card(page, 'Row me')).toBeVisible();
+  // A third waits with another agent, so the rows show their agents' icons.
+  await newCard(page, 'Other agent', project, 'touch dragged');
+  await expect(card(page, 'Other agent')).toBeVisible();
   await expect(page.locator('#new-card')).toBeHidden(); // the shortcut does nothing while a dialog is open
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toContainClass('list');
@@ -954,24 +959,244 @@ test('a list heading folds its rows as a Collapsible and each row is an Item', a
 
   // Every row is an Item.
   const rows = page.locator('#board .board-row');
-  await expect(rows).toHaveCount(3); // Fold me, Row me and the first terminal's card
+  await expect(rows).toHaveCount(4); // Fold me, Row me, Other agent and the first terminal's card
   for (const slot of await rows.evaluateAll((rs) => rs.map((r) => r.getAttribute('data-slot')))) {
     expect(slot).toBe('item');
   }
-  // A row wears kanban's project badge and status name, then folder, agent and age.
+  // A row's first line: glyph, kanban's project badge, title, age, and (two
+  // agent types on the board) the agent; its second line the status name.
   const row = card(page, 'Row me');
-  const projectName = project.split('/').pop() as string;
   await expect(row.locator('.card-project-badge')).toHaveText(/^[A-Z0-9]{1,2}$/);
-  await expect(row.locator('.card-project')).toHaveText(projectName);
-  await expect(row.locator('.card-status-name')).toHaveText('Backlog');
   await expect(row.locator('i[data-status="backlog"]')).toBeVisible();
-  await expect(row.locator('.row-folder')).toHaveText(projectName);
-  await expect(row.locator('.card-agent')).toHaveAttribute('title', 'true');
   await expect(row.locator('.row-since')).toHaveText(/^(now|\d+[smhd])$/);
+  await expect(row.locator('.row-line1 .card-agent')).toHaveAttribute('title', 'true');
+  await expect(row.locator('.row-line2-text')).toHaveText('Backlog');
+  // The project name, folder and status name by the glyph are the hovercard's.
+  for (const gone of ['.card-project', '.row-folder', '.card-status-name']) {
+    await expect(row.locator(gone)).toHaveCount(0);
+  }
   await card(page, 'Fold me').dragTo(col(page, 'completed').locator('header'));
   await expect(col(page, 'completed').locator('.board-row').filter({ hasText: 'Fold me' })).toBeVisible();
   await card(page, 'Fold me').click({ button: 'right' });
   await expect(visibleMenu(page)).toHaveCount(1);
+});
+
+// Board rows: two lines, details in a hovercard (#392). A row is two short
+// lines: status glyph, project badge, title and age, then what's happening
+// with a PR mark and tag dots. Resting the pointer on it shows the rest.
+test('a row is two lines, and hovering it shows its details', async ({ page, daemon, project }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 640, height: 420 });
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const make = async (name: string, status: string, note?: string): Promise<string> => {
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers,
+      data: { name, command: 'true', cwd: project },
+    });
+    expect(made.status()).toBe(200);
+    const { id } = (await made.json()) as { id: string };
+    await hook(page, daemon, id, status, note);
+    return id;
+  };
+  // A long title and note, in the row above the next one.
+  const long = `Second row ${'with a title far longer than any row is wide '.repeat(4)}`.trim();
+  await make(long, 'needs_input', `A note ${'that runs on and on past the end of the row '.repeat(4)}`);
+  // Claude Code's spinner leads the title, and its notification is the note.
+  const id = await make('✳ Row me', 'needs_input', 'Claude is waiting for your input');
+  const fillers: string[] = [];
+  for (let i = 1; i <= 4; i++) fillers.push(await make(`Filler ${i}`, 'backlog'));
+  await seedBrowser(page, { [id]: ['ship'] });
+  // One attached PR, as the daemon lists it. Filler 1 reads as a worktree card
+  // in a folder under home, kept after cleanup.
+  const PR = { url: 'https://github.com/example/repo/pull/7', number: 7, title: 'Fix it', head: 'fix/it', state: 'open' };
+  const HOME_DIR = `${homedir()}/code/shop-wt`;
+  await page.route('**/api/sessions', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const res = await route.fetch();
+    const sessions = (await res.json()) as Record<string, unknown>[];
+    for (const s of sessions) {
+      if (s.id === id) s.prs = [PR];
+      if (s.id === fillers[0]) Object.assign(s, { branch: 'feat/shop', cwd: HOME_DIR, cleanup_note: 'Kept: uncommitted changes' });
+    }
+    await route.fulfill({ response: res, json: sessions });
+  });
+  await openApp(page, daemon);
+  await boardAlone(page);
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toContainClass('list');
+
+  // 1. Line 1: glyph, badge, the title without the spinner, age; line 2: the
+  // status (the note only repeats it), the PR mark, one dot per tag.
+  const row = card(page, 'Row me');
+  const line1 = row.locator('.row-line1');
+  const line2 = row.locator('.row-line2');
+  const LINE1 = /^(status-glyph|card-project-badge|card-title|row-since)$/;
+  expect(
+    await line1.evaluate(
+      (l, re) => [...l.children].map((c) => c.className.split(' ').find((k) => new RegExp(re).test(k))),
+      LINE1.source,
+    ),
+  ).toEqual(['status-glyph', 'card-project-badge', 'card-title', 'row-since']);
+  await expect(line1.locator('i[data-status="needs_input"]')).toBeVisible();
+  await expect(line1.locator('.card-project-badge')).toHaveText(/^[A-Z0-9]{1,2}$/);
+  await expect(line1.locator('.card-title')).toHaveText('Row me');
+  await expect(line1.locator('.row-since')).toHaveText(/^(now|\d+[smhd])$/);
+  await expect(line2.locator('.row-line2-text')).toHaveText('Needs input');
+  await expect(line2.locator('.row-pr-mark')).toHaveText('#7');
+  await expect(line2.locator('.row-pr-mark')).toHaveAttribute('data-state', 'open');
+  await expect(line2.locator('.row-tag-dots i')).toHaveCount(1);
+  await expect(line2.locator('.row-tag-dots')).toHaveAttribute('title', 'ship');
+  // The status name in its colour, not a note's grey.
+  const colour = (l: typeof row) => l.evaluate((el) => getComputedStyle(el).color);
+  expect(await colour(line2.locator('.row-line2-text'))).not.toBe(
+    await colour(card(page, 'Second row').locator('.row-line2-text')),
+  );
+  // A card with no PRs and no tags has no mark and no dots.
+  await expect(card(page, 'Filler 2').locator('.row-pr-mark, .row-tag-dots')).toHaveCount(0);
+  // Not on the row: the project name, the folder, the status name by the glyph,
+  // the full PR badges, an agent icon (one agent type on the board).
+  for (const gone of ['.card-project', '.row-folder', '.card-status-name', 'a.pr-badge', '.card-agent', '.card-tags']) {
+    await expect(row.locator(gone)).toHaveCount(0);
+  }
+  // A long title and note are cut off on one line each: the row is no taller.
+  const tall = card(page, 'Second row');
+  await expect(tall.locator('.row-line2-text')).toContainText('A note that runs on');
+  const height = async (r: typeof row) => (await r.boundingBox())?.height ?? 0;
+  expect(Math.abs((await height(tall)) - (await height(row)))).toBeLessThan(1);
+  for (const cut of [tall.locator('.card-title'), tall.locator('.row-line2-text')]) {
+    expect(await cut.evaluate((el) => [getComputedStyle(el).textOverflow, el.scrollWidth > el.clientWidth])).toEqual([
+      'ellipsis',
+      true,
+    ]);
+  }
+
+  // 2. Resting on the row opens its hovercard after about 400 ms, below it,
+  // and focus stays where it was.
+  const hovercard = page.locator('.row-hovercard');
+  await row.locator('.card-title').hover();
+  const rested = Date.now();
+  await page.waitForTimeout(200);
+  await expect(hovercard).toHaveCount(0);
+  await expect(hovercard).toBeVisible();
+  expect(Date.now() - rested).toBeGreaterThanOrEqual(380);
+  // This row sits at the window's foot, with no room under it: the hovercard
+  // opens above it. (A row with room under it gets it below, further on.)
+  const edges = async (r: typeof row) => {
+    // Once its slide in is over.
+    await hovercard.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    const rb = (await r.boundingBox())!;
+    const hb = (await hovercard.boundingBox())!;
+    return { rowTop: rb.y, rowBottom: rb.y + rb.height, top: hb.y, bottom: hb.y + hb.height };
+  };
+  const foot = await edges(row);
+  expect(foot.rowBottom + 200).toBeGreaterThan(420);
+  expect(foot.bottom).toBeLessThanOrEqual(foot.rowTop + 1);
+  expect(await page.evaluate(() => !!document.activeElement?.closest('.row-hovercard'))).toBe(false);
+  // Top to bottom: status and project, title, note, then the labelled rows.
+  expect(
+    await hovercard.evaluate((el) =>
+      [...el.children].map((c) => c.className.split(' ').find((k) => k.startsWith("hc-")) ?? c.tagName),
+    ),
+  ).toEqual(['hc-head', 'hc-title', 'hc-note', 'DL']);
+  await expect(hovercard.locator('.hc-head i[data-status="needs_input"]')).toBeVisible();
+  await expect(hovercard.locator('.hc-head .card-project-badge')).toHaveText(/^[A-Z0-9]{1,2}$/);
+  await expect(hovercard.locator('.hc-since')).toHaveText(/(now|\d+[smhd])$/);
+  await expect(hovercard.locator('.hc-status-name')).toHaveText('Needs input');
+  await expect(hovercard.locator('.hc-project')).toHaveText(project.split('/').pop() as string);
+  await expect(hovercard.locator('.hc-title')).toHaveText('Row me');
+  await expect(hovercard.locator('.hc-note')).toHaveText('Claude is waiting for your input');
+  const field = (name: string) => hovercard.locator(`dt:text-is("${name}") + dd`);
+  await expect(field('Folder')).toHaveText(project.replace(/^\/(Users|home)\/[^/]+/, '~'));
+  await expect(field('Tags')).toContainText('ship');
+  await expect(field('PRs').locator('a.pr-badge')).toHaveText('#7 Open');
+  await expect(field('PRs').locator('a.pr-badge')).toHaveAttribute('href', PR.url);
+  // A plain card made with a name, not a prompt: no branch, no agent. (Focus's
+  // test shows an agent.)
+  await expect(field('Branch')).toHaveCount(0);
+  await expect(field('Agent')).toHaveCount(0);
+  // The pointer moves into the hovercard: it stays.
+  await hovercard.locator('.hc-title').hover();
+  await page.waitForTimeout(300);
+  await expect(hovercard).toBeVisible();
+  // Onto another row: it switches at once, the full title wrapped (as the
+  // daemon keeps it).
+  const longTitle = (await tall.locator('.card-title').textContent()) as string;
+  expect(longTitle.length).toBeGreaterThan(80);
+  // (Its right end: the hovercard covers the rest of it.)
+  await tall.locator('.row-since').hover();
+  await expect(hovercard.locator('.hc-title')).toHaveText(longTitle, { timeout: 150 });
+  expect(
+    await hovercard.locator('.hc-title').evaluate((el) => [el.scrollWidth <= el.clientWidth + 1, el.clientHeight > 30]),
+  ).toEqual([true, true]);
+  // Leaving both: it closes.
+  await page.mouse.move(630, 10);
+  await expect(hovercard).toHaveCount(0);
+  // A row near the top, with room under it, gets it below. A worktree card
+  // shows its branch, its folder under home as ~, and its cleanup note in full.
+  await card(page, 'Filler 1').locator('.card-title').hover();
+  await expect(hovercard).toBeVisible();
+  const top = await edges(card(page, 'Filler 1'));
+  expect(top.top).toBeGreaterThanOrEqual(top.rowBottom - 1);
+  await expect(field('Branch')).toHaveText('feat/shop');
+  await expect(field('Folder')).toHaveText('~/code/shop-wt');
+  await expect(hovercard.locator('.hc-cleanup-note')).toHaveText('Kept: uncommitted changes');
+  // Leaving it closes it after a short delay, not at once.
+  await page.mouse.move(630, 10);
+  expect(await hovercard.count()).toBe(1);
+  await expect(hovercard).toHaveCount(0, { timeout: 500 });
+
+  // 3. Scrolling the board closes it.
+  await row.locator('.card-title').hover();
+  await expect(hovercard).toBeVisible();
+  await page.locator('#board').evaluate((b) => {
+    b.scrollTop = b.scrollTop > 0 ? 0 : 40;
+  });
+  await expect(hovercard).toHaveCount(0);
+  // So does the card menu opening.
+  await page.locator('#board').evaluate((b) => b.scrollTo(0, 0));
+  await row.locator('.card-title').hover();
+  await expect(hovercard).toBeVisible();
+  await row.click({ button: 'right' });
+  await expect(visibleMenu(page)).toHaveCount(1);
+  expect(await hovercard.count()).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(visibleMenu(page)).toHaveCount(0);
+  // From the keyboard too (Shift+F10 on the row), the pointer still on it.
+  await page.mouse.move(630, 10);
+  await row.locator('.card-title').hover();
+  await expect(hovercard).toBeVisible();
+  await row.focus();
+  await page.keyboard.press('Shift+F10');
+  await expect(visibleMenu(page)).toHaveCount(1);
+  expect(await hovercard.count()).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(visibleMenu(page)).toHaveCount(0);
+  // And starting a drag, the pointer still on the row.
+  await page.mouse.move(630, 10);
+  await row.locator('.card-title').hover();
+  await expect(hovercard).toBeVisible();
+  const at = (await row.locator('.card-title').boundingBox())!;
+  await page.mouse.down();
+  await page.mouse.move(at.x + 30, at.y + at.height / 2, { steps: 4 });
+  await expect(row).toContainClass('dragging');
+  // At once, as the drag starts: not the close delay after the pointer leaves.
+  expect(await hovercard.count()).toBe(0);
+  await page.mouse.up();
+
+  // Enter on a focused row still opens its card.
+  await row.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#frame .drawer-title')).toContainText('Row me');
+  await page.locator('#drawer-close').click();
+
+  // 4. The kanban layout's cards are as they were, the name as stored.
+  await page.keyboard.press(BOARD_KEY); // Focus
+  await page.keyboard.press(BOARD_KEY); // columns
+  await expect(page.locator('#board')).not.toContainClass('list');
+  await expect(card(page, 'Row me').locator('.card-project')).toBeVisible();
+  await expect(card(page, 'Row me').locator('.card-title')).toHaveText('✳ Row me');
+  await expect(card(page, 'Row me').locator('.card-status-name')).toHaveText('Needs input');
+  await expect(card(page, 'Row me').locator('a.pr-badge')).toHaveText('#7 Open');
 });
 
 test("a card made from In progress's + starts its agent at once", async ({ page, daemon, project }) => {

@@ -51,13 +51,17 @@ async function setProviders(page: Page, daemon: Daemon): Promise<void> {
   await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...now, providers, boardOnboarded: true } });
 }
 
+// The board, its drawer closed. With the board already showing the drawer,
+// closing it is enough: the Board button would switch the board's layout,
+// and these specs read the column cards (#392: a list row shows less).
 async function boardAlone(page: Page): Promise<void> {
-  if (await page.locator('#frame').isVisible()) {
+  const close = page.locator('#drawer-close');
+  if ((await page.locator('#frame').isVisible()) && !(await close.isVisible())) {
     await page.locator('#board-btn').click();
   }
-  const close = page.locator('#drawer-close');
   if (await close.isVisible()) await close.click();
   await expect(page.locator('#frame')).toBeHidden();
+  await expect(page.locator('#board')).not.toContainClass('list');
 }
 
 async function fillDialog(page: Page, prompt: string, repo: string, worktree: boolean): Promise<void> {
@@ -243,6 +247,16 @@ test('Create PR shows a gh auth error on the card', async ({ page }) => {
       'gh auth login',
       { timeout: 15_000 },
     );
+    // In the list, the row's second line leads with the error in the
+    // destructive colour, and its hovercard shows it in full (#392).
+    await page.locator('#board-btn').click();
+    await expect(page.locator('#board')).toContainClass('list');
+    const line2 = card(page, 'Broken gh card').locator('.row-line2-text');
+    await expect(line2).toHaveAttribute('data-kind', 'pr-error');
+    await expect(line2).toContainText('gh auth login');
+    await expect(line2).toContainClass('text-destructive');
+    await card(page, 'Broken gh card').locator('.card-title').hover();
+    await expect(page.locator('.row-hovercard .hc-pr-error')).toContainText('gh auth login');
   } finally {
     await daemon.cleanup();
     rmSync(repo, { recursive: true, force: true });

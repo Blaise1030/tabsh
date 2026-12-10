@@ -126,6 +126,33 @@ test('a long-press on a Focus row opens its card menu', async ({ page, daemon, p
   await row.dispatchEvent('pointerup', { pointerType: 'touch', button: 0, isPrimary: true, ...point });
 });
 
+// A touch screen has no hover: a row's hovercard never opens there (#392,
+// F2.6), and a tap opens the card as before.
+test('tapping a row opens it, and no hovercard appears', async ({ page, daemon, project }) => {
+  await setOnboarded(page, daemon, true);
+  const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers: { Authorization: `Bearer ${daemon.token}` },
+    data: { prompt: 'Tap my row', command: 'true', cwd: project },
+  });
+  expect(made.status()).toBe(200);
+  await openApp(page, daemon, { phone: true });
+  await page.locator('#drawer-close').tap();
+  const row = page.locator('#board.list .board-row').filter({ hasText: 'Tap my row' });
+  await expect(row).toBeVisible();
+  // A finger resting on the row, as long as a hover takes to open one.
+  const box = (await row.boundingBox())!;
+  const point = { clientX: box.x + 20, clientY: box.y + 20 };
+  await row.dispatchEvent('pointerover', { pointerType: 'touch', isPrimary: true, ...point });
+  await row.dispatchEvent('pointerenter', { pointerType: 'touch', isPrimary: true, ...point });
+  await page.waitForTimeout(600);
+  await expect(page.locator('.row-hovercard')).toHaveCount(0);
+  await row.tap();
+  await expect(page.locator('#frame .drawer-title')).toHaveText('Tap my row');
+  // Past the hover delay after the tap, still none.
+  await page.waitForTimeout(600);
+  await expect(page.locator('.row-hovercard')).toHaveCount(0);
+});
+
 test('a long-press opens a card menu, and its trailing click does not open the card', async ({
   page,
   daemon,

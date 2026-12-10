@@ -664,8 +664,10 @@ test('at most 8 animations run at once', async ({ page, daemon, project }) => {
   expect(hidden).toBe(8);
   // The first 8 started are the ones that keep running.
   const flying = await ghosts(page).evaluateAll((g) => g.map((x) => x.textContent ?? ''));
-  for (let i = 1; i <= 8; i++) expect(flying.some((t) => t.includes(`Card ${i}tabsh`))).toBe(true);
-  for (const i of [9, 10]) expect(flying.some((t) => t.includes(`Card ${i}tabsh`))).toBe(false);
+  // A row reads its title then its age: "Card 1" is not "Card 10".
+  const flew = (i: number) => flying.some((t) => new RegExp(`Card ${i}(?!\\d)`).test(t));
+  for (let i = 1; i <= 8; i++) expect(flew(i)).toBe(true);
+  for (const i of [9, 10]) expect(flew(i)).toBe(false);
   await finish(page);
   await expect(ghosts(page)).toHaveCount(0);
 });

@@ -5,18 +5,20 @@ import {
   boardPrBadges,
   type Card,
   type CardPr,
-  clippedTooltip,
+  displayTitle,
   dropOrder,
-  fittingCount,
   focusRegions,
   folderName,
   foldersOf,
   group,
+  prMark,
   projectInitials,
   projectOf,
   prsOf,
   recentFolders,
+  rowLine2,
   shortPath,
+  showAgentIcons,
   since,
   tagsInUse,
   withImages,
@@ -155,20 +157,6 @@ test('dropOrder puts the card before the target, or at the end of its column', (
   assert.deepEqual(dropOrder(items, 'a', 'needs_input', null), ['b', 'c', 'd', 'a']);
 });
 
-test('a clipped label keeps its full text for the tooltip', () => {
-  assert.equal(clippedTooltip('~/code/shop/src/app', 180, 80), '~/code/shop/src/app');
-  assert.equal(clippedTooltip('~/code/shop', 80, 80), '');
-  assert.equal(clippedTooltip('~/code/shop', 81, 80), '');
-  assert.equal(clippedTooltip('', 180, 80), '');
-});
-
-test('tags that fit stay visible, and the overflow chip takes a slot once any are hidden', () => {
-  assert.equal(fittingCount([20, 20, 20], 4, 100, 16), 3);
-  assert.equal(fittingCount([20, 20, 20, 20], 4, 70, 16), 2);
-  assert.equal(fittingCount([40, 40], 4, 30, 16), 0);
-  assert.equal(fittingCount([10, 10], 4, 24, 16), 2);
-});
-
 test('attached images follow the prompt, one path a line', () => {
   assert.equal(withImages('Fix the header', []), 'Fix the header');
   assert.equal(withImages('Fix the header', ['/u/a.png', '/u/b.png']), 'Fix the header\n\n/u/a.png\n/u/b.png');
@@ -252,4 +240,71 @@ test('a project badge takes two letters', () => {
   assert.equal(projectInitials('my-site'), 'MS');
   assert.equal(projectInitials('x'), 'X');
   assert.equal(projectInitials('~'), '~');
+});
+
+// Board rows: two lines (#392).
+test("F1.2: a title loses Claude Code's leading spinner glyph and its space, and nothing else", () => {
+  for (const glyph of ['✳', '✶', '✻', '✽', '✢', '⠂', '⠐', '⣿', '⠀']) {
+    assert.equal(displayTitle(`${glyph} Fix login`), 'Fix login', glyph);
+  }
+  assert.equal(displayTitle('Fix login'), 'Fix login');
+  // Only a glyph followed by a space, only at the start, only once.
+  assert.equal(displayTitle('✳Fix login'), '✳Fix login');
+  assert.equal(displayTitle('Fix ✳ login'), 'Fix ✳ login');
+  assert.equal(displayTitle('✳ ✳ twice'), '✳ twice');
+  assert.equal(displayTitle('★ Star'), '★ Star');
+  // Just outside the Braille block.
+  assert.equal(displayTitle('\u27FF Arrow'), '\u27FF Arrow');
+  assert.equal(displayTitle('\u2900 Arrow'), '\u2900 Arrow');
+  assert.equal(displayTitle('✳ '), '');
+});
+
+const full = (over: Partial<Card>): Card => ({ ...card('in_progress'), ...over });
+
+test('F1.3: line 2 shows the PR error, else the note, else the cleanup note, else the status name', () => {
+  const all = { prError: 'push failed', note: 'Pick a branch', cleanupNote: 'Kept: dirty' };
+  assert.deepEqual(rowLine2(full(all)), { kind: 'pr-error', text: 'push failed' });
+  assert.deepEqual(rowLine2(full({ ...all, prError: null })), { kind: 'note', text: 'Pick a branch' });
+  assert.deepEqual(rowLine2(full({ ...all, prError: null, note: null })), { kind: 'cleanup', text: 'Kept: dirty' });
+  assert.deepEqual(rowLine2(full({})), { kind: 'status', text: 'In progress' });
+  assert.deepEqual(rowLine2(full({ status: 'archived' })), { kind: 'status', text: 'Archived' });
+  // An empty string is absent too.
+  assert.deepEqual(rowLine2(full({ prError: '', note: '', cleanupNote: '' })), { kind: 'status', text: 'In progress' });
+});
+
+test("F1.4: a Needs input card's note that only repeats the status falls through", () => {
+  for (const note of ['Claude is waiting for your input', 'Agent finished its turn']) {
+    assert.deepEqual(rowLine2(full({ status: 'needs_input', note })), { kind: 'status', text: 'Needs input' });
+    assert.deepEqual(rowLine2(full({ status: 'needs_input', note, cleanupNote: 'Kept' })), {
+      kind: 'cleanup',
+      text: 'Kept',
+    });
+    // Only on a Needs input card, and only the exact text.
+    assert.deepEqual(rowLine2(full({ status: 'completed', note })), { kind: 'note', text: note });
+    assert.deepEqual(rowLine2(full({ status: 'needs_input', note: `${note}.` })), { kind: 'note', text: `${note}.` });
+  }
+});
+
+const pr = (number: number, state: CardPr['state']): CardPr => ({
+  url: `https://github.com/o/r/pull/${number}`,
+  number,
+  title: '',
+  head: '',
+  state,
+});
+
+test('F1.5: the PR mark reads #<number> for one PR, the count for more, coloured open, else merged, else closed', () => {
+  assert.equal(prMark([]), null);
+  assert.deepEqual(prMark([pr(7, 'merged')]), { label: '#7', state: 'merged' });
+  assert.deepEqual(prMark([pr(3, 'closed'), pr(8, 'merged'), pr(9, 'open')]), { label: '3', state: 'open' });
+  assert.deepEqual(prMark([pr(3, 'closed'), pr(8, 'merged')]), { label: '2', state: 'merged' });
+  assert.deepEqual(prMark([pr(3, 'closed'), pr(4, 'closed')]), { label: '2', state: 'closed' });
+});
+
+test('F1.7: agent icons show once the shown cards come from two or more agent types', () => {
+  assert.equal(showAgentIcons([]), false);
+  assert.equal(showAgentIcons(['claude', 'claude', undefined]), false);
+  assert.equal(showAgentIcons([undefined, undefined]), false);
+  assert.equal(showAgentIcons(['claude', 'codex']), true);
+  assert.equal(showAgentIcons(new Set(['claude', 'codex', 'claude'])), true);
 });
