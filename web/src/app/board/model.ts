@@ -65,15 +65,20 @@ const SHOWN_PR_BADGES = 3;
 
 // A board card's PR badges: one per PR, in added order, each reading
 // "#<number> <State>" and linking to its PR; past three, the first three and a "+N" mark whose title lists the rest.
-export function boardPrBadges(prs: readonly CardPr[]): {
-  badges: (PrBadge & { url: string })[];
+// With `all` (a row's hovercard), every PR is a badge and none folds.
+export function boardPrBadges(
+  prs: readonly CardPr[],
+  opts: { all?: boolean } = {},
+): {
+  badges: (PrBadge & { number: number; url: string })[];
   more: { label: string; title: string } | null;
 } {
-  const badges = prs.slice(0, SHOWN_PR_BADGES).flatMap((p) => {
+  const shown = opts.all ? prs.length : SHOWN_PR_BADGES;
+  const badges = prs.slice(0, shown).flatMap((p) => {
     const badge = prBadge(p.state);
-    return badge ? [{ ...badge, label: `#${p.number} ${badge.label}`, url: p.url }] : [];
+    return badge ? [{ ...badge, label: `#${p.number} ${badge.label}`, number: p.number, url: p.url }] : [];
   });
-  const rest = prs.slice(SHOWN_PR_BADGES);
+  const rest = prs.slice(shown);
   const more = rest.length ? { label: `+${rest.length}`, title: rest.map((p) => `#${p.number}`).join(', ') } : null;
   return { badges, more };
 }

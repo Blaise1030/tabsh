@@ -33,7 +33,7 @@ import { modalOpen } from '../kit/modal.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { Tabs, TabsList, TabsTrigger } from '../kit/tabs.tsx';
 import { cn } from '../kit/utils.ts';
-import type { PanelKind } from '../nav/place.ts';
+import type { PanelKind, Place } from '../nav/place.ts';
 import { go, here, navigationType, onPlace } from '../nav/router.ts';
 import { clearBell } from '../sessions/bell.ts';
 import { KeyBar } from '../sessions/keybar.tsx';
@@ -263,6 +263,27 @@ function openOne(kind: 'explorer' | 'pr'): void {
   go({ panel: kind });
 }
 const openExplorer = (): void => openOne('explorer');
+
+// Set by openPrTab for the panel step it starts: that step shows the panel.
+let reveal = false;
+
+// A card's Pull requests tab, opened from outside the panel (a PR badge in a row's
+// hovercard): the card comes forward, with `place` (the board's drawer, say), its
+// Pull requests tab opens and is selected, and the panel shows it: opened at 800px
+// and wider, given the screen under it. The place alone doesn't: the panel step
+// opens the panel only for a pick on the card already in front.
+export function openPrTab(card: string, place: Partial<Place> = {}): void {
+  const at = here();
+  if (at.tab === card && at.panel === 'pr') {
+    // The card and its tab are already the place: the step won't run for them.
+    if (narrow.matches) {
+      setPanelCovers(true);
+      syncTerminalVisibility();
+      lookAtScreen();
+    } else setOpen(true);
+  } else reveal = true;
+  go({ ...place, tab: card, panel: 'pr' });
+}
 
 function open(kind: PanelKind): void {
   if (kind === 'term') void addTerminal();
@@ -855,6 +876,14 @@ export function initPanel(): void {
       (from.panel !== want.panel || from.term !== want.term || from.file !== want.file);
     const linked = initial && to.panel !== null && !reloaded();
     if (!narrow.matches && !fix && want.panel !== null && (userPick || linked)) setOpen(true);
+    // openPrTab asked for the tab on screen, whichever card was in front.
+    if (reveal) {
+      reveal = false;
+      if (want.panel === 'pr' && !fix && !initial) {
+        if (narrow.matches) setPanelCovers(true);
+        else setOpen(true);
+      }
+    }
     showExplorer(want.panel === 'explorer' && shown());
     showPr(want.panel === 'pr' && shown());
     if (card) {

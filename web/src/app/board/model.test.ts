@@ -74,14 +74,14 @@ const heldPr = (number: number, state: CardPr['state'] = 'open'): CardPr => ({
 test('F3.2: one to three PRs are one badge each, reading "#<number> <State>", linking to each, in added order', () => {
   const { badges, more } = boardPrBadges([heldPr(9, 'merged'), heldPr(7), heldPr(8, 'closed')]);
   assert.deepEqual(badges, [
-    { state: 'merged', label: '#9 Merged', url: 'https://github.com/o/r/pull/9' },
-    { state: 'open', label: '#7 Open', url: 'https://github.com/o/r/pull/7' },
-    { state: 'closed', label: '#8 Closed', url: 'https://github.com/o/r/pull/8' },
+    { state: 'merged', label: '#9 Merged', number: 9, url: 'https://github.com/o/r/pull/9' },
+    { state: 'open', label: '#7 Open', number: 7, url: 'https://github.com/o/r/pull/7' },
+    { state: 'closed', label: '#8 Closed', number: 8, url: 'https://github.com/o/r/pull/8' },
   ]);
   assert.equal(more, null);
   // A card holding one PR shows its number too.
   assert.deepEqual(boardPrBadges([heldPr(376)]).badges, [
-    { state: 'open', label: '#376 Open', url: 'https://github.com/o/r/pull/376' },
+    { state: 'open', label: '#376 Open', number: 376, url: 'https://github.com/o/r/pull/376' },
   ]);
   assert.deepEqual(boardPrBadges([]), { badges: [], more: null });
   // A state the board has no colour for shows no badge, as before.
@@ -96,6 +96,18 @@ test('F3.3: past three PRs, the first three badges and "+N" whose title lists th
   );
   assert.deepEqual(more, { label: '+2', title: '#10, #11' });
   assert.deepEqual(boardPrBadges([7, 8, 9, 10].map((n) => heldPr(n))).more, { label: '+1', title: '#10' });
+});
+
+test('#394 F4.1: the hovercard folds no PR into "+N": one badge per PR, in added order', () => {
+  const { badges, more } = boardPrBadges(
+    [7, 8, 9, 10, 11].map((n) => heldPr(n)),
+    { all: true },
+  );
+  assert.deepEqual(
+    badges.map((b) => b.label),
+    ['#7 Open', '#8 Open', '#9 Open', '#10 Open', '#11 Open'],
+  );
+  assert.equal(more, null);
 });
 
 test('unknown statuses read as backlog', () => {
