@@ -192,7 +192,7 @@ tabsh factory status | labels
 
 - Intake, questions, specs, plans, sub-issues, approvals (part B). The Factory view with graph, inbox, request form, settings page and the live log (part C): until then settings change through the API, and a run's log is read at its path.
 - Any agent other than `claude`. Other vendors come through tabsh's agent providers later.
-- Moving a worktree made by the shipit factory into tabsh. **One factory per repo:** don't enable both on the same repo, or both claim its `ready` issues. Finish or block in-flight shipit-factory issues first; that factory stays as is, with no new features, until parts A to C match it, then leaves shipit.
+- Moving a worktree made by the shipit factory into tabsh. **One factory per repo:** don't enable both on the same repo, or both claim its `ready` issues. Finish or block in-flight shipit-factory issues first; the shipit factory and its dashboard are a separate product that keeps being developed; the two share no code or state.
 - Merging PRs from tabsh. The owner merges on GitHub.
 
 ## Open questions
@@ -201,7 +201,7 @@ None for the human beyond the three decisions below, which the owner made when c
 
 1. Settings live in the database, not `shipit.yml`.
 2. Three specs: this loop, then intake, then the UI.
-3. The shipit factory freezes now and is removed once part C ships.
+3. The shipit factory and its dashboard stay a separate product (not frozen, not removed).
 
 ## Release notes
 
