@@ -291,3 +291,12 @@ test('lastProject keeps a non-empty path string', () => {
   assert.equal(cleanSettings({ lastProject: '  /a  ' }, true).lastProject, '/a');
   assert.equal(cleanSettings({ lastProject: 3 }, true).lastProject, '');
 });
+
+test('diffs draw Stacked (unified) by default, and a stored Split is kept', () => {
+  assert.equal(defaults(true).diffLayout, 'unified');
+  assert.equal(cleanSettings({}, true).diffLayout, 'unified');
+  assert.equal(cleanSettings({ diffLayout: 'split' }, true).diffLayout, 'split');
+  assert.equal(cleanSettings({ diffLayout: 'unified' }, true).diffLayout, 'unified');
+  assert.equal(cleanSettings({ diffLayout: 'Split' }, true).diffLayout, 'unified');
+  assert.equal(cleanSettings({ diffLayout: true }, true).diffLayout, 'unified');
+});

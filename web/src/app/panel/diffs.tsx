@@ -6,7 +6,8 @@
 
 import { FileDiff, type FileDiffMetadata, parsePatchFiles, registerCustomCSSVariableTheme } from '@pierre/diffs';
 import type { JSX } from '@solidjs/web';
-import { onCleanup } from 'solid-js';
+import { createEffect, createSignal, onCleanup } from 'solid-js';
+import type { DiffLayout } from '../settings/schema.ts';
 import { DIFFS_VARIABLES, THEME_NAME } from './diffs-theme.ts';
 import { langOf } from './lang.ts';
 
@@ -27,19 +28,31 @@ export function sectionsOf(patch: string): Map<string, Section> {
 }
 
 // One file's diff, drawn when it nears the screen (a long list does not build hundreds
-// of diff elements at once) and taken down with the list.
-export function DiffBody(props: { section: Section }): JSX.Element {
+// of diff elements at once) and taken down with the list. `diffStyle` is Stacked
+// (`unified`) or Split; a change redraws the drawn diff in place, not a new one.
+export function DiffBody(props: { section: Section; diffStyle: DiffLayout }): JSX.Element {
   let drawn: FileDiff | undefined;
   const host = (<div class="change-diff" />) as HTMLDivElement;
-  const draw = () => {
-    drawn = new FileDiff({ theme: THEME_NAME, diffStyle: 'unified', disableFileHeader: true });
-    drawn.render({ fileDiff: props.section, containerWrapper: host });
-  };
+  const [near, setNear] = createSignal(false);
+  const options = (diffStyle: DiffLayout) => ({ theme: THEME_NAME, diffStyle, disableFileHeader: true });
+  createEffect(
+    () => (near() ? { diffStyle: props.diffStyle, section: props.section } : null),
+    (want) => {
+      if (!want) return;
+      if (!drawn) {
+        drawn = new FileDiff(options(want.diffStyle));
+        drawn.render({ fileDiff: want.section, containerWrapper: host });
+      } else if (drawn.options.diffStyle !== want.diffStyle) {
+        drawn.setOptions(options(want.diffStyle));
+        drawn.rerender();
+      }
+    },
+  );
   const watch = new IntersectionObserver(
     (entries) => {
       if (!entries.some((e) => e.isIntersecting)) return;
       watch.disconnect();
-      draw();
+      setNear(true);
     },
     { rootMargin: '300px' },
   );

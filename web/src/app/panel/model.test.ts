@@ -8,6 +8,7 @@ import {
   createRegistry,
   detachLabel,
   detachPath,
+  diffStyleFor,
   dropPath,
   explorerItems,
   fileItems,
@@ -16,6 +17,7 @@ import {
   itemKey,
   menuEntries,
   NO_PRS_HINT,
+  openLabel,
   panelItems,
   partialNote,
   plainPrView,
@@ -27,6 +29,8 @@ import {
   readStored,
   reconcile,
   renamePath,
+  SPLIT_MIN_WIDTH,
+  SPLIT_NARROW_HINT,
   skippedNote,
   statusLabel,
   tabLabels,
@@ -35,6 +39,17 @@ import {
   withOpen,
   writeStored,
 } from './model.ts';
+
+test('Split draws two columns only where the diff area is 640px or wider; elsewhere, and for Stacked, one', () => {
+  assert.equal(SPLIT_MIN_WIDTH, 640);
+  assert.equal(diffStyleFor('split', 640), 'split');
+  assert.equal(diffStyleFor('split', 1200), 'split');
+  assert.equal(diffStyleFor('split', 639), 'unified');
+  assert.equal(diffStyleFor('split', 0), 'unified'); // a hidden tab measures 0
+  assert.equal(diffStyleFor('unified', 1200), 'unified');
+  assert.equal(diffStyleFor('unified', 300), 'unified');
+  assert.match(SPLIT_NARROW_HINT, /wider/);
+});
 
 test('the side terminals of a card are its terminal tabs, in order, keyed by id', () => {
   const items = termItems(['b', 'a']);
@@ -369,6 +384,11 @@ test('F3.4: the Pull requests tab is labelled #<number> for one PR, <count> PRs 
 test("F4.1: a PR row's × is named for its number, so a screen reader tells the rows apart", () => {
   assert.equal(detachLabel({ number: 7 }), 'Detach pull request #7');
   assert.equal(detachLabel({ number: 304 }), 'Detach pull request #304');
+});
+
+test("a PR row's GitHub link is named for its number, since it shows only GitHub's mark", () => {
+  assert.equal(openLabel({ number: 7 }), 'Open pull request #7 on GitHub');
+  assert.equal(openLabel({ number: 304 }), 'Open pull request #304 on GitHub');
 });
 
 test('F4.1: the × asks the daemon to detach the URL the row holds, encoded whole into one query value', () => {

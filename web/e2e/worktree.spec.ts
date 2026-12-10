@@ -1056,6 +1056,118 @@ test('F1.3: Refresh redraws a file whose diff was already shown', async ({ page 
   });
 });
 
+// Split / Stacked: one control over the changed files switches every drawn diff in place,
+// the choice is a setting (every card, every reload), and a diff area under 640px draws
+// Stacked with Split disabled until it is wide again.
+const authOf = (daemon: Daemon) => ({ Authorization: `Bearer ${daemon.token}` });
+async function patchSettings(page: Page, daemon: Daemon, patch: Record<string, unknown>): Promise<void> {
+  const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers: authOf(daemon) })).json();
+  const res = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+    headers: authOf(daemon),
+    data: { ...now, ...patch },
+  });
+  expect(res.status()).toBe(204);
+}
+const storedLayout = async (page: Page, daemon: Daemon): Promise<string | undefined> =>
+  ((await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers: authOf(daemon) })).json()) as {
+    diffLayout?: string;
+  }).diffLayout;
+
+test('Split draws every diff in two columns, is remembered, and gives way to Stacked when the diff area is narrow', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await withGhDaemon(page, async (daemon, repo) => {
+    // A wide drawer and panel: the diff area is well over 640px at 1400px.
+    await patchSettings(page, daemon, { drawerWidth: 0.85, panelWidth: 0.8 });
+    await page.reload();
+    seedBase(repo);
+    writeFileSync(path.join(repo, 'two.txt'), 'one\ntwo\n');
+    runGit(repo, 'add', '.');
+    runGit(repo, 'commit', '-qm', 'a second file to edit');
+    runGit(repo, 'push', 'origin', 'main');
+    const id = await openNewCard(page, repo, 'Split diffs', true);
+    changeWorktree(wtOf(daemon, id));
+    writeFileSync(path.join(wtOf(daemon, id), 'two.txt'), 'one\n2\n');
+    await pickPanelEntry(page, 'Pull requests');
+    const layout = prBody(page).getByRole('radiogroup', { name: 'Diff layout', exact: true });
+    const split = layout.getByRole('radio', { name: 'Split', exact: true });
+    const stacked = layout.getByRole('radio', { name: 'Stacked', exact: true });
+    const styleOf = (file: string) => changeRow(page, file).locator('[data-diff-type]');
+    const hint = prBody(page).getByText('Split needs a wider panel', { exact: true });
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
+
+    // No setting: Stacked, one column.
+    await expect(stacked).toBeChecked();
+    await expect(styleOf('f.txt')).toHaveAttribute('data-diff-type', 'single');
+    // The edited files have an old and a new side to split. (A file only added or only
+    // deleted has one side: the library draws it in one column either way.)
+    const files = ['f.txt', 'two.txt'];
+    for (const f of files) await expect(styleOf(f)).toHaveAttribute('data-diff-type', 'single');
+    // A mark on a drawn diff: one redrawn in place keeps it, a rebuilt one would not.
+    const container = changeRow(page, 'f.txt').locator('diffs-container');
+    await container.evaluate((el) => {
+      (el as unknown as { kept: boolean }).kept = true;
+    });
+
+    // One control for the tab, over the list.
+    await expect(prBody(page).getByRole('radiogroup', { name: 'Diff layout' })).toHaveCount(1);
+    await split.click();
+    for (const f of files) await expect(styleOf(f)).toHaveAttribute('data-diff-type', 'split');
+    await expect(split).toBeChecked();
+    const kept = () => container.evaluate((el) => (el as unknown as { kept?: boolean }).kept);
+    expect(await kept()).toBe(true);
+    await expect.poll(() => storedLayout(page, daemon)).toBe('split');
+
+    // Remembered: a reload draws Split.
+    await page.reload();
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
+    for (const f of files) await expect(styleOf(f)).toHaveAttribute('data-diff-type', 'split');
+    await expect(split).toBeChecked();
+    await container.evaluate((el) => {
+      (el as unknown as { kept: boolean }).kept = true;
+    });
+
+    // Narrow: the window stays 1400px wide, the panel is dragged under 640px. Stacked,
+    // Split disabled with a hint, the choice kept.
+    const dragDividerTo = async (x: number) => {
+      const box = (await page.locator('#panel-divider').boundingBox())!;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(box.x + box.width / 2, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y, { steps: 8 });
+      await page.mouse.up();
+    };
+    const ws = (await page.locator('#workspace').boundingBox())!;
+    await dragDividerTo(ws.x + ws.width * 0.65);
+    await expect.poll(async () => (await changeList(page).boundingBox())!.width).toBeLessThan(640);
+    for (const f of files) await expect(styleOf(f)).toHaveAttribute('data-diff-type', 'single');
+    await expect(split).toBeDisabled();
+    await expect(hint).toBeVisible();
+    expect(await storedLayout(page, daemon)).toBe('split');
+    // Wide again: Split comes back, on the same drawn diffs.
+    await dragDividerTo(ws.x + ws.width * 0.2);
+    await expect.poll(async () => (await changeList(page).boundingBox())!.width).toBeGreaterThan(640);
+    for (const f of files) await expect(styleOf(f)).toHaveAttribute('data-diff-type', 'split');
+    await expect(split).toBeEnabled();
+    await expect(hint).toHaveCount(0);
+    expect(await kept()).toBe(true);
+
+    // Another card draws Split too.
+    const other = await openNewCard(page, repo, 'Split elsewhere', true);
+    writeFileSync(path.join(wtOf(daemon, other), 'two.txt'), 'one\nzwei\n');
+    await pickPanelEntry(page, 'Pull requests');
+    await expect(diffLine(changeRow(page, 'two.txt'), 'change-addition')).toHaveText('zwei', { timeout: 20_000 });
+    await expect(styleOf('two.txt')).toHaveAttribute('data-diff-type', 'split');
+
+    // Stacked returns to one column.
+    await stacked.click();
+    await expect(styleOf('two.txt')).toHaveAttribute('data-diff-type', 'single');
+    await expect.poll(() => storedLayout(page, daemon)).toBe('unified');
+  });
+});
+
 // Content and names are data: a changed line or a file name with markup in it is shown as
 // text, never run or built into elements (the app never puts file content through innerHTML).
 test('a changed line and a file name with markup are shown as text', async ({ page }) => {

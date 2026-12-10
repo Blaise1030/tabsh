@@ -27,6 +27,7 @@ A slice may treat a failure listed here as unrelated when the same spec also fai
 |---|---|---|
 | `theme.spec.ts` › every surface follows the terminal theme, dark and light | #289 | fails on CI (ubuntu) on `main` since #276: the computed colour is `oklab(…)`, the spec expects `color(srgb …)` |
 | `board-motion.spec.ts` › what does not animate, and what does | #320 | fails on a clean `main` in about 6 of 15 repeated runs, and once in each of the #314 and #319 full runs: the ghost's changed property is `opacity` where `transform` is expected |
+| `panel.spec.ts` › the agent keeps its content and scroll when panel tabs open and switch | #399 | fails on a clean `main` (45c9b889) in 5 of 6 local runs: the agent's scroll position is off by one line |
 | `card-prs.spec.ts` › PR badges read at 4.5:1 in dark and light themes, … | #397 | fails on a clean `main` in 1 of 5 runs: "the canvas cannot parse" an empty colour |
 
 #265, #266 and #268 stopped reproducing (40–75 runs each, plus 6 full suites) once the `crowd` fixture stopped flooding macOS file events (#263); reopen the issue and add a row if one comes back.
