@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<title>Board row layouts — prototype</title>
+<style>
+  :root {
+    --background: oklch(1 0 0); --foreground: oklch(0.145 0 0);
+    --muted-foreground: oklch(0.556 0 0); --border: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0); --panel: oklch(0.985 0 0);
+    --amber: #b45309; --blue: #2563eb; --green: #15803d; --red: #dc2626; --violet: #7c3aed; --gray: #6b7280;
+  }
+  .dark {
+    --background: oklch(0.145 0 0); --foreground: oklch(0.985 0 0);
+    --muted-foreground: oklch(0.708 0 0); --border: oklch(1 0 0 / 10%);
+    --ring: oklch(0.556 0 0); --panel: oklch(0.18 0 0);
+    --amber: #f5a524; --blue: #60a5fa; --green: #4ade80; --red: #f87171; --violet: #a78bfa; --gray: #9ca3af;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+         background: var(--background); color: var(--foreground); }
+  header { position: sticky; top: 0; z-index: 2; background: var(--background); border-bottom: 1px solid var(--border);
+           padding: 12px 24px; display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; }
+  header h1 { font-size: 14px; margin: 0 12px 0 0; }
+  header label { display: inline-flex; gap: 6px; align-items: center; color: var(--muted-foreground); cursor: pointer; }
+  main { padding: 16px 24px 64px; display: grid; gap: 28px; }
+  section h2 { font-size: 13px; margin: 0 0 2px; }
+  section p.why { margin: 0 0 8px; color: var(--muted-foreground); font-size: 12px; max-width: 70ch; }
+  .list { width: var(--w, 900px); max-width: 100%; border: 1px solid var(--border); border-radius: 10px;
+          padding: 4px; background: var(--panel); display: grid; gap: 2px; resize: horizontal; overflow: auto; }
+
+  .row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; min-height: 36px; min-width: 0; }
+  .row:hover { background: color-mix(in srgb, var(--foreground) 4%, transparent); }
+  .muted { color: var(--muted-foreground); font-size: 12px; }
+  .trunc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .title { font-weight: 500; }
+  .grow { flex: 1 1 auto; }
+  .end { margin-left: auto; display: flex; align-items: center; gap: 10px; flex: none; }
+  .meta { display: inline-flex; gap: 5px; align-items: center; }
+  .dot::before { content: "·"; margin: 0 5px; color: var(--muted-foreground); }
+  .since { font-variant-numeric: tabular-nums; }
+
+  .badge { display: inline-flex; align-items: center; justify-content: center; height: 16px; min-width: 16px; padding: 0 3px;
+           border-radius: 4px; font-size: 9px; font-weight: 600; letter-spacing: .03em; flex: none; }
+  .tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 11px; flex: none; }
+  .pr { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px; border-radius: 5px; font-size: 11px;
+        font-variant-numeric: tabular-nums; flex: none; border: 1px solid currentColor; }
+  .pr.open { color: var(--green); } .pr.merged { color: var(--violet); } .pr.draft { color: var(--gray); } .pr.closed { color: var(--red); }
+  .glyph { display: inline-flex; flex: none; width: 14px; height: 14px; }
+  .glyph svg, .icon svg { width: 100%; height: 100%; }
+  .icon { display: inline-flex; width: 12px; height: 12px; flex: none; }
+  .status-word { font-size: 12px; }
+  .s-input { color: var(--amber); } .s-running { color: var(--blue); } .s-done { color: var(--green); }
+  .s-error { color: var(--red); } .s-idle { color: var(--gray); }
+  .spin { animation: spin 1.2s linear infinite; transform-origin: 50% 50%; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* B: two-line */
+  .row.two { align-items: flex-start; }
+  .row.two .body { display: grid; gap: 1px; min-width: 0; flex: 1; }
+  .row.two .line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .row.two .glyph { margin-top: 2px; }
+
+  /* C: GitHub */
+  .row.gh { display: grid; gap: 2px; }
+  .row.gh .line { display: flex; gap: 8px; align-items: center; min-width: 0; }
+
+  /* D: hover reveal */
+  .row.reveal .extra { display: none; }
+  .row.reveal:hover .extra, .row.reveal:focus-within .extra { display: inline-flex; }
+
+  /* E: status rail */
+  .row.rail { border-left: 3px solid transparent; border-radius: 0 6px 6px 0; }
+  .row.rail.s-input-rail { border-left-color: var(--amber); background: color-mix(in srgb, var(--amber) 6%, transparent); }
+  .row.rail.s-error-rail { border-left-color: var(--red); background: color-mix(in srgb, var(--red) 6%, transparent); }
+  .row.rail.s-running-rail { border-left-color: var(--blue); }
+  .row.rail.s-done-rail { border-left-color: var(--green); opacity: .8; }
+  .row.rail.s-idle-rail { border-left-color: var(--border); }
+
+  /* group headers (F) */
+  .group { display: flex; gap: 6px; align-items: center; padding: 8px 8px 2px; font-size: 11px; font-weight: 600;
+           color: var(--muted-foreground); text-transform: uppercase; letter-spacing: .04em; }
+  .pick { margin-left: 8px; font-weight: 400; font-size: 12px; }
+
+  /* G: two-line + hovercard */
+  .row.g { align-items: flex-start; gap: 8px; cursor: default; }
+  .row.g .glyph { margin-top: 2px; }
+  .row.g .body { display: grid; gap: 2px; min-width: 0; flex: 1; }
+  .row.g .line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .row.g .l2 { font-size: 12px; color: var(--muted-foreground); gap: 6px; }
+  .row.g .l2 .note { flex: 1 1 auto; }
+  .tagdots { display: inline-flex; gap: 3px; flex: none; }
+  .tagdots i { width: 7px; height: 7px; border-radius: 50%; }
+  .prmini { display: inline-flex; align-items: center; gap: 3px; flex: none; font-variant-numeric: tabular-nums; }
+  .hc { position: fixed; z-index: 10; width: 360px; padding: 12px; border-radius: 10px; border: 1px solid var(--border);
+        background: var(--background); box-shadow: 0 10px 30px rgb(0 0 0 / .35); font-size: 12px;
+        opacity: 0; pointer-events: none; transform: translateY(-2px); transition: opacity .12s, transform .12s; }
+  .hc.on { opacity: 1; pointer-events: auto; transform: none; }
+  .hc .hc-title { font-size: 13px; font-weight: 600; line-height: 1.35; margin: 6px 0 8px; overflow-wrap: anywhere; }
+  .hc .hc-top { display: flex; align-items: center; gap: 6px; }
+  .hc dl { display: grid; grid-template-columns: 64px 1fr; gap: 5px 10px; margin: 0; }
+  .hc dt { color: var(--muted-foreground); }
+  .hc dd { margin: 0; min-width: 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; column-gap: 6px; gap: 4px; align-items: center; }
+  .hc .hc-note { margin: 0 0 10px; padding: 8px; border-radius: 6px; background: var(--panel); overflow-wrap: anywhere; }
+  .hc .hc-actions { display: flex; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .hc button { font: inherit; font-size: 11px; color: var(--foreground); background: transparent; border: 1px solid var(--border);
+               border-radius: 5px; padding: 3px 8px; cursor: pointer; }
+  .hc button:hover { background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+  .hc kbd { font: inherit; color: var(--muted-foreground); margin-left: 4px; }
+  .hc .prlink { padding: 0; gap: 0; overflow: hidden; }
+  .hc .prlink a { color: inherit; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; height: 100%; padding: 0 6px; }
+  .hc .prlink .ext { padding: 0 5px; border-left: 1px solid color-mix(in srgb, currentColor 40%, transparent); font-size: 10px; opacity: .7; }
+  .hc .prlink a:hover { background: color-mix(in srgb, currentColor 14%, transparent); opacity: 1; }
+  .hc .prlink a:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 20; padding: 8px 12px; border-radius: 8px;
+           background: var(--foreground); color: var(--background); font-size: 12px; opacity: 0; transition: opacity .15s; pointer-events: none; }
+  .toast.on { opacity: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Board row layouts</h1>
+  <label><input type="checkbox" id="dark" checked> Dark</label>
+  <label>Width <input type="range" id="width" min="360" max="1100" value="900"> <span id="wv">900px</span></label>
+  <span class="muted">Tidy-up rules (apply to A–F):</span>
+  <label><input type="checkbox" data-rule="folder" checked> Folder only if ≠ project</label>
+  <label><input type="checkbox" data-rule="note" checked> Hide note that repeats status</label>
+  <label><input type="checkbox" data-rule="spinner" checked> Strip ✳ from title</label>
+  <label><input type="checkbox" data-rule="agent" checked> Hide agent icon (one agent type)</label>
+  <label><input type="checkbox" data-rule="word" checked> Status word only for Needs input / Error</label>
+</header>
+<main id="main"></main>
+<div class="hc" id="hc" role="tooltip"></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const STATUS = {
+  input:   { name: 'Needs input', cls: 's-input' },
+  running: { name: 'Running',     cls: 's-running' },
+  done:    { name: 'Completed',   cls: 's-done' },
+  error:   { name: 'Error',       cls: 's-error' },
+  idle:    { name: 'Idle',        cls: 's-idle' },
+};
+const DEFAULT_NOTES = ['Claude is waiting for your input', 'Claude is working', 'Claude finished'];
+
+const CARDS = [
+  { project: 'cms', title: '✳ My task dropdown remote PRs by orso.yml label', note: 'Claude is waiting for your input',
+    folder: 'cms', status: 'input', since: 'now', agent: 'claude', tags: [], prs: [] },
+  { project: 'tabsh', title: 'Board rows: collapse duplicate project, folder and status', note: 'Drafting 3 layout prototypes',
+    folder: 'tabsh', status: 'running', since: '2m', agent: 'claude', tags: ['ui'], prs: [{ n: 386, state: 'draft' }] },
+  { project: 'tabsh', title: 'Poll card PRs and show merged state', note: 'Merged; worktree removed',
+    folder: 'tabsh-wt-card-prs', status: 'done', since: '1h', agent: 'claude', tags: ['board', 'github'],
+    prs: [{ n: 377, state: 'merged' }, { n: 385, state: 'merged' }] },
+  { project: 'billing-service', title: '✳ Migrate invoice webhooks to the v2 event schema and backfill', note: 'cargo test failed: 3 tests in webhooks::v2',
+    folder: 'billing-service', status: 'error', since: '14m', agent: 'claude', tags: ['backend', 'migration', 'urgent'], prs: [{ n: 1204, state: 'open' }] },
+  { project: 'docs-site', title: 'Fix broken anchor links in the getting-started guide', note: '',
+    folder: '~', status: 'idle', since: '3d', agent: 'claude', tags: [], prs: [] },
+];
+const EXTRA = [
+  { path: '~/Developer/cms', branch: 'feat/remote-prs-by-label', started: 'today 22:41', model: 'Opus 5.5' },
+  { path: '~/Developer/tabsh', branch: 'feat/board-row-layouts', started: 'today 23:02', model: 'Opus 5.5' },
+  { path: '~/Developer/tabsh/.worktrees/tabsh-wt-card-prs', branch: 'feat/card-prs-poll', started: 'today 21:10', model: 'Opus 5.5' },
+  { path: '~/work/billing-service', branch: 'chore/webhooks-v2', started: 'today 22:20', model: 'Sonnet 5.5' },
+  { path: '~', branch: '', started: 'Mon 09:15', model: 'Haiku 5.5' },
+];
+CARDS.forEach((c, i) => Object.assign(c, EXTRA[i]));
+
+
+const rules = () => Object.fromEntries([...document.querySelectorAll('[data-rule]')].map(i => [i.dataset.rule, i.checked]));
+
+function hue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+function color(s) { return `oklch(0.72 0.14 ${hue(s)})`; }
+function initials(p) { const w = p.split(/[-_\s.]+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[1][0] : p.slice(0, 2)).toUpperCase(); }
+
+const svg = {
+  input: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5"/><path d="M6.3 6.2a1.8 1.8 0 1 1 2.4 1.7c-.5.2-.7.6-.7 1.1v.3"/><circle cx="8" cy="11.4" r=".4" fill="currentColor"/></svg>',
+  running: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5" opacity=".25"/><path class="spin" d="M8 1.5a6.5 6.5 0 0 1 6.5 6.5"/></svg>',
+  done: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5"/><path d="M5.2 8.2l1.9 1.9 3.7-3.9"/></svg>',
+  error: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.6v4.2"/><circle cx="8" cy="11.2" r=".4" fill="currentColor"/></svg>',
+  idle: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.2 2"><circle cx="8" cy="8" r="6.5"/></svg>',
+  folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1.8 4.2c0-.6.5-1.1 1.1-1.1h3.2l1.4 1.5h5.6c.6 0 1.1.5 1.1 1.1v6.2c0 .6-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.5-1.1-1.1z"/></svg>',
+  claude: '<svg viewBox="0 0 16 16" stroke="#d97757" stroke-width="1.6" stroke-linecap="round"><path d="M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2"/></svg>',
+  pr: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" width="10" height="10"><circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="12.5" r="1.6"/><path d="M4 5.1v5.8M12 10.9V6.5c0-1.1-.9-2-2-2H7.5"/></svg>',
+};
+
+// Derived view of a card after the tidy-up rules.
+function view(c) {
+  const r = rules();
+  return {
+    ...c,
+    title: r.spinner ? c.title.replace(/^[✳✶✻✽·*⠁-⣿]\s*/u, '') : c.title,
+    showFolder: !r.folder || (c.folder !== c.project && c.folder !== '~'),
+    note: r.note && DEFAULT_NOTES.includes(c.note) ? '' : c.note,
+    showAgent: !r.agent,
+    showWord: !r.word || c.status === 'input' || c.status === 'error',
+  };
+}
+
+const h = String.raw;
+const badge = p => h`<span class="badge" style="color:${color(p)};background:color-mix(in srgb, ${color(p)} 15%, transparent)">${initials(p)}</span>`;
+const glyph = s => h`<span class="glyph ${STATUS[s].cls}" title="${STATUS[s].name}">${svg[s]}</span>`;
+const tags = t => t.map(x => h`<span class="tag" style="color:${color(x)};background:color-mix(in srgb, ${color(x)} 14%, transparent)">${x}</span>`).join('');
+const prs = p => p.map(x => h`<span class="pr ${x.state}" title="${x.state}">${svg.pr}#${x.n}</span>`).join('');
+const folder = v => v.showFolder ? h`<span class="meta muted"><span class="icon">${svg.folder}</span>${v.folder}</span>` : '';
+const agent = v => v.showAgent ? h`<span class="icon">${svg[v.agent]}</span>` : '';
+const word = v => v.showWord ? h`<span class="status-word ${STATUS[v.status].cls}">${STATUS[v.status].name}</span>` : '';
+
+const LAYOUTS = [
+  { id: 'now', name: 'Current (baseline)', why: 'What ships today, rules ignored. Project ×3, status ×4.', raw: true,
+    row: c => h`<div class="row">
+      <span class="meta muted">${badge(c.project)}${c.project}</span>
+      <span class="title trunc">${c.title}</span>
+      <span class="end">
+        ${c.note ? h`<span class="muted trunc" style="max-width:220px">${c.note}</span>` : ''}${tags(c.tags)}
+        <span class="meta muted"><span class="icon">${svg.folder}</span>${c.folder}</span>${prs(c.prs)}
+        <span class="meta muted"><span class="glyph ${STATUS[c.status].cls}">${svg[c.status]}</span>${STATUS[c.status].name} <span class="since">${c.since}</span></span>
+        <span class="icon">${svg[c.agent]}</span>
+      </span></div>` },
+
+  { id: 'G', name: 'G · Two lines + hovercard', why: 'Line 1: status glyph, badge, title, age. Line 2: the note (or status word when there is none), PR count and tag dots. Hover or focus a row for a card with everything: full title, status, folder path, branch, agent, PRs, tags and quick actions.',
+    row: (v, i) => {
+      const pr = v.prs.length ? h`<span class="prmini ${v.prs.every(p => p.state === 'merged') ? 'pr merged' : v.prs.some(p => p.state === 'open') ? 'pr open' : 'pr draft'}" style="border:0;padding:0;height:auto">${svg.pr}${v.prs.length > 1 ? v.prs.length : '#' + v.prs[0].n}</span>` : '';
+      const dots = v.tags.length ? h`<span class="tagdots" title="${v.tags.join(', ')}">${v.tags.map(t => h`<i style="background:${color(t)}"></i>`).join('')}</span>` : '';
+      const lead = v.note ? h`<span class="note trunc">${v.note}</span>` : h`<span class="note trunc ${STATUS[v.status].cls}">${STATUS[v.status].name}</span>`;
+      return h`<div class="row g" tabindex="0" data-card="${i}">${glyph(v.status)}
+        <div class="body">
+          <div class="line">${badge(v.project)}<span class="title trunc grow">${v.title}</span><span class="muted since">${v.since}</span></div>
+          <div class="line l2">${lead}${pr}${dots}</div>
+        </div></div>`;
+    } },
+
+  { id: 'A', name: 'A · Linear — one line, status first', why: 'Status glyph leads in colour; badge carries the project; right side is only PRs and age. Note sits muted after the title when it says something new.',
+    row: v => h`<div class="row">
+      ${glyph(v.status)}${badge(v.project)}
+      <span class="title trunc" style="flex:0 1 auto">${v.title}</span>
+      ${v.note ? h`<span class="muted trunc grow" style="min-width:60px">${v.note}</span>` : '<span class="grow"></span>'}
+      <span class="end">${tags(v.tags)}${folder(v)}${prs(v.prs)}${word(v)}<span class="muted since">${v.since}</span>${agent(v)}</span></div>` },
+
+  { id: 'B', name: 'B · Raycast / Mail — title line + subtitle line', why: 'Line 1 is what it is; line 2 is one muted sentence of everything else. Taller, but nothing competes with the title.',
+    row: v => {
+      const sub = [v.showWord ? word(v) : '', v.note ? h`<span class="trunc">${v.note}</span>` : '', v.showFolder ? folder(v) : '', prs(v.prs), tags(v.tags)]
+        .filter(Boolean).map((x, i) => i ? h`<span class="dot"></span>${x}` : x).join('');
+      return h`<div class="row two">${glyph(v.status)}
+        <div class="body">
+          <div class="line">${badge(v.project)}<span class="title trunc grow">${v.title}</span><span class="muted since">${v.since}</span>${agent(v)}</div>
+          ${sub ? h`<div class="line muted" style="gap:0">${sub}</div>` : ''}
+        </div></div>`;
+    } },
+
+  { id: 'C', name: 'C · GitHub PR list — title, then a text sentence', why: 'No icon clusters: metadata is plain text joined by “·”. Calmest, least colour to scan by.',
+    row: v => {
+      const bits = [v.project, v.showFolder ? v.folder : '', h`<span class="${STATUS[v.status].cls}">${STATUS[v.status].name}</span> ${v.since}`,
+                    v.note, v.prs.map(p => `#${p.n} ${p.state}`).join(', ')].filter(Boolean);
+      return h`<div class="row gh">
+        <div class="line"><span class="title trunc">${v.title}</span>${tags(v.tags)}</div>
+        <div class="line muted trunc">${bits.join(' · ')}</div></div>`;
+    } },
+
+  { id: 'D', name: 'D · Quiet until hover', why: 'Resting row is glyph + badge + title + age. Note, folder, tags and PRs appear on hover/focus. Densest; hides info from a glance.',
+    row: v => h`<div class="row reveal" tabindex="0">
+      ${glyph(v.status)}${badge(v.project)}<span class="title trunc">${v.title}</span>
+      <span class="end">
+        ${v.note ? h`<span class="extra muted trunc" style="max-width:240px">${v.note}</span>` : ''}
+        <span class="extra" style="gap:6px">${tags(v.tags)}${folder(v)}${prs(v.prs)}</span>
+        ${v.status === 'input' || v.status === 'error' ? word(v) : ''}<span class="muted since">${v.since}</span>${agent(v)}
+      </span></div>` },
+
+  { id: 'E', name: 'E · Status rail', why: 'Status becomes a left edge colour (tinted for Needs input / Error), so no status glyph or word is needed in the row at all.',
+    row: v => h`<div class="row rail ${STATUS[v.status].cls}-rail" title="${STATUS[v.status].name}">
+      ${badge(v.project)}<span class="title trunc" style="flex:0 1 auto">${v.title}</span>
+      ${v.note ? h`<span class="muted trunc grow" style="min-width:60px">${v.note}</span>` : '<span class="grow"></span>'}
+      <span class="end">${tags(v.tags)}${folder(v)}${prs(v.prs)}<span class="muted since">${v.since}</span>${agent(v)}</span></div>` },
+
+  { id: 'F', name: 'F · Grouped by status (Linear list view)', why: 'Status moves to a group header, so rows drop it entirely. Pairs with A or E.', grouped: true,
+    row: v => h`<div class="row">
+      ${badge(v.project)}<span class="title trunc" style="flex:0 1 auto">${v.title}</span>
+      ${v.note ? h`<span class="muted trunc grow" style="min-width:60px">${v.note}</span>` : '<span class="grow"></span>'}
+      <span class="end">${tags(v.tags)}${folder(v)}${prs(v.prs)}<span class="muted since">${v.since}</span>${agent(v)}</span></div>` },
+];
+
+function render() {
+  document.getElementById('main').innerHTML = LAYOUTS.map(L => {
+    let rows;
+    if (L.grouped) {
+      rows = ['input', 'error', 'running', 'idle', 'done'].map(s => {
+        const cs = CARDS.filter(c => c.status === s);
+        return cs.length ? h`<div class="group">${glyph(s)}${STATUS[s].name} <span style="font-weight:400">${cs.length}</span></div>` + cs.map(c => L.row(view(c))).join('') : '';
+      }).join('');
+    } else rows = CARDS.map((c, i) => L.row(L.raw ? c : view(c), i)).join('');
+    return h`<section id="${L.id}"><h2>${L.name}<label class="pick muted"><input type="checkbox"> pick</label></h2>
+      <p class="why">${L.why}</p><div class="list">${rows}</div></section>`;
+  }).join('');
+}
+
+document.getElementById('dark').onchange = e => document.documentElement.classList.toggle('dark', e.target.checked);
+const w = document.getElementById('width');
+w.oninput = () => { document.documentElement.style.setProperty('--w', w.value + 'px'); document.getElementById('wv').textContent = w.value + 'px'; };
+document.querySelectorAll('[data-rule]').forEach(i => i.onchange = render);
+// Hovercard for layout G: opens after a short hover or at once on keyboard focus; stays while the pointer is on it.
+const hc = document.getElementById('hc');
+let openT, closeT, current;
+function cardHtml(c) {
+  const v = view(c);
+  const row = (k, val) => val ? h`<dt>${k}</dt><dd>${val}</dd>` : '';
+  return h`
+    <div class="hc-top">${glyph(c.status)}<span class="${STATUS[c.status].cls}">${STATUS[c.status].name}</span>
+      <span class="muted">· ${c.since === 'now' ? 'just now' : c.since + ' ago'}</span>
+      <span class="grow"></span>${badge(c.project)}<span class="muted">${c.project}</span></div>
+    <div class="hc-title">${v.title}</div>
+    ${c.note ? h`<p class="hc-note">${c.note}</p>` : ''}
+    <dl>
+      ${row('Folder', h`<span class="icon" style="align-self:flex-start;margin-top:2px">${svg.folder}</span><span style="flex:1;min-width:0">${c.path}</span>`)}
+      ${row('Branch', c.branch && h`<code>${c.branch}</code>`)}
+      ${row('Agent', h`<span class="icon">${svg[c.agent]}</span>Claude · ${c.model}`)}
+      ${row('PRs', c.prs.map(p => { const url = `https://github.com/example/${c.project}/pull/${p.n}`; return h`<span class="pr ${p.state} prlink">`
+        + h`<a class="pr-main" href="${url}" data-inapp="${c.project}#${p.n}" title="Open in the Pull requests tab · ⌘-click for GitHub">${svg.pr}#${p.n} ${p.state}</a>`
+        + h`<a class="ext" href="${url}" target="_blank" rel="noopener" title="Open on GitHub" aria-label="Open #${p.n} on GitHub">↗</a></span>`; }).join(''))}
+      ${row('Tags', tags(c.tags))}
+      ${row('Started', c.started)}
+    </dl>
+    <div class="hc-actions"><button>Open<kbd>↵</kbd></button><button>Rename<kbd>R</kbd></button>
+<span class="grow"></span><button>Archive<kbd>E</kbd></button></div>`;
+}
+function show(el, delay) {
+  clearTimeout(closeT); clearTimeout(openT);
+  openT = setTimeout(() => {
+    current = el;
+    hc.innerHTML = cardHtml(CARDS[+el.dataset.card]);
+    const r = el.getBoundingClientRect(), W = 360, H = hc.offsetHeight;
+    let left = Math.min(r.left + 30, innerWidth - W - 12);
+    let top = r.bottom + 6;
+    if (top + H > innerHeight - 8) top = r.top - H - 6;
+    hc.style.left = left + 'px'; hc.style.top = Math.max(8, top) + 'px';
+    hc.classList.add('on');
+  }, delay);
+}
+function hide(delay = 120) { clearTimeout(openT); closeT = setTimeout(() => { hc.classList.remove('on'); current = null; }, delay); }
+const main = document.getElementById('main');
+main.addEventListener('mouseover', e => { const el = e.target.closest('.row.g'); if (el && el !== current) show(el, hc.classList.contains('on') ? 0 : 400); });
+main.addEventListener('mouseout', e => { const el = e.target.closest('.row.g'); if (el && !el.contains(e.relatedTarget) && !hc.contains(e.relatedTarget)) hide(); });
+main.addEventListener('focusin', e => { const el = e.target.closest('.row.g'); if (el) show(el, 0); });
+main.addEventListener('focusout', () => hide(0));
+hc.addEventListener('mouseenter', () => clearTimeout(closeT));
+hc.addEventListener('mouseleave', () => hide());
+addEventListener('keydown', e => { if (e.key === 'Escape') hide(0); });
+addEventListener('scroll', () => hide(0), { passive: true });
+hc.addEventListener('click', e => {
+  const a = e.target.closest('a.pr-main');
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; // modified click: browser opens GitHub
+  e.preventDefault();
+  const t = document.getElementById('toast');
+  t.textContent = `Would open the ${a.dataset.inapp.split('#')[0]} session → Pull requests tab (PR #${a.dataset.inapp.split('#')[1]})`;
+  t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2200);
+});
+render();
+</script>
+</body>
+</html>
