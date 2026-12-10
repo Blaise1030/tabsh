@@ -1,7 +1,7 @@
 // Pull requests on any card (#367). Slice 1: an agent in a plain card's
 // terminal attaches the PR it opened with `tabsh pr add <url>`, and the board
 // shows that PR's badge without a reload. Slice 2: the card's Pull requests tab
-// lists them (#388 took out its attach field: only the CLI and Create PR attach). Slice 4: a PR is detached by its row's × or
+// lists them (#388 took out its attach field: only the CLI and Create PR attach). Slice 4: a PR is detached by its row's trash button or
 // `tabsh pr remove <url>`. `gh` is faked through TABSH_GH.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -407,7 +407,7 @@ test('detach a PR', async ({ page }) => {
     const rows = body.getByRole('list', { name: 'Pull requests', exact: true }).getByRole('listitem');
     await expect(rows).toHaveCount(2);
 
-    // F4.1: the row's × detaches it; the other row and its board badge stay.
+    // F4.1: the row's trash button detaches it; the other row and its board badge stay.
     await body.getByRole('button', { name: 'Detach pull request #7', exact: true }).click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('#8');
@@ -415,7 +415,7 @@ test('detach a PR', async ({ page }) => {
     await expect(badges.first()).toHaveAttribute('href', pr(8));
     // The PR on GitHub is untouched: gh was only asked who it is logged in as and to view.
     // The tab reads the one PR left's diff on its own (#388): a read, left out here, so
-    // the checks below would not see a diff fetch the × or `pr remove` made.
+    // the checks below would not see a diff fetch the trash button or `pr remove` made.
     const ghCalls = () =>
       readFileSync(path.join(ghDir, 'gh.log'), 'utf8')
         .trim()
@@ -442,7 +442,7 @@ test('detach a PR', async ({ page }) => {
     expect(again.code).toBe(1);
     expect(again.stderr).toContain('not attached to this card');
     await expect(badges).toHaveCount(0);
-    // Neither the × nor `pr remove` ran gh at all.
+    // Neither the trash button nor `pr remove` ran gh at all.
     expect(ghCalls()).toEqual(attachCalls);
   } finally {
     await daemon.cleanup();
@@ -699,7 +699,7 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     await expect(fileRow(7, 'img.png')).toContainText('Binary file');
     await expect(diffLine(fileRow(7, 'new.txt'), 'change-addition')).toHaveText('brand new');
     await expect(diffLine(fileRow(7, 'old.txt'), 'change-deletion')).toHaveText('goes away');
-    // The files sit under the PR's row, which keeps its ×.
+    // The files sit under the PR's row, which keeps its trash button.
     const after = (el: Element, first: Element | SVGElement) =>
       !!(first.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(await files(7).evaluate(after, await rows.first().elementHandle())).toBe(true);
@@ -725,7 +725,7 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     for (const n of [7, 8, 9, 10]) await expect(item(n)).toBeVisible();
     await expect(back).toHaveCount(0);
 
-    // An item's link and × sit beside it, not inside it, so neither opens its changes.
+    // An item's link and trash button sit on a second line, not inside it, so neither opens its changes.
     await expect(item(7).locator('a, button')).toHaveCount(0);
     await page.context().route('https://github.com/**', (route) => route.fulfill({ body: 'PR page' }));
     const popup = page.waitForEvent('popup');
@@ -780,7 +780,7 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     await expect(rows).toHaveCount(3);
     await expect(back).toHaveCount(0);
     await expect(body).not.toContainText('later files are not listed');
-    // A list item's × detaches it and stays on the list.
+    // A list item's trash button detaches it and stays on the list.
     const asked = diffAsks();
     await rows.nth(2).getByRole('button', { name: 'Detach pull request #9', exact: true }).click();
     await expect(rows).toHaveCount(2);
