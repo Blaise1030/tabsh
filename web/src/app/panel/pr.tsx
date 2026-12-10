@@ -480,8 +480,8 @@ function PrPreview(props: { session: Session; pr: CardPr }): JSX.Element {
   );
 }
 
-// A PR's state, number and title (none when empty).
-function PrSummary(props: { pr: CardPr }): JSX.Element {
+// A PR's state badge and number: a row's line 1.
+function PrState(props: { pr: CardPr }): JSX.Element {
   return (
     <>
       <Show when={prBadge(props.pr.state)}>
@@ -492,7 +492,25 @@ function PrSummary(props: { pr: CardPr }): JSX.Element {
         )}
       </Show>
       <span class="pr-number font-mono">#{props.pr.number}</span>
-      <Show when={props.pr.title}>{(title) => <span class="pr-title min-w-0 break-words">{title()}</span>}</Show>
+    </>
+  );
+}
+
+// A PR's title, none when empty: a row's line 2, wrapping onto as many lines as it needs.
+function PrTitle(props: { pr: CardPr; class?: string }): JSX.Element {
+  return (
+    <Show when={props.pr.title}>
+      {(title) => <span class={cn('pr-title min-w-0 break-words', props.class)}>{title()}</span>}
+    </Show>
+  );
+}
+
+// A PR's state, number and title on one line: a description's header.
+function PrSummary(props: { pr: CardPr }): JSX.Element {
+  return (
+    <>
+      <PrState pr={props.pr} />
+      <PrTitle pr={props.pr} />
     </>
   );
 }
@@ -527,37 +545,60 @@ function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
   );
 }
 
-// One PR the card holds. With `onPick` (a card with no branch and several PRs) its
-// state, number and title are a button that opens its changes; the link and the trash sit
-// on a second line under it, so neither opens them.
+// The two lines of a PR row (#411), on a grid: line 1 the state and number; line 2
+// the title, then the link and the trash on the right of its first line (the title is
+// padded to their height).
+const LINES = 'grid items-start gap-x-2 gap-y-1';
+const LINE_1 = 'row-start-1 flex flex-wrap items-center gap-2';
+const TITLE = 'row-start-2 py-0.5';
+const ACTIONS = 'pr-actions row-start-2 flex items-center gap-2';
+
+// One PR the card holds, in two lines. With `onPick` (a card with no branch and several
+// PRs) a button under both lines (the state, number, title and a chevron) opens its
+// changes. The link and the trash sit beside the title but outside that button, so
+// neither opens them: the button spans the row's grid as a subgrid, and they lie over it.
 function PrRow(props: { session: Session; pr: CardPr; onPick?: () => void }): JSX.Element {
   return (
-    <li class="pr-row flex flex-col gap-1.5">
-      <Show
-        when={props.onPick}
-        fallback={
-          <div class="flex flex-wrap items-center gap-2">
-            <PrSummary pr={props.pr} />
+    <Show
+      when={props.onPick}
+      fallback={
+        <li class={cn('pr-row grid-cols-[minmax(0,1fr)_auto]', LINES)}>
+          <span class={cn('col-start-1', LINE_1)}>
+            <PrState pr={props.pr} />
+          </span>
+          <PrTitle pr={props.pr} class={cn('col-start-1', TITLE)} />
+          <div class={cn('col-start-2', ACTIONS)}>
+            <PrActions session={props.session} pr={props.pr} />
           </div>
-        }
-      >
-        {(onPick) => (
+        </li>
+      }
+    >
+      {(onPick) => (
+        <li class={cn('pr-row grid-cols-[minmax(0,1fr)_auto_auto]', LINES)}>
           <Button
             ref={(el: HTMLElement) => focusWhen(props.pr.url)(el)}
             variant="ghost"
             size="sm"
-            class="pr-pick h-auto min-w-0 justify-start gap-2 whitespace-normal px-1.5 py-1 text-left font-normal"
+            class={cn(
+              'pr-pick col-span-full col-start-1 row-span-2 row-start-1 grid h-auto grid-cols-subgrid grid-rows-subgrid whitespace-normal px-1.5 py-1 text-left font-normal',
+              LINES,
+            )}
             onClick={() => onPick()()}
           >
-            <PrSummary pr={props.pr} />
-            <span class="ml-auto text-muted-foreground">{icons.chevronRight()}</span>
+            <span class={cn('col-start-1', LINE_1)}>
+              <PrState pr={props.pr} />
+            </span>
+            <PrTitle pr={props.pr} class={cn('col-start-1', TITLE)} />
+            <span class="pr-chevron col-start-3 row-start-2 flex h-6 items-center text-muted-foreground">
+              {icons.chevronRight()}
+            </span>
           </Button>
-        )}
-      </Show>
-      <div class="pr-actions flex items-center gap-2">
-        <PrActions session={props.session} pr={props.pr} />
-      </div>
-    </li>
+          <div class={cn('relative col-start-2', ACTIONS)}>
+            <PrActions session={props.session} pr={props.pr} />
+          </div>
+        </li>
+      )}
+    </Show>
   );
 }
 
@@ -598,7 +639,7 @@ function PlainPrs(props: { session: Session }): JSX.Element {
       <Match when={view().kind === 'diff' && prOf((view() as { url: string }).url)}>
         {(pr) => (
           <>
-            <div class="pr-head flex flex-wrap items-center gap-2">
+            <div class="pr-head flex items-start gap-2">
               <Button
                 ref={focusWhen('back')}
                 variant="outline"
@@ -609,8 +650,11 @@ function PlainPrs(props: { session: Session }): JSX.Element {
               >
                 {icons.chevronLeft()}
               </Button>
-              <PrSummary pr={pr()} />
-              <div class="pr-actions flex basis-full items-center gap-2">
+              <span class="flex h-6 shrink-0 items-center gap-2">
+                <PrState pr={pr()} />
+              </span>
+              <PrTitle pr={pr()} class="flex-1 py-0.5" />
+              <div class="pr-actions ml-auto flex shrink-0 items-center gap-2">
                 <PrActions session={props.session} pr={pr()} />
               </div>
             </div>
