@@ -893,6 +893,8 @@ test("a plain card's PR preview remembers Viewed per PR and clears it when the f
     await expect(viewed(7, 'new.txt')).toBeChecked();
     await expect(count).toHaveText('2 / 5 viewed');
     await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'false');
+    // Once an unticked file's diff is drawn, the ticked one has had its chance to draw too.
+    await expect(fileRow(7, 'old.txt').locator('[data-line]').first()).toBeVisible({ timeout: 20_000 });
     await expect(fileRow(7, 'src/app.ts').locator('diffs-container')).toHaveCount(0);
 
     // Another PR of the card, with the same files, has its own ticks.

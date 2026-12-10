@@ -513,6 +513,23 @@ test('a tick is set, replaced and cleared per card, list and file, and an empty 
   assert.equal(withViewed(v, 'c1', BRANCH_LIST, 'g.txt', null), v);
 });
 
+test('a file, list or card named like an object property (constructor, __proto__) has no tick until ticked', () => {
+  const v = withViewed({}, 'c1', BRANCH_LIST, 'a', 'p');
+  for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+    assert.equal(viewedPrint(v, 'c1', BRANCH_LIST, name), null);
+    assert.equal(viewedPrint(v, name, BRANCH_LIST, 'a'), null);
+    assert.equal(viewedPrint(v, 'c1', name, 'a'), null);
+    // Clearing a tick that isn't there gives the same object back (no endless re-render).
+    assert.equal(withViewed(v, 'c1', BRANCH_LIST, name, null), v);
+  }
+  const ticked = withViewed(v, 'c1', BRANCH_LIST, 'constructor', 'q');
+  assert.equal(viewedPrint(ticked, 'c1', BRANCH_LIST, 'constructor'), 'q');
+  // Stored text can't write onto Object.prototype.
+  readViewed('{"__proto__":{"":{"polluted":"x"}},"c1":{"__proto__":{"a":"p"}}}');
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+  assert.equal(({} as Record<string, unknown>).a, undefined);
+});
+
 test('ticks of cards that are gone are dropped', () => {
   const v = withViewed(withViewed({}, 'c1', BRANCH_LIST, 'a', 'p'), 'c2', BRANCH_LIST, 'b', 'q');
   assert.deepEqual(pruneViewed(v, ['c2']), { c2: { [BRANCH_LIST]: { b: 'q' } } });

@@ -238,51 +238,54 @@ export function diffPrint(file: ChangedFile, section: DiffShape | undefined, ski
 export const isViewed = (stored: string | null, print: string | null): boolean =>
   stored !== null && (print === null || stored === print);
 
+// Own keys only: a file named `constructor` or `__proto__` must not read an inherited property.
+const own = <T>(o: Readonly<Record<string, T>> | undefined, key: string): T | undefined =>
+  o && Object.hasOwn(o, key) ? o[key] : undefined;
+
 export const viewedPrint = (v: Viewed, card: string, list: string, path: string): string | null =>
-  v[card]?.[list]?.[path] ?? null;
+  own(own(own(v, card), list), path) ?? null;
+
+// `o` with `key` set to `value`, or left out for undefined: built from entries, so a key
+// such as `__proto__` is an own property, never the prototype.
+function withKey<T>(o: Readonly<Record<string, T>> | undefined, key: string, value: T | undefined): Record<string, T> {
+  const rest = Object.entries(o ?? {}).filter(([k]) => k !== key);
+  return Object.fromEntries(value === undefined ? rest : [...rest, [key, value]]);
+}
+const isEmptyRecord = (o: object): boolean => Object.keys(o).length === 0;
 
 // `v` with the file's tick set to `print`, or cleared for null; an emptied list or card
 // is dropped, and nothing changed gives `v` back.
 export function withViewed(v: Viewed, card: string, list: string, path: string, print: string | null): Viewed {
   if (viewedPrint(v, card, list, path) === print) return v;
-  const files = { ...v[card]?.[list] };
-  if (print === null) delete files[path];
-  else files[path] = print;
-  const lists = { ...v[card] };
-  if (Object.keys(files).length) lists[list] = files;
-  else delete lists[list];
-  const next = { ...v };
-  if (Object.keys(lists).length) next[card] = lists;
-  else delete next[card];
-  return next;
+  const lists = own(v, card);
+  const files = withKey(own(lists, list), path, print ?? undefined);
+  const nextLists = withKey(lists, list, isEmptyRecord(files) ? undefined : files);
+  return withKey(v, card, isEmptyRecord(nextLists) ? undefined : nextLists);
 }
 
 // `v` without the cards not in `cardIds`; `v` itself when none is gone.
 export function pruneViewed(v: Viewed, cardIds: readonly string[]): Viewed {
-  const gone = Object.keys(v).filter((card) => !cardIds.includes(card));
-  if (!gone.length) return v;
-  const next = { ...v };
-  for (const card of gone) delete next[card];
-  return next;
+  const kept = Object.entries(v).filter(([card]) => cardIds.includes(card));
+  return kept.length === Object.keys(v).length ? v : Object.fromEntries(kept);
 }
 
 export function readViewed(text: string | null): Viewed {
-  const out: Record<string, Record<string, Record<string, string>>> = {};
   const all = parseJson(text);
-  if (!isRecord(all)) return out;
+  if (!isRecord(all)) return {};
+  const cards: [string, Record<string, Record<string, string>>][] = [];
   for (const [card, lists] of Object.entries(all)) {
     if (!isRecord(lists)) continue;
+    const kept: [string, Record<string, string>][] = [];
     for (const [list, files] of Object.entries(lists)) {
       if (!isRecord(files)) continue;
-      for (const [path, print] of Object.entries(files)) {
-        if (typeof print !== 'string' || !path || path.length > MAX_PATH) continue;
-        out[card] ??= {};
-        out[card][list] ??= {};
-        out[card][list][path] = print;
-      }
+      const ok = Object.entries(files).filter(
+        (e): e is [string, string] => typeof e[1] === 'string' && !!e[0] && e[0].length <= MAX_PATH,
+      );
+      if (ok.length) kept.push([list, Object.fromEntries(ok)]);
     }
+    if (kept.length) cards.push([card, Object.fromEntries(kept)]);
   }
-  return out;
+  return Object.fromEntries(cards);
 }
 
 export const writeViewed = (v: Viewed): string => JSON.stringify(v);
