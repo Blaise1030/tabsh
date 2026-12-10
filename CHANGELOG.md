@@ -1,5 +1,60 @@
 # Changelog
 
+## v1.15.0
+
+[compare changes](https://github.com/Blaise1030/tabsh/compare/v1.13.0...v1.15.0)
+
+### Features
+
+- **web:** Dictate into a UI card's message box with a mic button ([839176d5](https://github.com/Blaise1030/tabsh/commit/839176d5))
+- **web:** Dictate into a terminal with a mic beside scroll-to-bottom ([4bbe2668](https://github.com/Blaise1030/tabsh/commit/4bbe2668))
+- Attach a PR to any card with `tabsh pr add` ([55cc7976](https://github.com/Blaise1030/tabsh/commit/55cc7976))
+- **settings:** A Voice input shortcut, ⌥Space on a Mac and Ctrl+Alt+Space elsewhere ([fd7b32ba](https://github.com/Blaise1030/tabsh/commit/fd7b32ba))
+- **web:** Hold the voice shortcut to dictate into the focused card ([b649cb47](https://github.com/Blaise1030/tabsh/commit/b649cb47))
+- **git:** A side terminal's tabsh pr add attaches to its card ([881c9581](https://github.com/Blaise1030/tabsh/commit/881c9581))
+- **board:** A card shows a badge per PR, then +N ([46664f95](https://github.com/Blaise1030/tabsh/commit/46664f95))
+- **git:** The merge-state poll keeps every card's open PRs current ([c4992ca2](https://github.com/Blaise1030/tabsh/commit/c4992ca2))
+- **board:** PR badges show the PR number ([da4f7391](https://github.com/Blaise1030/tabsh/commit/da4f7391))
+- **panel:** Attach a PR in any card's Pull requests tab ([13d1ba1d](https://github.com/Blaise1030/tabsh/commit/13d1ba1d))
+- **git:** DELETE /api/sessions/{id}/prs detaches a PR from its card ([d5b0f0e6](https://github.com/Blaise1030/tabsh/commit/d5b0f0e6))
+- **cli:** Tabsh pr remove <url> detaches a PR from this terminal's card ([a0db35ad](https://github.com/Blaise1030/tabsh/commit/a0db35ad))
+- **panel:** A PR row's × detaches it from the card ([1a980c34](https://github.com/Blaise1030/tabsh/commit/1a980c34))
+- **web:** Rename a session from the command palette ([e8a1e3d2](https://github.com/Blaise1030/tabsh/commit/e8a1e3d2))
+- **board:** Rename a card from its menu ([ad6b357c](https://github.com/Blaise1030/tabsh/commit/ad6b357c))
+- **cli:** Tabsh setup tells agents to attach their PRs ([9712b36f](https://github.com/Blaise1030/tabsh/commit/9712b36f))
+- **panel:** Preview an attached PR's changes on a plain card ([d8a18754](https://github.com/Blaise1030/tabsh/commit/d8a18754))
+- **panel:** Plain cards show PR changes as one diff or a list; drop the attach field ([7f00dc6b](https://github.com/Blaise1030/tabsh/commit/7f00dc6b))
+- **panel:** PR actions as outline buttons: Pull request and trash ([c7c2a75a](https://github.com/Blaise1030/tabsh/commit/c7c2a75a))
+- **panel:** Split / Stacked toggle for the Pull requests tab's diffs ([b72fd8f7](https://github.com/Blaise1030/tabsh/commit/b72fd8f7))
+- **board:** Rows are two lines, with the details in a hovercard ([4cd275a0](https://github.com/Blaise1030/tabsh/commit/4cd275a0))
+- **panel:** PR actions on a second line, Back as a chevron ([2ae3dd49](https://github.com/Blaise1030/tabsh/commit/2ae3dd49))
+- **panel:** Icons on the Split ([ Stacked choices](https://github.com/Blaise1030/tabsh/commit/ Stacked choices))
+- **panel:** The PR row's link is GitHub's mark ([51cc8a9d](https://github.com/Blaise1030/tabsh/commit/51cc8a9d))
+- **git:** Read a held PR's description through gh pr view ([75cca11b](https://github.com/Blaise1030/tabsh/commit/75cca11b))
+- **panel:** Description ([ Files changed tabs show a PR's description](https://github.com/Blaise1030/tabsh/commit/ Files changed tabs show a PR's description))
+- **panel:** Collapse a changed file's diff and mark it Viewed ([7e6e3d52](https://github.com/Blaise1030/tabsh/commit/7e6e3d52))
+- **board:** A PR in a row's hovercard opens its Pull requests tab ([e3494409](https://github.com/Blaise1030/tabsh/commit/e3494409))
+- **board:** Open, rename or archive a card from its hovercard ([70bcd61e](https://github.com/Blaise1030/tabsh/commit/70bcd61e))
+- **board:** Open a row's hovercard with Space ([bc11dda0](https://github.com/Blaise1030/tabsh/commit/bc11dda0))
+- **panel:** A PR row puts its state and number on line 1, the title with GitHub and Detach on line 2 ([17044933](https://github.com/Blaise1030/tabsh/commit/17044933))
+- **panel:** Each changed file's header row has a muted background ([2264c485](https://github.com/Blaise1030/tabsh/commit/2264c485))
+- **panel:** Files changed start closed, with a gap and an Expand all / Collapse all button ([caae7903](https://github.com/Blaise1030/tabsh/commit/caae7903))
+
+### Fixes
+
+- **voice:** Closing the card being dictated into stops the recording ([e79adc37](https://github.com/Blaise1030/tabsh/commit/e79adc37))
+- **voice:** No control character from dictation reaches a terminal ([bbc60cfe](https://github.com/Blaise1030/tabsh/commit/bbc60cfe))
+- Attach only to hosts gh is logged in to, and review fixes ([21cedf48](https://github.com/Blaise1030/tabsh/commit/21cedf48))
+- **voice:** The shortcut leaves a dialog or the palette alone, and its terminal unit test dictates a line break ([a5ff6f79](https://github.com/Blaise1030/tabsh/commit/a5ff6f79))
+- **git:** View an open branch PR by URL when the branch view misses it, and test the poll's log ([89703072](https://github.com/Blaise1030/tabsh/commit/89703072))
+- **panel:** Keep Attach disabled and its reason per card, and review fixes ([e800aff3](https://github.com/Blaise1030/tabsh/commit/e800aff3))
+- **board:** PR badges read at 4.5:1 in dark themes ([69972871](https://github.com/Blaise1030/tabsh/commit/69972871))
+- **git:** List a PR's quoted paths by their real names, and pin capped_output's stderr error ([cc79e8a9](https://github.com/Blaise1030/tabsh/commit/cc79e8a9))
+- **panel:** An open file's chevron has no fill; Viewed demo and before/after shots ([c73e318b](https://github.com/Blaise1030/tabsh/commit/c73e318b))
+- **panel:** A file named like an object property can't loop the Viewed ticks ([a3db4382](https://github.com/Blaise1030/tabsh/commit/a3db4382))
+- **board:** Keep the board below the panel for the hovercard's PR click ([112eb3ba](https://github.com/Blaise1030/tabsh/commit/112eb3ba))
+- **board:** Even border on the selected row; icons on the hovercard's actions ([2e020881](https://github.com/Blaise1030/tabsh/commit/2e020881))
+
 ## v1.14.0
 
 [compare changes](https://github.com/Blaise1030/tabsh/compare/v1.13.0...v1.14.0)
