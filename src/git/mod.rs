@@ -24,6 +24,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/sessions/{id}/prs", post(attach_pr).delete(detach_pr))
         .route("/api/sessions/{id}/changes", get(changes))
         .route("/api/sessions/{id}/prs/changes", get(pr_changes))
+        .route("/api/sessions/{id}/prs/description", get(pr_description))
 }
 
 /// Throttled merge-state poll over every card holding a PR to view (F5.3):
@@ -666,6 +667,48 @@ fn pr_changes_blocking(
     id: &str,
     url: &str,
 ) -> Result<Json<serde_json::Value>, ApiErr> {
+    let (gh, url) = held_pr_for_gh(st, id, url)?;
+    let changes = ops::pr_diff(&gh, &url).map_err(|e| api_err(StatusCode::BAD_REQUEST, e.0))?;
+    Ok(Json(serde_json::json!({
+        "url": url,
+        "files": changes.files,
+        "truncated": changes.truncated,
+        "patch": changes.patch,
+        "skipped": changes.skipped,
+        "partial": changes.partial,
+    })))
+}
+
+/// The description of a PR card `id` holds at `url` (#403): `ops::pr_body`'s
+/// `gh pr view --json body -- <url>`, behind the same checks as `pr_changes`
+/// (`held_pr_for_gh`). Answers `{url, body}`; a `gh` failure is 400 with its
+/// own message. Reads only.
+async fn pr_description(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<AttachPr>,
+) -> Result<Json<serde_json::Value>, ApiErr> {
+    tokio::task::spawn_blocking(move || {
+        let (gh, url) = held_pr_for_gh(&st, &id, &q.url)?;
+        let body = ops::pr_body(&gh, &url).map_err(|e| api_err(StatusCode::BAD_REQUEST, e.0))?;
+        Ok(Json(serde_json::json!({ "url": url, "body": body })))
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+}
+
+/// The `gh` to run and the held URL to give it, for a route that reads a PR a
+/// card holds: `url` must be one card `id` holds (matched as detach matches
+/// it: exact, after one trailing `/` is dropped) else 404 "not attached to
+/// this card", and `gh` must be logged in to its host else 400, as attach
+/// checks: `gh` sends a GitHub Enterprise token to whatever host it is
+/// pointed at. Both are checked before `gh` views anything, and only the held
+/// URL is returned. A side terminal's id is its card's.
+fn held_pr_for_gh(
+    st: &AppState,
+    id: &str,
+    url: &str,
+) -> Result<(std::path::PathBuf, String), ApiErr> {
     let err = |e: rusqlite::Error| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     let asked = url.strip_suffix('/').unwrap_or(url);
     let held = {
@@ -697,16 +740,7 @@ fn pr_changes_blocking(
             "not a GitHub host gh is logged in to",
         ));
     }
-    let changes =
-        ops::pr_diff(&gh, &held.url).map_err(|e| api_err(StatusCode::BAD_REQUEST, e.0))?;
-    Ok(Json(serde_json::json!({
-        "url": held.url,
-        "files": changes.files,
-        "truncated": changes.truncated,
-        "patch": changes.patch,
-        "skipped": changes.skipped,
-        "partial": changes.partial,
-    })))
+    Ok((gh, held.url))
 }
 
 #[derive(Deserialize)]
@@ -3334,5 +3368,134 @@ mod tests {
         unsafe { std::env::remove_var("TABSH_GH") };
         assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
         assert_eq!(body["error"], "could not find pull request diff: HTTP 404");
+    }
+
+    /// A `gh` logged in to github.com only, whose `pr view --json body` of
+    /// `PR_7` prints a markdown body and of anything else fails as `gh` does.
+    /// Its argv is logged.
+    fn body_gh(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        fake_gh(
+            dir,
+            &format!(
+                "for last; do :; done\n\
+                 if [ \"$1\" = auth ] && [ \"$2\" = status ]; then [ \"$last\" = github.com ] && exit 0; echo \"not logged in to $last\" >&2; exit 1; fi\n\
+                 if [ \"$1\" = pr ] && [ \"$2\" = view ] && [ \"$4\" = body ] && [ \"$last\" = {PR_7} ]; then printf '%s\\n' '{{\"body\":\"# Why\\n\\n- one\"}}'; exit 0; fi\n\
+                 echo 'GraphQL: Could not resolve to a PullRequest' >&2\nexit 1"
+            ),
+        )
+    }
+
+    async fn pr_description(
+        st: &crate::AppState,
+        id: &str,
+        url: &str,
+    ) -> (StatusCode, serde_json::Value) {
+        let q: String = url
+            .bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect();
+        get_changes_at(st, &format!("/api/sessions/{id}/prs/description?url={q}")).await
+    }
+
+    /// #403: a held PR's description is the body `gh pr view --json body --
+    /// <url>` reports, run from one fixed argv; from a side terminal, or typed
+    /// with a trailing `/`, it is the card's PR.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn pr_description_route_answers_the_body_gh_reports_for_a_held_pr() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, log) = body_gh(&dir);
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let (card, side) = {
+            let db = st.db.lock().unwrap();
+            let card = store::insert_card(&db, &store::NewCard::default()).unwrap();
+            let side = store::insert_card(
+                &db,
+                &store::NewCard {
+                    parent: Some(&card.id),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            hold_pr(&db, &card.id, PR_7, "b7");
+            (card.id, side.id)
+        };
+        let (code, body) = pr_description(&st, &card, PR_7).await;
+        let (side_code, side_body) = pr_description(&st, &side, &format!("{PR_7}/")).await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(
+            body,
+            serde_json::json!({"url": PR_7, "body": "# Why\n\n- one"})
+        );
+        assert_eq!(side_code, StatusCode::OK, "{side_body}");
+        assert_eq!(side_body, body);
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            calls.contains(&format!("---\npr\nview\n--json\nbody\n--\n{PR_7}\n")),
+            "{calls}"
+        );
+    }
+
+    /// #403: a URL the card does not hold is 404 and a host `gh` is not logged
+    /// in to is 400, both before `gh pr view` runs.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn pr_description_route_refuses_a_url_not_held_or_a_host_gh_is_not_logged_in_to() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, log) = body_gh(&dir);
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let foreign = "https://ghe.example/o/r/pull/1";
+        let (a, b) = {
+            let db = st.db.lock().unwrap();
+            let a = store::insert_card(&db, &store::NewCard::default()).unwrap();
+            let b = store::insert_card(&db, &store::NewCard::default()).unwrap();
+            hold_pr(&db, &a.id, PR_8, "b8");
+            hold_pr(&db, &b.id, PR_7, "b7");
+            hold_pr(&db, &b.id, foreign, "b1");
+            (a.id, b.id)
+        };
+        let mut seen = Vec::new();
+        for not_held in [PR_7, "https://attacker.example/o/r/pull/8", "--help", ""] {
+            seen.push((not_held, pr_description(&st, &a, not_held).await));
+        }
+        let unlogged = log.exists();
+        let (code, body) = pr_description(&st, &b, foreign).await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        for (url, (code, body)) in seen {
+            assert_eq!(code, StatusCode::NOT_FOUND, "{url}: {body}");
+            assert_eq!(body["error"], "not attached to this card", "{url}");
+        }
+        assert!(!unlogged, "gh never ran for a URL the card does not hold");
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], "not a GitHub host gh is logged in to");
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(!calls.contains("view"), "gh pr view never ran: {calls}");
+    }
+
+    /// #403: a held PR `gh` cannot view is 400 with `gh`'s own message.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn pr_description_route_answers_gh_s_own_reason_when_it_cannot_view() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let (gh, _log) = body_gh(&dir);
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        hold_pr(&st.db.lock().unwrap(), &card.id, PR_8, "b8");
+        let (code, body) = pr_description(&st, &card.id, PR_8).await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], "GraphQL: Could not resolve to a PullRequest");
     }
 }
