@@ -252,3 +252,14 @@ export function showAgentIcons(agents: Iterable<string | undefined>): boolean {
   for (const a of agents) if (a) kinds.add(a);
   return kinds.size > 1;
 }
+
+// The statuses whose cards a layout folds away, given the folded headings
+// (`collapsed`): any of them in the list; in Focus only its groups (In
+// progress, Backlog, Archived), as its top has no heading; in columns only
+// Archived, which folds to a strip.
+const FOCUS_FOLDS: readonly Status[] = ['in_progress', 'backlog', 'archived'];
+export function foldedStatuses(layout: 'columns' | 'list' | 'focus', collapsed: readonly Status[]): Set<Status> {
+  const foldable = (s: Status) =>
+    layout === 'list' || (layout === 'focus' ? FOCUS_FOLDS.includes(s) : s === 'archived');
+  return new Set(collapsed.filter(foldable));
+}

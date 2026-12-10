@@ -32,7 +32,7 @@ import { syncSignal } from '../kit/sync-signal.ts';
 import { go } from '../nav/router.ts';
 import { closeSession, type Session } from '../sessions/store.ts';
 import { glyph, icons } from '../ui/icons.tsx';
-import { editCard, STATUS_GLYPH } from './card-menu.ts';
+import { cardEl, editCard, refocus, STATUS_GLYPH } from './card-menu.ts';
 import { createPr } from './create-pr.ts';
 import { STATUS_NAMES } from './glyph.ts';
 import { COLUMNS, type Status } from './model.ts';
@@ -45,20 +45,6 @@ const StatusGlyph = (props: { status: Status }): JSX.Element => (
     {glyph(props.status)}
   </i>
 );
-
-// The card on the board (a column's card or a list's row), as drawn now: a
-// move draws it again in its new column.
-const cardEl = (id: string): HTMLElement | null =>
-  document.querySelector<HTMLElement>(`#board .board-card[data-id="${CSS.escape(id)}"]`);
-
-// After a move, focus goes back to the card where it now is, unless something
-// else took it meanwhile (it is only lost while the card is drawn again).
-function refocus(id: string): void {
-  flush();
-  const active = document.activeElement;
-  if (active && active !== document.body && active.isConnected) return;
-  cardEl(id)?.focus({ preventScroll: true });
-}
 
 // The rows, for one card. `refocus`: a move focuses the card again (its own
 // menu's; the drawer's button keeps focus).

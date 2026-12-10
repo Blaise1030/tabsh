@@ -1466,6 +1466,9 @@ test("a row's hovercard opens, renames and archives its card", async ({ page, da
   expect(await actions.getByRole('button').allTextContents()).toEqual(['Open↵', 'Rename', 'Archive']);
   await expect(action('Open').locator('kbd')).toHaveText('↵');
   await expect(actions.locator('kbd')).toHaveCount(1);
+  // The ↵ is a hint, not Open's own shortcut: no aria-keyshortcuts for a
+  // screen reader to announce as the button's.
+  await expect(action('Open')).not.toHaveAttribute('aria-keyshortcuts');
 
   // 2. Open opens the session as a row click does, and the hovercard closes.
   await press('Open');
@@ -1500,6 +1503,151 @@ test("a row's hovercard opens, renames and archives its card", async ({ page, da
   await expect(col(page, 'backlog').locator('.board-card').filter({ hasText: 'Act on me' })).toBeVisible();
   await expect(col(page, 'archived').locator('.board-card')).toHaveCount(0);
   await expect.poll(status).toBe('backlog');
+});
+
+// Board rows: open the hovercard from the keyboard (#393). Focus alone never
+// opens it; Space does, as a dialog named by the card's title, with focus on
+// its first control. Esc, Tab past its last control and Shift+Tab before its
+// first each close it and put focus back on the row. Its Archive and Restore
+// put focus back on the card in its new place, as the card menu's do.
+test("Space opens a row's hovercard as a dialog, and focus comes back to the row", async ({
+  page,
+  daemon,
+  project,
+}) => {
+  test.setTimeout(60_000);
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  for (const name of ['Key me', 'Key next']) {
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers,
+      data: { name, command: 'true', cwd: project },
+    });
+    expect(made.status()).toBe(200);
+    await hook(page, daemon, ((await made.json()) as { id: string }).id, 'completed');
+  }
+  await openApp(page, daemon);
+  await boardAlone(page);
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toContainClass('list');
+  const row = card(page, 'Key me');
+  const next = card(page, 'Key next');
+  const hovercard = page.locator('.row-hovercard');
+  // Open, not closed and on its way out (the kit removes it a frame later).
+  const openHovercard = page.locator('.row-hovercard[data-open]');
+  const dialog = (name: string) => page.getByRole('dialog', { name, exact: true });
+  const action = (name: string) => dialog('Key me').getByRole('button', { name, exact: true });
+  // Nothing under the pointer: only the keyboard opens it here.
+  await page.mouse.move(1, 1);
+
+  // 1. Tab to the row: longer than the hover delay later, still no hovercard.
+  await col(page, 'completed').locator('.col-toggle').focus();
+  for (let i = 0; i < 10 && !(await row.evaluate((el) => el === document.activeElement)); i++) {
+    await page.keyboard.press('Tab');
+  }
+  await expect(row).toBeFocused();
+  await page.waitForTimeout(700);
+  await expect(hovercard).toHaveCount(0);
+
+  // 2. Space opens it for this row, as a non-modal dialog named by the title,
+  // with focus on its first control (Open). The board doesn't scroll.
+  const scrollTop = await page.locator('#board').evaluate((el) => el.scrollTop);
+  await page.keyboard.press('Space');
+  await expect(dialog('Key me')).toBeVisible();
+  await expect(openHovercard).toHaveCount(1);
+  await expect(dialog('Key me')).not.toHaveAttribute('aria-modal', 'true');
+  await expect(dialog('Key me').locator('.hc-title')).toHaveText('Key me');
+  await expect(action('Open')).toBeFocused();
+  expect(await page.locator('#board').evaluate((el) => el.scrollTop)).toBe(scrollTop);
+
+  // 3. Tab moves through its controls; Tab past the last closes it, with
+  // focus back on the row.
+  await page.keyboard.press('Tab');
+  await expect(action('Rename')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(action('Archive')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(openHovercard).toHaveCount(0);
+  await expect(row).toBeFocused();
+
+  // 4. Space again, then Shift+Tab from the first control: it closes, focus
+  // on the row.
+  await page.keyboard.press('Space');
+  await expect(action('Open')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(openHovercard).toHaveCount(0);
+  await expect(row).toBeFocused();
+
+  // 5. Space, then Esc: it closes, focus on the row.
+  await page.keyboard.press('Space');
+  await expect(action('Open')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(openHovercard).toHaveCount(0);
+  await expect(row).toBeFocused();
+
+  // 6. Tab on to the next row: no hovercard; Space opens that row's.
+  await page.keyboard.press('Tab');
+  await expect(next).toBeFocused();
+  await page.waitForTimeout(700);
+  await expect(hovercard).toHaveCount(0);
+  await page.keyboard.press('Space');
+  await expect(dialog('Key next')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(openHovercard).toHaveCount(0);
+  await expect(next).toBeFocused();
+
+  // 7. Its Archive puts focus on the card in Archived (opened first, so its
+  // rows show), and Restore on the card in Backlog, as the card menu's do.
+  const archivedToggle = col(page, 'archived').locator('.col-toggle');
+  await archivedToggle.click();
+  await expect(archivedToggle).toHaveAttribute('aria-expanded', 'true');
+  await row.focus();
+  await page.keyboard.press('Space');
+  await expect(action('Open')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(action('Archive')).toBeFocused();
+  await page.keyboard.press('Enter');
+  const archived = col(page, 'archived').locator('.board-card').filter({ hasText: 'Key me' });
+  await expect(archived).toBeVisible();
+  await expect(archived).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(action('Open')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(action('Restore')).toBeFocused();
+  await page.keyboard.press('Enter');
+  const restored = col(page, 'backlog').locator('.board-card').filter({ hasText: 'Key me' });
+  await expect(restored).toBeVisible();
+  await expect(restored).toBeFocused();
+});
+
+// F1.7: agent icons count only the cards the board shows. A card in a folded
+// group isn't shown, so its agent doesn't count.
+test("a folded group's cards don't count toward showing agent icons", async ({ page, daemon, project }) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  for (const [name, command, status] of [
+    ['Agent one', 'true', 'backlog'],
+    ['Agent two', 'touch other', 'archived'],
+  ]) {
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers,
+      data: { prompt: name, command, resume: command, cwd: project },
+    });
+    expect(made.status()).toBe(200);
+    await hook(page, daemon, ((await made.json()) as { id: string }).id, status);
+  }
+  await openApp(page, daemon);
+  await boardAlone(page);
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toContainClass('list');
+  // Archived starts folded: one agent type shows, so no row has an icon.
+  await expect(col(page, 'archived').locator('.col-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await expect(card(page, 'Agent one')).toBeVisible();
+  await expect(page.locator('#board .board-row .card-agent')).toHaveCount(0);
+  // Opened, both agent types show, and so do their icons.
+  await openArchived(page);
+  await expect(card(page, 'Agent one').locator('.card-agent')).toBeVisible();
+  await expect(card(page, 'Agent two').locator('.card-agent')).toBeVisible();
 });
 
 test("a card made from In progress's + starts its agent at once", async ({ page, daemon, project }) => {

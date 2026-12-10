@@ -7,7 +7,10 @@
 // adds what the kit doesn't: closing at once when the board scrolls, a drag
 // starts or the card menu opens (from the pointer or Shift+F10; board.spec.ts
 // checks it), and staying shut while that menu is open. Focus on a row never
-// opens it. A touch screen never hovers, so it never opens there. Everything
+// opens it; Space on a focused row does, with focus on its first control. It
+// is a non-modal dialog named by the card's title: Tab moves through it, and
+// Esc, Tab past its end or Shift+Tab before its start close it with focus
+// back on the row. A touch screen never hovers, so it never opens there. Everything
 // a row leaves out shows here: the status, project, full title and notes,
 // folder, branch, agent, PRs and tags. Names and notes are user text: child
 // strings only. It ends with the card menu's Open, Rename and Archive
@@ -17,20 +20,58 @@ import { createEffect, createMemo, For, onCleanup, Show } from 'solid-js';
 import { Button } from '../kit/button.tsx';
 import { createHoverCardController, HoverCard, HoverCardContent } from '../kit/hover-card.tsx';
 import { Kbd } from '../kit/kbd.tsx';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { cn } from '../kit/utils.ts';
 import type { Place } from '../nav/place.ts';
 import { go } from '../nav/router.ts';
 import type { Session } from '../sessions/store.ts';
 import { tagBadge } from '../sessions/tags.tsx';
 import { providerIcon } from '../ui/icons.tsx';
-import { cardMenuOpen } from './card-menu.ts';
+import { cardEl, cardMenuOpen, refocus } from './card-menu.ts';
 import { STATUS_NAMES } from './glyph.ts';
-import { displayTitle, projectOf, shortPath, since } from './model.ts';
+import { displayTitle, projectOf, type Status, shortPath, since } from './model.ts';
 import { moveCard } from './status.ts';
 import { now, PrBadges, ProjectBadge, STATUS_TEXT, StatusGlyph } from './view.tsx';
 
 // The rows' controller: each row is a trigger for it.
 export const rowHover = createHoverCardController<Session>();
+
+// The card it shows, for its label (the kit hands the payload only to its
+// children).
+const [shown, setShown] = syncSignal<Session | undefined>(undefined);
+
+// What Tab reaches in it, in order.
+const tabbables = (el: HTMLElement): HTMLElement[] =>
+  [...el.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter(
+    (c) => c.getClientRects().length > 0,
+  );
+
+// Space on a row (CardFrame): opens it against the row, then moves focus to
+// its first control once it's on the page.
+export function openRowHovercard(s: Session, row: HTMLElement): void {
+  void rowHover.open({ payload: s, anchor: row });
+  let frames = 0;
+  const focusFirst = () => {
+    const content = document.querySelector<HTMLElement>('.row-hovercard[data-open]');
+    const first = content && shown() === s ? tabbables(content)[0] : undefined;
+    if (first) first.focus({ preventScroll: true });
+    else if (rowHover.isOpen() && ++frames < 30) requestAnimationFrame(focusFirst);
+  };
+  requestAnimationFrame(focusFirst);
+}
+
+// Tab past its last control, or Shift+Tab before its first, closes it and
+// puts focus back on its row, as Esc does.
+function onTab(e: KeyboardEvent): void {
+  const s = shown();
+  if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey || !s) return;
+  const all = tabbables(e.currentTarget as HTMLElement);
+  const edge = e.shiftKey ? all[0] : all[all.length - 1];
+  if (edge && document.activeElement !== edge) return;
+  e.preventDefault();
+  rowHover.close();
+  cardEl(s.id)?.focus({ preventScroll: true });
+}
 
 const NOTE = 'm-0 text-[.75rem] wrap-anywhere whitespace-pre-wrap';
 
@@ -116,8 +157,10 @@ function RowDetails(props: { session: Session }): JSX.Element {
 }
 
 // Its last row: what a row's click and the card menu do (move-menu.tsx), and
-// each closes it first. Open shows ↵, as Enter on a row opens it; the menu's
-// rows show no key, so Rename and Archive (Restore, to Backlog) show none.
+// each closes it first. Open shows ↵ as a hint, as Enter on a row opens it
+// (not as Open's own shortcut, so no aria-keyshortcuts); the menu's rows show
+// no key, so Rename and Archive (Restore, to Backlog) show none. Archive and
+// Restore focus the card again in its new place, as the menu's do.
 function RowActions(props: { session: Session }): JSX.Element {
   const s = props.session;
   const archived = () => s.card().status === 'archived';
@@ -125,15 +168,19 @@ function RowActions(props: { session: Session }): JSX.Element {
     rowHover.close();
     fn();
   };
+  // Focus goes to the row first, as the menu's close sends it there. Archive
+  // draws the card in its new place at once, so focus follows it there then,
+  // before the hovercard leaves the page: focus lost by then would go back
+  // to the row's old neighbour.
+  const moveTo = (status: Status) => {
+    cardEl(s.id)?.focus({ preventScroll: true });
+    const moving = moveCard(s, status);
+    refocus(s.id);
+    void moving.then((moved) => moved && refocus(s.id));
+  };
   return (
     <div class="hc-actions flex items-center gap-1 border-t pt-2">
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label="Open"
-        aria-keyshortcuts="Enter"
-        onClick={act(() => go({ tab: s.id, drawer: true }))}
-      >
+      <Button variant="ghost" size="sm" aria-label="Open" onClick={act(() => go({ tab: s.id, drawer: true }))}>
         Open
         <Kbd aria-hidden="true">↵</Kbd>
       </Button>
@@ -144,7 +191,7 @@ function RowActions(props: { session: Session }): JSX.Element {
         variant="ghost"
         size="sm"
         class="ml-auto"
-        onClick={act(() => void moveCard(s, archived() ? 'backlog' : 'archived'))}
+        onClick={act(() => moveTo(archived() ? 'backlog' : 'archived'))}
       >
         {archived() ? 'Restore' : 'Archive'}
       </Button>
@@ -174,9 +221,25 @@ export function RowHovercardHost(): JSX.Element {
     if (open && rowHover.isOpen()) rowHover.close();
   });
   return (
-    // Rows hand it only their hover (CardFrame): focus never opens it.
-    <HoverCard controller={rowHover} delay={400} closeDelay={120} disabled={cardMenuOpen()}>
-      <HoverCardContent class="row-hovercard w-90 max-w-[calc(100vw-1rem)]" side="bottom" align="start">
+    // Rows hand it only their hover (CardFrame), and an open from focus is
+    // cancelled too: focus never opens it. Space does (openRowHovercard).
+    // It's a non-modal dialog named by the card's title.
+    <HoverCard
+      controller={rowHover}
+      delay={400}
+      closeDelay={120}
+      disabled={cardMenuOpen()}
+      onOpenChange={(open, details) => open && details.reason === 'trigger-focus' && details.cancel()}
+      onPayloadChange={(payload) => setShown(payload as Session | undefined)}
+    >
+      <HoverCardContent
+        class="row-hovercard w-90 max-w-[calc(100vw-1rem)]"
+        side="bottom"
+        align="start"
+        role="dialog"
+        aria-label={shown() ? displayTitle(shown()!.name()) : undefined}
+        onKeyDown={onTab}
+      >
         {(state: { payload: unknown }) => (
           <Show when={state.payload as Session | undefined} keyed>
             {(s) => (

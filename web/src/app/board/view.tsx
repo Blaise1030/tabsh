@@ -49,6 +49,7 @@ import {
   displayTitle,
   dropOrder,
   focusRegions,
+  foldedStatuses,
   group,
   prMark,
   projectInitials,
@@ -62,7 +63,7 @@ import {
 } from './model.ts';
 import { MotionLayer } from './motion-layer.tsx';
 import { matches } from './query.ts';
-import { rowHover } from './row-hovercard.tsx';
+import { openRowHovercard, rowHover } from './row-hovercard.tsx';
 import { isOpenCard } from './selected.ts';
 import { setStatus } from './status.ts';
 import { PR_BADGE } from './worktree.ts';
@@ -340,6 +341,12 @@ function CardFrame(props: {
         if (e.target !== el) return;
         if (e.key === 'Enter') {
           el.click();
+          return;
+        }
+        // Space on a row opens its hovercard, focus in it (row-hovercard.tsx).
+        if (props.item && e.key === ' ' && !(e.shiftKey || e.altKey || e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          openRowHovercard(s, el);
           return;
         }
         if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
@@ -1106,7 +1113,11 @@ export function Board(): JSX.Element {
     return Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map((x) => x.s)])) as Columns;
   });
   const places = createMemo(() => focusRegions(kept()));
-  agentIcons = createMemo(() => showAgentIcons(kept().map((x) => x.card.agent ?? undefined)));
+  // Agent icons count only the cards on show: not those in a folded group.
+  agentIcons = createMemo(() => {
+    const folded = foldedStatuses(shape(), collapsed());
+    return showAgentIcons(kept().flatMap((x) => (folded.has(x.card.status) ? [] : [x.card.agent ?? undefined])));
+  });
   // Its parts: the setup screen, Focus, or its columns (keyed by layout too,
   // so switching layouts redraws them).
   const parts = () =>
