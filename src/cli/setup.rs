@@ -54,6 +54,15 @@ mod tests {
             "the instructions point the agent at handing work off as cards"
         );
 
+        assert!(
+            g.contains("'/opt/my tabsh/tabsh' pr add <url>"),
+            "the guide tells the agent to attach the PR it opens or finds to its card"
+        );
+        assert!(
+            g.contains("open or find a pull request for the user's task, attach it"),
+            "the persistent instruction covers attaching PRs, not only the contract table"
+        );
+
         // Test that paths with single quotes are escaped correctly for shell
         let g_quoted = guide("/opt/it's/tabsh", "http://127.0.0.1:7681");
         assert!(g_quoted.contains("'/opt/it'\\''s/tabsh' status in_progress --hook"));
