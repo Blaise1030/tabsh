@@ -4,6 +4,7 @@
 // open tab. Pure: no DOM.
 
 import type { PanelKind, Place } from '../nav/place.ts';
+import type { DiffLayout } from '../settings/schema.ts';
 
 // One tab.
 export type PanelItem =
@@ -69,6 +70,13 @@ export const NO_PRS_HINT =
 
 // The control that leaves a PR's changes for the list of PRs.
 export const BACK_LABEL = 'Back to pull requests';
+
+// Split needs room for two columns of code: under this width (of the diff area, not
+// the window) diffs draw Stacked, and the Split choice waits, kept, until it is wider.
+export const SPLIT_MIN_WIDTH = 640;
+export const SPLIT_NARROW_HINT = 'Split needs a wider panel';
+export const diffStyleFor = (layout: DiffLayout, width: number): DiffLayout =>
+  layout === 'split' && width >= SPLIT_MIN_WIDTH ? 'split' : 'unified';
 
 // The name of a PR's list of changed files.
 export const prFilesLabel = (pr: { number: number }): string => `Changed files in #${pr.number}`;

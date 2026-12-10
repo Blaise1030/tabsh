@@ -17,6 +17,10 @@ export type BoardLayout = (typeof BOARD_LAYOUTS)[number];
 export function nextLayout(layout: BoardLayout): BoardLayout {
   return BOARD_LAYOUTS[(BOARD_LAYOUTS.indexOf(layout) + 1) % BOARD_LAYOUTS.length];
 }
+// How the Pull requests tab draws a file's diff: Stacked (one column, `unified`, as
+// @pierre/diffs names it) or Split (old and new side by side).
+export const DIFF_LAYOUTS = ['unified', 'split'] as const;
+export type DiffLayout = (typeof DIFF_LAYOUTS)[number];
 // A coding agent the New card dialog starts: `command` with `{prompt}` for
 // the card's first prompt, and `resume`, typed after tabsh restarts, with
 // `{session}` for the conversation ('' for none). `{session}` in `command`
@@ -148,6 +152,7 @@ export interface Settings {
   panelWidth: number; // the panel beside the agent, as a share of the drawer's content width
   panelOpen: boolean; // the panel may show beside the agent (800px and wider); the Panel button toggles it. On by default
   drawerWidth: number; // the board's drawer, as a share of the page's width
+  diffLayout: DiffLayout; // the Pull requests tab's diffs, Stacked by default; every card and browser
   tabGrouping: TabGrouping;
   keyPalette: string;
   keyNextTab: string;
@@ -183,6 +188,7 @@ export function defaults(isMac: boolean): Settings {
     panelWidth: PANEL_WIDTH.default,
     panelOpen: true,
     drawerWidth: 0.5,
+    diffLayout: 'unified',
     tabGrouping: 'none',
     keyPalette: keys.keyPalette.presets[0],
     keyNextTab: keys.keyNextTab.presets[0],
@@ -265,6 +271,7 @@ export function cleanSettings(stored: Record<string, unknown>, isMac: boolean): 
       typeof stored.drawerWidth === 'number' && stored.drawerWidth >= 0.25 && stored.drawerWidth <= 0.85
         ? stored.drawerWidth
         : d.drawerWidth,
+    diffLayout: DIFF_LAYOUTS.find((l) => l === stored.diffLayout) ?? d.diffLayout,
     tabGrouping: TAB_GROUPINGS.find((g) => g === stored.tabGrouping) ?? d.tabGrouping,
     keyPalette: key('keyPalette'),
     keyNextTab: key('keyNextTab'),

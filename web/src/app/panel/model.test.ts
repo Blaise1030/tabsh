@@ -8,6 +8,7 @@ import {
   createRegistry,
   detachLabel,
   detachPath,
+  diffStyleFor,
   dropPath,
   explorerItems,
   fileItems,
@@ -28,6 +29,8 @@ import {
   readStored,
   reconcile,
   renamePath,
+  SPLIT_MIN_WIDTH,
+  SPLIT_NARROW_HINT,
   skippedNote,
   statusLabel,
   tabLabels,
@@ -36,6 +39,17 @@ import {
   withOpen,
   writeStored,
 } from './model.ts';
+
+test('Split draws two columns only where the diff area is 640px or wider; elsewhere, and for Stacked, one', () => {
+  assert.equal(SPLIT_MIN_WIDTH, 640);
+  assert.equal(diffStyleFor('split', 640), 'split');
+  assert.equal(diffStyleFor('split', 1200), 'split');
+  assert.equal(diffStyleFor('split', 639), 'unified');
+  assert.equal(diffStyleFor('split', 0), 'unified'); // a hidden tab measures 0
+  assert.equal(diffStyleFor('unified', 1200), 'unified');
+  assert.equal(diffStyleFor('unified', 300), 'unified');
+  assert.match(SPLIT_NARROW_HINT, /wider/);
+});
 
 test('the side terminals of a card are its terminal tabs, in order, keyed by id', () => {
   const items = termItems(['b', 'a']);

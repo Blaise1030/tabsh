@@ -11,15 +11,18 @@
 // PRs here, and has no files of its own to list.
 
 import { Dynamic, type JSX } from '@solidjs/web';
-import { createEffect, createMemo, For, Match, Show, Switch } from 'solid-js';
+import { createEffect, createMemo, For, Match, onCleanup, Show, Switch } from 'solid-js';
 import { createPr, creatingPr } from '../board/create-pr.ts';
 import { canCreatePr, PR_BADGE, prBadge } from '../board/worktree.ts';
 import { ApiError, api } from '../daemon/client.ts';
 import { openInPane } from '../files/open.tsx';
 import { Button, buttonVariants } from '../kit/button.tsx';
+import { SegmentedControl, SegmentedControlItem } from '../kit/segmented-control.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { cn } from '../kit/utils.ts';
 import { active, type CardPr, type Session } from '../sessions/store.ts';
+import type { DiffLayout } from '../settings/schema.ts';
+import { current, onSaved, saveSetting } from '../settings/settings.ts';
 import { icons } from '../ui/icons.tsx';
 import { detachError, detaching, detachPr } from './detach-pr.ts';
 import type { Section } from './diffs.tsx';
@@ -30,6 +33,7 @@ import {
   changeFile,
   changeNote,
   detachLabel,
+  diffStyleFor,
   NO_PRS_HINT,
   openLabel,
   type PrChanges,
@@ -39,6 +43,7 @@ import {
   previewsPrs,
   prFilesLabel,
   type SkipReason,
+  SPLIT_NARROW_HINT,
   skippedNote,
   statusLabel,
   unlisted,
@@ -94,8 +99,12 @@ function loadDiffs(): void {
   );
 }
 
+// The Split / Stacked choice, the `diffLayout` setting: the same on every card and browser.
+const [layout, setLayout] = syncSignal<DiffLayout>(current.saved.diffLayout);
+onSaved((s) => setLayout(s.diffLayout));
+
 // One changed file: its status, path (and a rename's old one), the reason it has no lines,
-// and its diff. With a `root` (a worktree card's own changes) it opens the file in a File
+// and its diff, drawn in `diffStyle`. With a `root` (a worktree card's own changes) it opens the file in a File
 // tab, but for a deleted file; with none (a PR's, whose repo may not be on this disk) it
 // opens nothing.
 function ChangeRow(props: {
@@ -104,6 +113,7 @@ function ChangeRow(props: {
   file: ChangedFile;
   section: Section | undefined;
   skipped: SkipReason | undefined;
+  diffStyle: DiffLayout;
 }): JSX.Element {
   const path = () => (props.root === null ? null : changeFile(props.root, props.file));
   const struck = () => props.file.status === 'D';
@@ -141,14 +151,18 @@ function ChangeRow(props: {
         {(reason) => <p class="change-skipped m-0 px-2 pb-1 text-muted-foreground text-xs">{skippedNote(reason())}</p>}
       </Show>
       <Show when={props.section}>
-        {(section) => <Show when={diffs()}>{(m) => <Dynamic component={m().DiffBody} section={section()} />}</Show>}
+        {(section) => (
+          <Show when={diffs()}>
+            {(m) => <Dynamic component={m().DiffBody} section={section()} diffStyle={props.diffStyle} />}
+          </Show>
+        )}
       </Show>
     </li>
   );
 }
 
 // A list of changed files, each with its diff from `patch` and the reason it has none,
-// then how many more the daemon did not list. Shared by a worktree card's own changes
+// under the Split / Stacked control, then how many more the daemon did not list. Shared by a worktree card's own changes
 // and a PR's preview.
 function FileList(props: {
   session: Session;
@@ -164,6 +178,14 @@ function FileList(props: {
   });
   // The files the patch has no lines for, by path, with the reason.
   const skippedBy = createMemo(() => new Map(props.data.skipped.map((s) => [s.path, s.reason])));
+  // The list's width, so a narrow panel draws Stacked whatever was chosen.
+  const [width, setWidth] = syncSignal(0);
+  const sized = new ResizeObserver((entries) => {
+    for (const e of entries) setWidth(e.contentRect.width);
+  });
+  onCleanup(() => sized.disconnect());
+  const diffStyle = createMemo(() => diffStyleFor(layout(), width()));
+  const fits = () => diffStyleFor('split', width()) === 'split';
   createEffect(
     () => !!props.data.patch,
     (has) => {
@@ -171,8 +193,35 @@ function FileList(props: {
     },
   );
   return (
-    <>
+    <div ref={(el: HTMLDivElement) => sized.observe(el)} class="flex flex-col gap-2">
       <Show when={props.data.files.length} fallback={<p class={`${LABEL} m-0`}>No changes yet</p>}>
+        <div class="flex flex-wrap items-center gap-2">
+          <SegmentedControl
+            aria-label="Diff layout"
+            class="text-xs"
+            title={fits() ? undefined : SPLIT_NARROW_HINT}
+            value={diffStyle()}
+            onValueChange={(value: string | null) => {
+              if (value === 'split' || value === 'unified') saveSetting('diffLayout', value);
+            }}
+          >
+            <SegmentedControlItem
+              value="split"
+              class="gap-1 px-2 py-0.5 [&_svg]:size-3.5 [&_svg]:shrink-0"
+              disabled={!fits()}
+            >
+              {icons.splitView()}
+              Split
+            </SegmentedControlItem>
+            <SegmentedControlItem value="unified" class="gap-1 px-2 py-0.5 [&_svg]:size-3.5 [&_svg]:shrink-0">
+              {icons.stackedView()}
+              Stacked
+            </SegmentedControlItem>
+          </SegmentedControl>
+          <Show when={layout() === 'split' && !fits()}>
+            <span class={`${LABEL} diff-layout-hint`}>{SPLIT_NARROW_HINT}</span>
+          </Show>
+        </div>
         <ul aria-label={props.label} class="m-0 flex list-none flex-col p-0">
           <For each={props.data.files}>
             {(file) => (
@@ -182,13 +231,14 @@ function FileList(props: {
                 file={file}
                 section={sections().get(file.path)}
                 skipped={skippedBy().get(file.path)}
+                diffStyle={diffStyle()}
               />
             )}
           </For>
         </ul>
       </Show>
       <Show when={unlisted(props.data.truncated)}>{(text) => <p class={`${LABEL} m-0`}>{text()}</p>}</Show>
-    </>
+    </div>
   );
 }
 
