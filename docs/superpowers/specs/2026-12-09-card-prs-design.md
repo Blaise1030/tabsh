@@ -42,7 +42,7 @@ Acceptance criteria:
 
 Acceptance criteria:
 - F3.1: Given a card holding PRs, when its Pull requests tab shows, then each PR is one row in added order: its state badge, `#<number>`, its title (omitted when empty), and an "Open pull request" link to its URL in a new tab.
-- F3.2: Given a card holding 1 to 3 PRs, then the board card shows one state badge per PR, each linking to its PR, in added order.
+- F3.2: Given a card holding 1 to 3 PRs, then the board card shows one badge per PR, each reading `#<number> <State>` (e.g. `#376 Open`) and linking to its PR, in added order.
 - F3.3: Given a card holding more than 3 PRs, then the board card shows the first 3 badges and a "+N" mark, N being the rest, whose title lists their numbers.
 - F3.4: The panel tab's label is `#<number>` for one PR, `<count> PRs` for two or more, and "Pull requests" for none (today: "Pull request" / `#<number>`).
 - F3.5: Given a worktree card holding PRs, then the tab still shows its Branch line and changed-files list below the PR rows, as today.
@@ -61,7 +61,7 @@ Acceptance criteria:
 The merge-state poll runs as today: at daemon startup and on each session sync (`GET /api/sessions`, which every open page makes), at most once per card per 5 minutes (`MERGE_CLEANUP_THROTTLE`). The throttle stays per card and covers all of that card's PRs.
 
 Acceptance criteria:
-- F5.1: Given a plain card holding an open PR, when that PR is merged on GitHub, then on the next poll of that card that its throttle allows, the PR's state becomes `merged`, a `pr` event carries it, and the badge reads Merged.
+- F5.1: Given a plain card holding an open PR, when that PR is merged on GitHub, then on the next poll of that card that its throttle allows, the PR's state becomes `merged`, a `pr` event carries it, and the badge reads `#<number> Merged`.
 - F5.2: Given the same for a closed PR, then its state becomes `closed`.
 - F5.3: The poll views a PR only when its stored state is `open`, or when it is a worktree card's branch PR (F6.3) and the card still has its worktree, so a kept worktree is retried as today. A view refreshes the row's state, title and head. Any other merged or closed PR is refreshed only by attaching it again (F1.3).
 - F5.5: The poll and merge cleanup only update rows that already exist; only attach (F1, F2) and Create PR (F6.1) add a row. Given a PR detached, or its card deleted, while the poll's `gh` call runs, then afterwards the row is still gone.

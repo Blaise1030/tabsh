@@ -15,6 +15,14 @@ export function setName(s: Session, name: string, save = true): void {
   if (save) api('PATCH', `/${s.id}`, { name, auto: true }).catch(() => {});
 }
 
+// The user's own name for a tab: saved pinned, so the shell's title no
+// longer replaces it.
+export function renameSession(s: Session, name: string): void {
+  s.pinned = true;
+  setName(s, name, false);
+  api('PATCH', `/${s.id}`, { name }).catch(() => {});
+}
+
 // Fade whichever edge has tabs hidden beyond it.
 export function updateFades(): void {
   const el = strip();
