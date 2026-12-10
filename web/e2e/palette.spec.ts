@@ -161,6 +161,56 @@ test.describe('sessions in the palette', () => {
     }
   });
 
+  // A user rename: the tab shows it at once, and the daemon keeps it pinned,
+  // so the shell's title no longer replaces it.
+  test('Rename session… renames the open tab and pins the name', async ({ page, daemon }) => {
+    await openApp(page, daemon);
+    const res = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+      data: {},
+    });
+    const { id, pinned } = (await res.json()) as { id: string; pinned: boolean };
+    expect(pinned).toBe(false);
+    await expect.poll(() => page.locator(`#tabs .tab:not(.mirror)`).count()).toBeGreaterThan(1);
+    const url = new URL(page.url());
+    url.searchParams.set('tab', id);
+    await page.goto(url.toString());
+    await expect.poll(() => urlTab(page)).toBe(id);
+
+    await openPaletteWithKeys(page);
+    await page.locator('#palette-input').fill('rename');
+    await expect(active(page)).toHaveAttribute('data-filter', 'Rename session…');
+    await page.keyboard.press('Enter');
+    // A blank name is refused, and nothing is saved.
+    await page.locator('#palette-input').fill('   ');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#palette-input')).toHaveAttribute('placeholder', /name can’t be empty/);
+    await page.locator('#palette-input').fill('  my renamed session ');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => paletteOpen(page)).toBe(false);
+
+    await expect(page.locator('#tabs .tab:not(.mirror)[aria-selected="true"] .tab-name')).toHaveText(
+      'my renamed session',
+    );
+    const list = async () =>
+      (
+        (await (
+          await page.request.get(`${daemon.baseUrl}/api/sessions`, {
+            headers: { Authorization: `Bearer ${daemon.token}` },
+          })
+        ).json()) as { id: string; name: string; pinned: boolean }[]
+      ).find((s) => s.id === id);
+    await expect.poll(async () => (await list())?.name).toBe('my renamed session');
+    expect((await list())?.pinned).toBe(true);
+    // A shell title, as another window would send it, leaves the name alone.
+    const title = await page.request.patch(`${daemon.baseUrl}/api/sessions/${id}`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+      data: { name: '~/elsewhere', auto: true },
+    });
+    expect(title.status()).toBe(204);
+    expect((await list())?.name).toBe('my renamed session');
+  });
+
   test('on the board, going to a session opens its card in the drawer', async ({ page, daemon }) => {
     await openApp(page, daemon);
     const login = await namedSession(page, daemon, 'fix login bug');
