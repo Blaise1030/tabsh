@@ -910,6 +910,10 @@ const fileButton = (page: Page, file: string) => changeRow(page, file).getByRole
 const diffLine = (row: Locator, type: 'change-addition' | 'change-deletion') =>
   row.locator(`[data-line][data-line-type="${type}"]`);
 
+// Files start closed (#416): a test that reads diffs opens them all first, once the list shows.
+const expandAll = (page: Page) =>
+  prBody(page).getByRole('button', { name: 'Expand all files', exact: true }).click({ timeout: 20_000 });
+
 test('F6.3, F6.4: the tab lists what the branch changed with a status each and its diff, and a name opens its File tab but a deleted one does not', async ({
   page,
 }) => {
@@ -931,6 +935,7 @@ test('F6.3, F6.4: the tab lists what the branch changed with a status each and i
     writeFileSync(path.join(wtOf(daemon, id), 'f.txt'), 'hello\nedited\n');
     symlinkSync('/etc/hosts', path.join(wtOf(daemon, id), 'ln.txt'));
     await pickPanelEntry(page, 'Pull requests');
+    await expandAll(page);
 
     // Each tracked file shows what changed (F1.1): the removed line and the added ones.
     // The first diff waits for the lazy chunk, its parse and its render on a cold page.
@@ -1037,6 +1042,7 @@ test('F4.4: the diff view loads when the Pull request tab is selected, not befor
     await Promise.all(reading);
     expect(holders).toEqual([]);
     await pickPanelEntry(page, 'Pull requests');
+    await expandAll(page);
     await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toBeVisible({ timeout: 20_000 });
     await Promise.all(reading);
     expect(holders.length).toBeGreaterThan(0);
@@ -1052,6 +1058,7 @@ test('F1.3: Refresh redraws a file whose diff was already shown', async ({ page 
     const wt = wtOf(daemon, id);
     changeWorktree(wt);
     await pickPanelEntry(page, 'Pull requests');
+    await expandAll(page);
     await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
     writeFileSync(path.join(wt, 'f.txt'), 'hi\nedited again\nand more\n');
     await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
@@ -1071,6 +1078,7 @@ test("a file's chevron collapses its diff, and Viewed collapses it, is counted, 
     writeFileSync(path.join(wt, 'f.txt'), 'hi\nedited\n');
     writeFileSync(path.join(wt, 'b.txt'), 'bee\n');
     await pickPanelEntry(page, 'Pull requests');
+    await expandAll(page);
     await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
     await expect(diffLine(changeRow(page, 'b.txt'), 'change-addition')).toHaveText('bee');
     const chevron = (file: string) => changeRow(page, file).getByRole('button', { name: `Diff of ${file}`, exact: true });
@@ -1095,13 +1103,16 @@ test("a file's chevron collapses its diff, and Viewed collapses it, is counted, 
     // Collapsing alone marks nothing viewed.
     await expect(count).toHaveText('0 / 2 viewed');
 
-    // Viewed collapses the file and counts it; unticking shows it again.
+    // Viewed collapses the file and counts it; unticking leaves it closed (#416), and its
+    // chevron shows it again.
     await viewed('b.txt').check();
     await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
     await expect(drawn('b.txt')).toHaveCount(0);
     await expect(count).toHaveText('1 / 2 viewed');
     await viewed('b.txt').uncheck();
-    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('b.txt')).toHaveCount(0);
+    await chevron('b.txt').click();
     await expect(diffLine(changeRow(page, 'b.txt'), 'change-addition')).toHaveText('bee');
     await expect(count).toHaveText('0 / 2 viewed');
     await viewed('f.txt').check();
@@ -1123,12 +1134,13 @@ test("a file's chevron collapses its diff, and Viewed collapses it, is counted, 
     await expect(drawn('f.txt')).toHaveCount(0);
     await expect(drawn('b.txt')).toHaveCount(0);
 
-    // A new edit to f.txt: after Refresh it is no longer ticked and is shown; b.txt,
-    // whose diff is the same, stays ticked.
+    // A new edit to f.txt: after Refresh it is no longer ticked and stays closed (#416)
+    // until opened; b.txt, whose diff is the same, stays ticked.
     writeFileSync(path.join(wt, 'f.txt'), 'hi\nedited\nmore\n');
     await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
     await expect(viewed('f.txt')).not.toBeChecked();
-    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
+    await chevron('f.txt').click();
     await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText(['edited', 'more']);
     await expect(viewed('b.txt')).toBeChecked();
     await expect(count).toHaveText('1 / 2 viewed');
@@ -1137,6 +1149,123 @@ test("a file's chevron collapses its diff, and Viewed collapses it, is counted, 
     await expect(viewed('b.txt')).toBeChecked({ timeout: 20_000 });
     await expect(viewed('f.txt')).not.toBeChecked();
     await expect(count).toHaveText('1 / 2 viewed');
+  });
+});
+
+// #416: files start closed, ticked or not, with a 4px gap between their headers; a chevron
+// opens one; Viewed, an untick and a stale tick leave a file closed; one button in the bar
+// expands every file or collapses them all, and follows each chevron.
+test('files start closed with a gap between headers, and one button expands or collapses them all', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await withGhDaemon(page, async (daemon, repo) => {
+    const id = await openNewCard(page, repo, 'Closed files', true);
+    const wt = wtOf(daemon, id);
+    writeFileSync(path.join(wt, 'f.txt'), 'hi\nedited\n');
+    writeFileSync(path.join(wt, 'b.txt'), 'bee\n');
+    await pickPanelEntry(page, 'Pull requests');
+    const chevron = (file: string) => changeRow(page, file).getByRole('button', { name: `Diff of ${file}`, exact: true });
+    const viewed = (file: string) => changeRow(page, file).getByRole('checkbox', { name: 'Viewed', exact: true });
+    const drawn = (file: string) => changeRow(page, file).locator('diffs-container');
+    const expandAll = prBody(page).getByRole('button', { name: 'Expand all files', exact: true });
+    const collapseAll = prBody(page).getByRole('button', { name: 'Collapse all files', exact: true });
+    await expect(chevron('f.txt')).toBeVisible({ timeout: 20_000 });
+    await expect(chevron('b.txt')).toBeVisible();
+
+    // The chevron's arrow turns down (rotate-90) only while its file is open.
+    const turned = (file: string) => chevron(file).locator('span').first();
+    // C2: every file starts closed, its chevron pointing right, and draws no diff.
+    for (const file of ['b.txt', 'f.txt']) {
+      await expect(chevron(file)).toHaveAttribute('aria-expanded', 'false');
+      await expect(turned(file)).not.toContainClass('rotate-90');
+      await expect(drawn(file)).toHaveCount(0);
+    }
+    // C1: consecutive rows sit 4px apart.
+    const boxB = (await changeRow(page, 'b.txt').boundingBox())!;
+    const boxF = (await changeRow(page, 'f.txt').boundingBox())!;
+    expect(Math.round(boxF.y - (boxB.y + boxB.height))).toBe(4);
+
+    // C3: a chevron opens its file and draws its diff; the closed one, given that time to
+    // draw, still has none.
+    await chevron('f.txt').click();
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(turned('f.txt')).toContainClass('rotate-90');
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited');
+    await expect(drawn('b.txt')).toHaveCount(0);
+    // C3: the choice is kept: Refresh leaves f.txt open and b.txt closed.
+    await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited');
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
+    // C4: ticking Viewed closes it; C5: unticking leaves it closed.
+    await viewed('f.txt').check();
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('f.txt')).toHaveCount(0);
+    await viewed('f.txt').uncheck();
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('f.txt')).toHaveCount(0);
+
+    // C6: while any file is closed the button expands; it sits just before the count, and
+    // its icon is another than Collapse all's.
+    await expect(expandAll).toHaveAttribute('title', 'Expand all files');
+    expect(await expandAll.evaluate((el) => el.nextElementSibling?.textContent)).toMatch(/^\d+ \/ \d+ viewed$/);
+    const iconOf = (button: Locator) => button.locator('svg').evaluate((el) => el.innerHTML);
+    // The drawer's Expand terminal button draws icons.expand: the same shape, by its paths.
+    const expandIcon = await iconOf(page.locator('#drawer-expand'));
+    expect(await iconOf(expandAll)).toBe(expandIcon);
+    await expect(collapseAll).toHaveCount(0);
+    // Pressing it opens every file.
+    await expandAll.click();
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(diffLine(changeRow(page, 'b.txt'), 'change-addition')).toHaveText('bee');
+    await expect(collapseAll).toHaveAttribute('title', 'Collapse all files');
+    expect(await iconOf(collapseAll)).not.toBe(expandIcon);
+    await expect(expandAll).toHaveCount(0);
+    // C7: one chevron still closes its file alone, and the button expands again.
+    await chevron('b.txt').click();
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(expandAll).toBeVisible();
+    await expect(collapseAll).toHaveCount(0);
+    await chevron('b.txt').click();
+    await expect(collapseAll).toBeVisible();
+    await expect(expandAll).toHaveCount(0);
+    // C6: pressing it with every file open closes them all.
+    await collapseAll.click();
+    for (const file of ['b.txt', 'f.txt']) {
+      await expect(chevron(file)).toHaveAttribute('aria-expanded', 'false');
+      await expect(drawn(file)).toHaveCount(0);
+    }
+    await expect(expandAll).toBeVisible();
+
+    // C2: a ticked file starts closed after a reload, and so does an unticked one.
+    await viewed('b.txt').check();
+    await page.reload();
+    await expect(viewed('b.txt')).toBeChecked({ timeout: 20_000 });
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
+    // C6: Expand all opens the ticked file too, and then reads Collapse all.
+    await expandAll.click();
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(diffLine(changeRow(page, 'b.txt'), 'change-addition')).toHaveText('bee');
+    await expect(viewed('b.txt')).toBeChecked();
+    await expect(collapseAll).toBeVisible();
+    // C6: it set each file's choice as a chevron would: Refresh keeps them open, and a
+    // tick then an untick closes that file alone.
+    await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'true');
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'true');
+    await viewed('f.txt').check();
+    await viewed('f.txt').uncheck();
+    await expect(chevron('f.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'true');
+    // C5: a stale tick is cleared and the file closes, though it was open.
+    writeFileSync(path.join(wt, 'b.txt'), 'bee\nmore\n');
+    await prBody(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(viewed('b.txt')).not.toBeChecked({ timeout: 20_000 });
+    await expect(chevron('b.txt')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('b.txt')).toHaveCount(0);
   });
 });
 
@@ -1180,6 +1309,7 @@ test('Split draws every diff in two columns, is remembered, and gives way to Sta
     const stacked = layout.getByRole('radio', { name: 'Stacked', exact: true });
     const styleOf = (file: string) => changeRow(page, file).locator('[data-diff-type]');
     const hint = prBody(page).getByText('Split needs a wider panel', { exact: true });
+    await expandAll(page);
     await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
 
     // No setting: Stacked, one column.
@@ -1206,6 +1336,7 @@ test('Split draws every diff in two columns, is remembered, and gives way to Sta
 
     // Remembered: a reload draws Split.
     await page.reload();
+    await expandAll(page);
     await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
     for (const f of files) await expect(styleOf(f)).toHaveAttribute('data-diff-type', 'split');
     await expect(split).toBeChecked();
@@ -1242,6 +1373,7 @@ test('Split draws every diff in two columns, is remembered, and gives way to Sta
     const other = await openNewCard(page, repo, 'Split elsewhere', true);
     writeFileSync(path.join(wtOf(daemon, other), 'two.txt'), 'one\nzwei\n');
     await pickPanelEntry(page, 'Pull requests');
+    await expandAll(page);
     await expect(diffLine(changeRow(page, 'two.txt'), 'change-addition')).toHaveText('zwei', { timeout: 20_000 });
     await expect(styleOf('two.txt')).toHaveAttribute('data-diff-type', 'split');
 
@@ -1267,6 +1399,7 @@ test('a changed line and a file name with markup are shown as text', async ({ pa
     writeFileSync(path.join(wtOf(daemon, id), 'tag<b>.txt'), `safe\n${payload}\n`);
     await pickPanelEntry(page, 'Pull requests');
     const row = changeRow(page, 'tag<b>.txt');
+    await expandAll(page);
     await expect(diffLine(row, 'change-addition')).toHaveText(payload, { timeout: 20_000 });
     expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
     await expect(row.locator('img, script, b')).toHaveCount(0);
@@ -1295,6 +1428,7 @@ test("F1.3: another card's late answer does not replace the one on screen", asyn
       page.evaluate((tab) => navigation.navigate(`?view=board&tab=${tab}&drawer=1&panel=pr`).finished, id);
     await go(a);
     await go(b);
+    await expandAll(page);
     await expect(diffLine(changeRow(page, 'f.txt'), 'change-addition')).toHaveText('edit from B', { timeout: 20_000 });
     release();
     await page.waitForTimeout(1500);
@@ -1312,8 +1446,11 @@ test('F6.5: more than 500 changed files lists 500 and says how many are not show
     await pickPanelEntry(page, 'Pull requests');
     await expect(changeList(page).getByRole('listitem')).toHaveCount(500);
     await expect(prBody(page)).toContainText('7 more files not shown');
-    // 500 headers, and bodies only for the ones near the screen (F1.5): a diff view is built
-    // as its row nears the viewport, not for the whole list.
+    // 500 headers, all closed until opened (#416), then, opened, bodies only for the ones
+    // near the screen (F1.5): a diff view is built as its row nears the viewport, not for the
+    // whole list.
+    await expect(prBody(page).locator('diffs-container')).toHaveCount(0);
+    await expandAll(page);
     await expect(prBody(page).locator('diffs-container').first()).toBeAttached({ timeout: 20_000 });
     const drawn = await prBody(page).locator('diffs-container').count();
     expect(drawn).toBeGreaterThan(0);
@@ -1370,6 +1507,7 @@ test('F4.1, F4.2: a .ts diff has token colours, a .txt one has a single colour, 
     await pickTheme(page, 'Nord');
     await expect(page.locator('html')).toHaveClass(/\bdark\b/);
     await pickPanelEntry(page, 'Pull requests');
+    await expandAll(page);
     await expect(diffLine(changeRow(page, 'a.ts'), 'change-addition')).toHaveText('export const a = "two";', {
       timeout: 20_000,
     });
@@ -1420,6 +1558,7 @@ test('F3.1, F3.2: a binary file and a 300 KB one are named with a reason, the ot
     writeFileSync(path.join(wt, 'b-big.txt'), `${'0123456789'.repeat(9)}\n`.repeat(3_400));
     writeFileSync(path.join(wt, 'c-small.txt'), 'small\nedited\n');
     await pickPanelEntry(page, 'Pull requests');
+    await expandAll(page);
 
     await expect(diffLine(changeRow(page, 'c-small.txt'), 'change-addition')).toHaveText('edited', { timeout: 20_000 });
     await expect(changeRow(page, 'a-bin.dat')).toContainText('Binary file');

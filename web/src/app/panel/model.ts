@@ -295,6 +295,13 @@ export const writeViewed = (v: Viewed): string => JSON.stringify(v);
 export const viewedCount = (viewed: number, files: number): string => `${viewed} / ${files} viewed`;
 // The chevron that hides and shows a file's diff (its state is aria-expanded).
 export const diffToggleLabel = (path: string): string => `Diff of ${path}`;
+// A file is open only while its chevron (or Expand all) chose so: with no choice it is
+// closed, viewed or not, so a big list draws no diff until one is asked for (#416).
+export const fileOpen = (choice: boolean | undefined): boolean => choice ?? false;
+// The list is all open only when it has files and every one is open; the bar's one button
+// then collapses them all, and otherwise expands them all.
+export const allOpen = (opens: readonly boolean[]): boolean => opens.length > 0 && opens.every(Boolean);
+export const toggleAllLabel = (all: boolean): string => (all ? 'Collapse all files' : 'Expand all files');
 
 // An entry of the Panel menu: picking it opens a tab of `kind`.
 export type PanelEntry = { kind: PanelKind; label: string };

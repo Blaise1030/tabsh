@@ -681,9 +681,12 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
       row.locator(`[data-line][data-line-type="${type}"]`);
     const back = body.getByRole('button', { name: 'Back to pull requests', exact: true });
     const item = (n: number) => rows.getByRole('button', { name: new RegExp(`^Open #${n}\\b`) });
+    // Files start closed (#416): open them all to read their diffs.
+    const expandAll = body.getByRole('button', { name: 'Expand all files', exact: true });
 
-    // One PR: its row, and right under it its files and diff, with no click.
+    // One PR: its row, and right under it its files, with no click; their diffs once opened.
     await expect(rows).toHaveCount(1);
+    await expandAll.click({ timeout: 20_000 });
     await expect(diffLine(fileRow(7, 'src/app.ts'), 'change-deletion')).toHaveText('const hi = 1;', {
       timeout: 20_000,
     });
@@ -755,6 +758,14 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     await expect(head).toContainText('#8');
     await expect(head).toContainText('PR 8');
     await expect(head.getByRole('link', { name: 'Open pull request #8 on GitHub', exact: true })).toHaveAttribute('href', pr(8));
+    // Expand all on #7 opened #7's files only: #8's start closed.
+    await expect(fileRow(8, 'docs.md').getByRole('button', { name: 'Diff of docs.md', exact: true })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+      { timeout: 20_000 },
+    );
+    await expect(files(8).locator('diffs-container')).toHaveCount(0);
+    await expandAll.click();
     await expect(diffLine(fileRow(8, 'docs.md'), 'change-addition')).toHaveText('# Docs', { timeout: 20_000 });
     await expect(files(8).getByRole('listitem')).toHaveCount(1);
     await expect(files(7)).toHaveCount(0);
@@ -780,6 +791,7 @@ test("a plain card shows its attached PRs' changes", async ({ page }) => {
     // A diff over 2 MB: what was read is listed, the cut file says why it has no lines,
     // and the view says later files are not listed.
     await item(10).click();
+    await expandAll.click({ timeout: 20_000 });
     await expect(diffLine(fileRow(10, 'docs.md'), 'change-addition')).toHaveText('# Docs', { timeout: 20_000 });
     await expect(fileRow(10, 'huge.txt')).toContainText('Too large to show');
     await expect(body).toContainText('The diff is over 2 MB: later files are not listed');
@@ -956,6 +968,10 @@ test("a plain card's PR preview draws Split and Stacked", async ({ page }) => {
         .filter({ has: page.getByText(file, { exact: true }) });
     const layout = body.getByRole('radiogroup', { name: 'Diff layout', exact: true });
     const styleOf = fileRow('src/app.ts').locator('[data-diff-type]');
+    // Files start closed (#416): open the one whose diff this reads.
+    await fileRow('src/app.ts')
+      .getByRole('button', { name: 'Diff of src/app.ts', exact: true })
+      .click({ timeout: 20_000 });
     await expect(styleOf).toHaveAttribute('data-diff-type', 'single', { timeout: 20_000 });
     // Each choice shows its icon beside its name: two columns, two rows.
     for (const name of ['Split', 'Stacked']) {
@@ -1010,11 +1026,15 @@ test("a plain card's PR preview remembers Viewed per PR and clears it when the f
     const chevron = (n: number, file: string) =>
       fileRow(n, file).getByRole('button', { name: `Diff of ${file}`, exact: true });
     const count = body.getByText(/^\d+ \/ \d+ viewed$/);
-    await expect(fileRow(7, 'src/app.ts').locator('[data-line]').first()).toBeVisible({ timeout: 20_000 });
-    await expect(count).toHaveText('0 / 5 viewed');
+    await expect(count).toHaveText('0 / 5 viewed', { timeout: 20_000 });
 
-    // The chevron hides and shows a PR file's diff too.
+    // A PR's files start closed (#416); the chevron shows a PR file's diff and hides it.
     const drawn = (file: string) => fileRow(7, file).locator('diffs-container');
+    await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawn('src/app.ts')).toHaveCount(0);
+    await chevron(7, 'src/app.ts').click();
+    await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'true');
+    await expect(fileRow(7, 'src/app.ts').locator('[data-line]').first()).toBeVisible({ timeout: 20_000 });
     await expect(drawn('src/app.ts')).toHaveCount(1);
     await chevron(7, 'src/app.ts').click();
     await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'false');
@@ -1036,7 +1056,8 @@ test("a plain card's PR preview remembers Viewed per PR and clears it when the f
     await expect(viewed(7, 'new.txt')).toBeChecked();
     await expect(count).toHaveText('2 / 5 viewed');
     await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'false');
-    // Once an unticked file's diff is drawn, the ticked one has had its chance to draw too.
+    // Once an opened unticked file's diff is drawn, the ticked one has had its chance to draw too.
+    await chevron(7, 'old.txt').click();
     await expect(fileRow(7, 'old.txt').locator('[data-line]').first()).toBeVisible({ timeout: 20_000 });
     await expect(fileRow(7, 'src/app.ts').locator('diffs-container')).toHaveCount(0);
 
@@ -1044,6 +1065,8 @@ test("a plain card's PR preview remembers Viewed per PR and clears it when the f
     const more = await runCli(daemon, ['pr', 'add', pr(8)], id);
     expect(more.code, more.stderr).toBe(0);
     await body.getByRole('button', { name: /^Open #8\b/ }).click();
+    await expect(chevron(8, 'src/app.ts')).toHaveAttribute('aria-expanded', 'false', { timeout: 20_000 });
+    await chevron(8, 'src/app.ts').click();
     await expect(fileRow(8, 'src/app.ts').locator('[data-line]').first()).toBeVisible({ timeout: 20_000 });
     await expect(viewed(8, 'src/app.ts')).not.toBeChecked();
     await expect(count).toHaveText('0 / 5 viewed');
@@ -1054,7 +1077,9 @@ test("a plain card's PR preview remembers Viewed per PR and clears it when the f
     await body.getByRole('button', { name: /^Open #7\b/ }).click();
     await expect(viewed(7, 'new.txt')).toBeChecked({ timeout: 20_000 });
     await expect(viewed(7, 'src/app.ts')).not.toBeChecked();
-    await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'true');
+    // Its stale tick is cleared and it stays closed (#416); opened, it shows the new diff.
+    await expect(chevron(7, 'src/app.ts')).toHaveAttribute('aria-expanded', 'false');
+    await chevron(7, 'src/app.ts').click();
     await expect(fileRow(7, 'src/app.ts').locator('[data-line-type="change-addition"]')).toContainText([
       'export { hello as hi };',
     ]);
@@ -1423,6 +1448,8 @@ test("a changed file's header row has a muted background its text reads on", asy
       else await expect(html).not.toContainClass('dark');
       const files = body.getByRole('list', { name: 'Changed files in #7', exact: true }).locator(':scope > li');
       await expect(files).toHaveCount(5, { timeout: 20_000 });
+      // Files start closed (#416): open them all, so each diff is drawn under its header.
+      await body.getByRole('button', { name: 'Expand all files', exact: true }).click();
       const panelBg = (await badgeColours(body)).background;
       let withLines = 0;
       for (let i = 0; i < 5; i++) {
