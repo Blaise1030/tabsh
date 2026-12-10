@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { hugeicons } from '../src/app/kit/hugeicons.ts';
 import type { Daemon } from './daemon.ts';
 import {
   cdInTerminal,
@@ -359,6 +360,26 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   const rowPicked = await fillOf('bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))]');
   // A card's shadow: only the open one is lifted.
   const lifted = (name: string) => card(page, name).evaluate((el) => getComputedStyle(el).boxShadow !== 'none');
+  const shadowOf = (name: string) => card(page, name).evaluate((el) => getComputedStyle(el).boxShadow);
+  // The shadow-xs an open column card wears, read off a probe wearing it.
+  const shadowXs = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.className = 'shadow-xs';
+    document.body.append(probe);
+    const shadow = getComputedStyle(probe).boxShadow;
+    probe.remove();
+    return shadow;
+  });
+  // The layers of a card's shadow that are outside it and draw something (an
+  // offset, blur or spread): an open row has none, so the shadow under its
+  // bottom edge doesn't make it heavier than the top and left (#413).
+  const outer = (name: string) =>
+    card(page, name).evaluate((el) =>
+      getComputedStyle(el)
+        .boxShadow.split(/,(?![^(]*\))/)
+        .filter((layer) => !/inset/.test(layer) && (layer.match(/-?[\d.]+px/g) ?? []).some((v) => parseFloat(v) !== 0))
+        .map((layer) => layer.trim()),
+    );
   // The WCAG contrast of the card's note-grey text (the folder) on the card's
   // own fill, so a stronger fill never takes the small text under 4.5:1.
   const meta = (name: string) =>
@@ -422,6 +443,10 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   expect(picked).not.toBe(card0);
   expect(await lifted('Pick A')).toBe(true);
   expect(await lifted('Pick B')).toBe(false);
+  // The open column card keeps its border and shadow-xs.
+  expect(await shadowOf('Pick A')).toBe(shadowXs);
+  expect(await outer('Pick A')).toHaveLength(1);
+  expect(await card(page, 'Pick A').evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('1px');
   // Hovering the open card keeps its fill; a hovered card is not filled as
   // the open one is.
   await card(page, 'Pick A').hover();
@@ -475,8 +500,12 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   expect(await bg('Pick B')).toBe(row0);
   // Only the open row has the border: not the others, not the headings.
   expect(await rings()).toEqual(['Pick A']);
+  // Its border is the inset ring alone, with no shadow outside it, so all
+  // four edges draw alike.
+  expect(await outer('Pick A')).toEqual([]);
   await card(page, 'Pick A').hover();
   expect(await bg('Pick A')).toBe(rowPicked);
+  expect(await outer('Pick A')).toEqual([]);
   await card(page, 'Pick B').hover();
   await expect.poll(() => bg('Pick B')).not.toBe(row0);
   expect(await bg('Pick B')).not.toBe(rowPicked);
@@ -493,6 +522,13 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   await expect.poll(() => bg('Pick B')).toBe(row0);
   expect(await bg('Pick A')).toBe(row0);
   expect(await rings()).toEqual([]);
+
+  // Focus draws the same rows: the open one has the ring and no outer shadow.
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toContainClass('focus');
+  await open('Pick A');
+  expect(await rings()).toEqual(['Pick A']);
+  expect(await outer('Pick A')).toEqual([]);
 });
 
 test('a stored layout that is none of the three opens as the list', async ({ page, daemon }) => {
@@ -1441,6 +1477,19 @@ test("a row's hovercard opens, renames and archives its card", async ({ page, da
   const openHovercard = page.locator('.row-hovercard[data-open]');
   const actions = hovercard.locator('.hc-actions');
   const action = (name: string) => actions.getByRole('button', { name, exact: true });
+  // The icon an action leads with (its first node, before the label's text):
+  // a Hugeicons path, or a status glyph, and whether a screen reader skips it
+  // (so the button's name stays its label).
+  const iconOf = (name: string) =>
+    action(name).evaluate((el) => {
+      const first = el.firstChild instanceof Element ? el.firstChild : null;
+      const svg = first?.tagName === 'svg' ? first : first?.querySelector('svg');
+      return {
+        path: first === svg ? (svg?.querySelector('path')?.getAttribute('d') ?? null) : null,
+        status: first?.getAttribute('data-status') ?? null,
+        hidden: svg?.getAttribute('aria-hidden') === 'true',
+      };
+    });
   const hoverRow = async () => {
     await page.mouse.move(5, 5);
     await expect(hovercard).toHaveCount(0);
@@ -1469,6 +1518,11 @@ test("a row's hovercard opens, renames and archives its card", async ({ page, da
   // The ↵ is a hint, not Open's own shortcut: no aria-keyshortcuts for a
   // screen reader to announce as the button's.
   await expect(action('Open')).not.toHaveAttribute('aria-keyshortcuts');
+  // Each leads with the card menu's icon for it (#413): the terminal for
+  // Open, the pencil for Rename, the Archived glyph for Archive.
+  expect(await iconOf('Open')).toEqual({ path: hugeicons.terminal[0][1].d, status: null, hidden: true });
+  expect(await iconOf('Rename')).toEqual({ path: hugeicons.edit[0][1].d, status: null, hidden: true });
+  expect(await iconOf('Archive')).toEqual({ path: null, status: 'archived', hidden: true });
 
   // 2. Open opens the session as a row click does, and the hovercard closes.
   await press('Open');
@@ -1499,6 +1553,7 @@ test("a row's hovercard opens, renames and archives its card", async ({ page, da
   // 5. There its hovercard shows Restore, which moves it to Backlog.
   await hoverRow();
   expect(await actions.getByRole('button').allTextContents()).toEqual(['Open↵', 'Rename', 'Restore']);
+  expect(await iconOf('Restore')).toEqual({ path: null, status: 'backlog', hidden: true });
   await press('Restore');
   await expect(col(page, 'backlog').locator('.board-card').filter({ hasText: 'Act on me' })).toBeVisible();
   await expect(col(page, 'archived').locator('.board-card')).toHaveCount(0);

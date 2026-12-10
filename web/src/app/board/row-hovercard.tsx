@@ -14,7 +14,7 @@
 // a row leaves out shows here: the status, project, full title and notes,
 // folder, branch, agent, PRs and tags. Names and notes are user text: child
 // strings only. It ends with the card menu's Open, Rename and Archive
-// (Restore), each closing it.
+// (Restore), each with the menu's icon and each closing it.
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, For, onCleanup, Show } from 'solid-js';
 import { Button } from '../kit/button.tsx';
@@ -26,7 +26,7 @@ import type { Place } from '../nav/place.ts';
 import { go } from '../nav/router.ts';
 import type { Session } from '../sessions/store.ts';
 import { tagBadge } from '../sessions/tags.tsx';
-import { providerIcon } from '../ui/icons.tsx';
+import { icons, providerIcon } from '../ui/icons.tsx';
 import { cardEl, cardMenuOpen, refocus } from './card-menu.ts';
 import { STATUS_NAMES } from './glyph.ts';
 import { displayTitle, projectOf, type Status, shortPath, since } from './model.ts';
@@ -156,11 +156,20 @@ function RowDetails(props: { session: Session }): JSX.Element {
   );
 }
 
+// The terminal icon, which a screen reader would otherwise reach (edit and
+// the status glyphs are already hidden).
+const hidden = (svg: SVGSVGElement): SVGSVGElement => {
+  svg.setAttribute('aria-hidden', 'true');
+  return svg;
+};
+
 // Its last row: what a row's click and the card menu do (move-menu.tsx), and
-// each closes it first. Open shows ↵ as a hint, as Enter on a row opens it
-// (not as Open's own shortcut, so no aria-keyshortcuts); the menu's rows show
-// no key, so Rename and Archive (Restore, to Backlog) show none. Archive and
-// Restore focus the card again in its new place, as the menu's do.
+// each closes it first. Each leads with the menu's icon for it (the terminal
+// for Open), hidden from a screen reader, so its name stays its label. Open
+// shows ↵ as a hint, as Enter on a row opens it (not as Open's own shortcut,
+// so no aria-keyshortcuts); the menu's rows show no key, so Rename and
+// Archive (Restore, to Backlog) show none. Archive and Restore focus the card
+// again in its new place, as the menu's do.
 function RowActions(props: { session: Session }): JSX.Element {
   const s = props.session;
   const archived = () => s.card().status === 'archived';
@@ -181,10 +190,12 @@ function RowActions(props: { session: Session }): JSX.Element {
   return (
     <div class="hc-actions flex items-center gap-1 border-t pt-2">
       <Button variant="ghost" size="sm" aria-label="Open" onClick={act(() => go({ tab: s.id, drawer: true }))}>
+        {hidden(icons.terminal())}
         Open
         <Kbd aria-hidden="true">↵</Kbd>
       </Button>
       <Button variant="ghost" size="sm" onClick={act(() => go({ palette: `rename:${s.id}` }))}>
+        {icons.edit()}
         Rename
       </Button>
       <Button
@@ -193,6 +204,7 @@ function RowActions(props: { session: Session }): JSX.Element {
         class="ml-auto"
         onClick={act(() => moveTo(archived() ? 'backlog' : 'archived'))}
       >
+        <StatusGlyph status={archived() ? 'backlog' : 'archived'} />
         {archived() ? 'Restore' : 'Archive'}
       </Button>
     </div>
