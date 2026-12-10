@@ -1,5 +1,5 @@
 // The Pull requests tab's body, for any card: the PRs the card holds, one row each
-// in added order (state, number, title, a link that opens it), and a field to
+// in added order (state, number, title, a link that opens it, a × that detaches it), and a field to
 // attach another by its link (attach-pr.ts). Then a worktree card's branch; while
 // the card holds no open or merged PR from its branch, Create PR / Create draft PR,
 // which are the card menu's own action (board/create-pr.ts). Below, the files the
@@ -19,13 +19,14 @@ import { Input } from '../kit/input.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { active, type CardPr, type Session } from '../sessions/store.ts';
 import { icons } from '../ui/icons.tsx';
-import { attachError, attaching, attachPr } from './attach-pr.ts';
+import { attachError, attaching, attachPr, detaching, detachPr } from './attach-pr.ts';
 import type { Section } from './diffs.tsx';
 import {
   type ChangedFile,
   type Changes,
   changeFile,
   changeNote,
+  detachLabel,
   type SkipReason,
   skippedNote,
   statusLabel,
@@ -199,8 +200,9 @@ function ChangedFiles(props: { session: Session }): JSX.Element {
   );
 }
 
-// One PR the card holds: its state, number, title (none when empty) and a link to it.
-function PrRow(props: { pr: CardPr }): JSX.Element {
+// One PR the card holds: its state, number, title (none when empty), a link to it,
+// and its × ("Detach pull request #<number>"), which takes it off the card only.
+function PrRow(props: { session: Session; pr: CardPr }): JSX.Element {
   return (
     <li class="pr-row flex flex-wrap items-center gap-2">
       <Show when={prBadge(props.pr.state)}>
@@ -221,6 +223,17 @@ function PrRow(props: { pr: CardPr }): JSX.Element {
         Open pull request
         {icons.arrowUpRight()}
       </a>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        class="pr-detach ml-auto"
+        aria-label={detachLabel(props.pr)}
+        title={detachLabel(props.pr)}
+        disabled={detaching(props.session.id, props.pr.url)}
+        onClick={() => void detachPr(props.session, props.pr.url)}
+      >
+        {icons.close()}
+      </Button>
     </li>
   );
 }
@@ -272,7 +285,7 @@ function PrCard(props: { session: Session }): JSX.Element {
       <div class="flex flex-col gap-2">
         <Show when={card().prs.length}>
           <ul aria-label="Pull requests" class="m-0 flex list-none flex-col gap-2 p-0">
-            <For each={card().prs}>{(pr) => <PrRow pr={pr} />}</For>
+            <For each={card().prs}>{(pr) => <PrRow session={props.session} pr={pr} />}</For>
           </ul>
         </Show>
         <AttachPr session={props.session} />

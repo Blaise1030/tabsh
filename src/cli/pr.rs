@@ -1,21 +1,40 @@
 //! `tabsh pr add <url>`: attaches a pull request to the card of the terminal
 //! it runs in. The daemon checks the URL and asks `gh` about it; its refusal
-//! is printed as is.
+//! is printed as is. `tabsh pr remove <url>` detaches one the card holds; the
+//! PR on GitHub is untouched.
 
 use super::daemon::{Env, request_with};
 use std::time::Duration;
 
-pub(super) const HELP: &str = "usage: tabsh pr add <url>
-  Attach the pull request at <url> to this terminal's card. `gh pr view`
-  checks it; the card shows its state on the board.";
+pub(super) const HELP: &str = "usage: tabsh pr add <url> | tabsh pr remove <url>
+  add     Attach the pull request at <url> to this terminal's card. `gh pr view`
+          checks it; the card shows its state on the board.
+  remove  Detach it from the card. The pull request on GitHub is untouched.";
 
 /// `gh` answers over the network: wait for it longer than for a status change.
 const GH_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// `s` percent-encoded for a query string, as the page's `encodeURIComponent`.
+fn query_value(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 pub(super) fn run(args: &[String], env: &Env) -> Result<String, String> {
-    let url = match args {
-        [add, url] if add == "add" => url,
-        _ => return Err(format!("expected `pr add <url>`\n{HELP}")),
+    let (remove, url) = match args {
+        [verb, url] if verb == "add" => (false, url),
+        [verb, url] if verb == "remove" => (true, url),
+        _ => {
+            return Err(format!(
+                "expected `pr add <url>` or `pr remove <url>`\n{HELP}"
+            ));
+        }
     };
     let id = env
         .session
@@ -23,6 +42,17 @@ pub(super) fn run(args: &[String], env: &Env) -> Result<String, String> {
         .ok_or("not inside a tabsh terminal (TABSH_SESSION_ID is not set)")?;
     if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err(format!("odd TABSH_SESSION_ID '{id}'"));
+    }
+    if remove {
+        let path = format!("/api/sessions/{id}/prs?url={}", query_value(url));
+        let answer = request_with(env, "DELETE", &path, None, GH_TIMEOUT)?;
+        let json: serde_json::Value = serde_json::from_str(&answer.body).unwrap_or_default();
+        return match (answer.code, json["error"].as_str()) {
+            (200, _) => Ok(format!("detached {}", url.trim_end_matches('/'))),
+            (404, Some("no such card")) => Err("this terminal's card no longer exists".into()),
+            (_, Some(e)) => Err(e.to_owned()),
+            (code, None) => Err(format!("the daemon answered {code}")),
+        };
     }
     let body = serde_json::json!({ "url": url }).to_string();
     let answer = request_with(
@@ -89,9 +119,16 @@ mod tests {
     }
 
     #[test]
-    fn it_needs_add_and_one_url() {
+    fn it_needs_add_or_remove_and_one_url() {
         let e = env(Some("x"), "http://127.0.0.1:9", "t");
-        for bad in ["", "add", "add a b", "remove https://github.com/o/r/pull/7"] {
+        for bad in [
+            "",
+            "add",
+            "add a b",
+            "remove",
+            "remove a b",
+            "detach https://github.com/o/r/pull/7",
+        ] {
             assert!(run(&args(bad), &e).is_err(), "{bad}");
         }
     }
@@ -171,5 +208,68 @@ mod tests {
             Err("GraphQL: Could not resolve to a PullRequest with the number of 9.".into())
         );
         assert_eq!(out.1, 1);
+    }
+
+    /// A daemon on a loopback port, serving `st`; its base URL.
+    async fn serve(st: &crate::AppState) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app = router(st.clone());
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+        });
+        url
+    }
+
+    // F4.2, F4.3: `pr remove` detaches a PR the card holds and exits 0; a URL
+    // it does not hold is the daemon's "not attached to this card", exit 1,
+    // and the card holds what it held.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn remove_detaches_a_held_pr_and_refuses_one_not_held() {
+        let st = test_state();
+        let card = store::insert_session(&st.db.lock().unwrap(), None).unwrap();
+        for n in [7, 8] {
+            let pr = crate::sessions::CardPr {
+                url: format!("https://github.com/o/r/pull/{n}"),
+                number: n,
+                title: String::new(),
+                head: format!("b{n}"),
+                state: "open".into(),
+            };
+            assert!(store::add_pr(&st.db.lock().unwrap(), &card.id, &pr).unwrap());
+        }
+        let url = serve(&st).await;
+        let token = st.token.to_string();
+        let id = card.id.clone();
+        let out = tokio::task::spawn_blocking(move || {
+            let e = env(Some(&id), &url, &token);
+            let remove = |u: &str| run(&args(&format!("remove {u}")), &e);
+            let first = remove("https://github.com/o/r/pull/7");
+            let first_exit = super::super::report("pr", first.clone());
+            let again = remove("https://github.com/o/r/pull/7");
+            let again_exit = super::super::report("pr", again.clone());
+            let gone = run(
+                &args("remove https://github.com/o/r/pull/8"),
+                &env(Some("gone"), &url, &token),
+            );
+            (first, first_exit, again, again_exit, gone)
+        })
+        .await
+        .unwrap();
+        assert_eq!(out.0, Ok("detached https://github.com/o/r/pull/7".into()));
+        assert_eq!(out.1, 0);
+        assert_eq!(out.2, Err("not attached to this card".into()));
+        assert_eq!(out.3, 1);
+        assert_eq!(out.4, Err("this terminal's card no longer exists".into()));
+        let held: Vec<String> = store::prs(&st.db.lock().unwrap(), &card.id)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.url)
+            .collect();
+        assert_eq!(held, vec!["https://github.com/o/r/pull/8".to_owned()]);
     }
 }

@@ -5,6 +5,8 @@ import {
   changeFile,
   changeNote,
   createRegistry,
+  detachLabel,
+  detachPath,
   dropPath,
   explorerItems,
   fileItems,
@@ -355,4 +357,21 @@ test('F3.4: the Pull requests tab is labelled #<number> for one PR, <count> PRs 
   assert.equal(prLabel([pr(304)]), '#304');
   assert.equal(prLabel([pr(304), pr(7)]), '2 PRs');
   assert.equal(prLabel([pr(1), pr(2), pr(3), pr(4), pr(5)]), '5 PRs');
+});
+
+test("F4.1: a PR row's × is named for its number, so a screen reader tells the rows apart", () => {
+  assert.equal(detachLabel({ number: 7 }), 'Detach pull request #7');
+  assert.equal(detachLabel({ number: 304 }), 'Detach pull request #304');
+});
+
+test('F4.1: the × asks the daemon to detach the URL the row holds, encoded whole into one query value', () => {
+  assert.equal(
+    detachPath('abc-1', 'https://github.com/o/r/pull/7'),
+    '/abc-1/prs?url=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F7',
+  );
+  // An `&`, `#` or `?` in a URL stays inside the one value, never a second parameter.
+  assert.equal(
+    detachPath('x', 'https://h/o/r/pull/1&url=2#a?b'),
+    '/x/prs?url=https%3A%2F%2Fh%2Fo%2Fr%2Fpull%2F1%26url%3D2%23a%3Fb',
+  );
 });
