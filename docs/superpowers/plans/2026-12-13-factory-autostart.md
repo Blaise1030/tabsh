@@ -1,6 +1,6 @@
 # Factory autostart: slice plan
 
-- Status: draft
+- Status: approved (2026-12-13)
 - Spec: [2026-12-13-factory-autostart-design.md](../specs/2026-12-13-factory-autostart-design.md) (approved 2026-12-13; one later edit, approved with this plan: F2.6's log is `<data folder>/factory/<owner>/<name>.log`, not `<owner>-<name>.log`, because `a-b/c` and `a/b-c` gave the same file)
 - Parent: #475
 - Cost: unknown · model Opus 5.5 · review Opus 5.5 (2 fresh-eyes reviewers, 17 findings, resolved below) · generated 2026-12-13
@@ -25,7 +25,7 @@ Slice 1 is the walking skeleton: add a repo whose labels exist, see it clone and
 
 ## Slice 1: Add a repo and see its factory run with no terminal open
 
-- Tracker: <id>
+- Tracker: #482
 - Depends on: none
 - Flow: developer clicks Add repo, picks a repo whose ten labels exist, adds it → sees its row read "cloning", then "running"; files a request → sees its spec card start, with no `tabsh factory` running in a terminal
 - Acceptance criteria:
@@ -79,7 +79,7 @@ Slice 1 is the walking skeleton: add a repo whose labels exist, see it clone and
 
 ## Slice 2: The factory restarts by itself
 
-- Tracker: <id>
+- Tracker: #483
 - Depends on: 1
 - Flow: developer's loop crashes or the daemon restarts → sees the row say why and when it retries, the loop start again on its own, and the request note name the row's state
 - Acceptance criteria:
@@ -98,7 +98,7 @@ Slice 1 is the walking skeleton: add a repo whose labels exist, see it clone and
 
 ## Slice 3: Ask before creating a repo's labels
 
-- Tracker: <id>
+- Tracker: #484
 - Depends on: 1
 - Flow: developer picks a repo that lacks some of the ten labels → sees which are missing and "tabsh will create these on owner/name", confirms → sees them created and the repo added; or, signed out of `gh` → sees `gh`'s message and `gh auth login`
 - Acceptance criteria:
@@ -116,7 +116,7 @@ Slice 1 is the walking skeleton: add a repo whose labels exist, see it clone and
 
 ## Slice 4: Remove a repo, and add it again
 
-- Tracker: <id>
+- Tracker: #485
 - Depends on: 1
 - Flow: developer clicks Remove on a repo's row, confirms → sees the row gone and its loop stopped, the clone, cards, labels and issues kept; adds it again → sees the clone reused
 - Acceptance criteria:
@@ -150,7 +150,7 @@ Slice 1 is the walking skeleton: add a repo whose labels exist, see it clone and
 
 ## Deployment
 
-- Tracker: <id> · Blocked by: every slice item · Deployed by: a human, ticking each step at release
+- Tracker: #486 · Blocked by: #482, #483, #484, #485 · Deployed by: a human, ticking each step at release
 
 1. [ ] Merge the release PR (`release/next`) only after slices 1–4 have all merged (tabsh; slices 1–4). Slice 1 alone leaves a dead loop reading "running" and no way to remove a repo ⚠️ confirm owner
 2. [ ] Check after deploy: on a machine with the released binary, add a repo from the Factory page and see it reach "running", then restart the daemon and see it running again. To roll back, Remove the repo: its loop stops and nothing else changes
