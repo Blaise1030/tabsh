@@ -5,7 +5,7 @@
 // steers. Stop cancels an open turn so a hung agent does not queue forever.
 
 import type { ComponentProps, JSX } from '@solidjs/web';
-import { createEffect, Show } from 'solid-js';
+import { children, createEffect, Show } from 'solid-js';
 import { ApiError } from '../daemon/client.ts';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '../kit/input-group.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
@@ -37,11 +37,13 @@ export function PromptBox(props: {
   /** The toolbar after the paperclip. */
   children?: JSX.Element;
 }): JSX.Element {
+  // Resolved once: reading `props.header` twice would build its components twice.
+  const header = children(() => props.header);
   return (
     <InputGroup class={props.class}>
-      <Show when={props.header}>
+      <Show when={header()}>
         <InputGroupAddon align="block-start" class="items-start gap-2 pb-0">
-          {props.header}
+          {header()}
         </InputGroupAddon>
       </Show>
       <Show when={props.images.length}>

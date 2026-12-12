@@ -369,6 +369,10 @@ async function submit(e: Event): Promise<void> {
 const CHIP =
   'inline-flex h-7.5 min-w-0 max-w-96 items-center gap-1.5 rounded-lg border border-border bg-transparent px-2.5 text-[.8125rem] text-foreground outline-none hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 data-open:bg-accent [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground [&_.tag-badge]:text-xs';
 
+// The agent control sits in the composer's toolbar, drawn like the chat's model button.
+const AGENT_BUTTON =
+  'inline-flex h-7 min-w-0 max-w-64 items-center gap-1.5 rounded-md border-0 bg-transparent px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-open:bg-accent [&_svg]:size-3.5 [&_svg]:shrink-0';
+
 const named = (icon: () => SVGSVGElement, text: string): JSX.Element => [icon(), <span class="truncate">{text}</span>];
 
 // Compose's first chip: a saved project (badge + name) or a one-off folder.
@@ -448,7 +452,7 @@ function AgentMenu(): JSX.Element {
   return (
     // Not modal, as before: a press outside closes it and reaches what it hit.
     <DropdownMenu modal={false}>
-      <DropdownMenuTrigger aria-label="Agent" class={CHIP}>
+      <DropdownMenuTrigger aria-label="Agent" class={AGENT_BUTTON}>
         {providerIcon(prov()?.command ?? '')()}
         <span class="truncate">{provider() || 'Agent'}</span>
         <span class="ml-0.5 shrink-0 rounded bg-foreground/8 px-1.5 text-[.6875rem] font-medium text-muted-foreground">
@@ -539,8 +543,8 @@ export function NewCard(): JSX.Element {
           // folder listbox and any non-portaled popovers.
           step() === 'pick' && !editing() ? 'overflow-hidden' : 'overflow-visible',
           // Picker/folder: tighter inset so the list isn't floating in empty space.
-          // Compose keeps the roomier Linear-style padding.
-          step() === 'compose' || editing() ? 'gap-3 px-4 pt-3.5 pb-4' : 'gap-1 p-1.5',
+          // Compose has none: the composer's box is the card.
+          step() === 'compose' || editing() ? 'gap-0 p-0' : 'gap-1 p-1.5',
           big() && step() === 'compose' && 'w-[min(64rem,100%-2rem)]',
           // On a phone it rises from the bottom as a sheet, in thumb reach,
           // with a grab bar on top, clear of the home indicator unless the
@@ -645,7 +649,7 @@ export function NewCard(): JSX.Element {
           <section>
             <PromptBox
               // A disabled chip (Worktree outside a repo) must not dim the whole box, as InputGroup does by default.
-              class="h-auto rounded-xl bg-background has-disabled:bg-background has-disabled:opacity-100 dark:bg-background dark:has-disabled:bg-background"
+              class="h-auto rounded-[inherit] border-0 bg-transparent has-disabled:bg-transparent has-disabled:opacity-100 dark:bg-transparent dark:has-disabled:bg-transparent"
               images={images()}
               onAddImages={addImages}
               onRemoveImage={removeImage}
@@ -668,10 +672,6 @@ export function NewCard(): JSX.Element {
                     >
                       <ProjectOrFolderChip />
                     </Show>
-                    <span class="inline-flex text-muted-foreground [&_svg]:size-3.5" aria-hidden="true">
-                      {icons.chevronRight()}
-                    </span>
-                    <AgentMenu />
                   </div>
                   <div class="-mt-1 -mr-1.5 flex gap-0.5">
                     {/* A phone's sheet is already full width: no room to grow into. */}
@@ -710,6 +710,7 @@ export function NewCard(): JSX.Element {
                 placeholder: 'What should the agent do?',
               }}
             >
+              <AgentMenu />
               {/* An edited card stays in Backlog. */}
               <Show when={!editing()}>
                 <ColumnChip />
@@ -730,16 +731,18 @@ export function NewCard(): JSX.Element {
                   </Show>
                 </label>
               </Show>
-              <Show when={!editing()}>
-                <label class="ml-auto inline-flex cursor-pointer items-center gap-2 text-[.8125rem] text-muted-foreground">
-                  <Switch size="sm" name="more" />
-                  Create more
-                </label>
-              </Show>
-              {/* Editing a card: no Create more, so Save keeps to the right. */}
-              <Button type="submit" class={editing() ? 'ml-auto' : ''} disabled={busy()}>
-                {editing() ? (busy() ? 'Saving…' : 'Save') : busy() ? 'Creating…' : 'Create card'}
-              </Button>
+              {/* Together at the right, so a wrapped toolbar keeps Create card beside Create more. */}
+              <span class="ml-auto flex items-center gap-3">
+                <Show when={!editing()}>
+                  <label class="inline-flex cursor-pointer items-center gap-2 text-[.8125rem] text-muted-foreground">
+                    <Switch size="sm" name="more" />
+                    Create more
+                  </label>
+                </Show>
+                <Button type="submit" disabled={busy()}>
+                  {editing() ? (busy() ? 'Saving…' : 'Save') : busy() ? 'Creating…' : 'Create card'}
+                </Button>
+              </span>
             </PromptBox>
           </section>
           <p class="new-card-error m-0 text-[.8125rem] text-destructive" role="alert" hidden={error() === null}>

@@ -295,7 +295,7 @@ test("New card's prompt is the chat Composer: field, attachments and paperclip i
 // The composer is composable: the project and agent chips (and Expand, Close)
 // fill its header slot, and every other control sits in its toolbar, all
 // inside the one bordered box.
-test("New card's controls sit in the composer: chips above the field, the rest in its toolbar", async ({
+test("New card's controls sit in the composer: the project above the field, the rest in its toolbar", async ({
   page,
   daemon,
   project,
@@ -306,10 +306,17 @@ test("New card's controls sit in the composer: chips above the field, the rest i
   await openCompose(page, project, 'Backlog');
   const dialog = page.getByRole('dialog', { name: 'New card' });
   const box = dialog.locator('[data-slot="input-group"]').filter({ has: page.locator('textarea[name="prompt"]') });
+  // Measure once the dialog has finished opening (it scales in).
+  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
   const fieldBox = (await box.locator('textarea[name="prompt"]').boundingBox())!;
+  // The composer is the card: no padding (at most the dialog's own 1px ring) between its edge and the box.
+  const edge = (await dialog.boundingBox())!;
+  const inner = (await box.boundingBox())!;
+  expect(inner.x - edge.x).toBeLessThanOrEqual(2);
+  expect(inner.y - edge.y).toBeLessThanOrEqual(2);
+  expect(edge.x + edge.width - (inner.x + inner.width)).toBeLessThanOrEqual(2);
   for (const header of [
     box.getByRole('button', { name: 'Folder' }),
-    box.getByRole('button', { name: 'Agent' }),
     box.getByRole('button', { name: 'Close' }),
   ]) {
     await expect(header).toBeVisible();
@@ -317,6 +324,7 @@ test("New card's controls sit in the composer: chips above the field, the rest i
   }
   const toolbar = [
     box.getByRole('button', { name: 'Attach images' }),
+    box.getByRole('button', { name: 'Agent' }),
     box.getByRole('combobox', { name: 'Column' }),
     box.getByRole('button', { name: 'Tags' }),
     box.getByRole('switch', { name: 'Worktree' }),
