@@ -379,7 +379,7 @@ mod architecture_doc_tests {
             !doc.contains("hand the token to loopback"),
             "handoff still described"
         );
-        assert!(!doc.contains("give the token only to loopback"));
-        assert!(!doc.to_lowercase().contains("trusted tunnel"));
+        assert!(doc.contains("redirect without the token"));
+        assert!(doc.contains("Prefer Tailscale sharing."));
     }
 }
