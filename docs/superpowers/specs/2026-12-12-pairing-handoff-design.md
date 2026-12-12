@@ -1,7 +1,7 @@
 # Stop handing the token to loopback requests
 
-- Status: draft (revised 2026-12-12 after plan review; approval of the first version is withdrawn)
-- Tracker: none yet
+- Status: approved (2026-12-12)
+- Tracker: #441
 - Areas: `src/web/pages.rs`, `src/web/guard.rs` (comments only), `src/main.rs` (warning text), `web/src/app/main.ts`, `web/src/app/daemon/parse.ts` and `config.ts`, `web/src/app/ui/gate.tsx`, `web/src/pages/docs.astro`, `docs/architecture.md`, the embedded app build (`src/app.html`, `src/app-assets/`)
 - Cost: $unknown · model session · review session · generated 2026-12-12
 

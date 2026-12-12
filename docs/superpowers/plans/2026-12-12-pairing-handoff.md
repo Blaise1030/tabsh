@@ -1,15 +1,15 @@
 # Stop handing the token to loopback requests: slice plan
 
-- Status: draft (revised after review; spec revised too, so both need approval)
+- Status: approved (2026-12-12)
 - Spec: docs/superpowers/specs/2026-12-12-pairing-handoff-design.md
-- Parent: none yet
+- Parent: #441
 - Cost: $unknown · model session · review session · generated 2026-12-12
 
 One slice. The spec's flows share one change (delete the loopback branch, fix what points at it), and none can ship alone: F3 and F4 only make sense once F1 lands.
 
 ## Slice 1: Pair without a token handoff
 
-- Tracker: none yet
+- Tracker: #442
 - Depends on: none
 - Flow: a visitor requests `/` or `/open` → is redirected with no token; a Safari user (daemon-opened tab or gate click) lands on `/app/` paired if the hosted page holds a token, else sees the pair form and pastes the printed link
 - Acceptance criteria:
