@@ -239,7 +239,10 @@ test('New request attaches images: picked, removed, committed on their own branc
     await page.waitForTimeout(1_100); // a retry a second later: a new folder (F2.5)
     const again = writes().length;
     const issuesBefore = Object.keys(dump().issues);
+    // While it is sent, no image can be added that would then be dropped unsent.
+    admin('slow-api', '2');
     await create.click();
+    await expect(attach).toBeDisabled();
     await expect(dialog).toBeHidden();
     const second = writes().slice(again);
     expect(second.map(said)).toEqual([

@@ -36,6 +36,7 @@ A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   hang-next N                  (the next N calls hang for a minute, then fail)
   fail-create N                (the next N `issue create` calls fail; other calls run)
   fail-api N                   (the next N `api` POST or PATCH calls fail; reads run)
+  slow-api SECS                (the next Git Data call waits SECS seconds first)
 """
 import base64
 import hashlib
@@ -130,6 +131,8 @@ def git_data(st, args, path, rest):
     g = st.setdefault("git", {"blobs": {}, "trees": {}, "commits": {}, "refs": {}})
     method = (flag_values(args, "-X") or ["GET"])[0]
     body = json.loads(sys.stdin.read()) if flag_values(args, "--input") == ["-"] else None
+    if st.get("slow_api"):
+        time.sleep(st.pop("slow_api"))
     if method in ("POST", "PATCH") and st.get("fail_api", 0) > 0:
         st["fail_api"] -= 1
         return api_error("simulated api failure", 502)
@@ -234,6 +237,8 @@ def admin(st, args):
         st["fail_create"] = int(rest[0])
     elif op == "fail-api":
         st["fail_api"] = int(rest[0])
+    elif op == "slow-api":
+        st["slow_api"] = float(rest[0])
     elif op == "hang-next":
         st["hang_next"] = int(rest[0])
     elif op == "dump":

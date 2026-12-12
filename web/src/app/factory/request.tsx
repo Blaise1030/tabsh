@@ -141,7 +141,7 @@ export function RequestDialog(): JSX.Element {
               <Show when={images().length}>
                 <Attachments images={images()} onRemove={removeImage} />
               </Show>
-              <AttachButton accept={REQUEST_IMAGE_TYPES.join(',')} onAdd={addImages} />
+              <AttachButton accept={REQUEST_IMAGE_TYPES.join(',')} disabled={sending()} onAdd={addImages} />
             </div>
           </div>
           <p class="factory-request-problem min-h-4 text-[.75rem] text-muted-foreground empty:hidden" role="status">
