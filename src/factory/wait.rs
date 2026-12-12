@@ -1,6 +1,7 @@
 //! How long the loop waits for `gh` and between polls (F1.5).
 
 use std::{
+    os::unix::process::CommandExt,
     process::{Command, Output, Stdio},
     sync::mpsc,
     time::Duration,
@@ -18,7 +19,10 @@ pub(crate) fn next_wait(base: u64, failures: u32) -> u64 {
 
 /// Runs `cmd` and gives its output, or kills it after `limit`.
 pub(crate) fn run_with_timeout(mut cmd: Command, limit: Duration) -> Result<Output, String> {
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Its own process group, so a timeout kills what `gh` started too.
+    cmd.stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
     let child = cmd.spawn().map_err(|e| format!("can't run it: {e}"))?;
     let pid = child.id();
     let (tx, rx) = mpsc::channel();
@@ -28,8 +32,8 @@ pub(crate) fn run_with_timeout(mut cmd: Command, limit: Duration) -> Result<Outp
     match rx.recv_timeout(limit) {
         Ok(out) => out.map_err(|e| e.to_string()),
         Err(_) => {
-            // SAFETY: a plain kill(2) of the child this call started.
-            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            // SAFETY: a plain kill(2) of the process group this call started.
+            unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
             Err(format!("timed out after {} s", limit.as_secs().max(1)))
         }
     }
