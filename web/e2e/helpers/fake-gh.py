@@ -118,6 +118,13 @@ def new_sha(st, obj):
     return hashlib.sha1((json.dumps(obj, sort_keys=True) + str(st["next_sha"])).encode()).hexdigest()
 
 
+def api_error(message, status):
+    """A failed `gh api` call as `gh` makes it: GitHub's JSON error on stdout, its line on stderr."""
+    print(json.dumps({"message": message, "documentation_url": "https://docs.github.com/rest", "status": str(status)}))
+    print(f"gh: {message} (HTTP {status})", file=sys.stderr)
+    return 1
+
+
 def git_data(st, args, path, rest):
     """The Git Data API, as the daemon's New request uses it."""
     g = st.setdefault("git", {"blobs": {}, "trees": {}, "commits": {}, "refs": {}})
@@ -125,21 +132,18 @@ def git_data(st, args, path, rest):
     body = json.loads(sys.stdin.read()) if flag_values(args, "--input") == ["-"] else None
     if method in ("POST", "PATCH") and st.get("fail_api", 0) > 0:
         st["fail_api"] -= 1
-        print("gh: simulated api failure (HTTP 502)", file=sys.stderr)
-        return 1
+        return api_error("simulated api failure", 502)
     kind = rest[1:]
     if method == "GET" and kind[:2] == ["ref", "heads"]:
         name = "refs/heads/" + "/".join(kind[2:])
         if name not in g["refs"]:
-            print("gh: Not Found (HTTP 404)", file=sys.stderr)
-            return 1
+            return api_error("Not Found", 404)
         print(json.dumps({"ref": name, "object": {"sha": g["refs"][name], "type": "commit"}}))
         return 0
     if method == "GET" and kind[:1] == ["commits"] and len(kind) == 2:
         c = g["commits"].get(kind[1])
         if c is None:
-            print("gh: Not Found (HTTP 404)", file=sys.stderr)
-            return 1
+            return api_error("Not Found", 404)
         print(json.dumps({"sha": kind[1], "message": c["message"], "tree": {"sha": c["tree"]},
                           "parents": [{"sha": p} for p in c["parents"]]}))
         return 0
@@ -160,8 +164,7 @@ def git_data(st, args, path, rest):
         return 0
     if method == "POST" and kind == ["refs"]:
         if body["ref"] in g["refs"]:
-            print("gh: Reference already exists (HTTP 422)", file=sys.stderr)
-            return 1
+            return api_error("Reference already exists", 422)
         g["refs"][body["ref"]] = body["sha"]
         print(json.dumps({"ref": body["ref"], "object": {"sha": body["sha"]}}))
         return 0
@@ -170,8 +173,7 @@ def git_data(st, args, path, rest):
         tip = g["refs"].get(name)
         new = g["commits"].get(body["sha"], {})
         if tip is None or body.get("force") or new.get("parents") != [tip]:
-            print("gh: Update is not a fast forward (HTTP 422)", file=sys.stderr)
-            return 1
+            return api_error("Update is not a fast forward", 422)
         g["refs"][name] = body["sha"]
         print(json.dumps({"ref": name, "object": {"sha": body["sha"]}}))
         return 0

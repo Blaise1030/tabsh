@@ -140,8 +140,11 @@ test('New request attaches images: picked, removed, committed on their own branc
     // F1.1: the picker offers the four types only; each pick is an attachment, in the order added.
     await newRequest.click();
     await expect(dialog).toBeVisible();
-    const chooser = await pick(png('one.png'), png('two.png'), { name: 'three.jpg', mimeType: 'image/jpeg', buffer: JPEG });
+    const chooser = await pick(png('one.png'), png('two.png'));
     expect(await chooser.element().getAttribute('accept')).toBe('image/png,image/jpeg,image/gif,image/webp');
+    await expect(removes).toHaveCount(2);
+    // A second pick adds to the first.
+    await pick({ name: 'three.jpg', mimeType: 'image/jpeg', buffer: JPEG });
     await expect(removes).toHaveCount(3);
     expect(await removes.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual([
       'Remove one.png',
@@ -158,11 +161,17 @@ test('New request attaches images: picked, removed, committed on their own branc
 
     // F1.4: Remove takes it away and lets go of its thumbnail URL.
     await dialog.getByRole('button', { name: 'Remove two.png' }).click();
+    await expect(removes).toHaveCount(2);
+    await expect(thumbs).toHaveCount(2);
     expect(await removes.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual([
       'Remove one.png',
       'Remove three.jpg',
     ]);
-    await expect.poll(() => page.evaluate(() => (window as unknown as { revoked: string[] }).revoked)).toContain(urls[1]);
+    const revoked = () => page.evaluate(() => (window as unknown as { revoked: string[] }).revoked);
+    await expect.poll(revoked).toContain(urls[1]);
+    // Only its own: the others still show.
+    expect(await revoked()).not.toContain(urls[0]);
+    expect(await revoked()).not.toContain(urls[2]);
 
     // F1.6: Cancel, and the next open has none.
     await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -221,6 +230,9 @@ test('New request attaches images: picked, removed, committed on their own branc
     const paths1 = g.trees[g.commits[c1].tree].tree.map((e) => e.path);
     expect(paths1).toHaveLength(2);
     const [, stamp] = paths1[0].match(/^requests\/(\d{4}-\d{2}-\d{2}-\d{6})\/1-first_shot\.png$/)!;
+    // The daemon's clock in UTC: within a minute of now.
+    const [, y, mo, dd, hh, mi, ss] = stamp.match(/^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})$/)!.map(Number);
+    expect(Math.abs(Date.UTC(y, mo - 1, dd, hh, mi, ss) - Date.now())).toBeLessThan(60_000);
     expect(paths1[1]).toBe(`requests/${stamp}/2-x.png`);
 
     // F2.2: Create again: a new commit on the first, the ref moved without force, then the issue.
