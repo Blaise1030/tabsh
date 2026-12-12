@@ -52,7 +52,7 @@ async fn approve(
     let repo = claim(&st, &req)?;
     let result = run_gh(&repo, req.issue).await;
     if let Err(msg) = result {
-        release(&st, req.issue);
+        release(&st, req.issue, &req.version);
         return Err((StatusCode::BAD_GATEWAY, msg));
     }
     Ok(StatusCode::NO_CONTENT)
@@ -88,13 +88,14 @@ fn claim(st: &AppState, req: &Request) -> Result<String, Refusal> {
 }
 
 /// Undoes `claim` after `gh` failed, so the developer can try again.
-fn release(st: &AppState, issue: i64) {
+fn release(st: &AppState, issue: i64, version: &str) {
     let mut guard = st.factory.lock().unwrap();
     let gate = guard
         .as_mut()
         .and_then(|s| s.features.iter_mut().find(|f| f.issue == issue))
         .and_then(|f| f.gate.as_mut());
-    if let Some(g) = gate {
+    // Only the gate that was claimed: a newer snapshot's gate is not ours to reopen.
+    if let Some(g) = gate.filter(|g| g.version == version) {
         g.approved = false;
     }
 }
@@ -366,6 +367,41 @@ mod tests {
         let (code, _) = post_it(&st, &token, Some(OWN), body("acme/app", 7, "abc123")).await;
         assert_eq!(code, StatusCode::FORBIDDEN);
         assert!(gh.calls().is_empty());
+    }
+
+    // F8.5: the phone cannot publish a snapshot either, or it could aim a later Approve click at another repo.
+    #[tokio::test]
+    async fn f8_5_a_device_token_cannot_put_a_snapshot() {
+        let st = test_state();
+        let (_, token) = crate::remote::mint(&st, "Pixel").unwrap();
+        let req = HttpRequest::builder()
+            .method(Method::PUT)
+            .uri("/api/factory/snapshot")
+            .header("Host", "127.0.0.1:7681")
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Content-Type", "application/json")
+            .extension(crate::test_support::loopback_peer())
+            .body(axum::body::Body::from(
+                serde_json::to_string(&snapshot(&["spec", "awaiting-approval"])).unwrap(),
+            ))
+            .unwrap();
+        let res = crate::state::router(st.clone()).oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        assert!(st.factory.lock().unwrap().is_none());
+    }
+
+    // F8.2: a failed gh reopens only the gate it claimed, not a newer one a poll published meanwhile.
+    #[test]
+    fn f8_2_release_leaves_a_newer_gate_alone() {
+        let mut s = snapshot(&["spec", "awaiting-approval", "approved"]);
+        s.features[0].gate.as_mut().unwrap().version = "newer".into();
+        let st = state_with(s);
+        release(&st, 7, "abc123");
+        let g = st.factory.lock().unwrap().clone().unwrap().features[0]
+            .gate
+            .clone()
+            .unwrap();
+        assert!(g.approved);
     }
 
     // F8.2: the snapshot carries `approved` from the issue's labels.

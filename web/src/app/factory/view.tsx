@@ -16,6 +16,7 @@ import { icons } from '../ui/icons.tsx';
 import {
   approveOffer,
   approveQuestion,
+  approveVersion,
   buildLanes,
   changedSince,
   factoryCards,
@@ -270,7 +271,7 @@ function GateRead(props: { lane: Lane }): JSX.Element {
               onClick={(e: MouseEvent) => {
                 e.stopPropagation();
                 if (!confirm(approveQuestion(g(), props.lane.issue))) return;
-                void approveGate(key(), props.lane.repo, props.lane.issue, g().version);
+                void approveGate(key(), props.lane.repo, props.lane.issue, approveVersion(shownVersions()[key()], g()));
               }}
             >
               Approve {noun()}

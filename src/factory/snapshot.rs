@@ -331,8 +331,16 @@ fn now_ms() -> i64 {
 
 async fn put_snapshot(
     State(st): State<AppState>,
+    credential: Option<axum::Extension<crate::auth::Credential>>,
     Json(s): Json<Snapshot>,
 ) -> Result<StatusCode, (StatusCode, &'static str)> {
+    // Only the loop (the main token) publishes: Approve acts on what this holds.
+    if matches!(
+        credential,
+        Some(axum::Extension(crate::auth::Credential::Device(_)))
+    ) {
+        return Err((StatusCode::FORBIDDEN, "not allowed from a device"));
+    }
     validate(&s).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     *st.factory.lock().unwrap() = Some(s);
     Ok(StatusCode::NO_CONTENT)

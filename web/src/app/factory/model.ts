@@ -220,3 +220,6 @@ export const approveNote = (status: number, text: string): string => {
   if (status >= 200 && status < 300) return 'approved: next stage starts within a minute';
   return text.trim() || `approve failed (${status})`;
 };
+
+/** The version Approve sends (F8.3): the one the page showed when it opened the document, else the gate's own. */
+export const approveVersion = (shown: string | undefined, g: Gate): string => shown ?? g.version;

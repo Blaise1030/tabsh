@@ -4,6 +4,7 @@ import {
   approveNote,
   approveOffer,
   approveQuestion,
+  approveVersion,
   buildLanes,
   type CardRef,
   changedSince,
@@ -306,4 +307,10 @@ test('F8.3 a changed version says to reload, in the daemon words', () => {
 test("F8.4 a gh failure is shown with gh's own message", () => {
   assert.equal(approveNote(502, 'HTTP 403: Resource not accessible'), 'HTTP 403: Resource not accessible');
   assert.equal(approveNote(502, ''), 'approve failed (502)');
+});
+
+// F8.3: the version sent is the one the page showed, so a spec that changed after it was read is refused.
+test('F8.3 Approve sends the version the page showed, else the gate version', () => {
+  assert.equal(approveVersion('abc', gate({ version: 'def' })), 'abc');
+  assert.equal(approveVersion(undefined, gate({ version: 'def' })), 'def');
 });
