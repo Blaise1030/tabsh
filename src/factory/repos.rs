@@ -10,16 +10,18 @@ use crate::AppState;
 use crate::auth::Credential;
 use axum::{
     Extension, Json, Router,
-    extract::{Query, State},
+    extract::State,
     http::{HeaderMap, StatusCode},
-    routing::{get, post},
+    routing::post,
 };
 use serde::{Deserialize, Serialize};
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/factory/github-repos", get(github_repos))
-        .route("/api/factory/github-repos/labels", get(github_labels))
+        // POST, though they only read: a same-origin GET carries no Origin, and
+        // these are `page_only` as every route that runs `gh` for the page is.
+        .route("/api/factory/github-repos", post(github_repos))
+        .route("/api/factory/github-repos/labels", post(github_labels))
         .route("/api/factory/repos", post(add))
 }
 
@@ -63,7 +65,7 @@ struct Missing {
 async fn github_labels(
     credential: Option<Extension<Credential>>,
     headers: HeaderMap,
-    Query(q): Query<RepoQuery>,
+    Json(q): Json<RepoQuery>,
 ) -> Result<Json<Missing>, Refusal> {
     page_only(credential.as_ref(), &headers)?;
     checked(&q.repo)?;
@@ -320,6 +322,19 @@ mod tests {
         (code, serde_json::from_slice(&bytes).unwrap_or_default())
     }
 
+    /// POSTs `{repo}` to one of the read routes, answering the JSON body.
+    async fn read(
+        st: &AppState,
+        uri: &str,
+        token: &str,
+        origin: Option<&str>,
+        repo: &str,
+    ) -> (StatusCode, serde_json::Value) {
+        let (code, body) =
+            post_to(st, uri, token, origin, serde_json::json!({ "repo": repo })).await;
+        (code, serde_json::from_str(&body).unwrap_or_default())
+    }
+
     async fn add_as(
         st: &AppState,
         token: &str,
@@ -375,7 +390,7 @@ mod tests {
         ]]);
         let gh = FakeGh::printing(false, &pages.to_string());
         let st = test_state();
-        let (code, body) = get_from(&st, "/api/factory/github-repos", "t0k3n", Some(OWN)).await;
+        let (code, body) = read(&st, "/api/factory/github-repos", "t0k3n", Some(OWN), "").await;
         assert_eq!(code, StatusCode::OK, "{body}");
         assert_eq!(
             body,
@@ -398,11 +413,12 @@ mod tests {
     async fn f1_3_the_route_answers_the_missing_labels() {
         let gh = FakeGh::printing(false, &all_labels());
         let st = test_state();
-        let (code, body) = get_from(
+        let (code, body) = read(
             &st,
-            "/api/factory/github-repos/labels?repo=acme/app",
+            "/api/factory/github-repos/labels",
             "t0k3n",
             Some(OWN),
+            "acme/app",
         )
         .await;
         assert_eq!(code, StatusCode::OK, "{body}");
@@ -425,23 +441,30 @@ mod tests {
         let (_, device) = crate::remote::mint(&st, "Pixel").unwrap();
         for uri in [
             "/api/factory/github-repos",
-            "/api/factory/github-repos/labels?repo=acme/app",
+            "/api/factory/github-repos/labels",
         ] {
             assert_eq!(
-                get_from(&st, uri, "t0k3n", None).await.0,
+                read(&st, uri, "t0k3n", None, "acme/app").await.0,
                 StatusCode::FORBIDDEN,
                 "{uri}"
             );
             assert_eq!(
-                get_from(&st, uri, &device, Some(OWN)).await.0,
+                read(&st, uri, &device, Some(OWN), "acme/app").await.0,
                 StatusCode::FORBIDDEN,
                 "{uri}"
             );
         }
         for repo in ["-x/y", "x/-y", "acme"] {
-            let uri = format!("/api/factory/github-repos/labels?repo={repo}");
             assert_eq!(
-                get_from(&st, &uri, "t0k3n", Some(OWN)).await.0,
+                read(
+                    &st,
+                    "/api/factory/github-repos/labels",
+                    "t0k3n",
+                    Some(OWN),
+                    repo
+                )
+                .await
+                .0,
                 StatusCode::BAD_REQUEST,
                 "{repo}"
             );

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  type AddedRepo,
+  addedOf,
+  addTarget,
   approveNote,
   approveOffer,
   approveQuestion,
@@ -12,8 +15,12 @@ import {
   type Feature,
   type FeatureSlice,
   factoryCards,
+  EMPTY_FACTORIES,
   factoryRows,
   type Gate,
+  labelsText,
+  listNote,
+  pickRows,
   gateNoun,
   laneId,
   newestSnapshot,
@@ -711,4 +718,84 @@ test('F12.2: a request to a factory that has stopped polling says it waits for t
     requestNote('https://github.com/acme/app/issues/12', 'acme/app', true),
     'Requested #12 in acme/app: its factory is not polling; it starts once `tabsh factory` runs there again',
   );
+});
+
+// Autostart slice 1 (#482): Add repo and the repo rows.
+const added = (repo: string, state: AddedRepo['state'], reason?: string): AddedRepo => ({
+  repo,
+  path: `/data/repos/${repo}`,
+  state,
+  ...(reason ? { reason } : {}),
+});
+
+test('F1.1: the dialog filters by name, marks added repos, and says when the list was cut', () => {
+  const list = [
+    { repo: 'acme/app', private: false },
+    { repo: 'acme/lib', private: true },
+    { repo: 'other/App-Two', private: false },
+  ];
+  assert.deepEqual(pickRows(list, ['acme/lib'], ''), [
+    { repo: 'acme/app', private: false, added: false },
+    { repo: 'acme/lib', private: true, added: true },
+    { repo: 'other/App-Two', private: false, added: false },
+  ]);
+  assert.deepEqual(
+    pickRows(list, [], '  app ').map((r) => r.repo),
+    ['acme/app', 'other/App-Two'],
+    'any part of the name, without regard to case',
+  );
+  assert.deepEqual(pickRows(list, [], 'zzz'), []);
+  assert.equal(listNote(true), 'Showing the first 1000 repos.');
+  assert.equal(listNote(false), null);
+});
+
+test('F1.3: all ten labels found enables Add; a missing one names it and does not', () => {
+  assert.deepEqual(addTarget('acme/app', []), { ok: true, text: 'All labels exist on acme/app.' });
+  const lacks = addTarget('acme/app', ['tabsh:factory:ready', 'tabsh:factory:blocked']);
+  assert.equal(lacks.ok, false);
+  assert.match(lacks.text, /tabsh:factory:ready, tabsh:factory:blocked/);
+  assert.equal(labelsText('acme/app', []), 'All labels exist on acme/app.');
+});
+
+test("F4.1: the envelope's repos, or none from a daemon without them", () => {
+  assert.deepEqual(addedOf({ now: 1, snapshots: [], repos: [added('acme/app', 'running')] }), [added('acme/app', 'running')]);
+  assert.deepEqual(addedOf({ now: 1, snapshots: [] }), []);
+  assert.deepEqual(addedOf(null), []);
+});
+
+test('F4.2: one row per added repo or snapshot, by name, with its state, reason and poll', () => {
+  const now = 100_000;
+  const rows = factoryRows(
+    [
+      at('acme/both', now, [feature({ waiting_on: 'you' })]),
+      at('acme/hand', now - 4 * 60_000),
+      at('acme/held', now),
+    ],
+    now,
+    [
+      added('acme/cloning', 'cloning'),
+      added('acme/both', 'running'),
+      added('acme/held', 'stopped', 'another tabsh factory already runs for acme/held (pid 7)'),
+      added('acme/failed', 'clone_failed', 'GraphQL: Could not resolve'),
+    ],
+  );
+  assert.deepEqual(
+    rows.map((r) => [r.repo, r.state, r.poll.kind, r.retry]),
+    [
+      ['acme/both', 'running', 'fresh', false],
+      ['acme/cloning', 'cloning', 'none', false],
+      ['acme/failed', 'clone failed: GraphQL: Could not resolve', 'none', true],
+      ['acme/hand', null, 'stale', false],
+      ['acme/held', 'stopped: another tabsh factory already runs for acme/held (pid 7)', 'fresh', false],
+    ],
+  );
+  // A hand-run repo that isn't added shows as before: its snapshot's poll and waiting count, no state.
+  const hand = rows.find((r) => r.repo === 'acme/hand');
+  assert.equal(hand?.status, 'backlog');
+  assert.equal(rows.find((r) => r.repo === 'acme/both')?.waiting, 1);
+  assert.deepEqual(factoryRows([], now, []), []);
+});
+
+test('F4.4: with no repo added and no snapshot, the list says to add one', () => {
+  assert.equal(EMPTY_FACTORIES, 'No factory yet. Add a repo to start one.');
 });
