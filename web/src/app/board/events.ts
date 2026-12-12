@@ -13,7 +13,7 @@ import { ring } from '../sessions/bell.ts';
 import { type CardPr, findTerm, isOnScreen, type SessionInfo, store, sync } from '../sessions/store.ts';
 import { orderTabs, setName } from '../sessions/tabs.ts';
 import { openSession, parkedMs } from '../sessions/terminal.tsx';
-import { asStatus, dropOrder, prsOf } from './model.ts';
+import { asStatus, dropOrder, inManualScope, prsOf } from './model.ts';
 import { notifyStatus } from './notify.ts';
 import { applyCard } from './status.ts';
 
@@ -48,11 +48,19 @@ interface BoardEvent {
   resync?: boolean;
 }
 
+// Every event carries a `scope`: the factory's cards are not the board's, so
+// this page, which shows the board, ignores their events. An older daemon
+// sends none.
+interface Scoped {
+  scope?: 'manual' | 'factory' | 'all';
+}
+
 export function initBoardEvents(): void {
   const ws = new WebSocket(boardEventsUrl());
   ws.onopen = () => void sync().catch(() => {});
   ws.onmessage = (e) => {
-    const ev = JSON.parse(e.data) as BoardEvent | ActivityEvent | CreatedEvent | PrEvent;
+    const ev = JSON.parse(e.data) as (BoardEvent | ActivityEvent | CreatedEvent | PrEvent) & Scoped;
+    if (!inManualScope(ev)) return;
     if ('activity' in ev) return onActivity(ev);
     // Added, not re-read: a sync would undo the order a page just gave a
     // card it made itself. openSession keeps one per id, so the page that

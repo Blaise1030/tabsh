@@ -555,10 +555,22 @@ pub(crate) fn note_acp_prompt(
 /// Puts card `id` right after the last other card in `status`'s column (at
 /// the very end of the tab order when that column is empty), as the board's
 /// `dropOrder` does with no card to go before.
+///
+/// A factory card is no part of the board's order: it is not moved, and the
+/// other cards are placed as if it were not there.
 fn append_to_column(db: &mut Connection, id: &str, status: &str) -> rusqlite::Result<()> {
+    let factory: bool = db.query_row(
+        "SELECT factory_repo IS NOT NULL FROM sessions WHERE id = ?1",
+        params![id],
+        |r| r.get(0),
+    )?;
+    if factory {
+        return Ok(());
+    }
     let rest: Vec<(String, String)> = db
         .prepare(
-            "SELECT id, status FROM sessions WHERE id != ?1 AND parent IS NULL ORDER BY position",
+            "SELECT id, status FROM sessions
+             WHERE id != ?1 AND parent IS NULL AND factory_repo IS NULL ORDER BY position",
         )?
         .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
@@ -792,6 +804,18 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             "cleanup_note",
             "ALTER TABLE sessions ADD COLUMN cleanup_note TEXT",
         ),
+        (
+            "factory_repo",
+            "ALTER TABLE sessions ADD COLUMN factory_repo TEXT",
+        ),
+        (
+            "factory_issue",
+            "ALTER TABLE sessions ADD COLUMN factory_issue INTEGER",
+        ),
+        (
+            "factory_stage",
+            "ALTER TABLE sessions ADD COLUMN factory_stage TEXT",
+        ),
     ] {
         if !cols.iter().any(|c| c == name) {
             conn.execute(ddl, [])?;
@@ -913,6 +937,60 @@ mod tests {
         assert_eq!(order(&st), [c, d, b, a], "same status: stays put");
     }
 
+    fn new_factory_card(st: &AppState) -> String {
+        crate::sessions::store::insert_card(
+            &st.db.lock().unwrap(),
+            &crate::sessions::store::NewCard {
+                factory_repo: Some("acme/app"),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+    }
+
+    // F10.6: a factory card is no part of the board's column order.
+    #[tokio::test]
+    async fn a_hook_move_ignores_factory_cards_in_the_order() {
+        let st = test_state();
+        let a = new_card(&st);
+        let f = new_factory_card(&st);
+        let b = new_card(&st);
+        for id in [&a, &f] {
+            patch(
+                &st,
+                id,
+                serde_json::json!({"status": "in_progress", "source": "user"}),
+            )
+            .await;
+        }
+        patch(&st, &b, serde_json::json!({"status": "in_progress"})).await;
+        assert_eq!(
+            order(&st)
+                .into_iter()
+                .filter(|id| *id != f)
+                .collect::<Vec<_>>(),
+            [a.clone(), b.clone()]
+        );
+        assert!(
+            order(&st).iter().position(|id| *id == b) < order(&st).iter().position(|id| *id == f),
+            "b went after the last manual card of the column, not after the factory card"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hook_move_of_a_factory_card_leaves_the_order_alone() {
+        let st = test_state();
+        let f = new_factory_card(&st);
+        let a = new_card(&st);
+        patch(&st, &f, serde_json::json!({"status": "in_progress"})).await;
+        assert_eq!(
+            order(&st),
+            [f, a],
+            "the factory card was not moved to the end"
+        );
+    }
+
     #[tokio::test]
     async fn a_side_terminal_stays_out_of_the_board_order() {
         let st = test_state();
@@ -1027,6 +1105,9 @@ mod tests {
             "pr_url",
             "pr_state",
             "cleanup_note",
+            "factory_repo",
+            "factory_issue",
+            "factory_stage",
         ] {
             assert!(cols.iter().any(|x| x == c), "missing {c}");
         }
@@ -1038,6 +1119,9 @@ mod tests {
                 && info.pr_url.is_none()
                 && info.pr_state.is_none()
                 && info.cleanup_note.is_none()
+                && info.factory_repo.is_none()
+                && info.factory_issue.is_none()
+                && info.factory_stage.is_none()
         );
     }
 

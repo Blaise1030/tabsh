@@ -522,7 +522,9 @@ const boardSockets = new Set<FakeSocket>();
 function hook(sh: Shell, status: string, note: string): void {
   sh.info = { ...sh.info, status, status_at: now(), note };
   for (const ws of boardSockets)
-    ws.deliver(JSON.stringify({ id: sh.info.id, status, status_at: sh.info.status_at, note, source: 'hook' }));
+    ws.deliver(
+      JSON.stringify({ id: sh.info.id, status, status_at: sh.info.status_at, note, source: 'hook', scope: 'manual' }),
+    );
 }
 
 // ---- HTTP ------------------------------------------------------------------

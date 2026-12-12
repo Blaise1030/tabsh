@@ -8,6 +8,7 @@ use std::io::IsTerminal;
 
 mod cards;
 mod daemon;
+mod factory;
 mod pr;
 mod setup;
 mod status;
@@ -18,12 +19,14 @@ const USAGE: &str = "usage:
                                        set this terminal's card status:
                                        backlog, in_progress, needs_input, completed, archived
   tabsh new [--prompt <text> | --prompt-file <path|->] [--name <title>] [--cwd <dir>]
-            [--status backlog|in_progress] [--fork] [--json]
+            [--status backlog|in_progress] [--fork] [--worktree [--base <ref>]]
+            [--factory-repo <o/n> --factory-issue <n> --factory-stage <s>] [--json]
                                        add a card to the board (`tabsh new --help`)
-  tabsh list [--status <status>] [--json]
+  tabsh list [--status <status>] [--factory | --all] [--json]
                                        list the board's cards
   tabsh pr add <url>                   attach a pull request to this terminal's card
   tabsh pr remove <url>                detach one from this terminal's card
+  tabsh factory [labels]               run the factory in this clone (`tabsh factory --help`)
   tabsh setup                          print the guide a coding agent follows to keep
                                        its card current (\"run `tabsh setup` and follow it\")
   tabsh --version                      print the version";
@@ -73,6 +76,18 @@ pub(crate) fn run(args: &[String]) -> Option<i32> {
             "pr",
             pr::run(&args[1..], &daemon::Env::from_process()),
         )),
+        Some("factory") if args[1..].iter().any(|a| a == "--help" || a == "-h") => {
+            println!("{}", factory::HELP);
+            Some(0)
+        }
+        Some("factory") => {
+            let here = std::env::current_dir().unwrap_or_default();
+            Some(factory::run(
+                &args[1..],
+                &daemon::Env::from_process(),
+                &here,
+            ))
+        }
         Some("setup") => Some(setup::run()),
         Some("--version" | "-V") => {
             println!("tabsh {}", env!("CARGO_PKG_VERSION"));
