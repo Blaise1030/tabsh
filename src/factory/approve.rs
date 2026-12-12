@@ -76,7 +76,8 @@ fn claim(st: &AppState, req: &Request) -> Result<String, Refusal> {
         .as_mut()
         .filter(|g| !g.approved)
         .ok_or_else(|| refuse(StatusCode::CONFLICT, "not at a gate, or already approved"))?;
-    if gate.version != req.version {
+    // A gate whose version the loop could not read has nothing to approve yet.
+    if gate.version.is_empty() || gate.version != req.version {
         return Err(refuse(
             StatusCode::CONFLICT,
             "changed since you opened it: reload",
@@ -371,6 +372,19 @@ mod tests {
         let (code, msg) = ok_post(&st, body("acme/app", 7, "old999")).await;
         assert_eq!(code, StatusCode::CONFLICT);
         assert_eq!(msg, "changed since you opened it: reload");
+        assert!(gh.calls().is_empty());
+    }
+
+    // F8.3: a gate whose version the loop could not read (a report or PR head gh failed on)
+    // offers nothing to approve: an empty version is never a match.
+    #[tokio::test]
+    async fn f8_3_a_gate_with_no_version_is_409_and_nothing_is_added() {
+        let gh = FakeGh::new(false);
+        let mut s = snapshot(&["spec", "awaiting-approval"]);
+        s.features[0].gate.as_mut().unwrap().version = String::new();
+        let st = state_with(s);
+        let (code, _) = ok_post(&st, body("acme/app", 7, "")).await;
+        assert_eq!(code, StatusCode::CONFLICT);
         assert!(gh.calls().is_empty());
     }
 

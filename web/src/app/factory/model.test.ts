@@ -13,6 +13,7 @@ import {
   type FeatureSlice,
   factoryCards,
   type Gate,
+  gateNoun,
   laneId,
   newestSnapshot,
   nextPoll,
@@ -21,6 +22,7 @@ import {
   railOrder,
   readState,
   repoGroups,
+  reportLink,
   type Snapshot,
   snapshotsOf,
   stageLabel,
@@ -401,6 +403,8 @@ test('F10.7: a card a factory card made is an other card: it has the factory rep
 test('F8.2 a gate offers Approve until the approved label is on the issue', () => {
   assert.equal(approveOffer(gate({ approved: false })), 'ready');
   assert.equal(approveOffer(gate({ approved: true })), 'approved');
+  // A gate whose version the loop could not read has nothing to approve yet (F8.3).
+  assert.equal(approveOffer(gate({ version: '' })), 'none');
 });
 
 // F8.1: the question names the document and the issue.
@@ -531,4 +535,69 @@ test("F9.1: the rail keeps one repo's items together when two repos have the sam
 
 test('F9.1: lane anchors differ for repos that differ only where the slash falls', () => {
   assert.notEqual(laneId('a/b--c', 1), laneId('a--b/c', 1));
+});
+
+const verifyGate = (over: Partial<Gate> = {}): Gate => ({
+  stage: 'verify',
+  pr: null,
+  version: '41@2026-12-12T10:00:00Z',
+  doc_path: null,
+  card: 'v1',
+  worktree: 'ok',
+  approved: false,
+  report: 'https://github.com/acme/app/issues/7#issuecomment-41',
+  ...over,
+});
+
+test('F6.6: a verifying lane shows the verify node after the plan gate, current', () => {
+  const [lane] = buildLanes(snap([feature({ stage: 'verify', waiting_on: 'a card' })]), []);
+  assert.deepEqual(
+    lane.nodes.map((n) => [n.label, n.state]),
+    [
+      ['request', 'done'],
+      ['spec', 'done'],
+      ['spec gate', 'done'],
+      ['plan', 'done'],
+      ['plan gate', 'done'],
+      ['verify', 'current'],
+      ['verify gate', 'todo'],
+    ],
+  );
+});
+
+test('F6.6: at the report the lane stands at the verify gate, a stop of its own that opens the verify card', () => {
+  const verify: CardRef = { ...card('v1', 7, 'completed'), stage: 'verify' };
+  const [lane] = buildLanes(snap([feature({ stage: 'verify_gate', waiting_on: 'you', gate: verifyGate() })]), [verify]);
+  const gate = lane.nodes.at(-1);
+  assert.deepEqual([gate?.label, gate?.state, gate?.gate, gate?.cardId], ['verify gate', 'current', true, 'v1']);
+  assert.equal(lane.nodes.at(-2)?.state, 'done');
+  assert.equal(stageLabel('verify_gate'), 'verify gate');
+  assert.equal(lane.waitingOn, 'you');
+});
+
+test('F6.6: before verification the lane draws no verify node', () => {
+  const [lane] = buildLanes(snap([feature({ stage: 'build', waiting_on: 'a slice' })]), []);
+  assert.ok(!lane.nodes.some((n) => n.stage.startsWith('verify')));
+});
+
+test('F4a.3: Read report opens the report comment on GitHub, never a file', () => {
+  assert.equal(reportLink(verifyGate(), 'acme/app', 7), 'https://github.com/acme/app/issues/7#issuecomment-41');
+  assert.equal(readState(verifyGate()).kind, 'none');
+  // Only a comment on this feature's issue, of this repo, is a link.
+  assert.equal(
+    reportLink(verifyGate({ report: 'https://github.com/acme/app/issues/8#issuecomment-41' }), 'acme/app', 7),
+    null,
+  );
+  assert.equal(reportLink(verifyGate({ report: 'javascript:alert(1)' }), 'acme/app', 7), null);
+  // GitHub may spell the repo in another case than the clone's origin.
+  const other = 'https://github.com/Acme/App/issues/7#issuecomment-41';
+  assert.equal(reportLink(verifyGate({ report: other }), 'acme/app', 7), other);
+  assert.equal(reportLink(verifyGate({ report: null }), 'acme/app', 7), null);
+  assert.equal(reportLink(gate({ stage: 'spec' }), 'acme/app', 7), null);
+});
+
+test('F4a.3: the verify gate approves the report', () => {
+  assert.equal(gateNoun(verifyGate()), 'report');
+  assert.equal(gateNoun(gate({ stage: 'spec' })), 'spec');
+  assert.equal(gateNoun(gate({ stage: 'plan' })), 'plan');
 });

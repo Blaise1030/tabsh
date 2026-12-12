@@ -20,6 +20,7 @@ import {
   buildAllLanes,
   changedSince,
   factoryCards,
+  gateNoun,
   type Lane,
   laneId,
   newestSnapshot,
@@ -30,6 +31,7 @@ import {
   railOrder,
   readState,
   repoGroups,
+  reportLink,
   SLICE_NAMES,
   SLICE_STATES,
   type SliceRow,
@@ -42,6 +44,7 @@ import {
   envelope,
   gateKey,
   readDocument,
+  readReport,
   receivedAt,
   repoFilter,
   setRepoFilter,
@@ -332,7 +335,14 @@ function GateRead(props: { lane: Lane }): JSX.Element {
   });
   const key = () => gateKey(props.lane.repo, props.lane.issue, gate()?.stage ?? '');
   const changed = () => changedSince(shownVersions()[key()], gate());
-  const noun = () => gate()?.stage ?? 'document';
+  const noun = () => {
+    const g = gate();
+    return g ? gateNoun(g) : 'document';
+  };
+  const report = () => {
+    const g = gate();
+    return g ? reportLink(g, props.lane.repo, props.lane.issue) : null;
+  };
   const note = 'min-w-0 text-[.75rem] text-muted-foreground';
   return (
     <Show when={gate()}>
@@ -353,6 +363,23 @@ function GateRead(props: { lane: Lane }): JSX.Element {
             >
               Read {noun()}
             </Button>
+          </Show>
+          <Show when={report()}>
+            {(url) => (
+              // The report is a comment, not a file: GitHub renders it (F4a.3).
+              <a
+                class="factory-read-report text-[.75rem] font-medium underline-offset-2 hover:underline"
+                href={url()}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  readReport(key(), g().version);
+                }}
+              >
+                Read report
+              </a>
+            )}
           </Show>
           <Show when={read()?.kind === 'missing'}>
             <span class={cn(note, 'factory-read-note')}>document not on this machine</span>

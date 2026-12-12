@@ -3,7 +3,7 @@
 //! tested against in-memory fakes; `cli/factory.rs` supplies the real ones.
 
 use super::provider::Provider;
-use super::rules::{self, Action, Card, Facts, SliceFact};
+use super::rules::{self, Action, Card, Comment, Facts, SliceFact};
 
 /// An open issue that carries factory labels.
 #[derive(Clone, Debug)]
@@ -127,7 +127,33 @@ pub(crate) fn slice_facts(
         }
         out.push(fact);
     }
+    // F4.3: once every slice is closed, how each closed matters: by its build card's merged
+    // PR, else by a merged PR of this repo that `closedByPullRequestsReferences` lists.
+    if check_merge && rules::wants_closed_check(&out) {
+        for fact in &mut out {
+            fact.pr_merged = merged_by(gh, fact)?;
+        }
+    }
     Ok(out)
+}
+
+/// Whether a closed slice closed with a merged PR. A lookup that fails is an error, never
+/// a "no": the slice would be reported as closed without a merged PR when it was not.
+fn merged_by(gh: &dyn Gh, s: &SliceFact) -> Result<bool, String> {
+    let merged = |pr: &str| -> Result<bool, String> {
+        Ok(rules::is_repo_pr(pr, gh.repo()) && gh.pr_merged(pr)?)
+    };
+    if let Some(pr) = rules::slice_pr(s)
+        && merged(&pr)?
+    {
+        return Ok(true);
+    }
+    for pr in gh.closing_prs(s.number)? {
+        if merged(&pr)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// What the loop asks of GitHub, as `gh` answers it.
@@ -140,8 +166,8 @@ pub(crate) trait Gh {
     fn events(&self, issue: i64) -> Result<serde_json::Value, String>;
     /// A collaborator's permission: `admin`, `write`, `read`, …
     fn permission(&self, login: &str) -> Result<String, String>;
-    /// The texts of the issue's comments.
-    fn comments(&self, issue: i64) -> Result<Vec<String>, String>;
+    /// The loop's own comments on the issue, oldest first: anyone can comment.
+    fn comments(&self, issue: i64) -> Result<Vec<Comment>, String>;
     /// The head commit of the PR at `url`.
     fn pr_head(&self, url: &str) -> Result<String, String>;
     /// The head branch of the PR at `url`.
@@ -156,6 +182,8 @@ pub(crate) trait Gh {
     fn issue_open(&self, issue: i64) -> Result<bool, String>;
     /// Whether the PR at `url` is merged.
     fn pr_merged(&self, url: &str) -> Result<bool, String>;
+    /// The PRs that close an issue (`closedByPullRequestsReferences`), as URLs.
+    fn closing_prs(&self, issue: i64) -> Result<Vec<String>, String>;
     fn close_issue(&self, issue: i64) -> Result<(), String>;
 }
 
@@ -251,10 +279,29 @@ pub(crate) fn snapshot_of(
     );
     for feature in &mut snapshot.features {
         if let Some(gate) = &mut feature.gate {
-            fill_gate(gate, gh, board, &cards, feature.issue);
+            if gate.stage == "verify" {
+                fill_verify_gate(gate, gh, feature.issue);
+            } else {
+                fill_gate(gate, gh, board, &cards, feature.issue);
+            }
         }
     }
     Ok(snapshot)
+}
+
+/// The verify gate's report: its version (id and last edit, F8.3) and its page on GitHub.
+/// Comments `gh` cannot read leave the gate without them, so Approve is refused until they come.
+fn fill_verify_gate(gate: &mut super::snapshot::Gate, gh: &dyn Gh, issue: i64) {
+    let Some(report) = gh.comments(issue).ok().and_then(|c| rules::report_of(&c)) else {
+        return;
+    };
+    // A version the daemon would refuse must not cost the whole snapshot.
+    if report.version.len() > 64 {
+        return;
+    }
+    gate.version = report.version;
+    gate.report =
+        super::snapshot::report_url_ok(&report.url, gh.repo(), issue).then_some(report.url);
 }
 
 /// What Read needs at a gate: the PR head, the one document, and where the
@@ -335,13 +382,23 @@ fn poll_issue(
             facts.pr_branch = Some(branch);
         }
     }
-    if rules::wants_comments(&facts.roles, &facts.cards) {
-        let comments = gh.comments(n)?;
-        facts.markers = rules::markers_in(comments.iter().map(String::as_str));
-    }
     facts.free_slots = *free;
-    if issue.roles.iter().any(|r| r == "building") {
-        facts.slices = slice_facts(gh, n, all_cards, true)?;
+    // A verifying feature's slices too: a regression slice sends it back (R13). Only a
+    // building one asks GitHub about merges: once verifying, they no longer matter.
+    let building = issue.roles.iter().any(|r| r == "building");
+    if building || issue.roles.iter().any(|r| r == "verifying") {
+        facts.slices = slice_facts(gh, n, all_cards, building)?;
+    }
+    let verifying = issue.roles.iter().any(|r| r == "verifying");
+    if rules::wants_comments(&facts.roles, &facts.cards)
+        || rules::wants_closed_check(&facts.slices)
+        || verifying
+    {
+        let comments = gh.comments(n)?;
+        facts.markers = rules::markers_in(comments.iter().map(|c| c.body.as_str()));
+        if verifying {
+            facts.report = rules::report_of(&comments);
+        }
     }
     for action in rules::decide(n, &facts) {
         match action {
@@ -359,7 +416,11 @@ fn poll_issue(
                     Err(NoProvider::Unreachable(why)) => return Err(why),
                 };
                 board.fetch(&fetch)?;
-                let prompt = rules::prompt_for(&provider, issue, stage);
+                let prompt = if stage == "verify" {
+                    rules::verify_prompt(&provider, issue, rules::next_round(&facts.markers))
+                } else {
+                    rules::prompt_for(&provider, issue, stage)
+                };
                 let id = board.start_card(issue, stage, &base, &prompt, &provider)?;
                 if stage == "build" {
                     *free = free.saturating_sub(1);
@@ -394,6 +455,10 @@ fn poll_issue(
                 gh.close_issue(slice)?;
                 log.push(format!("#{slice}: closed, its PR merged"));
             }
+            Action::Close => {
+                gh.close_issue(n)?;
+                log.push(format!("#{n}: closed, its verify report accepted"));
+            }
         }
     }
     Ok(())
@@ -402,7 +467,7 @@ fn poll_issue(
 /// Labels the issue `blocked` and says why, once (the marker `blocked-provider`).
 fn block_on_provider(gh: &dyn Gh, n: i64, why: &str, log: &mut Vec<String>) -> Result<(), String> {
     let marker = "blocked-provider";
-    let said = rules::markers_in(gh.comments(n)?.iter().map(String::as_str));
+    let said = rules::markers_in(gh.comments(n)?.iter().map(|c| c.body.as_str()));
     if !said.iter().any(|m| m == marker) {
         let body = format!(
             "The factory stopped: {why}. Fix the provider in the board's settings, or start \
@@ -445,6 +510,16 @@ mod tests {
         fail_issue_view: RefCell<bool>,
         /// PR URLs whose merge lookup fails.
         fail_merge_for: RefCell<Vec<String>>,
+        /// Comment ids edited since they were posted.
+        edited: RefCell<Vec<i64>>,
+        /// (issue, PR URL) pairs `closedByPullRequestsReferences` lists.
+        closing: RefCell<Vec<(i64, String)>>,
+        /// Edited comments report an edit time far too long.
+        long_edit: RefCell<bool>,
+        /// How often `closing_prs` was asked.
+        asked_closing: RefCell<u32>,
+        /// Make `closing_prs` fail.
+        fail_closing: RefCell<bool>,
     }
     impl FakeGh {
         fn new(roles: &[&str]) -> FakeGh {
@@ -463,6 +538,11 @@ mod tests {
                 closed: RefCell::new(Vec::new()),
                 fail_issue_view: RefCell::new(false),
                 fail_merge_for: RefCell::new(Vec::new()),
+                edited: RefCell::new(Vec::new()),
+                closing: RefCell::new(Vec::new()),
+                long_edit: RefCell::new(false),
+                asked_closing: RefCell::new(0),
+                fail_closing: RefCell::new(false),
             }
         }
         fn roles(&self) -> Vec<String> {
@@ -514,8 +594,42 @@ mod tests {
             }
             .to_owned())
         }
-        fn comments(&self, _: i64) -> Result<Vec<String>, String> {
-            Ok(self.comments.borrow().clone())
+        fn comments(&self, _: i64) -> Result<Vec<Comment>, String> {
+            let edited = self.edited.borrow();
+            Ok(self
+                .comments
+                .borrow()
+                .iter()
+                .enumerate()
+                .map(|(i, body)| Comment {
+                    id: i as i64 + 1,
+                    updated_at: if edited.contains(&(i as i64 + 1)) && *self.long_edit.borrow() {
+                        "9".repeat(70)
+                    } else if edited.contains(&(i as i64 + 1)) {
+                        "t1".into()
+                    } else {
+                        "t0".into()
+                    },
+                    url: format!(
+                        "https://github.com/acme/app/issues/7#issuecomment-{}",
+                        i + 1
+                    ),
+                    body: body.clone(),
+                })
+                .collect())
+        }
+        fn closing_prs(&self, n: i64) -> Result<Vec<String>, String> {
+            *self.asked_closing.borrow_mut() += 1;
+            if *self.fail_closing.borrow() {
+                return Err("gh: rate limited".into());
+            }
+            Ok(self
+                .closing
+                .borrow()
+                .iter()
+                .filter(|(i, _)| *i == n)
+                .map(|(_, u)| u.clone())
+                .collect())
         }
         fn pr_head(&self, _: &str) -> Result<String, String> {
             Ok(self.head.borrow().to_string())
@@ -1518,5 +1632,263 @@ mod tests {
             [8, 9],
             "the question holds its slot"
         );
+    }
+
+    // Slice 8: merged slices are verified and accepted.
+
+    fn pr_of(n: i64) -> String {
+        format!("https://github.com/acme/app/pull/{n}")
+    }
+    /// A building feature whose slices `merged` are closed with their build card's PR merged.
+    fn all_slices_merged(gh: &FakeGh, board: &FakeBoard, merged: &[i64]) {
+        for &n in merged {
+            gh.add_slice(n, &["in-review"], "x");
+            gh.slices
+                .borrow_mut()
+                .iter_mut()
+                .filter(|s| s.number == n)
+                .for_each(|s| s.open = false);
+            gh.merged.borrow_mut().push(pr_of(n));
+            board.cards.borrow_mut().push(Card {
+                issue: n,
+                stage: "build".into(),
+                status: "completed".into(),
+                pr: Some(pr_of(n)),
+                ..Default::default()
+            });
+        }
+    }
+    fn report_comments(gh: &FakeGh, extra: &[&str]) {
+        let mut c = gh.comments.borrow_mut();
+        c.push(rules::comment_body("verifying round=1", "Round 1."));
+        c.push(rules::comment_body("verify-report abc round=1", "Green."));
+        c.extend(extra.iter().map(|e| e.to_string()));
+    }
+    fn verify_done(board: &FakeBoard) {
+        board.cards.borrow_mut().push(Card {
+            id: "v1".into(),
+            issue: 7,
+            stage: "verify".into(),
+            status: "completed".into(),
+            ..Default::default()
+        });
+    }
+
+    // F4.3: the merged-PR mapping: a closed slice counts as merged when its build card's PR merged,
+    // or when `closedByPullRequestsReferences` lists a merged PR of this repo.
+    #[test]
+    fn f4_3_a_closed_slice_is_merged_by_its_cards_pr_or_a_closing_pr() {
+        let gh = FakeGh::new(&["building"]);
+        let board = FakeBoard::default();
+        all_slices_merged(&gh, &board, &[8]);
+        for n in [9, 10, 11] {
+            gh.add_slice(n, &[], "x");
+        }
+        for s in gh.slices.borrow_mut().iter_mut() {
+            s.open = false;
+        }
+        // #9: no card, closed by a merged PR. #10: closed by a PR that never merged. #11: by another repo's.
+        gh.closing.borrow_mut().push((9, pr_of(90)));
+        gh.merged.borrow_mut().push(pr_of(90));
+        gh.closing.borrow_mut().push((10, pr_of(100)));
+        gh.closing
+            .borrow_mut()
+            .push((11, "https://github.com/evil/app/pull/1".into()));
+        gh.merged
+            .borrow_mut()
+            .push("https://github.com/evil/app/pull/1".into());
+        let facts = slice_facts(&gh, 7, &board.cards.borrow(), true).unwrap();
+        let merged: Vec<(i64, bool)> = facts.iter().map(|s| (s.number, s.pr_merged)).collect();
+        assert_eq!(merged, [(8, true), (9, true), (10, false), (11, false)]);
+    }
+
+    // F4.3 / F4a.1: the last merge starts the verify card cut from origin/main after a fetch of
+    // main, then moves the issue to verifying; the issue stays open.
+    #[test]
+    fn f4a_1_the_verify_card_is_cut_from_a_freshly_fetched_origin_main() {
+        let gh = FakeGh::new(&["building"]);
+        let board = FakeBoard::default();
+        all_slices_merged(&gh, &board, &[8, 9]);
+        poll_once(&gh, &board).unwrap();
+        let started = board.started.borrow();
+        let verify: Vec<_> = started.iter().filter(|s| s.1 == "verify").collect();
+        assert_eq!(verify.len(), 1, "{started:?}");
+        assert_eq!((verify[0].0, verify[0].2.as_str()), (7, "origin/main"));
+        assert!(verify[0].3.contains("round=1"), "{}", verify[0].3);
+        assert!(verify[0].3.contains("Phase: verify"), "{}", verify[0].3);
+        assert_eq!(board.fetched.borrow().as_slice(), ["main"]);
+        assert!(gh.roles().contains(&"verifying".to_string()));
+        assert!(!gh.roles().contains(&"building".to_string()));
+        assert!(!gh.closed.borrow().contains(&7));
+    }
+
+    // F4a.2 (R13): a verifying feature with an open regression slice goes back to building.
+    #[test]
+    fn f4a_2_a_regression_slice_sends_a_verifying_feature_back_to_building() {
+        let gh = FakeGh::new(&["verifying"]);
+        let board = FakeBoard::default();
+        all_slices_merged(&gh, &board, &[8]);
+        gh.add_slice(20, &["ready"], "A check failed.");
+        verify_done(&board);
+        report_comments(&gh, &[]);
+        poll_once(&gh, &board).unwrap();
+        assert!(
+            gh.roles().contains(&"building".to_string()),
+            "{:?}",
+            gh.roles()
+        );
+        assert!(!gh.roles().contains(&"verifying".to_string()));
+    }
+
+    // F4a.3 / F6.6: at the report the snapshot shows the verify gate, its version the report's id
+    // and last edit, and the report's page for Read report.
+    #[test]
+    fn f4a_3_the_snapshot_shows_the_verify_gate_with_the_reports_version_and_page() {
+        let gh = FakeGh::new(&["verifying", "awaiting-approval"]);
+        let board = FakeBoard::default();
+        verify_done(&board);
+        report_comments(&gh, &[]);
+        let s = snapshot_of(&gh, &board, 5_000, 60).unwrap();
+        let f = &s.features[0];
+        assert_eq!(
+            (f.stage.as_str(), f.waiting_on.as_str()),
+            ("verify_gate", "you")
+        );
+        let g = f.gate.as_ref().expect("a verify gate");
+        assert_eq!(g.stage, "verify");
+        assert_eq!(g.version, "2@t0");
+        assert_eq!(
+            g.report.as_deref(),
+            Some("https://github.com/acme/app/issues/7#issuecomment-2")
+        );
+        assert_eq!((g.pr.as_deref(), g.doc_path.as_deref()), (None, None));
+        assert_eq!(super::super::snapshot::validate(&s), Ok(()));
+    }
+
+    // F4a.4 (R12): a writer's approval of the unchanged report closes the feature issue.
+    #[test]
+    fn f4a_4_approving_the_unchanged_report_closes_the_issue() {
+        let gh = FakeGh::new(&["verifying", "awaiting-approval", "approved"]);
+        let board = FakeBoard::default();
+        verify_done(&board);
+        report_comments(
+            &gh,
+            &[&rules::comment_body(
+                "awaiting verify version=2@t0",
+                "Ready.",
+            )],
+        );
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(gh.closed.borrow().as_slice(), [7]);
+        assert!(!gh.roles().contains(&"approved".to_string()));
+    }
+
+    // F4a.4: the report was edited after the marker: no close, and a new marker for the new version.
+    #[test]
+    fn f4a_4_an_edited_report_closes_nothing() {
+        let gh = FakeGh::new(&["verifying", "awaiting-approval", "approved"]);
+        let board = FakeBoard::default();
+        verify_done(&board);
+        report_comments(
+            &gh,
+            &[&rules::comment_body(
+                "awaiting verify version=2@t0",
+                "Ready.",
+            )],
+        );
+        gh.edited.borrow_mut().push(2);
+        poll_once(&gh, &board).unwrap();
+        assert!(gh.closed.borrow().is_empty());
+        assert!(!gh.roles().contains(&"approved".to_string()));
+        let markers = rules::markers_in(gh.comments.borrow().iter().map(String::as_str));
+        assert_eq!(
+            markers.last().map(String::as_str),
+            Some("awaiting verify version=2@t1")
+        );
+    }
+
+    // One odd report (an edit time too long for the daemon) must not cost the whole snapshot.
+    #[test]
+    fn f4a_3_a_report_version_the_daemon_would_refuse_is_left_out() {
+        let gh = FakeGh::new(&["verifying", "awaiting-approval"]);
+        let board = FakeBoard::default();
+        verify_done(&board);
+        report_comments(&gh, &[]);
+        gh.edited.borrow_mut().push(2);
+        // An edit time of 70 characters.
+        *gh.long_edit.borrow_mut() = true;
+        let s = snapshot_of(&gh, &board, 5_000, 60).unwrap();
+        let g = s.features[0].gate.as_ref().unwrap();
+        assert_eq!((g.version.as_str(), g.report.as_deref()), ("", None));
+        assert_eq!(super::super::snapshot::validate(&s), Ok(()));
+    }
+
+    // F4.3: every slice closed, one of them without a merged PR: the feature is blocked with one
+    // comment naming it, and no verify card starts.
+    #[test]
+    fn f4_3_a_slice_closed_without_a_merged_pr_blocks_the_feature() {
+        let gh = FakeGh::new(&["building"]);
+        let board = FakeBoard::default();
+        all_slices_merged(&gh, &board, &[8]);
+        gh.add_slice(9, &["in-review"], "x");
+        gh.slices
+            .borrow_mut()
+            .iter_mut()
+            .for_each(|s| s.open = false);
+        poll_once(&gh, &board).unwrap();
+        assert!(board.started.borrow().is_empty());
+        assert!(
+            gh.roles().contains(&"blocked".to_string()),
+            "{:?}",
+            gh.roles()
+        );
+        let markers = rules::markers_in(gh.comments.borrow().iter().map(String::as_str));
+        assert_eq!(markers, ["unmerged #9"]);
+    }
+
+    // While a feature is verifying, how its closed slices closed no longer matters: each poll
+    // asks GitHub nothing about them (it would cost two `gh` calls a slice a minute).
+    #[test]
+    fn f4a_2_a_verifying_feature_asks_nothing_about_its_closed_slices() {
+        let gh = FakeGh::new(&["verifying"]);
+        let board = FakeBoard::default();
+        all_slices_merged(&gh, &board, &[8, 9]);
+        gh.add_slice(10, &[], "x");
+        gh.slices
+            .borrow_mut()
+            .iter_mut()
+            .for_each(|s| s.open = false);
+        board.cards.borrow_mut().push(Card {
+            issue: 7,
+            stage: "verify".into(),
+            status: "in_progress".into(),
+            ..Default::default()
+        });
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(*gh.asked_closing.borrow(), 0);
+    }
+
+    // F4.3: a lookup that fails is not "closed without a merged PR": the poll of that
+    // issue stops and the next one asks again, with no block and no comment.
+    #[test]
+    fn f4_3_a_failed_merge_lookup_blocks_nothing() {
+        let gh = FakeGh::new(&["building"]);
+        let board = FakeBoard::default();
+        all_slices_merged(&gh, &board, &[8]);
+        gh.add_slice(9, &["in-review"], "x");
+        gh.slices
+            .borrow_mut()
+            .iter_mut()
+            .for_each(|s| s.open = false);
+        *gh.fail_closing.borrow_mut() = true;
+        let log = poll_once(&gh, &board).unwrap();
+        assert!(
+            !gh.roles().contains(&"blocked".to_string()),
+            "{:?}",
+            gh.roles()
+        );
+        assert!(gh.comments.borrow().is_empty());
+        assert!(board.started.borrow().is_empty());
+        assert!(log.iter().any(|l| l.contains("rate limited")), "{log:?}");
     }
 }

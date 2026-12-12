@@ -55,6 +55,11 @@ export function readDocument(key: string, version: string, read: Extract<Read, {
   go({ tab: read.card, drawer: true, file: read.path });
 }
 
+/** Remembers the report version the page sent the developer to read on GitHub, so Approve is of that one (F4a.4, F8.3). */
+export function readReport(key: string, version: string): void {
+  setShownVersions({ ...shownVersions(), [key]: version });
+}
+
 /** What each gate's Approve last said, by `repo#issue:stage`. */
 export const [approveNotes, setApproveNotes] = syncSignal<Record<string, string>>({});
 

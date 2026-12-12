@@ -9,7 +9,7 @@ GitHub, as `gh` would, and records every call in `log`:
   label list|create                     the repo's labels
   issue list|edit|comment|view          issues, their labels and comments
   api repos/R/issues/N/events           labeled/unlabeled events, with actors
-  api repos/R/issues/N/comments         comments
+  api repos/R/issues/N/comments         comments (id, body, user, html_url, updated_at)
   issue close N                         closes the issue
   api repos/R/issues/N/sub_issues       the issue's sub-issues, with title, labels, state
   api repos/R/collaborators/L/permission   admin | write | read
@@ -86,6 +86,8 @@ def out(value, args):
     jq = flag_values(args, "--jq")
     if jq and jq[0] == ".files[].path" and isinstance(value, dict):
         print("\n".join(f["path"] for f in value.get("files", [])))
+    elif jq and jq[0] == ".closedByPullRequestsReferences[].url" and isinstance(value, dict):
+        print("\n".join(p["url"] for p in value.get("closedByPullRequestsReferences", [])))
     elif jq and jq[0].startswith(".") and isinstance(value, dict):
         v = value.get(jq[0][1:])
         print(v if isinstance(v, str) else json.dumps(v))
@@ -217,8 +219,11 @@ def run(st, args):
         return 0
     if cmd == ["issue", "comment"]:
         issue = st["issues"][args[2]]
-        issue["comments"].append({"id": st["next_comment"], "body": flag_values(args, "--body")[0],
-                                  "user": {"login": st["login"]}})
+        cid = st["next_comment"]
+        issue["comments"].append({"id": cid, "body": flag_values(args, "--body")[0],
+                                  "user": {"login": st["login"]},
+                                  "html_url": f"https://github.com/{REPO}/issues/{args[2]}#issuecomment-{cid}",
+                                  "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
         st["next_comment"] += 1
         return 0
     if cmd == ["issue", "view"]:

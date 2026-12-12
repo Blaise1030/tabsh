@@ -155,7 +155,10 @@ mod tests {
         fn permission(&self, _: &str) -> Result<String, String> {
             unimplemented!()
         }
-        fn comments(&self, _: i64) -> Result<Vec<String>, String> {
+        fn comments(&self, _: i64) -> Result<Vec<crate::factory::rules::Comment>, String> {
+            unimplemented!()
+        }
+        fn closing_prs(&self, _: i64) -> Result<Vec<String>, String> {
             unimplemented!()
         }
         fn pr_head(&self, _: &str) -> Result<String, String> {

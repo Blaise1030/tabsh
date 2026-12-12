@@ -26,11 +26,15 @@ gh = os.environ["TABSH_GH"]
 
 plan = "Phase: plan" in prompt
 track = "Phase: track" in prompt
+verify = "Phase: verify" in prompt
 build = prompt.startswith("/buildit")
+round_match = re.search(r"round=(\d+)", prompt)
+verify_round = round_match.group(1) if round_match else "0"
 
 # A spec reads the prompt the card was given from here (the card forgets it once the agent starts).
 if os.environ.get("FAKE_AGENT_PROMPT_DIR"):
-    with open(os.path.join(os.environ["FAKE_AGENT_PROMPT_DIR"], f"{issue}{'-plan' if plan else '-track' if track else '-build' if build else ''}.txt"), "w") as f:
+    suffix = '-plan' if plan else '-track' if track else '-build' if build else f'-verify-{verify_round}' if verify else ''
+    with open(os.path.join(os.environ["FAKE_AGENT_PROMPT_DIR"], f"{issue}{suffix}.txt"), "w") as f:
         f.write(prompt)
 
 
@@ -54,6 +58,23 @@ if track:
         body = f"Build {title}." + (f"\nBlocked by: #{blocker[0]}" if blocker else "")
         run(gh, "__admin__", "add-sub-issue", issue, number, title, body)
     run(tabsh, "status", "completed", "--note", f"fake track agent done with #{issue}")
+    sys.exit(0)
+# A verify card checks main and reports once (FAKE_AGENT_VERIFY_FILE holds `pass`, or `fail:<n>` to open
+# regression slice #n, carrying the slice marker and `ready`, before the report). It changes no code.
+if verify:
+    result = "pass"
+    if os.environ.get("FAKE_AGENT_VERIFY_FILE") and os.path.exists(os.environ["FAKE_AGENT_VERIFY_FILE"]):
+        result = open(os.environ["FAKE_AGENT_VERIFY_FILE"]).read().strip()
+    if result.startswith("fail:"):
+        n = result.split(":", 1)[1]
+        run(gh, "__admin__", "add-sub-issue", issue, n, f"Fix the failure of round {verify_round}", "A check failed on main.")
+        run(gh, "issue", "edit", n, "--add-label", "tabsh:factory:ready")
+    sha = run("git", "rev-parse", "HEAD")
+    verdict = "every check passed" if result == "pass" else "a check failed"
+    body = (f"<!-- tabsh-factory:verify-report {sha} round={verify_round} -->\n"
+            f"Verify round {verify_round} on {sha}: {verdict}.\n\nRelease PR: ready for the human to merge.")
+    run(gh, "issue", "comment", issue, "--body", body)
+    run(tabsh, "status", "completed", "--note", f"fake verify agent done with #{issue}")
     sys.exit(0)
 if build:
     import time
