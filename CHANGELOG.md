@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.15.2
+
+[compare changes](https://github.com/Blaise1030/tabsh/compare/v1.15.0...v1.15.2)
+
+### Fixes
+
+- **board:** Keep Enter on the first matching project in the picker ([05ee792e](https://github.com/Blaise1030/tabsh/commit/05ee792e))
+- **board:** Give the picker's action rows the same height as project rows ([d7078373](https://github.com/Blaise1030/tabsh/commit/d7078373))
+
 ## v1.15.1
 
 [compare changes](https://github.com/Blaise1030/tabsh/compare/v1.15.0...v1.15.1)
