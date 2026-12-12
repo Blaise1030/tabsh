@@ -36,10 +36,11 @@ pub(crate) const LOCAL_NAME: &str = "tabsh.localhost";
 ///   (`admits_without_origin`). Trusted local callers (the `tabsh status`
 ///   CLI and agent hooks) already read the token file and send it.
 ///   Threat model: tabsh is single-user. The page routes (`/`, `/open`)
-///   deliberately hand the token to loopback browsers for pairing, and a
-///   process running as this user can read the token file anyway — so
-///   this guard is a boundary against browsers, DNS rebinding and remote
-///   peers, not a sandbox between local processes.
+///   redirect without the token, whoever asks; pairing is the user opening
+///   or pasting the link the daemon printed. A process running as this user
+///   can read the token file anyway — so this guard is a boundary against
+///   browsers, DNS rebinding and remote peers, not a sandbox between local
+///   processes.
 /// - A hosted UI origin, or our own (the page at /app/): allowed, but only
 ///   with a token.
 /// - Anything else is refused.
@@ -132,13 +133,13 @@ pub(crate) async fn guard(
 /// Whether a request with no Origin may pass. Only the page and its
 /// public assets are readable before pairing; everything else — sessions,
 /// settings, uploads, files, sockets — needs a token as a direct call.
-/// (Pairing itself is loopback-only by design; see the threat model above.)
+/// (Pairing is a pasted link, never a token handed out; see the threat model above.)
 fn admits_without_origin(method: &Method, path: &str, credential: Option<&Credential>) -> bool {
     is_page(method, path) || credential.is_some()
 }
 
 /// The page and its assets, which another device loads before it has a
-/// token: read-only, and `/` and `/open` give the token only to loopback.
+/// token: read-only, and `/` and `/open` never carry the token.
 fn is_page(method: &Method, path: &str) -> bool {
     (method == Method::GET || method == Method::HEAD)
         && (matches!(path, "/" | "/open" | "/app" | "/app/")
