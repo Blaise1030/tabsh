@@ -62,8 +62,15 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
       <Command
         class="min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent p-0"
         filter={false}
+        autoHighlight={false}
         query={props.query}
-        onQueryChange={props.onQueryChange}
+        onQueryChange={(q) => {
+          props.onQueryChange(q);
+          // The actions sit first, so the list's own "first item" would be one
+          // of them: keep Enter on the first matching project.
+          const first = filterProjects(props.projects, q)[0];
+          props.onHighlightChange(first ? `project:${first.path}` : 'action:use');
+        }}
         value={props.highlight}
         onValueChange={(value) => {
           if (value != null) props.onHighlightChange(value);

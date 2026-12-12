@@ -235,11 +235,53 @@ test('project picker: no X, actions above the projects, tight edge padding', asy
     expect(search!.y - box!.y).toBeLessThanOrEqual(8);
 
     // Footer hints render their keys with the Kbd component.
-    await expect(dialog.locator('kbd[data-slot="kbd"]')).toHaveText(['↑', '↓', 'Enter', 'Esc']);
+    await expect(dialog.locator('kbd[data-slot="kbd"]:visible')).toHaveText(['↑', '↓', 'Enter', 'Esc']);
 
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   } finally {
     rmSync(a, { recursive: true, force: true });
+  }
+});
+
+test('typing in the project search then Enter picks the first matching project', async ({ page, daemon }) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const a = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-enter-a-')));
+  const b = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-enter-b-')));
+  try {
+    const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+      headers,
+      data: {
+        ...now,
+        boardOnboarded: true,
+        projects: [
+          { name: path.basename(a), path: a },
+          { name: path.basename(b), path: b },
+        ],
+        lastProject: a,
+      },
+    });
+    expect(put.status()).toBe(204);
+
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    const dialog = page.locator('#new-card');
+    const search = dialog.getByRole('combobox', { name: 'Search projects' });
+    await expect(search).toBeFocused();
+    await search.fill(path.basename(b));
+    await search.press('Enter');
+    await expect(dialog.getByRole('button', { name: 'Project' })).toContainText(path.basename(b));
+
+    // With nothing matching, Enter falls to "Use a folder…".
+    await dialog.getByRole('button', { name: 'Project' }).click();
+    await expect(search).toBeFocused();
+    await search.fill('zzz-no-such-project');
+    await search.press('Enter');
+    await expect(dialog.getByRole('heading', { name: 'Use a folder' })).toBeVisible();
+  } finally {
+    rmSync(a, { recursive: true, force: true });
+    rmSync(b, { recursive: true, force: true });
   }
 });
