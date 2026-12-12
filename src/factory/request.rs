@@ -478,8 +478,56 @@ mod tests {
         let st = polling();
         let (code, msg) = ok_post(&st, with_images("Dark mode", "Please", &[])).await;
         assert_eq!(code, StatusCode::CREATED, "{msg}");
-        assert_eq!(gh.argv().len(), 1);
-        assert_eq!(gh.argv()[0][..2], ["issue", "create"]);
+        assert_eq!(
+            gh.argv(),
+            [[
+                "issue",
+                "create",
+                "-R",
+                "acme/app",
+                "--title=Dark mode",
+                "--body=Please",
+                "--label",
+                "tabsh:factory:request",
+            ]]
+        );
+    }
+
+    // F3.5: with images, the F12.3 and F12.4 checks still refuse first: nothing is committed.
+    #[tokio::test]
+    async fn f3_5_with_images_the_existing_checks_refuse_before_any_commit() {
+        let gh = FakeGh::scripted(&new_branch(1));
+        let st = polling();
+        let req = |repo: &str, title: &str| {
+            let mut r = with_images(title, "Please", &[("a.png", PNG)]);
+            r["repo"] = repo.into();
+            r
+        };
+        let (code, _) = ok_post(&st, req("evil/repo", "Dark mode")).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        let (code, _) = ok_post(&st, req("acme/app", "Dark\nmode")).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        let (code, _) = post(&st, "t0k3n", None, req("acme/app", "Dark mode")).await;
+        assert_eq!(code, StatusCode::FORBIDDEN);
+        assert!(gh.argv().is_empty());
+    }
+
+    // F3.5: the same request with images twice at once: one 201, one 409, one commit.
+    #[tokio::test]
+    async fn f3_5_the_same_request_with_images_in_flight_twice_commits_once() {
+        let gh = FakeGh::scripted(&[new_branch(1), vec![created()]].concat());
+        let st = polling();
+        let same = || with_images("Dark mode", "Please", &[("a.png", PNG)]);
+        let (a, b) = tokio::join!(ok_post(&st, same()), ok_post(&st, same()));
+        let mut codes = [a.0, b.0];
+        codes.sort();
+        assert_eq!(codes, [StatusCode::CREATED, StatusCode::CONFLICT]);
+        let commits = gh
+            .argv()
+            .iter()
+            .filter(|c| c.iter().any(|a| a.ends_with("/git/commits")))
+            .count();
+        assert_eq!(commits, 1);
     }
 
     // F2.4: an images call that fails answers 502 with gh's message, and files no issue.
@@ -518,7 +566,7 @@ mod tests {
         assert_eq!(code, StatusCode::CREATED, "{msg}");
         let calls = gh.argv();
         assert_eq!(calls.len(), 13);
-        // The retry's commit is a new one, on the branch's tip.
+        // The retry commits again, its parent the tip its ref read gave.
         assert_eq!(calls[10][3], "repos/acme/app/git/commits");
         let commit: serde_json::Value = serde_json::from_str(&gh.stdin()[10]).unwrap();
         assert_eq!(commit["parents"], serde_json::json!([TIP]));

@@ -274,6 +274,8 @@ pub(in crate::factory) mod tests {
                 "___.gif"
             ]
         );
+        // As a dropped file's name: one `_` for each character, not each byte.
+        assert_eq!(names(vec![image("é.gif", b"GIF87a....")]), ["_.gif"]);
     }
 
     // F3.1: the limits themselves pass: 5 images, 5 MB each, 10 MB in all.
@@ -328,6 +330,10 @@ pub(in crate::factory) mod tests {
                 vec![image("page.png", html)],
                 "page.png is not a PNG, JPEG, GIF or WebP image",
             ),
+            (
+                vec![image("sound.webp", b"RIFF\0\0\0\0WAVEfmt ")],
+                "sound.webp is not a PNG, JPEG, GIF or WebP image",
+            ),
         ];
         for (images, want) in cases {
             match check(images) {
@@ -342,7 +348,7 @@ pub(in crate::factory) mod tests {
 
     /// The answers of a full run, on a branch that does not exist yet.
     pub(in crate::factory) fn new_branch(blobs: usize) -> Vec<Answer> {
-        let mut a = vec![Answer::fail("gh: Not Found (HTTP 404)")];
+        let mut a = vec![Answer::api_fail("Not Found", 404)];
         for i in 0..blobs {
             a.push(Answer::ok(&format!(r#"{{"sha":"b{i:039}"}}"#)));
         }
@@ -489,8 +495,8 @@ pub(in crate::factory) mod tests {
             let first = if steps == 6 { 2 } else { 1 };
             for n in first..=steps {
                 let mut answers = script.clone();
+                answers[n - 1] = Answer::api_fail(&format!("step {n} refused"), 422);
                 let msg = format!("gh: step {n} refused (HTTP 422)");
-                answers[n - 1] = Answer::fail(&msg);
                 let gh = FakeGh::scripted(&answers);
                 let checked = check(vec![image("a.png", PNG), image("b.png", PNG)])
                     .ok()
@@ -505,34 +511,47 @@ pub(in crate::factory) mod tests {
     // F3.4: only `refs/heads/tabsh-factory-attachments`, in the given repo, whatever the names hold.
     #[tokio::test]
     async fn f3_4_only_the_attachments_ref_in_the_given_repo_is_named() {
-        let gh = FakeGh::scripted(&new_branch(2));
-        let checked = check(vec![
-            image("refs/heads/main", PNG),
-            image("--repo=evil/repo", PNG),
-        ])
-        .ok()
-        .unwrap();
-        commit("acme/app", checked, NOW).await.unwrap();
-        for call in gh.argv() {
-            let path = call.iter().find(|a| a.starts_with("repos/")).unwrap();
-            assert!(path.starts_with("repos/acme/app/git/"), "{call:?}");
-            assert!(
-                !call.iter().any(|a| a.contains('{')),
-                "a body in argv: {call:?}"
-            );
-            if path.contains("/git/ref") {
+        for script in [new_branch(2), existing_branch(2)] {
+            let gh = FakeGh::scripted(&script);
+            let checked = check(vec![
+                image("refs/heads/main", PNG),
+                image("--repo=evil/repo", PNG),
+            ])
+            .ok()
+            .unwrap();
+            commit("acme/app", checked, NOW).await.unwrap();
+            for call in gh.argv() {
+                let path = call.iter().find(|a| a.starts_with("repos/")).unwrap();
+                assert!(path.starts_with("repos/acme/app/git/"), "{call:?}");
                 assert!(
-                    path.ends_with("/heads/tabsh-factory-attachments")
-                        || path.ends_with("/git/refs"),
-                    "{call:?}"
+                    !call.iter().any(|a| a.contains('{')),
+                    "a body in argv: {call:?}"
                 );
+                if path.contains("/git/ref") {
+                    assert!(
+                        path.ends_with("/git/ref/heads/tabsh-factory-attachments")
+                            || path.ends_with("/git/refs/heads/tabsh-factory-attachments")
+                            || path.ends_with("/git/refs"),
+                        "{call:?}"
+                    );
+                }
             }
+            let bodies: Vec<serde_json::Value> = gh
+                .stdin()
+                .iter()
+                .filter(|s| !s.is_empty())
+                .map(|s| json(s))
+                .collect();
+            let last = bodies.last().unwrap();
+            match last.get("ref") {
+                Some(r) => assert_eq!(r, "refs/heads/tabsh-factory-attachments"),
+                None => assert_eq!(last["force"], false, "{last}"),
+            }
+            assert!(
+                bodies
+                    .iter()
+                    .all(|b| b.get("force") != Some(&serde_json::json!(true)))
+            );
         }
-        let stdin = gh.stdin();
-        assert_eq!(
-            json(&stdin[5])["ref"],
-            "refs/heads/tabsh-factory-attachments"
-        );
-        assert!(stdin.iter().all(|s| !s.contains("\"force\":true")));
     }
 }

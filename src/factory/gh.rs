@@ -131,6 +131,17 @@ pub(super) mod tests {
                 code: 1,
             }
         }
+        /// A failed `gh api` call as `gh` makes it: GitHub's JSON error on stdout,
+        /// `gh: <message> (HTTP <status>)` on stderr.
+        pub(in crate::factory) fn api_fail(message: &str, status: u16) -> Self {
+            Answer {
+                out: format!(
+                    r#"{{"message":"{message}","documentation_url":"https://docs.github.com/rest","status":"{status}"}}"#
+                ),
+                err: format!("gh: {message} (HTTP {status})"),
+                code: 1,
+            }
+        }
     }
 
     /// The scripted `gh`: the `n`th call gets the `n`th answer's files.
