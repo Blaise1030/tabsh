@@ -1,6 +1,6 @@
 # Factory: add a repo from the page, and the daemon runs its loop
 
-- Status: draft
+- Status: approved (2026-12-13)
 - Tracker: #475 (follows #425, the factory: [spec](2026-12-12-factory-design.md); "#425 F<n>" below means a flow of that spec)
 - Areas:
   - `src/factory/`: NEW `repos.rs` (the added repos and their routes) and `supervisor.rs` (one loop process per repo); `labels.rs` (MOVED from `src/cli/factory.rs`: `label_meta`, `ensure_labels`, `require_labels`, the `Labels` trait); `mod.rs` (`valid_repo` refuses a leading `-`); `snapshot.rs` (the 10-repo cap counts added repos too)
@@ -64,7 +64,7 @@ Issue #475 asks four things:
 - F2.3: Given an added repo's loop is running, when a request arrives (New request on the page, or a writer adds `request` on GitHub), then its spec card starts on the loop's next poll, exactly as in #425 F2.1.
 - F2.4: Given the loop exits for any reason, then the row reads "stopped", with the last line the loop wrote to stderr and when it tries again. Some reasons: its preflight fails (`gh` or a skill not found in the daemon's environment, a label deleted on GitHub), it crashes, or a hand-run loop holds the repo's lock (#425 F1.4). The daemon starts it again after `wait::next_wait(5, <exits in a row>)` seconds, 5 s doubling to 5 minutes. The count goes back to zero after a run of 5 minutes or more.
 - F2.5: Given the daemon exits or is killed, then each loop it started exits within 5 s, because `--supervised` makes the loop exit when its stdin, a pipe the daemon holds, reaches end of file. So a restarted daemon never finds its own old loop holding the lock.
-- F2.6: The daemon reads the loop's stdout and stderr through pipes. It keeps stderr's last line for the row and writes both to `<data folder>/factory/<owner>-<name>.log` (mode `0600`). Each time the loop starts, the previous log moves to `.log.1`, replacing an older one.
+- F2.6: The daemon reads the loop's stdout and stderr through pipes. It keeps stderr's last line for the row and writes both to `<data folder>/factory/<owner>/<name>.log` (mode `0600`). Each time the loop starts, the previous log moves to `.log.1`, replacing an older one.
 - F2.7: A hand-run `tabsh factory` works as it does today, with no flag.
 
 ### F3: Remove a repo
