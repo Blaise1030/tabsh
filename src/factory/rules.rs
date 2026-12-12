@@ -456,8 +456,7 @@ fn verify_move(issue: i64, f: &Facts) -> Option<Vec<Action>> {
         let comment = Action::Comment {
             body: format!(
                 "Every slice is closed, but {} closed without a merged pull request, so the factory \
-                 stopped before verifying. Reopen a slice to build it again, or remove the label `{}` \
-                 to verify without it.",
+                 stopped before verifying. Look at it, then remove the label `{}` to verify without it.",
                 list.join(", "),
                 label("blocked")
             ),
@@ -507,8 +506,13 @@ fn verify_move(issue: i64, f: &Facts) -> Option<Vec<Action>> {
 
 /// R13, R12 and R10, for a feature in `verifying`; None leaves it to R11 (`stuck`).
 fn decide_verifying(f: &Facts) -> Option<Vec<Action>> {
-    // R13 (before R12): an open regression slice sends the feature back to building.
+    // R13 (before R12): an open regression slice sends the feature back to building, once the
+    // round's verify card is done: a live one may still report, and would be taken for a crash.
+    let card_live = f.cards.iter().any(|c| c.stage == "verify" && live(c));
     if f.slices.iter().any(|s| s.open) {
+        if card_live {
+            return Some(Vec::new());
+        }
         return Some(vec![Action::Labels {
             add: vec!["building"],
             remove: vec!["verifying", "awaiting-approval", "approved"],
@@ -516,8 +520,15 @@ fn decide_verifying(f: &Facts) -> Option<Vec<Action>> {
     }
     if has(&f.roles, "awaiting-approval") {
         if !has(&f.roles, "approved") {
-            // The loop never closes the issue on a green report alone (F4a.4).
-            return Some(Vec::new());
+            // The loop never closes the issue on a green report alone (F4a.4). A report edited
+            // while the gate waits gets its new marker now, so one approval of it counts.
+            return Some(
+                f.report
+                    .as_ref()
+                    .and_then(|r| verify_gate_comment(r, &f.markers))
+                    .into_iter()
+                    .collect(),
+            );
         }
         if !f.approved_by_writer {
             return Some(untrusted(f));
@@ -942,12 +953,23 @@ pub(crate) fn decide(issue: i64, f: &Facts) -> Vec<Action> {
             // The comment is there and the label is gone: a collaborator asked
             // for a retry. No live card holds the key, since the newest ended.
             // (A plan retry comes with its own slice.) Spec and verify are cut from main.
-            (false, true) if matches!(stage, "spec" | "verify") => vec![Action::StartCard {
-                issue,
-                stage,
-                fetch: "main".into(),
-                base: "origin/main".into(),
-            }],
+            (false, true) if matches!(stage, "spec" | "verify") => {
+                let mut out = vec![Action::StartCard {
+                    issue,
+                    stage,
+                    fetch: "main".into(),
+                    base: "origin/main".into(),
+                }];
+                // A verify retry runs the next round: mark it, so its report is the one that counts.
+                let round = round_marker(next_round(&f.markers));
+                if stage == "verify" && !f.markers.contains(&round) {
+                    out.push(Action::Comment {
+                        marker: round,
+                        body: "The verify card starts again on `main`.".into(),
+                    });
+                }
+                out
+            }
             (false, true) => Vec::new(),
         };
     }
@@ -2613,5 +2635,75 @@ Phase: spec: write the spec for the issue and stop at its gate, \
             ..Default::default()
         };
         assert_eq!(decide(7, &f), [start_verify()]);
+    }
+
+    // R13 waits for the round's verify card: while it may still post its report, the
+    // regression slices it opened do not send the feature back (a later merge would
+    // otherwise take that live card for a crash and start no new round).
+    #[test]
+    fn f4a_2_r13_waits_while_the_rounds_verify_card_is_live() {
+        for status in ["in_progress", "needs_input"] {
+            let mut f = reported(&["verifying"]);
+            f.cards = vec![card("verify", status, None)];
+            f.slices = vec![slice(20, Some("ready"))];
+            assert_eq!(decide(7, &f), [], "{status}");
+        }
+    }
+
+    // F4.3: the comment offers only what works: removing `blocked`.
+    #[test]
+    fn f4_3_the_unmerged_comment_offers_only_removing_blocked() {
+        let mut f = all_merged(&[]);
+        f.slices[1].pr_merged = false;
+        let got = decide(7, &f);
+        let Some(Action::Comment { body, .. }) = got.get(1) else {
+            panic!("{got:?}");
+        };
+        assert!(
+            body.contains("remove the label `tabsh:factory:blocked`"),
+            "{body}"
+        );
+        assert!(!body.to_lowercase().contains("reopen"), "{body}");
+    }
+
+    // A retry after a block is a new round when the old one reported: its round is marked too,
+    // so the report the new card posts is the one that counts.
+    #[test]
+    fn f5_2_a_verify_retry_marks_its_round() {
+        let mut dead = card("verify", "completed", None);
+        dead.archived = true;
+        let f = Facts {
+            roles: roles(&["verifying"]),
+            cards: vec![dead],
+            markers: vec![
+                "verifying round=1".into(),
+                "verify-report abc round=1".into(),
+                block_marker("verify", 1),
+            ],
+            ..Default::default()
+        };
+        let got = decide(7, &f);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0], start_verify());
+        assert!(is_comment(&got[1], "verifying round=2"), "{got:?}");
+    }
+
+    // F4a.4: a report edited while the gate waits gets a new marker at once, so the
+    // developer approves the report they read, once.
+    #[test]
+    fn f4a_4_an_edit_while_the_gate_waits_moves_the_marker() {
+        let mut f = reported(&["verifying", "awaiting-approval"]);
+        f.markers
+            .push(format!("awaiting verify version={}", report().version));
+        assert_eq!(decide(7, &f), []);
+        f.report = Some(Report {
+            version: "41@2026-12-12T11:00:00Z".into(),
+            ..report()
+        });
+        let got = decide(7, &f);
+        assert!(
+            matches!(got.as_slice(), [c] if is_comment(c, "awaiting verify version=41@2026-12-12T11:00:00Z")),
+            "{got:?}"
+        );
     }
 }

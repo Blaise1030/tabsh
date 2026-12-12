@@ -131,22 +131,29 @@ pub(crate) fn slice_facts(
     // PR, else by a merged PR of this repo that `closedByPullRequestsReferences` lists.
     if check_merge && rules::wants_closed_check(&out) {
         for fact in &mut out {
-            fact.pr_merged = merged_by(gh, fact);
+            fact.pr_merged = merged_by(gh, fact)?;
         }
     }
     Ok(out)
 }
 
-/// Whether a closed slice closed with a merged PR. A lookup that fails says no.
-fn merged_by(gh: &dyn Gh, s: &SliceFact) -> bool {
-    let merged =
-        |pr: &String| rules::is_repo_pr(pr, gh.repo()) && gh.pr_merged(pr).unwrap_or(false);
-    rules::slice_pr(s).is_some_and(|pr| merged(&pr))
-        || gh
-            .closing_prs(s.number)
-            .unwrap_or_default()
-            .iter()
-            .any(merged)
+/// Whether a closed slice closed with a merged PR. A lookup that fails is an error, never
+/// a "no": the slice would be reported as closed without a merged PR when it was not.
+fn merged_by(gh: &dyn Gh, s: &SliceFact) -> Result<bool, String> {
+    let merged = |pr: &str| -> Result<bool, String> {
+        Ok(rules::is_repo_pr(pr, gh.repo()) && gh.pr_merged(pr)?)
+    };
+    if let Some(pr) = rules::slice_pr(s)
+        && merged(&pr)?
+    {
+        return Ok(true);
+    }
+    for pr in gh.closing_prs(s.number)? {
+        if merged(&pr)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// What the loop asks of GitHub, as `gh` answers it.
@@ -376,13 +383,11 @@ fn poll_issue(
         }
     }
     facts.free_slots = *free;
-    // A verifying feature's slices too: a regression slice sends it back (R13).
-    if issue
-        .roles
-        .iter()
-        .any(|r| r == "building" || r == "verifying")
-    {
-        facts.slices = slice_facts(gh, n, all_cards, true)?;
+    // A verifying feature's slices too: a regression slice sends it back (R13). Only a
+    // building one asks GitHub about merges: once verifying, they no longer matter.
+    let building = issue.roles.iter().any(|r| r == "building");
+    if building || issue.roles.iter().any(|r| r == "verifying") {
+        facts.slices = slice_facts(gh, n, all_cards, building)?;
     }
     let verifying = issue.roles.iter().any(|r| r == "verifying");
     if rules::wants_comments(&facts.roles, &facts.cards)
@@ -511,6 +516,10 @@ mod tests {
         closing: RefCell<Vec<(i64, String)>>,
         /// Edited comments report an edit time far too long.
         long_edit: RefCell<bool>,
+        /// How often `closing_prs` was asked.
+        asked_closing: RefCell<u32>,
+        /// Make `closing_prs` fail.
+        fail_closing: RefCell<bool>,
     }
     impl FakeGh {
         fn new(roles: &[&str]) -> FakeGh {
@@ -532,6 +541,8 @@ mod tests {
                 edited: RefCell::new(Vec::new()),
                 closing: RefCell::new(Vec::new()),
                 long_edit: RefCell::new(false),
+                asked_closing: RefCell::new(0),
+                fail_closing: RefCell::new(false),
             }
         }
         fn roles(&self) -> Vec<String> {
@@ -608,6 +619,10 @@ mod tests {
                 .collect())
         }
         fn closing_prs(&self, n: i64) -> Result<Vec<String>, String> {
+            *self.asked_closing.borrow_mut() += 1;
+            if *self.fail_closing.borrow() {
+                return Err("gh: rate limited".into());
+            }
             Ok(self
                 .closing
                 .borrow()
@@ -1829,5 +1844,51 @@ mod tests {
         );
         let markers = rules::markers_in(gh.comments.borrow().iter().map(String::as_str));
         assert_eq!(markers, ["unmerged #9"]);
+    }
+
+    // While a feature is verifying, how its closed slices closed no longer matters: each poll
+    // asks GitHub nothing about them (it would cost two `gh` calls a slice a minute).
+    #[test]
+    fn f4a_2_a_verifying_feature_asks_nothing_about_its_closed_slices() {
+        let gh = FakeGh::new(&["verifying"]);
+        let board = FakeBoard::default();
+        all_slices_merged(&gh, &board, &[8, 9]);
+        gh.add_slice(10, &[], "x");
+        gh.slices
+            .borrow_mut()
+            .iter_mut()
+            .for_each(|s| s.open = false);
+        board.cards.borrow_mut().push(Card {
+            issue: 7,
+            stage: "verify".into(),
+            status: "in_progress".into(),
+            ..Default::default()
+        });
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(*gh.asked_closing.borrow(), 0);
+    }
+
+    // F4.3: a lookup that fails is not "closed without a merged PR": the poll of that
+    // issue stops and the next one asks again, with no block and no comment.
+    #[test]
+    fn f4_3_a_failed_merge_lookup_blocks_nothing() {
+        let gh = FakeGh::new(&["building"]);
+        let board = FakeBoard::default();
+        all_slices_merged(&gh, &board, &[8]);
+        gh.add_slice(9, &["in-review"], "x");
+        gh.slices
+            .borrow_mut()
+            .iter_mut()
+            .for_each(|s| s.open = false);
+        *gh.fail_closing.borrow_mut() = true;
+        let log = poll_once(&gh, &board).unwrap();
+        assert!(
+            !gh.roles().contains(&"blocked".to_string()),
+            "{:?}",
+            gh.roles()
+        );
+        assert!(gh.comments.borrow().is_empty());
+        assert!(board.started.borrow().is_empty());
+        assert!(log.iter().any(|l| l.contains("rate limited")), "{log:?}");
     }
 }

@@ -296,11 +296,15 @@ pub(crate) fn build(
 
 /// Whether `url` is the page of a comment on `issue` of `repo`:
 /// `https://github.com/<repo>/issues/<issue>#issuecomment-<digits>`.
+/// GitHub may spell the repo in another case than the clone's origin.
 pub(crate) fn report_url_ok(url: &str, repo: &str, issue: i64) -> bool {
-    url.strip_prefix(&format!(
-        "https://github.com/{repo}/issues/{issue}#issuecomment-"
-    ))
-    .is_some_and(|id| !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()))
+    let prefix = format!("https://github.com/{repo}/issues/{issue}#issuecomment-");
+    url.get(..prefix.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(&prefix))
+        .then(|| &url[prefix.len()..])
+        .is_some_and(|id| {
+            !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit())
+        })
 }
 
 /// Whether `url` is `https://github.com/<owner>/<name>/pull/<n>`.
@@ -969,6 +973,10 @@ mod tests {
         );
         let ok = "https://github.com/acme/app/issues/7#issuecomment-41";
         s.features[0].gate.as_mut().unwrap().report = Some(ok.into());
+        assert_eq!(validate(&s), Ok(()));
+        // GitHub's page may spell the repo in another case than the clone's origin.
+        s.features[0].gate.as_mut().unwrap().report =
+            Some("https://github.com/Acme/App/issues/7#issuecomment-41".into());
         assert_eq!(validate(&s), Ok(()));
         for bad in [
             "https://github.com/acme/app/issues/8#issuecomment-41",

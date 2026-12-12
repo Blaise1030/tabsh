@@ -328,7 +328,8 @@ export const otherCards = (
     .map(({ id, name, status, statusAt }) => ({ id, name, status, statusAt }));
 
 /** What the gate row offers for Approve (F8.2): the button on a gate not yet approved. */
-export const approveOffer = (g: Gate): 'ready' | 'approved' => (g.approved ? 'approved' : 'ready');
+export const approveOffer = (g: Gate): 'ready' | 'approved' | 'none' =>
+  g.approved ? 'approved' : g.version === '' ? 'none' : 'ready';
 
 /** The confirm question (F8.1). */
 export const approveQuestion = (g: Gate, issue: number): string =>
@@ -339,9 +340,11 @@ export const gateNoun = (g: Gate): string => (g.stage === 'verify' ? 'report' : 
 
 /** Read report's link (F4a.3): the verify gate's report comment, rendered by GitHub. Nothing else is a link. */
 export const reportLink = (g: Gate, repo: string, issue: number): string | null => {
-  const prefix = `https://github.com/${repo}/issues/${issue}#issuecomment-`;
+  // GitHub may spell the repo in another case than the clone's origin.
+  const prefix = `https://github.com/${repo}/issues/${issue}#issuecomment-`.toLowerCase();
   const url = g.report ?? '';
-  return g.stage === 'verify' && url.startsWith(prefix) && /^\d{1,20}$/.test(url.slice(prefix.length)) ? url : null;
+  const ok = url.slice(0, prefix.length).toLowerCase() === prefix && /^\d{1,20}$/.test(url.slice(prefix.length));
+  return g.stage === 'verify' && ok ? url : null;
 };
 
 /** What the row says after the daemon answered (F8.1, F8.3, F8.4): the daemon's or gh's own words on a refusal. */

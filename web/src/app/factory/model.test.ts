@@ -403,6 +403,8 @@ test('F10.7: a card a factory card made is an other card: it has the factory rep
 test('F8.2 a gate offers Approve until the approved label is on the issue', () => {
   assert.equal(approveOffer(gate({ approved: false })), 'ready');
   assert.equal(approveOffer(gate({ approved: true })), 'approved');
+  // A gate whose version the loop could not read has nothing to approve yet (F8.3).
+  assert.equal(approveOffer(gate({ version: '' })), 'none');
 });
 
 // F8.1: the question names the document and the issue.
@@ -587,6 +589,9 @@ test('F4a.3: Read report opens the report comment on GitHub, never a file', () =
     null,
   );
   assert.equal(reportLink(verifyGate({ report: 'javascript:alert(1)' }), 'acme/app', 7), null);
+  // GitHub may spell the repo in another case than the clone's origin.
+  const other = 'https://github.com/Acme/App/issues/7#issuecomment-41';
+  assert.equal(reportLink(verifyGate({ report: other }), 'acme/app', 7), other);
   assert.equal(reportLink(verifyGate({ report: null }), 'acme/app', 7), null);
   assert.equal(reportLink(gate({ stage: 'spec' }), 'acme/app', 7), null);
 });
