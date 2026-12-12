@@ -26,6 +26,8 @@ pub(crate) trait Gh {
     fn comments(&self, issue: i64) -> Result<Vec<String>, String>;
     /// The head commit of the PR at `url`.
     fn pr_head(&self, url: &str) -> Result<String, String>;
+    /// The head branch of the PR at `url`.
+    fn pr_branch(&self, url: &str) -> Result<String, String>;
     fn edit_labels(&self, issue: i64, add: &[String], remove: &[String]) -> Result<(), String>;
     fn comment(&self, issue: i64, body: &str) -> Result<(), String>;
 }
@@ -83,19 +85,27 @@ fn poll_issue(
             None => false,
         };
     }
+    if rules::wants_approval_check(&facts.roles) {
+        // Who added `approved`, and may they write? Anything unknown says no.
+        let events = gh.events(n)?;
+        facts.approved_by_writer = match rules::latest_labeler(&events, &rules::label("approved")) {
+            Some(login) => rules::can_write(&gh.permission(&login)?),
+            None => false,
+        };
+    }
     if rules::wants_pr_head(&facts.roles, &facts.cards) {
-        let pr = facts
-            .cards
-            .iter()
-            .rev()
-            .find(|c| c.stage == "spec")
-            .and_then(|c| c.pr.clone())
-            .unwrap_or_default();
+        let pr = rules::gate_pr(&facts.roles, &facts.cards).unwrap_or_default();
         // The URL goes into a public comment, and its head is what an approval binds to.
         if !pr.contains(&format!("/{}/pull/", gh.repo())) {
             return Err(format!("{pr} is not a pull request of {}", gh.repo()));
         }
         facts.pr_head = Some(gh.pr_head(&pr)?);
+        if rules::wants_approval_check(&facts.roles) {
+            facts.pr_branch = Some(gh.pr_branch(&pr)?);
+        }
+    }
+    if rules::wants_pr_head(&facts.roles, &facts.cards) || rules::wants_approval_check(&facts.roles)
+    {
         let comments = gh.comments(n)?;
         facts.markers = rules::markers_in(comments.iter().map(String::as_str));
     }
@@ -107,8 +117,8 @@ fn poll_issue(
                 fetch,
                 base,
             } => {
-                board.fetch(fetch)?;
-                let id = board.start_card(issue, stage, base, &rules::prompt(issue, stage))?;
+                board.fetch(&fetch)?;
+                let id = board.start_card(issue, stage, &base, &rules::prompt(issue, stage))?;
                 log.push(format!("#{n}: started the {stage} card {id}"));
             }
             Action::Labels { add, remove } => {
@@ -141,9 +151,10 @@ mod tests {
     struct FakeGh {
         roles: RefCell<Vec<String>>,
         labeled_by: &'static str,
+        approved_by: &'static str,
         permission: &'static str,
         comments: RefCell<Vec<String>>,
-        head: &'static str,
+        head: RefCell<&'static str>,
         /// Fail the next label edit.
         fail_edit: RefCell<bool>,
         asked_events: RefCell<u32>,
@@ -153,9 +164,10 @@ mod tests {
             FakeGh {
                 roles: RefCell::new(roles.iter().map(|r| r.to_string()).collect()),
                 labeled_by: "owner",
+                approved_by: "owner",
                 permission: "admin",
                 comments: RefCell::new(Vec::new()),
-                head: "abc123",
+                head: RefCell::new("abc123"),
                 fail_edit: RefCell::new(false),
                 asked_events: RefCell::new(0),
             }
@@ -176,9 +188,11 @@ mod tests {
         }
         fn events(&self, _: i64) -> Result<serde_json::Value, String> {
             *self.asked_events.borrow_mut() += 1;
-            Ok(serde_json::json!([{"event": "labeled",
-                "label": {"name": "tabsh:factory:request"},
-                "actor": {"login": self.labeled_by}}]))
+            Ok(serde_json::json!([
+                {"event": "labeled", "label": {"name": "tabsh:factory:request"},
+                 "actor": {"login": self.labeled_by}},
+                {"event": "labeled", "label": {"name": "tabsh:factory:approved"},
+                 "actor": {"login": self.approved_by}}]))
         }
         fn permission(&self, login: &str) -> Result<String, String> {
             Ok(if login == "owner" {
@@ -192,7 +206,10 @@ mod tests {
             Ok(self.comments.borrow().clone())
         }
         fn pr_head(&self, _: &str) -> Result<String, String> {
-            Ok(self.head.to_owned())
+            Ok(self.head.borrow().to_string())
+        }
+        fn pr_branch(&self, _: &str) -> Result<String, String> {
+            Ok("docs/issue-7-spec".into())
         }
         fn edit_labels(&self, _: i64, add: &[String], remove: &[String]) -> Result<(), String> {
             if self.fail_edit.replace(false) {
@@ -380,6 +397,115 @@ mod tests {
         );
         assert!(gh.comments.borrow().is_empty());
         assert_eq!(gh.roles(), ["spec"]);
+    }
+
+    fn spec_card(status: &str) -> Card {
+        Card {
+            issue: 7,
+            stage: "spec".into(),
+            status: status.into(),
+            archived: false,
+            pr: Some(PR.into()),
+        }
+    }
+
+    // F3.1 + F3a.1: a writer's approval starts one plan card on the spec's
+    // branch, swaps the labels, and polling again starts nothing more.
+    #[test]
+    fn f3_1_approval_starts_one_plan_card_from_the_spec_branch_and_swaps_the_labels() {
+        let gh = FakeGh::new(&["spec", "awaiting-approval", "approved"]);
+        gh.comments
+            .borrow_mut()
+            .push(rules::comment_body("awaiting sha=abc123", "x"));
+        let board = FakeBoard::default();
+        board.cards.borrow_mut().push(spec_card("completed"));
+        for _ in 0..3 {
+            poll_once(&gh, &board).unwrap();
+        }
+        assert_eq!(*board.fetched.borrow(), ["docs/issue-7-spec"]);
+        let started = board.started.borrow();
+        assert_eq!(started.len(), 1, "{started:?}");
+        assert_eq!(started[0].1, "plan");
+        assert_eq!(started[0].2, "origin/docs/issue-7-spec");
+        assert!(started[0].3.contains("The owner approved the spec."));
+        assert_eq!(gh.roles(), ["plan"]);
+    }
+
+    // The crash case: the card exists, the swap failed; the next poll swaps, and starts no second card.
+    #[test]
+    fn f3_1_a_crash_after_the_plan_card_only_finishes_the_swap_even_though_the_head_moved() {
+        let gh = FakeGh::new(&["spec", "awaiting-approval", "approved"]);
+        gh.comments
+            .borrow_mut()
+            .push(rules::comment_body("awaiting sha=abc123", "x"));
+        let board = FakeBoard::default();
+        board.cards.borrow_mut().push(spec_card("completed"));
+        *gh.fail_edit.borrow_mut() = true;
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(gh.roles(), ["spec", "awaiting-approval", "approved"]);
+        *gh.head.borrow_mut() = "pushed-by-the-plan-card";
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(board.started.borrow().len(), 1);
+        assert_eq!(gh.roles(), ["plan"]);
+    }
+
+    // F3.3: a reader's approval is removed with one comment, however often the loop polls.
+    #[test]
+    fn f3_3_a_non_writers_approval_is_removed_with_one_comment() {
+        let mut gh = FakeGh::new(&["spec", "awaiting-approval", "approved"]);
+        gh.approved_by = "stranger";
+        gh.comments
+            .borrow_mut()
+            .push(rules::comment_body("awaiting sha=abc123", "x"));
+        let board = FakeBoard::default();
+        board.cards.borrow_mut().push(spec_card("completed"));
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(gh.roles(), ["spec", "awaiting-approval"]);
+        gh.roles.borrow_mut().push("approved".into());
+        poll_once(&gh, &board).unwrap();
+        let comments = gh.comments.borrow();
+        let own = comments
+            .iter()
+            .filter(|c| c.contains("untrusted-approval"))
+            .count();
+        assert_eq!(own, 1, "{comments:?}");
+        assert!(board.started.borrow().is_empty());
+    }
+
+    // F3.5: the PR changed after the marker: the approval is refused, a new marker names the new head.
+    #[test]
+    fn f3_5_a_pr_that_changed_after_the_marker_refuses_the_approval() {
+        let gh = FakeGh::new(&["spec", "awaiting-approval", "approved"]);
+        gh.comments
+            .borrow_mut()
+            .push(rules::comment_body("awaiting sha=abc123", "x"));
+        *gh.head.borrow_mut() = "def456";
+        let board = FakeBoard::default();
+        board.cards.borrow_mut().push(spec_card("completed"));
+        poll_once(&gh, &board).unwrap();
+        assert!(board.started.borrow().is_empty());
+        assert_eq!(gh.roles(), ["spec", "awaiting-approval"]);
+        let comments = gh.comments.borrow();
+        assert!(
+            comments
+                .last()
+                .unwrap()
+                .starts_with("<!-- tabsh-factory:awaiting sha=def456 -->"),
+            "{comments:?}"
+        );
+    }
+
+    // F3a.3: an approval added before the gate does nothing and is removed.
+    #[test]
+    fn f3a_3_an_early_approval_is_removed_and_a_later_gate_is_not_pre_approved() {
+        let gh = FakeGh::new(&["spec", "approved"]);
+        let board = FakeBoard::default();
+        board.cards.borrow_mut().push(spec_card("completed"));
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(gh.roles(), ["spec"]);
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(gh.roles(), ["spec", "awaiting-approval"]);
+        assert!(board.started.borrow().is_empty());
     }
 
     #[test]
