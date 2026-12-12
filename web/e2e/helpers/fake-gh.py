@@ -200,9 +200,12 @@ def run(st, args):
     if cmd[0] == "api":
         path = args[1]
         parts = path.split("/")  # repos R_OWNER R_NAME ...
-        rest = parts[3:]
+        rest = parts[3:] if parts[0] == "repos" else []
         paged = has(args, "--slurp")
         wrap = (lambda v: [v]) if paged else (lambda v: v)
+        if path == "user":
+            out({"login": st["login"]}, args)
+            return 0
         if rest[0] == "issues" and rest[2:] == ["events"]:
             print(json.dumps(wrap(st["issues"][rest[1]]["events"])))
             return 0

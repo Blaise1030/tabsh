@@ -16,8 +16,9 @@ pub(crate) fn valid_repo(repo: &str) -> bool {
             && p.chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
     };
+    let dots = |p: &str| p == "." || p == "..";
     repo.split_once('/')
-        .is_some_and(|(owner, name)| part(owner) && part(name))
+        .is_some_and(|(owner, name)| part(owner) && part(name) && !dots(owner) && !dots(name))
 }
 
 /// Checks a card's factory keys: a stage or issue needs a repo, the repo must
@@ -81,7 +82,9 @@ mod tests {
     fn repo_names_are_owner_slash_name() {
         assert!(valid_repo("Blaise1030/tabsh"));
         assert!(valid_repo("a.b/c_d-e"));
-        for bad in ["", "tabsh", "a/b/c", "a b/c", "/c", "a/", "a/b;rm", "x/y\n"] {
+        for bad in [
+            "", "tabsh", "a/b/c", "a b/c", "/c", "a/", "a/b;rm", "x/y\n", "../..", "./x", "x/..",
+        ] {
             assert!(!valid_repo(bad), "{bad:?}");
         }
     }

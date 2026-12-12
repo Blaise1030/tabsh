@@ -14,6 +14,8 @@ pub(crate) struct IssueRef {
 
 /// What the loop asks of GitHub, as `gh` answers it.
 pub(crate) trait Gh {
+    /// `owner/name`, the repo this loop watches.
+    fn repo(&self) -> &str;
     /// The open issues with a factory label.
     fn issues(&self) -> Result<Vec<IssueRef>, String>;
     /// `gh api repos/<repo>/issues/<n>/events`.
@@ -89,6 +91,10 @@ fn poll_issue(
             .find(|c| c.stage == "spec")
             .and_then(|c| c.pr.clone())
             .unwrap_or_default();
+        // The URL goes into a public comment, and its head is what an approval binds to.
+        if !pr.contains(&format!("/{}/pull/", gh.repo())) {
+            return Err(format!("{pr} is not a pull request of {}", gh.repo()));
+        }
         facts.pr_head = Some(gh.pr_head(&pr)?);
         let comments = gh.comments(n)?;
         facts.markers = rules::markers_in(comments.iter().map(String::as_str));
@@ -159,6 +165,9 @@ mod tests {
         }
     }
     impl Gh for FakeGh {
+        fn repo(&self) -> &str {
+            "acme/app"
+        }
         fn issues(&self) -> Result<Vec<IssueRef>, String> {
             Ok(vec![IssueRef {
                 number: 7,
@@ -349,6 +358,28 @@ mod tests {
             1,
             "#7 still got its spec card"
         );
+    }
+
+    // The PR a card holds must be this repo's: its URL goes into a public comment.
+    #[test]
+    fn f2_3_a_pr_of_another_repo_opens_no_gate() {
+        let gh = FakeGh::new(&["spec"]);
+        let board = FakeBoard::default();
+        board.cards.borrow_mut().push(Card {
+            issue: 7,
+            stage: "spec".into(),
+            status: "completed".into(),
+            archived: false,
+            pr: Some("https://github.com/other/repo/pull/9".into()),
+        });
+        let log = poll_once(&gh, &board).unwrap();
+        assert!(
+            log.iter()
+                .any(|l| l.contains("not a pull request of acme/app")),
+            "{log:?}"
+        );
+        assert!(gh.comments.borrow().is_empty());
+        assert_eq!(gh.roles(), ["spec"]);
     }
 
     #[test]

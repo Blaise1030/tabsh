@@ -207,7 +207,7 @@ struct RealGh<'a> {
 impl Labels for RealGh<'_> {
     fn existing(&self) -> Result<Vec<String>, String> {
         let v = json(&gh(&[
-            "label", "list", "-R", self.repo, "--json", "name", "--limit", "200",
+            "label", "list", "-R", self.repo, "--json", "name", "--limit", "1000",
         ])?)?;
         Ok(v.as_array()
             .into_iter()
@@ -231,15 +231,29 @@ impl Labels for RealGh<'_> {
     }
 }
 
+/// The bodies of the comments `login` wrote, from `gh api --paginate --slurp` pages.
+fn own_bodies(pages: Vec<serde_json::Value>, login: &str) -> Vec<String> {
+    flatten(serde_json::Value::Array(pages))
+        .iter()
+        .filter(|c| c["user"]["login"] == login)
+        .filter_map(|c| c["body"].as_str().map(str::to_owned))
+        .collect()
+}
+
 /// A GitHub login as `gh` reports it: letters, digits, hyphens, and a bot's `[bot]`.
 fn plain_login(login: &str) -> bool {
     let name = login.strip_suffix("[bot]").unwrap_or(login);
     !name.is_empty()
         && name.len() <= 64
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
 impl Gh for RealGh<'_> {
+    fn repo(&self) -> &str {
+        self.repo
+    }
     fn issues(&self) -> Result<Vec<IssueRef>, String> {
         let v = json(&gh(&[
             "issue",
@@ -251,7 +265,7 @@ impl Gh for RealGh<'_> {
             "--json",
             "number,labels",
             "--limit",
-            "200",
+            "1000",
         ])?)?;
         Ok(v.as_array()
             .into_iter()
@@ -287,10 +301,9 @@ impl Gh for RealGh<'_> {
     fn comments(&self, issue: i64) -> Result<Vec<String>, String> {
         let path = format!("repos/{}/issues/{issue}/comments", self.repo);
         let pages = json(&gh(&["api", &path, "--paginate", "--slurp"])?)?;
-        Ok(flatten(pages)
-            .iter()
-            .filter_map(|c| c["body"].as_str().map(str::to_owned))
-            .collect())
+        // Only the loop's own comments are its markers: anyone can comment.
+        let me = gh(&["api", "user", "--jq", ".login"])?;
+        Ok(own_bodies(vec![pages], me.trim()))
     }
     fn pr_head(&self, url: &str) -> Result<String, String> {
         let out = gh(&[
@@ -436,7 +449,7 @@ pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
                 println!(
                     "{} label(s) created, {} already there",
                     created.len(),
-                    10 - created.len()
+                    rules::ROLES.len() - created.len()
                 );
                 0
             }
@@ -643,8 +656,23 @@ mod tests {
     }
 
     #[test]
+    fn only_the_loops_own_comments_count_for_markers() {
+        let comments = serde_json::json!([
+            {"body": "<!-- tabsh-factory:awaiting sha=x -->", "user": {"login": "stranger"}},
+            {"body": "<!-- tabsh-factory:awaiting sha=y -->", "user": {"login": "me"}},
+            {"body": "plain", "user": {"login": "me"}},
+        ]);
+        assert_eq!(
+            own_bodies(vec![comments], "me"),
+            ["<!-- tabsh-factory:awaiting sha=y -->", "plain"]
+        );
+    }
+
+    #[test]
     fn a_login_with_odd_characters_is_never_put_in_a_path() {
-        assert!(plain_login("octocat") && plain_login("dependabot[bot]"));
+        assert!(
+            plain_login("octocat") && plain_login("dependabot[bot]") && plain_login("emu_user")
+        );
         for bad in ["", "a/b", "a b", "..", "x?y", "a%2fb"] {
             assert!(!plain_login(bad), "{bad:?}");
         }
