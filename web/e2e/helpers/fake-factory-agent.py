@@ -21,9 +21,11 @@ tabsh = os.environ["TABSH_BIN"]
 gh = os.environ["TABSH_GH"]
 
 
+plan = "Phase: plan" in prompt
+
 # A spec reads the prompt the card was given from here (the card forgets it once the agent starts).
 if os.environ.get("FAKE_AGENT_PROMPT_DIR"):
-    with open(os.path.join(os.environ["FAKE_AGENT_PROMPT_DIR"], f"{issue}.txt"), "w") as f:
+    with open(os.path.join(os.environ["FAKE_AGENT_PROMPT_DIR"], f"{issue}{'-plan' if plan else ''}.txt"), "w") as f:
         f.write(prompt)
 
 
@@ -31,7 +33,21 @@ def run(*cmd):
     return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
 
 
-if os.environ.get("FAKE_AGENT_MODE") != "no-pr":
+if plan:
+    # A plan card is cut from the spec PR's branch and pushes to it: the PR is
+    # the spec's, and its head moves (the fake gh keeps the head, so say so).
+    branch = f"docs/issue-{issue}-spec"
+    path = f"docs/superpowers/plans/2026-01-01-issue-{issue}.md"
+    os.makedirs("docs/superpowers/plans", exist_ok=True)
+    with open(path, "w") as f:
+        f.write(f"# Plan for #{issue}\n\nA fake plan.\n")
+    run("git", "add", path)
+    run("git", "-c", "user.name=Fake", "-c", "user.email=fake@example.com", "commit", "-qm", f"docs: plan for #{issue}")
+    run("git", "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+    url = run(gh, "pr", "view", "--json", "url", "--jq", ".url", "--", branch)
+    run(gh, "__admin__", "set-pr", url, f"headRefOid={run('git', 'rev-parse', 'HEAD')}")
+    run(tabsh, "pr", "add", url)
+elif os.environ.get("FAKE_AGENT_MODE") != "no-pr":
     branch = f"docs/issue-{issue}-spec"
     os.makedirs("docs/superpowers/specs", exist_ok=True)
     path = f"docs/superpowers/specs/2026-01-01-issue-{issue}-design.md"

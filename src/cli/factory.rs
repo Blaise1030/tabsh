@@ -240,6 +240,11 @@ fn own_bodies(pages: Vec<serde_json::Value>, login: &str) -> Vec<String> {
         .collect()
 }
 
+/// [`own_bodies`] of `gh api --paginate --slurp`'s whole answer (a list of pages).
+fn slurped_bodies(slurped: &serde_json::Value, login: &str) -> Vec<String> {
+    own_bodies(slurped.as_array().cloned().unwrap_or_default(), login)
+}
+
 /// A GitHub login as `gh` reports it: letters, digits, hyphens, and a bot's `[bot]`.
 fn plain_login(login: &str) -> bool {
     let name = login.strip_suffix("[bot]").unwrap_or(login);
@@ -303,7 +308,7 @@ impl Gh for RealGh<'_> {
         let pages = json(&gh(&["api", &path, "--paginate", "--slurp"])?)?;
         // Only the loop's own comments are its markers: anyone can comment.
         let me = gh(&["api", "user", "--jq", ".login"])?;
-        Ok(own_bodies(vec![pages], me.trim()))
+        Ok(slurped_bodies(&pages, me.trim()))
     }
     fn pr_head(&self, url: &str) -> Result<String, String> {
         let out = gh(&[
@@ -313,6 +318,19 @@ impl Gh for RealGh<'_> {
             "headRefOid",
             "--jq",
             ".headRefOid",
+            "--",
+            url,
+        ])?;
+        Ok(out.trim().to_owned())
+    }
+    fn pr_branch(&self, url: &str) -> Result<String, String> {
+        let out = gh(&[
+            "pr",
+            "view",
+            "--json",
+            "headRefName",
+            "--jq",
+            ".headRefName",
             "--",
             url,
         ])?;
@@ -665,6 +683,24 @@ mod tests {
         assert_eq!(
             own_bodies(vec![comments], "me"),
             ["<!-- tabsh-factory:awaiting sha=y -->", "plain"]
+        );
+    }
+
+    // `comments()` hands `own_bodies` what `gh api --paginate --slurp` answered:
+    // a list of pages. Markers read back from it are what keep a comment to one.
+    #[test]
+    fn markers_are_found_in_the_shape_gh_slurp_answers() {
+        let slurped = serde_json::json!([[
+            {"body": "<!-- tabsh-factory:untrusted-approval -->", "user": {"login": "me"}},
+        ], [
+            {"body": "<!-- tabsh-factory:awaiting sha=y -->", "user": {"login": "me"}},
+        ]]);
+        assert_eq!(
+            slurped_bodies(&slurped, "me"),
+            [
+                "<!-- tabsh-factory:untrusted-approval -->",
+                "<!-- tabsh-factory:awaiting sha=y -->"
+            ]
         );
     }
 
