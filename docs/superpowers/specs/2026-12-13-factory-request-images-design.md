@@ -11,7 +11,7 @@
 - To host them, the daemon commits them to a branch of their own, `tabsh-factory-attachments`, in the feature's repo. The branch appears in each repo that gets a request with images, and grows; nothing deletes old images yet.
 - The daemon gains a third GitHub write (after Approve and New request), bounded to that one branch, and the request route accepts bodies up to 14 MB.
 
-One decision is yours at this gate: see Open questions.
+The one open decision, where the images live, is answered: a branch of their own (Open questions).
 
 ## Problem
 
@@ -132,7 +132,7 @@ The dialog keeps its pending images in a `syncSignal<PendingImage[]>` beside the
 
 1. **Where do the images go?** (a) A branch of their own in the feature's repo, as this spec says. (b) The dialog files the issue **without** the request label and opens it on github.com; the developer drags the images in there, then adds the `tabsh:factory:request` label, and the factory starts. (b) needs no new branch, no uploaded bytes through the daemon and no new GitHub write, but the images aren't in the dialog, and the developer leaves tabsh and labels the issue by hand.
    Why it matters: (a) is this spec; (b) is a much smaller one.
-   ➡️ (a): #474 asks for the upload in the dialog, and (a) keeps the request one step. (b) is the fallback if the private-repo check fails. Approving this spec accepts (a); to choose (b), say so at this gate.
+   **Answered (2026-12-13, by the owner): (a).** #474 asks for the upload in the dialog, and (a) keeps the request one step. (b) stays the fallback if the private-repo check fails.
 
 ## Release notes
 
