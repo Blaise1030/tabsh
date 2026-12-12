@@ -220,20 +220,42 @@ pub(crate) fn markers_in<'a>(bodies: impl IntoIterator<Item = &'a str>) -> Vec<S
 pub(crate) const ORCHESTRATOR: &str =
     "You were called by an orchestrator: stop at its merge gate, don't merge, don't ask the human.";
 
+fn phase(stage: &str) -> &str {
+    match stage {
+        "spec" => "spec: write the spec for the issue and stop at its gate, with a draft PR",
+        other => other,
+    }
+}
+
 /// What a stage's card is told. Only the issue number, the phase and fixed
 /// text: never the issue's title or body, which anyone who can file an issue
 /// can write.
 pub(crate) fn prompt(issue: i64, stage: &str) -> String {
-    let phase = match stage {
-        "spec" => "spec: write the spec for the issue and stop at its gate, with a draft PR",
-        other => other,
-    };
+    let phase = phase(stage);
     format!(
         "/shipit #{issue}\n\
          Phase: {phase}\n\
          {ORCHESTRATOR}\n\
          Labels: {}\n\
          When you open the pull request, run `tabsh pr add <url>` for it.",
+        labels().join(", ")
+    )
+}
+
+/// What a card on `provider` is told: the skill form for Claude Code, else the same
+/// facts in plain words (F11.3), ending with how to finish (F11.4).
+pub(crate) fn prompt_for(provider: &super::provider::Provider, issue: i64, stage: &str) -> String {
+    if provider.is_claude() {
+        return prompt(issue, stage);
+    }
+    format!(
+        "Work on issue #{issue} of this repository. Phase: {}\n\
+         {ORCHESTRATOR}\n\
+         Labels: {}\n\
+         Follow `docs/conventions/ai-sdlc.md`.\n\
+         When you open the pull request, run `tabsh pr add <url>` for it.\n\
+         When your work is done, run `tabsh status completed --note '<one line: what you did>'`.",
+        phase(stage),
         labels().join(", ")
     )
 }
@@ -448,6 +470,51 @@ Phase: spec: write the spec for the issue and stop at its gate, \
         assert!(p.contains("You were called by an orchestrator: stop at its merge gate, don't merge, don't ask the human."));
         assert!(p.contains("tabsh:factory:request") && p.contains("tabsh:factory:blocked"));
         assert!(!p.contains("question"), "no question label: {p}");
+    }
+
+    fn provider(name: &str) -> super::super::provider::Provider {
+        super::super::provider::Provider {
+            name: name.into(),
+            command: format!("{} {{prompt}}", name.to_lowercase()),
+            resume: "r {session}".into(),
+        }
+    }
+
+    // F11.3: Claude Code keeps the skill form, exactly.
+    #[test]
+    fn f11_3_claude_code_gets_the_skill_prompt_unchanged() {
+        assert_eq!(
+            prompt_for(&provider("Claude"), 7, "spec"),
+            prompt(7, "spec")
+        );
+    }
+
+    // F11.3: any other provider gets the facts in plain words: no slash command, no issue text.
+    #[test]
+    fn f11_3_another_provider_gets_plain_words_without_a_slash_command() {
+        let p = prompt_for(&provider("Codex"), 7, "spec");
+        assert!(
+            p.contains("#7") && p.contains("write the spec for the issue"),
+            "{p}"
+        );
+        assert!(
+            p.contains(ORCHESTRATOR) && p.contains("tabsh:factory:blocked"),
+            "{p}"
+        );
+        assert!(p.contains("Follow `docs/conventions/ai-sdlc.md`"), "{p}");
+        assert!(p.contains("tabsh pr add <url>"), "{p}");
+        assert!(!p.contains("/shipit") && !p.contains("/buildit"), "{p}");
+        assert!(p.lines().all(|l| !l.starts_with('/')), "{p}");
+        assert!(!prompt(7, "spec").contains("ai-sdlc.md"));
+    }
+
+    // F11.4: only the other providers are told how to finish, and it is the last thing said.
+    #[test]
+    fn f11_4_only_a_non_claude_prompt_ends_with_the_completed_instruction() {
+        let p = prompt_for(&provider("Codex"), 7, "spec");
+        let last = p.lines().last().unwrap();
+        assert!(last.contains("tabsh status completed --note"), "{p}");
+        assert!(!prompt(7, "spec").contains("tabsh status"));
     }
 
     // F1.1 / F1.3: the ten names, and which are missing.

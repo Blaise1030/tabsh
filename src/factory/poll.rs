@@ -2,6 +2,7 @@
 //! rules, make the writes. `gh` and the board are traits, so the poll is
 //! tested against in-memory fakes; `cli/factory.rs` supplies the real ones.
 
+use super::provider::Provider;
 use super::rules::{self, Action, Card, Facts};
 
 /// An open issue that carries factory labels.
@@ -36,13 +37,17 @@ pub(crate) trait Board {
     fn cards(&self) -> Result<Vec<Card>, String>;
     /// `git fetch origin <branch>` in the clone.
     fn fetch(&self, branch: &str) -> Result<(), String>;
-    /// Starts a worktree card cut from `base`, In progress, and returns its id.
+    /// The agent provider the next card runs on, read from the board's settings
+    /// now; an error says why there is none.
+    fn provider(&self) -> Result<Provider, String>;
+    /// Starts a worktree card cut from `base`, In progress, on `provider`, and returns its id.
     fn start_card(
         &self,
         issue: i64,
         stage: &str,
         base: &str,
         prompt: &str,
+        provider: &Provider,
     ) -> Result<String, String>;
 }
 
@@ -107,8 +112,15 @@ fn poll_issue(
                 fetch,
                 base,
             } => {
+                // Read at each start; a provider that is gone stops this issue, with
+                // no card and no fallback to another agent (F11.2).
+                let provider = match board.provider() {
+                    Ok(p) => p,
+                    Err(why) => return block_on_provider(gh, n, &why, log),
+                };
                 board.fetch(fetch)?;
-                let id = board.start_card(issue, stage, base, &rules::prompt(issue, stage))?;
+                let prompt = rules::prompt_for(&provider, issue, stage);
+                let id = board.start_card(issue, stage, base, &prompt, &provider)?;
                 log.push(format!("#{n}: started the {stage} card {id}"));
             }
             Action::Labels { add, remove } => {
@@ -127,6 +139,24 @@ fn poll_issue(
             }
         }
     }
+    Ok(())
+}
+
+/// Labels the issue `blocked` and says why, once (the marker `blocked-provider`).
+fn block_on_provider(gh: &dyn Gh, n: i64, why: &str, log: &mut Vec<String>) -> Result<(), String> {
+    let marker = "blocked-provider";
+    let said = rules::markers_in(gh.comments(n)?.iter().map(String::as_str));
+    if !said.iter().any(|m| m == marker) {
+        let body = format!(
+            "The factory stopped: {why}. Fix the provider in the board's settings, or start \
+             `tabsh factory` with another `--provider`, then remove the `{}` label to retry.",
+            rules::label("blocked")
+        );
+        gh.comment(n, &rules::comment_body(marker, &body))?;
+        log.push(format!("#{n}: commented ({marker})"));
+    }
+    gh.edit_labels(n, &[rules::label("blocked")], &[])?;
+    log.push(format!("#{n}: labels +blocked -: {why}"));
     Ok(())
 }
 
@@ -215,8 +245,31 @@ mod tests {
         cards: RefCell<Vec<Card>>,
         started: RefCell<Vec<(i64, String, String, String)>>,
         fetched: RefCell<Vec<String>>,
+        /// The provider now, and each one a card was started on.
+        provider: RefCell<Option<Provider>>,
+        used: RefCell<Vec<Provider>>,
+    }
+    fn claude() -> Provider {
+        Provider {
+            name: "Claude Code".into(),
+            command: "claude {prompt}".into(),
+            resume: "claude --resume {session}".into(),
+        }
+    }
+    fn codex() -> Provider {
+        Provider {
+            name: "Codex".into(),
+            command: "codex {prompt}".into(),
+            resume: "codex resume {session}".into(),
+        }
     }
     impl Board for FakeBoard {
+        fn provider(&self) -> Result<Provider, String> {
+            self.provider
+                .borrow()
+                .clone()
+                .ok_or_else(|| "the board has no agent provider named Codex".to_owned())
+        }
         fn cards(&self) -> Result<Vec<Card>, String> {
             Ok(self.cards.borrow().clone())
         }
@@ -230,7 +283,9 @@ mod tests {
             stage: &str,
             base: &str,
             prompt: &str,
+            provider: &Provider,
         ) -> Result<String, String> {
+            self.used.borrow_mut().push(provider.clone());
             self.started
                 .borrow_mut()
                 .push((issue, stage.into(), base.into(), prompt.into()));
@@ -245,12 +300,71 @@ mod tests {
         }
     }
 
+    fn board_on(p: Option<Provider>) -> FakeBoard {
+        let b = FakeBoard::default();
+        *b.provider.borrow_mut() = p;
+        b
+    }
+
+    // F11.1 / F11.3: the card starts on the provider read now, with that provider's prompt.
+    #[test]
+    fn f11_1_a_card_starts_on_the_provider_read_at_that_start_with_its_prompt() {
+        let gh = FakeGh::new(&["request"]);
+        let board = board_on(Some(codex()));
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(*board.used.borrow(), [codex()]);
+        assert_eq!(
+            board.started.borrow()[0].3,
+            rules::prompt_for(&codex(), 7, "spec")
+        );
+    }
+
+    // F11.2: a provider that went missing blocks the issue, once, and starts no card.
+    #[test]
+    fn f11_2_a_missing_provider_blocks_the_issue_with_one_comment_and_no_card() {
+        let gh = FakeGh::new(&["request"]);
+        let board = board_on(None);
+        for _ in 0..3 {
+            poll_once(&gh, &board).unwrap();
+        }
+        assert!(board.started.borrow().is_empty(), "no card");
+        assert!(board.fetched.borrow().is_empty());
+        assert_eq!(
+            gh.roles(),
+            ["request", "blocked"],
+            "stopped, not swapped to spec"
+        );
+        let comments = gh.comments.borrow();
+        assert_eq!(comments.len(), 1, "{comments:?}");
+        assert!(
+            comments[0].starts_with("<!-- tabsh-factory:blocked-provider -->"),
+            "{comments:?}"
+        );
+        assert!(
+            comments[0].contains("Codex"),
+            "names the provider: {comments:?}"
+        );
+    }
+
+    // F11.2: a comment already there is not repeated if the label write is what failed.
+    #[test]
+    fn f11_2_a_retry_after_a_failed_label_write_does_not_comment_twice() {
+        let gh = FakeGh::new(&["request"]);
+        let board = board_on(None);
+        *gh.fail_edit.borrow_mut() = true;
+        let _ = poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(gh.comments.borrow().len(), 1);
+        assert_eq!(gh.roles(), ["request", "blocked"]);
+    }
+
     // F2.1: a writer's request starts one spec card from a fetched origin/main,
     // then swaps the label.
     #[test]
     fn f2_1_a_request_starts_one_card_after_a_fetch_and_swaps_the_label() {
         let gh = FakeGh::new(&["request"]);
-        let board = FakeBoard::default();
+        let board = board_on(Some(claude()));
         poll_once(&gh, &board).unwrap();
         assert_eq!(*board.fetched.borrow(), ["main"]);
         let started = board.started.borrow();
@@ -266,7 +380,7 @@ mod tests {
     fn f2_1_a_request_by_a_reader_starts_nothing() {
         let mut gh = FakeGh::new(&["request"]);
         gh.permission = "read";
-        let board = FakeBoard::default();
+        let board = board_on(Some(claude()));
         poll_once(&gh, &board).unwrap();
         assert!(board.started.borrow().is_empty());
         assert_eq!(gh.roles(), ["request"]);
@@ -276,7 +390,7 @@ mod tests {
     #[test]
     fn f2_4_polling_again_starts_no_second_card() {
         let gh = FakeGh::new(&["request"]);
-        let board = FakeBoard::default();
+        let board = board_on(Some(claude()));
         for _ in 0..3 {
             poll_once(&gh, &board).unwrap();
         }
@@ -286,7 +400,7 @@ mod tests {
     #[test]
     fn f2_4_a_crash_between_the_card_and_the_label_only_finishes_the_swap() {
         let gh = FakeGh::new(&["request"]);
-        let board = FakeBoard::default();
+        let board = board_on(Some(claude()));
         *gh.fail_edit.borrow_mut() = true;
         let log = poll_once(&gh, &board).unwrap();
         assert!(log.iter().any(|l| l.contains("gh failed")), "{log:?}");
@@ -302,7 +416,7 @@ mod tests {
     #[test]
     fn f2_3_a_finished_spec_card_opens_the_gate_once() {
         let gh = FakeGh::new(&["spec"]);
-        let board = FakeBoard::default();
+        let board = board_on(Some(claude()));
         board.cards.borrow_mut().push(Card {
             issue: 7,
             stage: "spec".into(),
@@ -322,7 +436,7 @@ mod tests {
     #[test]
     fn f2_3_a_comment_without_its_label_gets_the_label_and_no_second_comment() {
         let gh = FakeGh::new(&["spec"]);
-        let board = FakeBoard::default();
+        let board = board_on(Some(claude()));
         board.cards.borrow_mut().push(Card {
             issue: 7,
             stage: "spec".into(),
@@ -342,7 +456,7 @@ mod tests {
     #[test]
     fn f2_4_a_card_for_another_issue_or_stage_holds_nothing_for_this_one() {
         let gh = FakeGh::new(&["request"]);
-        let board = FakeBoard::default();
+        let board = board_on(Some(claude()));
         let other = |issue, stage: &str| Card {
             issue,
             stage: stage.into(),
@@ -364,7 +478,7 @@ mod tests {
     #[test]
     fn f2_3_a_pr_of_another_repo_opens_no_gate() {
         let gh = FakeGh::new(&["spec"]);
-        let board = FakeBoard::default();
+        let board = board_on(Some(claude()));
         board.cards.borrow_mut().push(Card {
             issue: 7,
             stage: "spec".into(),
@@ -385,7 +499,7 @@ mod tests {
     #[test]
     fn an_issue_that_needs_no_lookup_costs_no_gh_call() {
         let gh = FakeGh::new(&["spec", "awaiting-approval"]);
-        let board = FakeBoard::default();
+        let board = board_on(Some(claude()));
         poll_once(&gh, &board).unwrap();
         assert_eq!(*gh.asked_events.borrow(), 0);
     }

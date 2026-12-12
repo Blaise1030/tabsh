@@ -4,6 +4,7 @@
 //! `cli/factory.rs`; its pure rules are in `rules.rs`.
 
 pub(crate) mod poll;
+pub(crate) mod provider;
 pub(crate) mod rules;
 
 /// The stages a factory card can serve, in order.
