@@ -35,6 +35,7 @@ const MAX_FEATURES: usize = 500;
 const MAX_SLICES: usize = 100;
 const MAX_TITLE: usize = 300;
 const MAX_BODY_BYTES: usize = 512 * 1024;
+const MAX_PATH: usize = 300;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Snapshot {
@@ -67,6 +68,61 @@ pub(crate) struct Gate {
     pub(crate) stage: String,
     /// The gate's pull request, a URL of `github.com/<owner>/<name>/pull/<n>`.
     pub(crate) pr: Option<String>,
+    /// The PR's head commit: what the page compares to learn the document changed (F7.5).
+    #[serde(default)]
+    pub(crate) version: String,
+    /// Repo-relative path of the one `.md` the PR adds under `specs/` or `plans/` (F7.2).
+    #[serde(default)]
+    pub(crate) doc_path: Option<String>,
+    /// The newest card of the gate's stage: the one whose worktree holds the document (F7.6).
+    #[serde(default)]
+    pub(crate) card: Option<String>,
+    /// `ok`, `missing` (no worktree on this machine) or `behind` (its HEAD is not the PR head).
+    #[serde(default = "ok")]
+    pub(crate) worktree: String,
+}
+
+fn ok() -> String {
+    "ok".to_owned()
+}
+
+/// The document of a gate: the one `.md` under a `specs/` (spec) or `plans/` (plan)
+/// folder among the PR's files. None, or several, gives none (F7.2).
+pub(crate) fn pick_doc(stage: &str, files: &[String]) -> Option<String> {
+    let folder = if stage == "spec" { "specs" } else { "plans" };
+    let mut found = files.iter().filter(|f| {
+        plain_relative(f)
+            && f.ends_with(".md")
+            && f.split('/').rev().skip(1).any(|part| part == folder)
+    });
+    match (found.next(), found.next()) {
+        (Some(only), None) => Some(only.clone()),
+        _ => None,
+    }
+}
+
+/// A repo-relative path with no `..` or empty part, so it can never leave the worktree.
+fn plain_relative(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= MAX_PATH
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && path
+            .split('/')
+            .all(|p| !p.is_empty() && p != "." && p != "..")
+}
+
+/// Where the card's worktree stands against the PR head (F7.3, F7.6).
+pub(crate) fn worktree_state(
+    has_worktree: bool,
+    head: Option<&str>,
+    version: &str,
+) -> &'static str {
+    match (has_worktree, head) {
+        (true, Some(h)) if h == version => "ok",
+        (true, Some(_)) => "behind",
+        _ => "missing",
+    }
 }
 
 /// A slice issue of a feature (none until the plan is fanned out).
@@ -135,6 +191,14 @@ fn feature_of(issue: &IssueRef, cards: &[Card]) -> Feature {
         stage: which.to_owned(),
         // A PR the daemon would refuse is left out, so one odd card can't cost every feature.
         pr: card.and_then(|c| c.pr.clone()).filter(|p| pr_url_ok(p)),
+        version: String::new(),
+        doc_path: None,
+        card: card.map(|c| c.id.clone()).filter(|id| !id.is_empty()),
+        worktree: if card.is_some_and(|c| c.worktree.is_some()) {
+            ok()
+        } else {
+            "missing".to_owned()
+        },
     });
     Feature {
         issue: issue.number,
@@ -217,6 +281,15 @@ pub(crate) fn validate(s: &Snapshot) -> Result<(), &'static str> {
             if g.pr.as_deref().is_some_and(|p| !pr_url_ok(p)) {
                 return Err("pr must be a github.com pull request URL");
             }
+            if g.doc_path.as_deref().is_some_and(|p| !plain_relative(p)) {
+                return Err("doc_path must be a plain relative path");
+            }
+            if g.version.len() > 64 || g.card.as_deref().is_some_and(|c| c.len() > 64) {
+                return Err("odd gate version or card");
+            }
+            if !matches!(g.worktree.as_str(), "ok" | "missing" | "behind") {
+                return Err("unknown worktree state");
+            }
         }
     }
     Ok(())
@@ -277,6 +350,7 @@ mod tests {
             status: status.to_owned(),
             archived: status == "archived",
             pr: pr.map(str::to_owned),
+            ..Default::default()
         }
     }
 
@@ -388,6 +462,91 @@ mod tests {
             (f.waiting_on.as_str(), g.waiting_on.as_str()),
             ("a card", "a card")
         );
+    }
+
+    fn files(p: &[&str]) -> Vec<String> {
+        p.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    // F7.2: the one .md under specs/ (spec) or plans/ (plan); zero or several gives none.
+    #[test]
+    fn f7_2_the_one_md_under_specs_is_the_spec_document() {
+        let f = files(&[
+            "src/a.rs",
+            "docs/superpowers/specs/2026-x-design.md",
+            "docs/superpowers/plans/p.md",
+        ]);
+        assert_eq!(
+            pick_doc("spec", &f).as_deref(),
+            Some("docs/superpowers/specs/2026-x-design.md")
+        );
+        assert_eq!(
+            pick_doc("plan", &f).as_deref(),
+            Some("docs/superpowers/plans/p.md")
+        );
+    }
+
+    #[test]
+    fn f7_2_no_match_gives_no_document() {
+        assert_eq!(
+            pick_doc("spec", &files(&["src/a.rs", "docs/specs/notes.txt"])),
+            None
+        );
+        assert_eq!(pick_doc("spec", &[]), None);
+    }
+
+    #[test]
+    fn f7_2_several_matches_give_no_document() {
+        let f = files(&["docs/specs/a.md", "docs/specs/b.md"]);
+        assert_eq!(pick_doc("spec", &f), None);
+    }
+
+    #[test]
+    fn f7_2_a_path_that_climbs_out_of_the_worktree_is_never_a_document() {
+        assert_eq!(pick_doc("spec", &files(&["specs/../../etc/x.md"])), None);
+        assert_eq!(pick_doc("spec", &files(&["/specs/x.md"])), None);
+    }
+
+    // F7.3 and F7.6: the worktree's state against the PR head.
+    #[test]
+    fn f7_3_no_worktree_is_missing() {
+        assert_eq!(worktree_state(false, None, "abc"), "missing");
+    }
+
+    #[test]
+    fn f7_6_a_head_that_is_not_the_pr_head_is_behind() {
+        assert_eq!(worktree_state(true, Some("old"), "abc"), "behind");
+        assert_eq!(worktree_state(true, Some("abc"), "abc"), "ok");
+    }
+
+    // F7.1/F7.6: the gate names the card whose worktree holds the newest document.
+    #[test]
+    fn f7_6_the_gate_card_is_the_newest_card_of_the_stage() {
+        let mut old = card(7, "spec", "completed", Some(PR));
+        old.id = "old".into();
+        let mut new = card(7, "spec", "completed", Some(PR));
+        new.id = "new".into();
+        new.worktree = Some("/wt/new".into());
+        let f = one(issue(7, &["spec", "awaiting-approval"]), &[old, new]);
+        let g = f.gate.unwrap();
+        assert_eq!(
+            (g.card.as_deref(), g.worktree.as_str()),
+            (Some("new"), "ok")
+        );
+    }
+
+    // A document path the page would open must be a plain relative one.
+    #[test]
+    fn f7_2_the_daemon_refuses_a_document_path_that_climbs_out() {
+        let mut s = build(
+            "acme/app",
+            1,
+            60,
+            &[issue(7, &["spec", "awaiting-approval"])],
+            &[card(7, "spec", "completed", Some(PR))],
+        );
+        s.features[0].gate.as_mut().unwrap().doc_path = Some("../x.md".into());
+        assert!(validate(&s).is_err());
     }
 
     // What the loop builds must be what the daemon accepts: one odd issue must

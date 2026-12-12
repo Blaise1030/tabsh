@@ -62,8 +62,12 @@ pub(crate) fn latest_labeler(events: &serde_json::Value, label: &str) -> Option<
 }
 
 /// A card the board holds, as far as the rules care.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Card {
+    /// The card's id, so the view can open it.
+    pub(crate) id: String,
+    /// Its worktree on this machine, when the folder still exists.
+    pub(crate) worktree: Option<String>,
     pub(crate) issue: i64,
     pub(crate) stage: String,
     pub(crate) status: String,
@@ -257,6 +261,7 @@ mod tests {
             status: status.into(),
             archived: false,
             pr: pr.map(String::from),
+            ..Default::default()
         }
     }
     const PR: &str = "https://github.com/acme/app/pull/9";

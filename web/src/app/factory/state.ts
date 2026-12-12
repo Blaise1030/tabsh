@@ -5,7 +5,7 @@ import { daemonFetch } from '../daemon/client.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { go } from '../nav/router.ts';
 import { switchMode } from '../sessions/store.ts';
-import type { Envelope } from './model.ts';
+import type { Envelope, Read } from './model.ts';
 
 export const [envelope, setEnvelope] = syncSignal<Envelope | null>(null);
 /** When this page (its own clock) received the envelope: the countdown runs on from the daemon's `now`. */
@@ -39,4 +39,14 @@ const REFRESH_MS = 5000;
 export function initFactory(): void {
   void refreshFactory();
   setInterval(() => void refreshFactory(), REFRESH_MS);
+}
+
+/** The version of each gate's document the page last opened, by `repo#issue:stage` (F7.5). */
+export const [shownVersions, setShownVersions] = syncSignal<Record<string, string>>({});
+export const gateKey = (repo: string, issue: number, stage: string): string => `${repo}#${issue}:${stage}`;
+
+/** Opens a gate's document in its card's file pane, and remembers the version it showed. Writes nothing to GitHub (F7.4). */
+export function readDocument(key: string, version: string, read: Extract<Read, { kind: 'read' }>): void {
+  setShownVersions({ ...shownVersions(), [key]: version });
+  go({ tab: read.card, drawer: true, file: read.path });
 }

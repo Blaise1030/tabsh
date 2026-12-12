@@ -3,11 +3,14 @@ import { test } from 'node:test';
 import {
   buildLanes,
   type CardRef,
+  changedSince,
   type Feature,
   factoryCards,
+  type Gate,
   nextPoll,
   pollState,
   railOrder,
+  readState,
   type Snapshot,
   stageLabel,
   waitingCount,
@@ -170,7 +173,14 @@ test('F6.1: a lane reads as a board card: status, repo, newest card time, and it
   const f = feature({
     waiting_on: 'you',
     stage: 'spec_gate',
-    gate: { stage: 'spec', pr: 'https://github.com/acme/app/pull/123' },
+    gate: {
+      stage: 'spec',
+      pr: 'https://github.com/acme/app/pull/123',
+      version: '',
+      doc_path: null,
+      card: null,
+      worktree: 'ok',
+    },
   });
   const [lane] = buildLanes(snap([f]), [
     { ...card('a', 7), statusAt: 500 },
@@ -220,4 +230,50 @@ test('click-through: a stage card opens the newest card of its stage; a gate ope
   assert.equal(gate.openId, 's');
   assert.equal(buildLanes(snap([feature({ stage: 'request' })]), [{ ...card('s', 7), stage: 'spec' }])[0].openId, 's');
   assert.equal(buildLanes(snap([feature()]), [])[0].openId, null);
+});
+
+const gate = (over: Partial<Gate> = {}): Gate => ({
+  stage: 'spec',
+  pr: 'https://github.com/acme/app/pull/9',
+  version: 'abc',
+  doc_path: 'docs/specs/d.md',
+  card: 'c1',
+  worktree: 'ok',
+  ...over,
+});
+
+// F7.1: a known document in a worktree that is here opens in the card's file pane.
+test('F7.1 Read opens the gate document in its card', () => {
+  assert.deepEqual(readState(gate()), { kind: 'read', card: 'c1', path: 'docs/specs/d.md' });
+});
+
+// F7.2: no single document, no Read: the row keeps the PR link.
+test('F7.2 a gate with no single document offers no Read', () => {
+  assert.deepEqual(readState(gate({ doc_path: null })), { kind: 'none' });
+});
+
+// F7.3: the worktree is gone: Read is disabled, the PR link stays.
+test('F7.3 a card whose worktree is gone cannot be read here', () => {
+  assert.deepEqual(readState(gate({ worktree: 'missing' })), { kind: 'missing' });
+  assert.deepEqual(readState(gate({ card: null })), { kind: 'missing' });
+});
+
+// F7.6: a worktree behind the PR offers the PR link instead of Read.
+test('F7.6 a worktree behind the PR offers no Read', () => {
+  assert.deepEqual(readState(gate({ worktree: 'behind' })), { kind: 'behind' });
+});
+
+// F7.5: a new head after the page opened the document warns, until it opens it again.
+test('F7.5 a version other than the one shown is a change; nothing shown is not', () => {
+  assert.equal(changedSince('abc', gate({ version: 'def' })), true);
+  assert.equal(changedSince('abc', gate({ version: 'abc' })), false);
+  assert.equal(changedSince(undefined, gate({ version: 'def' })), false);
+  assert.equal(changedSince('abc', null), false);
+});
+
+test('F7.4 the lane carries its gate, so the row shows the PR link beside Read', () => {
+  const g = gate();
+  const lane = buildLanes(snap([feature({ stage: 'spec_gate', gate: g })]), [])[0];
+  assert.deepEqual(lane.gate, g);
+  assert.equal(lane.pr, g.pr);
 });
