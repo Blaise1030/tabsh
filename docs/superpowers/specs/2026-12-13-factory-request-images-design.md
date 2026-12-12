@@ -1,6 +1,6 @@
 # Images in the Factory's New request
 
-- Status: draft
+- Status: approved (2026-12-13)
 - Tracker: #474
 - Areas: `web/src/app/factory/` (`request.tsx`, `state.ts`, `model.ts`), `web/src/app/chat/attach.tsx` (`AttachButton` takes an `accept` list), `src/factory/` (`request.rs`, `gh.rs`; NEW `images.rs`), `src/upload.rs` (its name cleaning becomes a shared helper), `Cargo.toml` (NEW dependency: a base64 decoder, such as the `base64` crate; none is there today), `docs/architecture.md` (the `factory/` row), `docs/superpowers/specs/2026-12-12-factory-design.md` (its paragraph on the daemon's GitHub writes). The `security-review` skill runs on this work: it adds a GitHub write and takes uploaded bytes.
 - Cost: $unknown · model claude-opus-5-5 · review claude-opus-5-5 · generated 2026-12-13
