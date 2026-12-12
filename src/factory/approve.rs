@@ -268,6 +268,42 @@ mod tests {
         );
     }
 
+    // F9.4: two repos with the same issue and the same gate: approving one touches only that repo's gate and `gh -R`.
+    #[tokio::test]
+    async fn f9_4_approve_in_one_repo_leaves_the_other_repos_same_numbered_gate_alone() {
+        let gh = FakeGh::new(false);
+        let st = state_with(snapshot(&["spec", "awaiting-approval"]));
+        let mut other = snapshot(&["spec", "awaiting-approval"]);
+        other.repo = "acme/other".into();
+        st.factory.lock().unwrap().insert(other.repo.clone(), other);
+        let (code, _) = ok_post(&st, body("acme/other", 7, "abc123")).await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        assert_eq!(
+            gh.calls(),
+            ["issue edit 7 -R acme/other --add-label tabsh:factory:approved"]
+        );
+        let all = st.factory.lock().unwrap();
+        assert!(
+            all["acme/other"].features[0]
+                .gate
+                .as_ref()
+                .unwrap()
+                .approved
+        );
+        assert!(!all["acme/app"].features[0].gate.as_ref().unwrap().approved);
+        drop(all);
+        // A failed gh reopens only the claimed repo's gate.
+        release(&st, "acme/other", 7, "abc123");
+        let all = st.factory.lock().unwrap();
+        assert!(
+            !all["acme/other"].features[0]
+                .gate
+                .as_ref()
+                .unwrap()
+                .approved
+        );
+    }
+
     // F8.1: the row shows it as approved at once, so a second click is refused.
     #[tokio::test]
     async fn f8_1_a_second_approve_of_the_same_gate_is_refused() {

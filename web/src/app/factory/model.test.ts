@@ -13,6 +13,7 @@ import {
   type FeatureSlice,
   factoryCards,
   type Gate,
+  laneId,
   newestSnapshot,
   nextPoll,
   otherCards,
@@ -526,4 +527,8 @@ test("F9.1: the rail keeps one repo's items together when two repos have the sam
     railOrder(lanes).map((l) => l.repo),
     ['acme/api', 'acme/web'],
   );
+});
+
+test('F9.1: lane anchors differ for repos that differ only where the slash falls', () => {
+  assert.notEqual(laneId('a/b--c', 1), laneId('a--b/c', 1));
 });

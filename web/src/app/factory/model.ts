@@ -243,7 +243,8 @@ export const newestSnapshot = (all: Snapshot[]): Snapshot | null =>
   all.reduce<Snapshot | null>((a, s) => (!a || s.polled_at > a.polled_at ? s : a), null);
 
 /** A lane's anchor on the page: repo and issue, since an issue number is only one repo's. */
-export const laneId = (repo: string, issue: number): string => `factory-lane-${repo.replace('/', '--')}-${issue}`;
+export const laneId = (repo: string, issue: number): string =>
+  `factory-lane-${repo.indexOf('/')}-${repo.replace('/', '-')}-${issue}`;
 
 const RAIL = ['you', 'blocked', 'a card', 'a slice'];
 /** What needs the developer first: waiting on you, then blocked, then the rest, each by issue. */
