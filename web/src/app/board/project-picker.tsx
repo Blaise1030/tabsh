@@ -87,11 +87,11 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
         <CommandEmpty class="py-2.5 text-sm text-muted-foreground">No matching projects</CommandEmpty>
         <CommandList class="max-h-[min(20rem,50vh)]">
           <CommandGroup class="p-0.5">
-            <CommandItem value="action:use" label="Use a folder…" class="gap-2 py-1">
+            <CommandItem value="action:use" label="Use a folder…" class="h-8 gap-2 py-1">
               {icons.folder()}
               <span>Use a folder…</span>
             </CommandItem>
-            <CommandItem value="action:add" label="Add project…" class="gap-2 py-1">
+            <CommandItem value="action:add" label="Add project…" class="h-8 gap-2 py-1">
               {icons.plus()}
               <span>Add project…</span>
             </CommandItem>
@@ -105,7 +105,7 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
                   <CommandItem
                     value={`project:${project.path}`}
                     label={project.name}
-                    class="group min-w-0 gap-2 overflow-hidden py-1"
+                    class="group h-8 min-w-0 gap-2 overflow-hidden py-1"
                   >
                     <ProjectBadge name={project.name} />
                     <span class="min-w-0 flex-1 truncate">{project.name}</span>

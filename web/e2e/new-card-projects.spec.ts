@@ -226,6 +226,9 @@ test('project picker: no X, actions above the projects, tight edge padding', asy
     const row = await dialog.getByRole('option', { name: path.basename(a) }).boundingBox();
     expect(use && add && row).toBeTruthy();
     expect(use!.y).toBeLessThan(add!.y);
+    // Same row height as a project row.
+    expect(use!.height).toBe(row!.height);
+    expect(add!.height).toBe(row!.height);
     expect(add!.y).toBeLessThan(row!.y);
 
     // Tight inset: the search field sits within 8px of the dialog's edges.
