@@ -1,8 +1,8 @@
 # Factory: a local AI-SDLC loop on the board
 
-- Status: approved (2026-12-12) by Blaise Tiong; F11 (agent providers) added after approval at their request, 2026-12-12, and applies to F1.1 as F11.5. Original approval: with open questions 1 to 3 answered as recommended (second fresh-eyes review: 12 findings, resolved; the gates, verify, Approve, multi-repo and scope sections have had one review each)
+- Status: approved (2026-12-12) by Blaise Tiong; F11 (agent providers) added after approval at their request, 2026-12-12, and applies to F1.1 as F11.5. F12 (New request) and F13 (the sidebar) added 2026-12-12 at the developer's request, design approved by them, no separate spec gate; F6.4 now names New request as the view's second write. Original approval: with open questions 1 to 3 answered as recommended (second fresh-eyes review: 12 findings, resolved; the gates, verify, Approve, multi-repo and scope sections have had one review each)
 - Tracker: #425
-- Areas: `src/cli/` (new `factory.rs`; `cards.rs` gains `--worktree` and the factory flags), `src/sessions/` (two nullable columns, `NewSession`, `SessionInfo`), `src/factory/` (NEW: snapshot and approve routes), `src/state.rs` (merge the routes), `web/src/app/factory/` (NEW: the view; opens a card's file pane through `files/` and `panel/`, adding no renderer), `docs/architecture.md`
+- Areas: `src/cli/` (new `factory.rs`; `cards.rs` gains `--worktree` and the factory flags), `src/sessions/` (two nullable columns, `NewSession`, `SessionInfo`), `src/factory/` (NEW: snapshot, approve and request routes), `src/state.rs` (merge the routes), `web/src/app/factory/` (NEW: the view; opens a card's file pane through `files/` and `panel/`, adding no renderer), `docs/architecture.md`
 - Cost: unknown · model Sonnet 5.5 · review 1 fresh-eyes pass (12 findings, resolved below) · generated 2026-12-12
 
 ## Problem
@@ -138,7 +138,7 @@ A card is **live** when it is not archived and not Completed. A card for key (is
 - F6.1: Given a snapshot, when the developer opens the Factory view (palette, or the toggle beside the board), then each open feature issue is one lane of the canvas, its stages as nodes and a rail on the left lists what needs the developer first. The lane carries: title, stage (`request`, `spec`, `spec gate`, `plan`, `plan gate`; the later stages are F6.5 and F6.6; the gates are stops of their own, shown as such), what it waits on (`you` for `awaiting-approval` or a Needs input card, `a card`, `a slice`, `blocked`), and its cards (those whose `factory_issue` is the feature or one of its slices), each opening its card.
 - F6.2: A `building` row shows slice counts (`merged / in review / building / ready / waiting / blocked`) and links each PR that matches `https://<host>/<owner>/<repo>/pull/<digits>`.
 - F6.3: The view shows `last polled <time>`; with no snapshot it says no factory has run; a snapshot older than 3 intervals is marked stale.
-- F6.4: The view starts and stops nothing; its one write is Approve (F8). Factory cards do not appear on the ordinary board (F10).
+- F6.4: The view starts and stops nothing; its writes are Approve (F8) and New request (F12, from slice 11). Factory cards do not appear on the ordinary board (F10).
 - F6.5: Given a feature that is `building`, its lane shows the slices fanned out, each with its state, and the stage reads `in review` when every open slice is in review.
 - F6.6: Given a feature that is `verifying`, its lane shows the verify node, and at the report the ◆ verify gate stop (`verify_gate`).
 
@@ -195,6 +195,25 @@ A card is a **factory card** when `factory_repo` is set. Manual mode is the boar
 - F8.5: The route is behind the guard like every other, and also requires a browser `Origin` header. It is refused for a device token (the phone) in v1; there is no setting to turn that on.
 - F8.6: Adding the label on GitHub still works and gives the same result.
 
+### F12: Ask the factory for a feature from the view
+`developer clicks New request, fills repo, title and description → sees the issue created with the request label, and the factory start it`
+
+- F12.1: Given the daemon holds at least one snapshot, when the developer clicks New request at the top of the Factory sidebar, then the kit's dialog opens with a repo choice (the repos the daemon holds snapshots for, by name; the focused factory (F13.2) is chosen, else the first), a title and a description. Title and description are required: Create stays disabled while either is blank.
+- F12.2: When they submit, the daemon runs `gh issue create -R <repo> --title=<title> --body=<description> --label tabsh:factory:request` (fixed argv, never a shell string; the title and the description are each one argument joined to their flag, so neither can be read as a flag), as the signed-in `gh` user. The dialog closes and the sidebar says `Requested #<n> in <repo>: the factory starts it on its next poll`. The loop then takes the issue by R2, as it takes any writer's `request`. A `gh` failure is shown in the dialog with `gh`'s own message, and the form keeps what was typed.
+- F12.3: `POST /api/factory/request {repo, title, body}` is refused with `400` before `gh` runs when `repo` is not the key of a snapshot, when the title or the body is blank, when the title is over 256 characters or holds a control character, or when the body is over 16 KB. The value handed to `gh` is the snapshot's key, never the request's text.
+- F12.4: The route is behind the guard, requires a browser `Origin` and refuses a device token, with the same check as Approve (F8.5).
+- F12.5: The title and description never enter a card prompt: the spec card the loop starts for the new issue gets the prompt of F2.2, the same as for an issue labelled on GitHub.
+
+### F13: The Factory sidebar
+`developer opens Factory → sees, on the left, New request, every running factory and what needs them; picks a factory → sees only its features`
+
+- F13.1: Given snapshots, the Factory view's left sidebar holds, top to bottom: New request (F12), a Factories list with one row per repo the daemon holds a snapshot for, by name (the repo, `last polled <time>` with the stale mark of F6.3, and how many of its features wait on you), and the "Needs you first" list (F6.1). The rows take the board card's look: its status glyph, its tokens, its hover and focus states; no borders between the regions.
+- F13.2: When the developer clicks a Factories row, then that factory is focused: the canvas shows only its group (the repo filter of F9.1 selects it) and the row reads as pressed. Clicking the pressed row again shows all.
+- F13.3: Given a focused factory, "Needs you first" lists only that factory's features; clicking an item brings its lane into view. With none focused it lists every repo's.
+- F13.4: Given no snapshot, the Factories list says to run `tabsh factory` in a clone to start one, New request is disabled, and a line under it says it needs a running factory.
+- F13.5: Given a window under 800 px wide, the sidebar folds away behind a Sidebar toggle in the view's header; the toggle shows and hides it. At 800 px and wider the sidebar is always shown and the toggle is not.
+- F13.6: Nothing in the sidebar or the form starts or moves a card or puts one on the manual board (F6.4, F10.1): New request writes one issue on GitHub, and the loop decides the rest.
+
 ## Approach
 
 **Chosen.** Four parts in the one binary.
@@ -234,6 +253,7 @@ struct Slice    { issue: i64,
 - Issue titles and bodies never enter a prompt (F2.2). Residual risk, stated plainly: the plan card reads the issue body and writes the slice issues, and `/buildit` later reads those. A prompt-injected plan could write malicious slices; the control is the human reading the plan PR before approving it, and the loop builds only slices created by its own `gh` login with the slice marker.
 - Comment markers (`<!-- tabsh-factory:<kind> -->`) make every comment once-only without stored state.
 - The Approve route (F8) is the daemon's first `gh` write on the owner's behalf. Bounds: one label; an issue in the snapshot at a gate; `repo` matching `^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$` and equal to a snapshot key; fixed argv with `--` before positional values; a browser `Origin` required on this route (a bearer-only call is refused); the version compared with the snapshot (up to one poll old, so first-line only) and then by the loop against live GitHub, which is the check that counts (R8). **Honest limit:** this is a single-user model. An agent running as the owner with shell access can already run `gh issue edit --add-label tabsh:factory:approved` or forge a snapshot, and the loop cannot tell it from the owner. Approval protects what the next stage runs (tokens, a draft PR), not what reaches `main`: nothing merges without the owner. Factory cards therefore start with best-effort deny rules for label writes of `approved`; they cannot deny `gh issue edit` outright, since the tracking card legitimately labels slices. Process spawning, new routes and `gh` writes mean the `security-review` skill runs on the implementation ([REVIEW.md](../../../REVIEW.md) item 5).
+- New request (F12) is the daemon's second `gh` write. Bounds: one `gh issue create` with the one `request` label, in a repo that is a snapshot key; the same device and `Origin` check as Approve (it stops other web pages and the phone; a local process holding the token is trusted already); title and body each one argv entry joined to its flag (`--title=…`, `--body=…`), so a value starting with `-` is never a flag; the title at most 256 characters with no control, line-separator or bidi character, the body at most 16 KB; the same repo and title twice at once is refused (409), and `gh` is stopped after 30 s. The loop still requires the `request` label's actor to be a writer (R2): the daemon writes as the signed-in `gh` user, so it adds no reach that user lacks. The text goes to GitHub only; no prompt carries it (F2.2, F12.5).
 
 **Existing tests.** Tests that assert `SessionInfo` fields or `tabsh list --json` output change to include the new keys (null for ordinary cards). The `created` event gains a `scope` field, so the exact-shape assertion at `src/sessions/mod.rs:1307` changes. Because factory cards exist only when the factory flags are used, no other existing test sees one, and the default listings keep their current results; new tests cover F10 for each surface (board layouts, Focus, palette, tabs, chimes, events, `tabsh list`, the phone). The `cli/` and `sessions/` rows of `docs/architecture.md` change.
 
@@ -263,8 +283,8 @@ All answered 2026-12-12, as recommended:
 2. **Label spelling** `tabsh:factory:<role>` and a fixed 60-second poll in v1. Accepted.
 3. **Residual risk of self-approval:** accepted for v1, with the best-effort deny rules (F8, Trust).
 
-Not decided, so not in v1: a `tabsh factory request` helper command, and time-in-stage on the view.
+Not decided, so not in v1: a `tabsh factory request` helper command (the view's New request, F12, is the one way in besides GitHub), and time-in-stage on the view.
 
 ## Release notes
 
-`tabsh factory` watches a GitHub repo for issues labelled as feature requests and runs each stage of the work (spec, plan and build) as a tabsh card in its own worktree. A new Factory view shows every feature and what it is waiting on. You approve each gate in tabsh, beside the document, or on GitHub; nothing merges by itself.
+`tabsh factory` watches a GitHub repo for issues labelled as feature requests and runs each stage of the work (spec, plan and build) as a tabsh card in its own worktree. A new Factory view shows every feature and what it is waiting on, with a sidebar of the running factories and a New request button that files the request issue for you. You approve each gate in tabsh, beside the document, or on GitHub; nothing merges by itself.

@@ -1,6 +1,7 @@
-// The Factory view: one lane for each open feature, a rail on the left of what
-// needs you first, and when the loop last polled. It shows the factory's cards
-// only (the page is in factory mode while it is open) and writes nothing.
+// The Factory view: one lane for each open feature, a sidebar on the left (New
+// request, the running factories, what needs you first), and when the loop last
+// polled. It shows the factory's cards only (the page is in factory mode while it
+// is open); its writes to GitHub are Approve and New request.
 import type { JSX } from '@solidjs/web';
 import { createMemo, For, onCleanup, Show } from 'solid-js';
 import { STATUS_NAMES } from '../board/glyph.ts';
@@ -8,6 +9,7 @@ import { since } from '../board/model.ts';
 import { shown as boardShown, now, PR_MARK, ProjectBadge, STATUS_TEXT, StatusGlyph } from '../board/view.tsx';
 import { Button } from '../kit/button.tsx';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../kit/collapsible.tsx';
+import { later } from '../kit/later.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { cn } from '../kit/utils.ts';
 import { go } from '../nav/router.ts';
@@ -20,6 +22,7 @@ import {
   buildAllLanes,
   changedSince,
   factoryCards,
+  factoryRows,
   gateNoun,
   type Lane,
   laneId,
@@ -28,7 +31,7 @@ import {
   otherCards,
   pollState,
   type RepoGroup,
-  railOrder,
+  railFor,
   readState,
   repoGroups,
   reportLink,
@@ -36,6 +39,7 @@ import {
   SLICE_STATES,
   type SliceRow,
   type SliceState,
+  toggleFocus,
   waitingCount,
 } from './model.ts';
 import {
@@ -43,12 +47,16 @@ import {
   approveNotes,
   envelope,
   gateKey,
+  openRequest,
   readDocument,
   readReport,
   receivedAt,
   repoFilter,
+  requestDone,
   setRepoFilter,
+  setSidebarOpen,
   shownVersions,
+  sidebarOpen,
   snapshots,
 } from './state.ts';
 
@@ -85,7 +93,7 @@ const serverNow = () => envelope()?.now ?? 0;
 
 /** One group for each repo the daemon holds a snapshot of, narrowed by the top bar's filter. */
 const groups = createMemo((): RepoGroup[] => repoGroups(snapshots(), cards(), serverNow(), repoFilter()));
-/** What the rail lists: the lanes of the repos shown. */
+/** The lanes of the repos shown. */
 const lanes = createMemo((): Lane[] => groups().flatMap((g) => g.lanes));
 
 /** What the toggle beside the board counts: the gates and cards waiting on you, in every repo. */
@@ -258,16 +266,134 @@ function SliceNode(props: { slice: SliceRow }): JSX.Element {
   );
 }
 
-// "Needs you first": a panel floating on the canvas, on its own tone, that folds to its
-// heading (the kit's Collapsible, as the board's groups do).
-function Rail(): JSX.Element {
-  const ordered = createMemo(() => railOrder(lanes()));
+// The sidebar (F13): a panel floating on the canvas, on its own tone, holding top to bottom
+// New request, the Factories list and "Needs you first". On a narrow window it folds behind
+// the header's toggle.
+function Sidebar(): JSX.Element {
   return (
-    <nav
-      id="factory-rail"
-      aria-label="Needs you first"
-      class="sticky top-0 left-0 z-10 max-h-full w-56 shrink-0 self-start overflow-y-auto rounded-lg bg-secondary p-1 text-secondary-foreground shadow-md"
+    <aside
+      id="factory-sidebar"
+      aria-label="Factory sidebar"
+      data-open={sidebarOpen() ? '' : undefined}
+      class={cn(
+        // Its width (w-60) and the canvas padding make up a lane's scroll margin (scroll-ml-64).
+        'sticky top-0 left-0 z-10 flex max-h-full w-60 shrink-0 flex-col gap-2 self-start overflow-y-auto rounded-lg bg-secondary p-1 text-secondary-foreground shadow-md',
+        !sidebarOpen() && 'max-[800px]:hidden',
+      )}
     >
+      <NewRequest />
+      <Factories />
+      <Rail />
+    </aside>
+  );
+}
+
+// New request's code loads the first time it opens (F12).
+const RequestDialog = later(() => import('./request.tsx').then((m) => m.RequestDialog));
+
+// New request, first in the sidebar: disabled, and says why, while no factory runs (F13.4).
+function NewRequest(): JSX.Element {
+  const none = () => snapshots().length === 0;
+  return (
+    <div class="flex flex-col gap-1 px-1 pt-1">
+      <Button
+        id="factory-new-request"
+        type="button"
+        size="sm"
+        class="w-full cursor-pointer justify-start gap-2"
+        disabled={none()}
+        aria-describedby={none() ? 'factory-new-request-why' : undefined}
+        onClick={() => {
+          openRequest();
+          void RequestDialog.ready();
+        }}
+      >
+        {icons.plus()}
+        New request
+      </Button>
+      <Show when={none()}>
+        <p id="factory-new-request-why" class="px-1 text-[.75rem] text-muted-foreground">
+          New request needs a running factory.
+        </p>
+      </Show>
+      {/* Always on the page, so a screen reader announces the text when it changes. */}
+      <p class="factory-request-done px-1 text-[.75rem] text-muted-foreground empty:hidden" role="status">
+        {requestDone() ?? ''}
+      </p>
+    </div>
+  );
+}
+
+// One row per factory the daemon holds a snapshot of, as the board's list rows: its badge and
+// name, the glyph and count of what waits on you, when it last polled. A click focuses it (F13.2).
+function Factories(): JSX.Element {
+  const rows = createMemo(() => factoryRows(snapshots(), serverNow()));
+  const focused = (repo: string) =>
+    repoFilter() === repo && snapshots().some((s) => s.repo === repo) ? 'true' : 'false';
+  return (
+    <section id="factory-list" aria-labelledby="factory-list-heading" class="flex flex-col gap-0.5">
+      <h2 id="factory-list-heading" class="px-2 py-1 text-[.75rem] font-medium text-muted-foreground">
+        Factories
+      </h2>
+      <Show
+        when={rows().length}
+        fallback={
+          <p class="factory-list-empty px-2 pb-1 text-[.75rem] text-muted-foreground">
+            No factory is running. Run <code class="font-mono text-foreground">tabsh factory</code> in a clone to start
+            one.
+          </p>
+        }
+      >
+        <ul class="flex flex-col gap-0.5">
+          <For each={rows()} keyed={(r) => r.repo}>
+            {(row) => (
+              <li>
+                <button
+                  type="button"
+                  class={cn(
+                    'factory-row flex w-full flex-col gap-0.5 rounded-md px-2 py-1 text-left text-[.8125rem] leading-5 aria-pressed:bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] aria-pressed:inset-ring-1 aria-pressed:inset-ring-ring',
+                    HOVER,
+                    FOCUS,
+                  )}
+                  aria-pressed={focused(row().repo)}
+                  data-repo={row().repo}
+                  data-state={row().poll.kind}
+                  onClick={() => void setRepoFilter(toggleFocus(repoFilter(), row().repo))}
+                >
+                  <span class="flex min-w-0 items-center gap-2">
+                    <ProjectBadge name={row().repo} />
+                    <span class="factory-row-repo min-w-0 flex-1 truncate font-medium">{row().repo}</span>
+                    <span
+                      class="factory-row-waiting flex shrink-0 items-center gap-1 text-[.75rem] text-muted-foreground"
+                      title="Waiting on you"
+                    >
+                      <StatusGlyph status={row().status} />
+                      <span class="tabular-nums">{row().waiting}</span>
+                      <span class="sr-only"> waiting on you</span>
+                    </span>
+                  </span>
+                  <span
+                    class="factory-row-polled block truncate text-[.75rem] leading-4 text-muted-foreground data-[state=stale]:text-destructive"
+                    data-state={row().poll.kind}
+                  >
+                    {polledText(row().poll)}
+                  </span>
+                </button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </section>
+  );
+}
+
+// "Needs you first": the focused factory's features, or every repo's, folding to its heading
+// (the kit's Collapsible, as the board's groups do). An item brings its lane into view.
+function Rail(): JSX.Element {
+  const ordered = createMemo(() => railFor(groups()));
+  return (
+    <nav id="factory-rail" aria-label="Needs you first">
       <Collapsible defaultOpen>
         <CollapsibleTrigger
           render={(trigger) => (
@@ -288,7 +414,7 @@ function Rail(): JSX.Element {
             fallback={<p class="px-2 py-1 text-[.75rem] text-muted-foreground">Nothing here.</p>}
           >
             <ul class="flex flex-col gap-0.5 pt-0.5">
-              <For each={ordered()}>
+              <For each={ordered()} keyed={(l) => `${l.repo}#${l.issue}`}>
                 {(lane) => (
                   <li>
                     <button
@@ -298,18 +424,28 @@ function Rail(): JSX.Element {
                         HOVER,
                         FOCUS,
                       )}
-                      data-issue={lane.issue}
-                      data-repo={lane.repo}
-                      data-waiting={lane.waitingOn}
-                      onClick={() => document.getElementById(laneId(lane.repo, lane.issue))?.scrollIntoView()}
+                      data-issue={lane().issue}
+                      data-repo={lane().repo}
+                      data-waiting={lane().waitingOn}
+                      onClick={() => {
+                        // On a narrow window the sidebar folds away: focus goes to its toggle, not the page.
+                        setSidebarOpen(false);
+                        if (window.matchMedia('(width < 800px)').matches) {
+                          document.getElementById('factory-sidebar-toggle')?.focus();
+                        }
+                        // Its start, clear of this sidebar floating over the canvas (the lane's scroll margin).
+                        document
+                          .getElementById(laneId(lane().repo, lane().issue))
+                          ?.scrollIntoView({ block: 'nearest', inline: 'start' });
+                      }}
                     >
                       <span class="block truncate font-medium">
-                        #{lane.issue} {lane.title}
+                        #{lane().issue} {lane().title}
                       </span>
                       <span class="block truncate text-[.75rem] leading-4 text-muted-foreground">
-                        {WAITING[lane.waitingOn] ?? lane.waitingOn}
+                        {WAITING[lane().waitingOn] ?? lane().waitingOn}
                         {' · '}
-                        <span class="factory-rail-repo">{lane.repo}</span>
+                        <span class="factory-rail-repo">{lane().repo}</span>
                       </span>
                     </button>{' '}
                   </li>
@@ -432,7 +568,8 @@ function LaneView(props: { lane: Lane }): JSX.Element {
   return (
     <article
       id={laneId(lane().repo, lane().issue)}
-      class="factory-lane flex items-center"
+      // scroll-ml-64: the sidebar (w-60) and the canvas padding, so the rail scrolls a lane clear of it.
+      class="factory-lane flex scroll-ml-64 items-center"
       data-repo={lane().repo}
       data-issue={lane().issue}
       data-stage={lane().stage}
@@ -671,6 +808,19 @@ export function FactoryView(): JSX.Element {
       class="flex min-h-0 min-w-0 flex-1 flex-col drawer-full:hidden drawer-expanded:hidden split:col-start-1 split:row-start-2"
     >
       <header class="flex items-baseline gap-3 px-4 py-2">
+        <Button
+          id="factory-sidebar-toggle"
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          class="self-center min-[800px]:hidden"
+          aria-label="Sidebar"
+          aria-controls="factory-sidebar"
+          aria-expanded={sidebarOpen() ? 'true' : 'false'}
+          onClick={() => setSidebarOpen(!sidebarOpen())}
+        >
+          {icons.panel()}
+        </Button>
         <h1 class="text-sm font-medium">Factory</h1>
         <PolledLine />
         <RepoFilter />
@@ -680,7 +830,7 @@ export function FactoryView(): JSX.Element {
         id="factory-canvas"
         class="mx-2 mb-2 flex min-h-0 flex-1 gap-3 overflow-auto rounded-lg bg-white p-3 dark:bg-black [background-attachment:local] [background-image:radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] [background-size:18px_18px]"
       >
-        <Rail />
+        <Sidebar />
         <div id="factory-lanes" class="flex min-w-max flex-1 flex-col gap-6 py-1">
           <Show
             when={lanes().length}
@@ -721,6 +871,7 @@ export function FactoryView(): JSX.Element {
           </Show>
         </div>
       </div>
+      <RequestDialog />
     </section>
   );
 }

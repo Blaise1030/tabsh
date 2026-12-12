@@ -12,6 +12,7 @@ import {
   type Feature,
   type FeatureSlice,
   factoryCards,
+  factoryRows,
   type Gate,
   gateNoun,
   laneId,
@@ -19,13 +20,22 @@ import {
   nextPoll,
   otherCards,
   pollState,
+  REQUEST_BODY_LIMIT,
+  REQUEST_TITLE_LIMIT,
+  railFor,
   railOrder,
   readState,
   repoGroups,
   reportLink,
+  requestFailure,
+  requestHint,
+  requestNote,
+  requestProblem,
+  requestRepo,
   type Snapshot,
   snapshotsOf,
   stageLabel,
+  toggleFocus,
   waitingCount,
 } from './model.ts';
 
@@ -600,4 +610,105 @@ test('F4a.3: the verify gate approves the report', () => {
   assert.equal(gateNoun(verifyGate()), 'report');
   assert.equal(gateNoun(gate({ stage: 'spec' })), 'spec');
   assert.equal(gateNoun(gate({ stage: 'plan' })), 'plan');
+});
+
+// Slice 11: the sidebar and New request.
+const at = (repo: string, polled_at: number, features: Feature[] = []): Snapshot => ({
+  repo,
+  polled_at,
+  interval_secs: 60,
+  features,
+});
+
+test('F13.1: one Factories row per snapshot, by repo name, with its poll state and what waits on you', () => {
+  const rows = factoryRows(
+    [
+      at('acme/web', 100_000, [feature({ issue: 1, waiting_on: 'you' }), feature({ issue: 2, waiting_on: 'you' })]),
+      at('acme/api', 100_000 - 4 * 60_000, [feature({ issue: 3, waiting_on: 'a card' })]),
+    ],
+    100_000,
+  );
+  assert.deepEqual(
+    rows.map((r) => [r.repo, r.poll.kind, r.waiting, r.status]),
+    [
+      ['acme/api', 'stale', 0, 'backlog'],
+      ['acme/web', 'fresh', 2, 'needs_input'],
+    ],
+  );
+  assert.deepEqual(factoryRows([at('acme/app', 1, [feature()])], 1)[0].status, 'in_progress');
+  assert.deepEqual(factoryRows([], 1), []);
+});
+
+test('F13.2: clicking a row focuses its factory; clicking the focused one again shows all', () => {
+  assert.equal(toggleFocus(null, 'acme/web'), 'acme/web');
+  assert.equal(toggleFocus('acme/api', 'acme/web'), 'acme/web');
+  assert.equal(toggleFocus('acme/web', 'acme/web'), null);
+});
+
+test('F13.3: with a factory focused, Needs you first lists only its features, waiting on you first', () => {
+  const all = [
+    at('acme/web', 1, [feature({ issue: 4, waiting_on: 'a card' }), feature({ issue: 9, waiting_on: 'you' })]),
+    at('acme/api', 1, [feature({ issue: 1, waiting_on: 'you' })]),
+  ];
+  const focused = railFor(repoGroups(all, [], 1, 'acme/web'));
+  assert.deepEqual(
+    focused.map((l) => `${l.repo}#${l.issue}`),
+    ['acme/web#9', 'acme/web#4'],
+  );
+  const every = railFor(repoGroups(all, [], 1, null));
+  assert.deepEqual(
+    every.map((l) => `${l.repo}#${l.issue}`),
+    ['acme/api#1', 'acme/web#9', 'acme/web#4'],
+  );
+});
+
+test('F12.1: the form picks the focused factory, else the first by name; none without a snapshot', () => {
+  assert.equal(requestRepo(['acme/api', 'acme/web'], 'acme/web'), 'acme/web');
+  assert.equal(requestRepo(['acme/web', 'acme/api'], null), 'acme/api');
+  assert.equal(requestRepo(['acme/api'], 'gone/repo'), 'acme/api');
+  assert.equal(requestRepo([], null), null);
+});
+
+test('F12.1, F12.3: Create waits for a title and a description, within the daemon’s limits', () => {
+  assert.equal(requestProblem('Dark mode', 'Please'), null);
+  assert.equal(requestProblem('  ', 'Please'), 'a title is required');
+  assert.equal(requestProblem('Dark mode', ' \n'), 'a description is required');
+  // The daemon's limits, as the spec states them: 256 characters, 16 KB of bytes.
+  assert.equal(REQUEST_TITLE_LIMIT, 256);
+  assert.equal(REQUEST_BODY_LIMIT, 16384);
+  assert.equal(requestProblem('é'.repeat(256), 'x'), null);
+  assert.equal(requestProblem('t'.repeat(257), 'x'), 'the title is over 256 characters');
+  assert.equal(requestProblem('Dark\nmode', 'x'), 'the title must be one line of text');
+  assert.equal(requestProblem('x', 'b'.repeat(16384)), null);
+  assert.equal(requestProblem('x', 'b'.repeat(16385)), 'the description is over 16 KB');
+  // 16 KB of bytes, not characters: a multi-byte description runs out sooner.
+  assert.equal(requestProblem('x', 'é'.repeat(8193)), 'the description is over 16 KB');
+  for (const c of ['\t', '\r', '\u007f', '\u0085', '\u2028', '\u2029', '\u202e', '\u2066', '\u200f']) {
+    assert.equal(requestProblem(`Dark${c}mode`, 'x'), 'the title must be one line of text', JSON.stringify(c));
+  }
+});
+
+test('F12.2: the sidebar names the new issue; a refusal is the daemon’s or gh’s own words', () => {
+  assert.equal(
+    requestNote('https://github.com/acme/app/issues/12', 'acme/app'),
+    'Requested #12 in acme/app: the factory starts it on its next poll',
+  );
+  assert.equal(requestNote('not a url', 'acme/app'), 'Requested in acme/app: the factory starts it on its next poll');
+  assert.equal(requestFailure(502, 'HTTP 403: Resource not accessible\n'), 'HTTP 403: Resource not accessible');
+  assert.equal(requestFailure(400, ''), 'request failed (400)');
+});
+
+test('F12.1: a limit is named as soon as it is passed, even while the other field is blank; a blank field is not', () => {
+  assert.equal(requestHint('t'.repeat(257), ''), 'the title is over 256 characters');
+  assert.equal(requestHint('', 'b'.repeat(16385)), 'the description is over 16 KB');
+  assert.equal(requestHint('', ''), null);
+  assert.equal(requestHint('Dark mode', ''), null);
+  assert.equal(requestHint('Dark mode', 'Please'), null);
+});
+
+test('F12.2: a request to a factory that has stopped polling says it waits for the loop', () => {
+  assert.equal(
+    requestNote('https://github.com/acme/app/issues/12', 'acme/app', true),
+    'Requested #12 in acme/app: its factory is not polling; it starts once `tabsh factory` runs there again',
+  );
 });

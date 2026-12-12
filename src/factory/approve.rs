@@ -4,13 +4,14 @@
 //! label, which PR head it names). Everything is checked against the
 //! snapshot first, so a bad request never reaches `gh`.
 
+use super::gh::{Refusal, gh_write, page_only, refuse};
 use super::rules;
 use crate::AppState;
 use crate::auth::Credential;
 use axum::{
     Extension, Json, Router,
     extract::State,
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, StatusCode},
     routing::post,
 };
 use serde::Deserialize;
@@ -26,28 +27,13 @@ struct Request {
     version: String,
 }
 
-type Refusal = (StatusCode, String);
-
-fn refuse(code: StatusCode, msg: &str) -> Refusal {
-    (code, msg.to_owned())
-}
-
 async fn approve(
     State(st): State<AppState>,
     credential: Option<Extension<Credential>>,
     headers: HeaderMap,
     Json(req): Json<Request>,
 ) -> Result<StatusCode, Refusal> {
-    // F8.5: a page asks, a script or a phone does not.
-    if matches!(credential, Some(Extension(Credential::Device(_)))) {
-        return Err(refuse(StatusCode::FORBIDDEN, "not allowed from a device"));
-    }
-    if !headers.contains_key(header::ORIGIN) {
-        return Err(refuse(
-            StatusCode::FORBIDDEN,
-            "a browser Origin is required",
-        ));
-    }
+    page_only(credential.as_ref(), &headers)?;
     // F8.2 + F8.3: the snapshot decides; `gh` gets its repo, never the request's text.
     let repo = claim(&st, &req)?;
     let result = run_gh(&repo, req.issue).await;
@@ -103,7 +89,7 @@ fn release(st: &AppState, repo: &str, issue: i64, version: &str) {
 /// The one write: `gh issue edit <n> -R <repo> --add-label tabsh:factory:approved`.
 /// Adds a label and nothing else; `gh`'s own message is the error.
 async fn run_gh(repo: &str, issue: i64) -> Result<(), String> {
-    let args = [
+    gh_write(vec![
         "issue".to_owned(),
         "edit".to_owned(),
         issue.to_string(),
@@ -111,40 +97,25 @@ async fn run_gh(repo: &str, issue: i64) -> Result<(), String> {
         repo.to_owned(),
         "--add-label".to_owned(),
         rules::label("approved"),
-    ];
-    let out = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(crate::git::ops::gh_path())
-            .args(&args)
-            .output()
-    })
+    ])
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| format!("could not run gh: {e}"))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-    Err(if msg.is_empty() {
-        "gh failed".to_owned()
-    } else {
-        msg
-    })
+    .map(drop)
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use crate::factory::gh::tests::{FakeGh, OWN, post_to};
     use crate::factory::snapshot::{Snapshot, build};
     use crate::factory::{poll::IssueRef, rules::Card};
-    use crate::test_support::{GH_ENV, scratch, test_state};
+    use crate::test_support::test_state;
     use axum::http::{Method, Request as HttpRequest};
-    use std::os::unix::fs::PermissionsExt;
     use tower::ServiceExt;
 
     const PR: &str = "https://github.com/acme/app/pull/9";
 
     /// A snapshot with issue 7 at its spec gate (head `abc123`) and issue 8 mid-spec.
-    fn snapshot(roles7: &[&str]) -> Snapshot {
+    pub(in crate::factory) fn snapshot(roles7: &[&str]) -> Snapshot {
         let issue = |number, roles: &[&str]| IssueRef {
             number,
             title: format!("Issue {number}"),
@@ -169,50 +140,7 @@ mod tests {
         s
     }
 
-    /// A `gh` that logs its argv, one call per line, and fails when `fail` is set.
-    struct FakeGh {
-        _g: std::sync::MutexGuard<'static, ()>,
-        log: std::path::PathBuf,
-    }
-
-    impl FakeGh {
-        fn new(fail: bool) -> Self {
-            let g = GH_ENV.lock().unwrap_or_else(|e| e.into_inner());
-            let dir = scratch();
-            let log = dir.join("calls");
-            let gh = dir.join("gh");
-            let body = if fail {
-                "echo 'HTTP 403: Resource not accessible' >&2\nexit 1\n"
-            } else {
-                "exit 0\n"
-            };
-            std::fs::write(
-                &gh,
-                format!("#!/bin/sh\necho \"$@\" >> '{}'\n{body}", log.display()),
-            )
-            .unwrap();
-            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-            // SAFETY: GH_ENV, held by `self`, serialises TABSH_GH.
-            unsafe { std::env::set_var("TABSH_GH", &gh) };
-            FakeGh { _g: g, log }
-        }
-        fn calls(&self) -> Vec<String> {
-            std::fs::read_to_string(&self.log)
-                .unwrap_or_default()
-                .lines()
-                .map(str::to_owned)
-                .collect()
-        }
-    }
-
-    impl Drop for FakeGh {
-        fn drop(&mut self) {
-            // SAFETY: GH_ENV, still held, serialises TABSH_GH.
-            unsafe { std::env::remove_var("TABSH_GH") };
-        }
-    }
-
-    fn state_with(s: Snapshot) -> AppState {
+    pub(in crate::factory) fn state_with(s: Snapshot) -> AppState {
         let st = test_state();
         st.factory.lock().unwrap().insert(s.repo.clone(), s);
         st
@@ -225,28 +153,8 @@ mod tests {
         origin: Option<&str>,
         body: serde_json::Value,
     ) -> (StatusCode, String) {
-        let mut req = HttpRequest::builder()
-            .method(Method::POST)
-            .uri("/api/factory/approve")
-            .header("Host", "127.0.0.1:7681")
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Content-Type", "application/json")
-            .extension(crate::test_support::loopback_peer());
-        if let Some(o) = origin {
-            req = req.header("Origin", o);
-        }
-        let res = crate::state::router(st.clone())
-            .oneshot(req.body(axum::body::Body::from(body.to_string())).unwrap())
-            .await
-            .unwrap();
-        let code = res.status();
-        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
-            .await
-            .unwrap();
-        (code, String::from_utf8_lossy(&bytes).into_owned())
+        post_to(st, "/api/factory/approve", token, origin, body).await
     }
-
-    const OWN: &str = "http://127.0.0.1:7681";
 
     async fn ok_post(st: &AppState, body: serde_json::Value) -> (StatusCode, String) {
         post_it(st, "t0k3n", Some(OWN), body).await

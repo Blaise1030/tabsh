@@ -1,11 +1,21 @@
 // The Factory's state on this page: the loop's latest snapshot, read from the
 // daemon, and switching the page to the factory's cards and back. The view
-// starts and stops nothing: it only reads.
+// starts and stops nothing; it writes to GitHub only through Approve and New
+// request.
 import { daemonFetch } from '../daemon/client.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { go } from '../nav/router.ts';
 import { switchMode } from '../sessions/store.ts';
-import { approveNote, type Envelope, type Read, snapshotsOf } from './model.ts';
+import {
+  approveNote,
+  type Envelope,
+  pollState,
+  type Read,
+  requestFailure,
+  requestNote,
+  requestRepo,
+  snapshotsOf,
+} from './model.ts';
 
 export const [envelope, setEnvelope] = syncSignal<Envelope | null>(null);
 /** The repo the top bar shows, or null for All. */
@@ -73,4 +83,51 @@ export async function approveGate(key: string, repo: string, issue: number, vers
   const note = res ? approveNote(res.status, await res.text().catch(() => '')) : 'could not reach the daemon';
   setApproveNotes({ ...approveNotes(), [key]: note });
   if (res?.ok) void refreshFactory();
+}
+
+/** Whether the sidebar is shown on a narrow window, where it folds behind its toggle (F13.5). */
+export const [sidebarOpen, setSidebarOpen] = syncSignal(false);
+
+/** New request's dialog (F12): open or not, and the repo it starts on. */
+export const [requestOpen, setRequestOpen] = syncSignal(false);
+export const [requestPick, setRequestPick] = syncSignal<string | null>(null);
+/** What the sidebar says after the last request was filed. */
+export const [requestDone, setRequestDone] = syncSignal<string | null>(null);
+
+/** Opens New request on the focused factory, else the first (F12.1). */
+export function openRequest(): void {
+  setRequestPick(
+    requestRepo(
+      snapshots().map((s) => s.repo),
+      repoFilter(),
+    ),
+  );
+  setRequestDone(null);
+  setRequestOpen(true);
+}
+
+/**
+ * Asks the daemon to file the request issue (F12.2). Answers null once it exists (the sidebar
+ * then names it), else the daemon's or `gh`'s own words for the form to show.
+ */
+export async function sendRequest(repo: string, title: string, body: string): Promise<string | null> {
+  const res = await daemonFetch('/api/factory/request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repo, title, body }),
+  }).catch(() => null);
+  if (!res) return 'could not reach the daemon';
+  const text = await res.text().catch(() => '');
+  if (!res.ok) return requestFailure(res.status, text);
+  let url = '';
+  try {
+    url = String((JSON.parse(text) as { url?: unknown }).url ?? '');
+  } catch {
+    // An answer that isn't JSON still means the issue was filed.
+  }
+  const env = envelope();
+  const stale = pollState(snapshots().find((s) => s.repo === repo) ?? null, env?.now ?? 0).kind === 'stale';
+  setRequestDone(requestNote(url, repo, stale));
+  void refreshFactory();
+  return null;
 }

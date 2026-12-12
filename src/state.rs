@@ -140,6 +140,7 @@ mod tests {
             (Method::GET, "/api/factory"),
             (Method::PUT, "/api/factory/snapshot"),
             (Method::POST, "/api/factory/approve"),
+            (Method::POST, "/api/factory/request"),
             (Method::GET, "/api/remote"),
             (Method::PUT, "/api/remote"),
             (Method::POST, "/api/remote/devices"),
