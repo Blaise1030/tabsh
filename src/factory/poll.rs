@@ -31,6 +31,15 @@ pub(crate) trait Gh {
     fn comment(&self, issue: i64, body: &str) -> Result<(), String>;
 }
 
+/// Why the board gave no provider.
+#[derive(Debug)]
+pub(crate) enum NoProvider {
+    /// The settings were read and the provider is not usable: block the issue.
+    Unusable(String),
+    /// The settings could not be read (the daemon blipped): try again next poll.
+    Unreachable(String),
+}
+
 /// What the loop asks of the board and the clone.
 pub(crate) trait Board {
     /// The factory cards of this repo that serve an issue (side terminals left out), oldest first.
@@ -39,7 +48,7 @@ pub(crate) trait Board {
     fn fetch(&self, branch: &str) -> Result<(), String>;
     /// The agent provider the next card runs on, read from the board's settings
     /// now; an error says why there is none.
-    fn provider(&self) -> Result<Provider, String>;
+    fn provider(&self) -> Result<Provider, NoProvider>;
     /// Starts a worktree card cut from `base`, In progress, on `provider`, and returns its id.
     fn start_card(
         &self,
@@ -116,7 +125,8 @@ fn poll_issue(
                 // no card and no fallback to another agent (F11.2).
                 let provider = match board.provider() {
                     Ok(p) => p,
-                    Err(why) => return block_on_provider(gh, n, &why, log),
+                    Err(NoProvider::Unusable(why)) => return block_on_provider(gh, n, &why, log),
+                    Err(NoProvider::Unreachable(why)) => return Err(why),
                 };
                 board.fetch(fetch)?;
                 let prompt = rules::prompt_for(&provider, issue, stage);
@@ -248,6 +258,7 @@ mod tests {
         /// The provider now, and each one a card was started on.
         provider: RefCell<Option<Provider>>,
         used: RefCell<Vec<Provider>>,
+        unreachable: std::cell::Cell<bool>,
     }
     fn claude() -> Provider {
         Provider {
@@ -264,11 +275,13 @@ mod tests {
         }
     }
     impl Board for FakeBoard {
-        fn provider(&self) -> Result<Provider, String> {
-            self.provider
-                .borrow()
-                .clone()
-                .ok_or_else(|| "the board has no agent provider named Codex".to_owned())
+        fn provider(&self) -> Result<Provider, NoProvider> {
+            if self.unreachable.get() {
+                return Err(NoProvider::Unreachable("connection refused".into()));
+            }
+            self.provider.borrow().clone().ok_or_else(|| {
+                NoProvider::Unusable("the board has no agent provider named Codex".to_owned())
+            })
         }
         fn cards(&self) -> Result<Vec<Card>, String> {
             Ok(self.cards.borrow().clone())
@@ -344,6 +357,24 @@ mod tests {
             comments[0].contains("Codex"),
             "names the provider: {comments:?}"
         );
+    }
+
+    // F11.2 is about the provider, not the daemon: unreadable settings block nothing.
+    #[test]
+    fn f11_2_unreadable_settings_block_nothing_and_are_retried() {
+        let gh = FakeGh::new(&["request"]);
+        let board = board_on(Some(codex()));
+        board.unreachable.set(true);
+        let log = poll_once(&gh, &board).unwrap();
+        assert!(
+            log.iter().any(|l| l.contains("connection refused")),
+            "{log:?}"
+        );
+        assert_eq!(gh.roles(), ["request"]);
+        assert!(gh.comments.borrow().is_empty());
+        board.unreachable.set(false);
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(board.started.borrow().len(), 1, "next poll starts the card");
     }
 
     // F11.2: a comment already there is not repeated if the label write is what failed.

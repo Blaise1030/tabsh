@@ -52,7 +52,8 @@ pub(crate) fn pick(settings: &serde_json::Value, wanted: Option<&str>) -> Result
 impl Provider {
     /// Claude Code: the one provider the skills run under as slash commands.
     pub(crate) fn is_claude(&self) -> bool {
-        self.name.eq_ignore_ascii_case("Claude Code") || self.program() == "claude"
+        self.name.eq_ignore_ascii_case("Claude Code")
+            || self.program().rsplit('/').next() == Some("claude")
     }
 
     /// The first word of the launch command: the program that must be on `PATH`.
@@ -136,5 +137,11 @@ mod tests {
         assert!(claude.is_claude() && !codex.is_claude());
         assert_eq!(codex.program(), "codex");
         assert_eq!(claude.program(), "claude");
+        let by_path = Provider {
+            name: "Mine".into(),
+            command: "/usr/local/bin/claude {prompt}".into(),
+            resume: "r".into(),
+        };
+        assert!(by_path.is_claude());
     }
 }

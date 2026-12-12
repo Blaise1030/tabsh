@@ -9,7 +9,7 @@ use super::{
     daemon::{Env, request},
 };
 use crate::factory::{
-    poll::{Board, Gh, IssueRef, poll_once},
+    poll::{Board, Gh, IssueRef, NoProvider, poll_once},
     provider::{self, Provider},
     rules::{self, Card},
     valid_repo,
@@ -392,11 +392,26 @@ fn load_provider(env: &Env, wanted: Option<&str>) -> Result<Provider, String> {
     if let Some(p) = agent_override(std::env::var("TABSH_FACTORY_AGENT").ok()) {
         return Ok(p);
     }
+    provider_from(&read_settings(env)?, wanted)
+}
+
+fn read_settings(env: &Env) -> Result<serde_json::Value, String> {
+    if agent_override(std::env::var("TABSH_FACTORY_AGENT").ok()).is_some() {
+        return Ok(serde_json::Value::Null);
+    }
     let a = request(env, "GET", "/api/settings", None)?;
     if a.code != 200 {
         return Err(format!("the daemon answered {} for its settings", a.code));
     }
-    provider::pick(&json(&a.body)?, wanted)
+    json(&a.body)
+}
+
+/// The override (F11.6) if set, else the board's provider.
+fn provider_from(settings: &serde_json::Value, wanted: Option<&str>) -> Result<Provider, String> {
+    match agent_override(std::env::var("TABSH_FACTORY_AGENT").ok()) {
+        Some(p) => Ok(p),
+        None => provider::pick(settings, wanted),
+    }
 }
 
 impl Board for RealBoard<'_> {
@@ -443,8 +458,9 @@ impl Board for RealBoard<'_> {
         }
     }
 
-    fn provider(&self) -> Result<Provider, String> {
-        load_provider(self.env, self.wanted)
+    fn provider(&self) -> Result<Provider, NoProvider> {
+        let settings = read_settings(self.env).map_err(NoProvider::Unreachable)?;
+        provider_from(&settings, self.wanted).map_err(NoProvider::Unusable)
     }
 
     fn start_card(
@@ -494,7 +510,8 @@ fn parse_args(args: &[String]) -> Option<(bool, Option<String>)> {
             other => provider = Some(other.strip_prefix("--provider=")?.to_owned()),
         }
     }
-    Some((labels, provider))
+    // An empty name is a mistake, not "the first provider".
+    (provider.as_deref().is_none_or(|p| !p.trim().is_empty())).then_some((labels, provider))
 }
 
 /// Runs `tabsh factory [labels]` from `here` and gives the exit code.
@@ -508,6 +525,9 @@ pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
             .ok()
             .filter(|p| !p.trim().is_empty())
     });
+    if wanted.is_some() && agent_override(std::env::var("TABSH_FACTORY_AGENT").ok()).is_some() {
+        eprintln!("tabsh factory: TABSH_FACTORY_AGENT is set, so --provider is ignored");
+    }
     let probe = RealProbe { env, here };
     let provider = load_provider(env, wanted.as_deref());
     let repo = match preflight(&probe, &provider) {
@@ -746,6 +766,7 @@ mod tests {
             Some((false, Some("Cursor CLI".into())))
         );
         assert_eq!(a(&["--provider"]), None);
+        assert_eq!(a(&["--provider="]), None, "an empty name is refused");
         assert_eq!(a(&["--bogus"]), None);
     }
 
