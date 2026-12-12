@@ -103,8 +103,9 @@ def repo_of(args):
         return PINNED
     if flag_values(args, "-R"):
         return flag_values(args, "-R")[0]
-    if args[:1] == ["api"] and len(args) > 1 and args[1].startswith("repos/"):
-        return "/".join(args[1].split("/")[1:3])
+    api_path = next((a for a in args[1:] if not a.startswith("-")), "") if args[:1] == ["api"] else ""
+    if api_path.startswith("repos/"):
+        return "/".join(api_path.split("/")[1:3])
     if args[:2] == ["repo", "clone"]:
         return args[2]
     for a in args:
@@ -339,7 +340,7 @@ def run(st, args):
              "closedByPullRequestsReferences": issue["closedBy"]}, args)
         return 0
     if cmd[0] == "api":
-        path = args[1]
+        path = next(a for a in args[1:] if not a.startswith("-"))
         parts = path.split("/")  # repos R_OWNER R_NAME ...
         rest = parts[3:] if parts[0] == "repos" else []
         paged = has(args, "--slurp")

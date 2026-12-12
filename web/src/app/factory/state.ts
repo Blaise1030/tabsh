@@ -1,13 +1,16 @@
 // The Factory's state: the loop's latest snapshot, read from the daemon on both
 // pages (the board page shows only its waiting count, F10.4; the Factory page,
-// F14, everything). The view starts and stops nothing; it writes to GitHub only
-// through Approve and New request.
+// F14, everything). The view starts and stops no card; it writes to GitHub only
+// through Approve and New request, and adds repos the daemon runs a factory for.
 import { daemonFetch } from '../daemon/client.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { go } from '../nav/router.ts';
 import {
+  type AddedRepo,
+  addedOf,
   approveNote,
   type Envelope,
+  type GithubRepo,
   pollState,
   type Read,
   requestFailure,
@@ -21,6 +24,8 @@ export const [envelope, setEnvelope] = syncSignal<Envelope | null>(null);
 export const [repoFilter, setRepoFilter] = syncSignal<string | null>(null);
 /** Every repo's snapshot, in the daemon's order. */
 export const snapshots = () => snapshotsOf(envelope());
+/** The repos added on the page, with their states (autostart F4.1). */
+export const addedRepos = (): AddedRepo[] => addedOf(envelope());
 /** When this page (its own clock) received the envelope: the countdown runs on from the daemon's `now`. */
 export const [receivedAt, setReceivedAt] = syncSignal(0);
 
@@ -117,4 +122,44 @@ export async function sendRequest(repo: string, title: string, body: string): Pr
   setRequestDone(requestNote(url, repo, stale));
   void refreshFactory();
   return null;
+}
+
+/** Add repo's dialog (autostart F1): open or not. */
+export const [addOpen, setAddOpen] = syncSignal(false);
+
+/** A POST to one of the daemon's factory routes, answering its JSON or the daemon's or `gh`'s words. */
+async function post<T>(path: string, body: object): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
+  const res = await daemonFetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => null);
+  if (!res) return { ok: false, error: 'could not reach the daemon' };
+  const text = await res.text().catch(() => '');
+  if (!res.ok) return { ok: false, error: text.trim() || `failed (${res.status})` };
+  try {
+    return { ok: true, value: (text ? JSON.parse(text) : null) as T };
+  } catch {
+    return { ok: false, error: 'the daemon answered something odd' };
+  }
+}
+
+/** The repos the signed-in `gh` account can push to (F1.1). */
+export const listGithubRepos = () => post<{ repos: GithubRepo[]; cut: boolean }>('/api/factory/github-repos', {});
+
+/** The factory labels `repo` lacks (F1.3). */
+export const repoLabels = (repo: string) => post<{ missing: string[] }>('/api/factory/github-repos/labels', { repo });
+
+/** Adds `repo`, or clones it again after a failed clone (F1.5, F1.8): null once the daemon took it, else why not. */
+export async function addRepo(repo: string): Promise<string | null> {
+  const r = await post<null>('/api/factory/repos', { repo, create_labels: false });
+  void refreshFactory();
+  return r.ok ? null : r.error;
+}
+
+/** What each row's Retry last said, by repo (F1.8). */
+export const [retryNotes, setRetryNotes] = syncSignal<Record<string, string>>({});
+export async function retryRepo(repo: string): Promise<void> {
+  const refused = await addRepo(repo);
+  setRetryNotes({ ...retryNotes(), [repo]: refused ?? '' });
 }

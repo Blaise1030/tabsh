@@ -474,9 +474,7 @@ export interface PickRow extends GithubRepo {
 /** Add repo's rows (F1.1): those whose name holds the filter, without regard to case, each marked if added. */
 export const pickRows = (list: GithubRepo[], added: string[], filter: string): PickRow[] => {
   const want = filter.trim().toLowerCase();
-  return list
-    .filter((r) => r.repo.toLowerCase().includes(want))
-    .map((r) => ({ ...r, added: added.includes(r.repo) }));
+  return list.filter((r) => r.repo.toLowerCase().includes(want)).map((r) => ({ ...r, added: added.includes(r.repo) }));
 };
 /** What the dialog says under a list cut at 1000 (F1.1). */
 export const listNote = (cut: boolean): string | null => (cut ? 'Showing the first 1000 repos.' : null);

@@ -180,7 +180,7 @@ test('a repo added from the page clones, its factory runs, and a request starts 
       .toBe(1);
   } finally {
     await daemon.cleanup();
-    rmSync(w.root, { recursive: true, force: true });
+    rmSync(w.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
 });
 
@@ -232,6 +232,6 @@ test('a failed clone can be retried, a hand-run loop shows as today, and loops e
   } finally {
     hand?.kill('SIGKILL');
     await daemon.cleanup();
-    rmSync(w.root, { recursive: true, force: true });
+    rmSync(w.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
 });

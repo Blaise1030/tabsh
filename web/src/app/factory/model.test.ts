@@ -12,20 +12,20 @@ import {
   buildLanes,
   type CardRef,
   changedSince,
+  EMPTY_FACTORIES,
   type Feature,
   type FeatureSlice,
   factoryCards,
-  EMPTY_FACTORIES,
   factoryRows,
   type Gate,
-  labelsText,
-  listNote,
-  pickRows,
   gateNoun,
+  labelsText,
   laneId,
+  listNote,
   newestSnapshot,
   nextPoll,
   otherCards,
+  pickRows,
   pollState,
   REQUEST_BODY_LIMIT,
   REQUEST_TITLE_LIMIT,
@@ -758,7 +758,9 @@ test('F1.3: all ten labels found enables Add; a missing one names it and does no
 });
 
 test("F4.1: the envelope's repos, or none from a daemon without them", () => {
-  assert.deepEqual(addedOf({ now: 1, snapshots: [], repos: [added('acme/app', 'running')] }), [added('acme/app', 'running')]);
+  assert.deepEqual(addedOf({ now: 1, snapshots: [], repos: [added('acme/app', 'running')] }), [
+    added('acme/app', 'running'),
+  ]);
   assert.deepEqual(addedOf({ now: 1, snapshots: [] }), []);
   assert.deepEqual(addedOf(null), []);
 });
@@ -766,11 +768,7 @@ test("F4.1: the envelope's repos, or none from a daemon without them", () => {
 test('F4.2: one row per added repo or snapshot, by name, with its state, reason and poll', () => {
   const now = 100_000;
   const rows = factoryRows(
-    [
-      at('acme/both', now, [feature({ waiting_on: 'you' })]),
-      at('acme/hand', now - 4 * 60_000),
-      at('acme/held', now),
-    ],
+    [at('acme/both', now, [feature({ waiting_on: 'you' })]), at('acme/hand', now - 4 * 60_000), at('acme/held', now)],
     now,
     [
       added('acme/cloning', 'cloning'),

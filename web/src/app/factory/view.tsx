@@ -21,6 +21,7 @@ import {
   approveVersion,
   buildAllLanes,
   changedSince,
+  EMPTY_FACTORIES,
   factoryCards,
   factoryRows,
   gateNoun,
@@ -43,6 +44,7 @@ import {
   waitingCount,
 } from './model.ts';
 import {
+  addedRepos,
   approveGate,
   approveNotes,
   envelope,
@@ -53,6 +55,8 @@ import {
   receivedAt,
   repoFilter,
   requestDone,
+  retryNotes,
+  retryRepo,
   setRepoFilter,
   setSidebarOpen,
   shownVersions,
@@ -324,30 +328,45 @@ function NewRequest(): JSX.Element {
   );
 }
 
-// One row per factory the daemon holds a snapshot of, as the board's list rows: its badge and
-// name, the glyph and count of what waits on you, when it last polled. A click focuses it (F13.2).
+// Add repo's code loads the first time it opens (autostart F1).
+const AddRepoDialog = later(() => import('./addrepo.tsx').then((m) => m.AddRepoDialog));
+
+// One row per added repo or factory the daemon holds a snapshot of, as the board's list rows: its
+// badge and name, the glyph and count of what waits on you, an added repo's state, when it last
+// polled. A click focuses it (F13.2); an added repo whose clone failed offers Retry (autostart F1.8).
 function Factories(): JSX.Element {
-  const rows = createMemo(() => factoryRows(snapshots(), serverNow()));
+  const rows = createMemo(() => factoryRows(snapshots(), serverNow(), addedRepos()));
   const focused = (repo: string) =>
     repoFilter() === repo && snapshots().some((s) => s.repo === repo) ? 'true' : 'false';
   return (
     <section id="factory-list" aria-labelledby="factory-list-heading" class="flex flex-col gap-0.5">
-      <h2 id="factory-list-heading" class="px-2 py-1 text-[.75rem] font-medium text-muted-foreground">
-        Factories
-      </h2>
+      <div class="flex items-center justify-between gap-2 px-2 py-1">
+        <h2 id="factory-list-heading" class="text-[.75rem] font-medium text-muted-foreground">
+          Factories
+        </h2>
+        <Button
+          id="factory-add-repo-open"
+          type="button"
+          size="xs"
+          variant="ghost"
+          class="cursor-pointer"
+          onClick={() => {
+            void AddRepoDialog.ready();
+            void import('./addrepo.tsx').then((m) => m.openAddRepo());
+          }}
+        >
+          {icons.plus()}
+          Add repo
+        </Button>
+      </div>
       <Show
         when={rows().length}
-        fallback={
-          <p class="factory-list-empty px-2 pb-1 text-[.75rem] text-muted-foreground">
-            No factory is running. Run <code class="font-mono text-foreground">tabsh factory</code> in a clone to start
-            one.
-          </p>
-        }
+        fallback={<p class="factory-list-empty px-2 pb-1 text-[.75rem] text-muted-foreground">{EMPTY_FACTORIES}</p>}
       >
         <ul class="flex flex-col gap-0.5">
           <For each={rows()} keyed={(r) => r.repo}>
             {(row) => (
-              <li>
+              <li class="factory-item flex flex-col" data-repo={row().repo}>
                 <button
                   type="button"
                   class={cn(
@@ -372,13 +391,40 @@ function Factories(): JSX.Element {
                       <span class="sr-only"> waiting on you</span>
                     </span>
                   </span>
-                  <span
-                    class="factory-row-polled block truncate text-[.75rem] leading-4 text-muted-foreground data-[state=stale]:text-destructive"
-                    data-state={row().poll.kind}
-                  >
-                    {polledText(row().poll)}
-                  </span>
+                  <Show when={row().state}>
+                    <span
+                      class="factory-row-state block truncate text-[.75rem] leading-4 text-muted-foreground data-[retry]:text-destructive"
+                      data-retry={row().retry ? '' : undefined}
+                      title={row().state ?? undefined}
+                    >
+                      {row().state}
+                    </span>
+                  </Show>
+                  <Show when={row().poll.kind !== 'none'}>
+                    <span
+                      class="factory-row-polled block truncate text-[.75rem] leading-4 text-muted-foreground data-[state=stale]:text-destructive"
+                      data-state={row().poll.kind}
+                    >
+                      {polledText(row().poll)}
+                    </span>
+                  </Show>
                 </button>
+                <Show when={row().retry}>
+                  <div class="flex items-center gap-2 px-2 pb-1">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      class="factory-row-retry cursor-pointer"
+                      onClick={() => void retryRepo(row().repo)}
+                    >
+                      Retry
+                    </Button>
+                    <span class="truncate text-[.75rem] text-destructive empty:hidden" role="status">
+                      {retryNotes()[row().repo] ?? ''}
+                    </span>
+                  </div>
+                </Show>
               </li>
             )}
           </For>
@@ -872,6 +918,7 @@ export function FactoryView(): JSX.Element {
         </div>
       </div>
       <RequestDialog />
+      <AddRepoDialog />
     </section>
   );
 }
