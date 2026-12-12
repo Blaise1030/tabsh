@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>tabsh Factory mode: mockup v2 (its own view)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:oklch(.985 0 0);--panel:oklch(1 0 0);--fg:oklch(.145 0 0);--mut:oklch(.556 0 0);--line:oklch(.9 0 0);--soft:oklch(.965 0 0);
+--amber:#f59e0b;--green:#16a34a;--blue:#2563eb;--red:#dc2626;--ink:oklch(.205 0 0);--inkfg:oklch(.985 0 0)}
+:root.dark{--bg:oklch(.12 0 0);--panel:oklch(.17 0 0);--fg:oklch(.97 0 0);--mut:oklch(.7 0 0);--line:oklch(1 0 0/11%);--soft:oklch(.21 0 0);--green:#4ade80;--blue:#60a5fa;--red:#f87171;--ink:oklch(.93 0 0);--inkfg:oklch(.2 0 0)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.4 Geist,ui-sans-serif,system-ui,sans-serif}
+.note{padding:8px 16px;color:var(--mut);font-size:12px;display:flex;justify-content:space-between;align-items:center}
+button{font:inherit;color:inherit;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:3px 10px;cursor:pointer}
+.app{display:grid;grid-template-columns:230px 1fr 340px;grid-template-rows:46px 1fr;height:760px;border:1px solid var(--line);margin:0 16px 16px;border-radius:12px;overflow:hidden;background:var(--panel)}
+.bar{grid-column:1/4;display:flex;align-items:center;gap:14px;padding:0 14px;border-bottom:1px solid var(--line)}
+.bar b{font-size:14px}.sp{flex:1}.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--mut)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--mut)}.g{background:var(--green);animation:p 1.6s infinite}.a{background:var(--amber)}.b{background:var(--blue)}.r{background:var(--red)}
+@keyframes p{50%{opacity:.35}}
+.slots{display:flex;gap:3px}.slots i{width:14px;height:8px;border-radius:2px;background:var(--soft);border:1px solid var(--line)}.slots i.on{background:var(--blue);border-color:var(--blue)}
+.pill{border:1px solid var(--line);border-radius:99px;padding:2px 10px;font-size:12px}.pill.you{border-color:var(--amber);background:color-mix(in srgb,var(--amber) 14%,var(--panel));font-weight:600}
+.rp{font-size:11px;font-family:ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:5px;padding:0 6px;color:var(--mut);background:var(--soft)}
+.chips{display:flex;gap:5px}.chip{border:1px solid var(--line);border-radius:99px;padding:1px 10px;font-size:12px;cursor:pointer}.chip.on{background:var(--ink);color:var(--inkfg);border-color:var(--ink)}
+.rh{display:flex;align-items:center;gap:8px;margin:2px 0 12px;font-weight:600}.rh:after{content:"";flex:1;height:1px;background:var(--line)}
+.rail{border-right:1px solid var(--line);padding:12px;overflow:auto;background:var(--bg)}
+.rail h4{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut)}
+.q{padding:8px 9px;border:1px solid var(--line);border-radius:8px;margin-bottom:7px;background:var(--panel);cursor:pointer}
+.q.hot{border-color:var(--amber)}.q small{display:block;color:var(--mut)}
+.canvas{overflow:auto;padding:18px 22px;background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:18px 18px}
+.lane{margin-bottom:22px}
+.lh{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}.lh b{font-size:14px}
+.flow{display:flex;align-items:center}
+.node{min-width:84px;padding:7px 9px;border:1.5px solid var(--line);border-radius:10px;background:var(--panel);text-align:center;position:relative}
+.node small{display:block;color:var(--mut);font-size:11px}
+.node.done{background:var(--soft)}.node.done:before{content:"✓ ";color:var(--green)}
+.node.run{border-color:var(--blue);box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 18%,transparent)}
+.node.gate{border-color:var(--amber);background:color-mix(in srgb,var(--amber) 16%,var(--panel));font-weight:600;border-radius:4px;transform:none}
+.node.gate:before{content:"◆ ";color:var(--amber)}
+.node.blk{border-color:var(--red);color:var(--red)}
+.node.todo{border-style:dashed;color:var(--mut)}
+.node.sel{outline:2px solid var(--fg);outline-offset:2px}
+.edge{width:22px;height:2px;background:var(--line)}.edge.d{background:var(--green)}.edge.a{background:var(--amber)}
+.fan{display:flex;flex-direction:column;gap:4px;padding:6px;border:1px dashed var(--line);border-radius:10px}
+.s{display:flex;gap:6px;align-items:center;font-size:12px;padding:2px 6px;border-radius:6px;background:var(--soft);white-space:nowrap}
+.insp{border-left:1px solid var(--line);display:flex;flex-direction:column;background:var(--bg)}
+.ih{padding:12px 14px;border-bottom:1px solid var(--line)}.ih b{font-size:14px}
+.tabs{display:flex;gap:2px;padding:6px 10px 0;border-bottom:1px solid var(--line)}.tab{padding:5px 10px;border-radius:6px 6px 0 0;color:var(--mut)}.tab.on{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-bottom:0;margin-bottom:-1px}
+.doc{padding:12px 16px;overflow:auto;flex:1;background:var(--panel)}.doc h3{margin:0 0 6px}.doc p,.doc li{font-size:12.5px}.doc mark{background:color-mix(in srgb,var(--amber) 35%,transparent)}
+.act{padding:12px 14px;border-top:1px solid var(--line);background:var(--panel)}
+.act .btn{width:100%;background:var(--ink);color:var(--inkfg);border-color:var(--ink);font-weight:600;padding:7px}
+.act small{display:block;margin-top:6px;color:var(--mut)}
+</style>
+</head>
+<body>
+<div class="note"><span>Mockup v2: Factory mode as <b>its own view</b>, not a board layout. Reuses tabsh's daemon, cards, terminal drawer, file pane and palette underneath. Fake data.</span><button onclick="document.documentElement.classList.toggle('dark')">Toggle dark</button></div>
+<div class="app">
+ <div class="bar"><b>⚙ Factory</b><span class="mono">Blaise1030/tabsh</span><span class="chips"><span class="chip on">All repos</span><span class="chip">tabsh</span><span class="chip">shipit</span></span><span class="sp"></span>
+  <span class="slots" title="build slots"><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="mono">3/3 slots</span>
+  <span class="mono"><span class="dot g"></span> loop polled 12 s ago</span><span class="pill you">4 need you</span><button>Board ⇄</button></div>
+
+ <div class="rail"><h4>Needs you</h4>
+  <div class="q hot"><span class="rp">tabsh</span> <b>#431</b> Factory loop<small>◆ approve spec · 2 h</small></div>
+  <div class="q hot"><span class="rp">tabsh</span> <b>#427</b> Token budget<small>◆ approve plan · 40 min</small></div>
+  <div class="q hot"><span class="rp">tabsh</span> <b>#436</b> Session export<small>◆ accept verify · 5 min</small></div>
+  <div class="q hot"><span class="rp">shipit</span> <b>#61</b> Spec template<small>◆ approve plan · 1 h</small></div>
+  <h4 style="margin-top:16px">Running</h4>
+  <div class="q"><span class="rp">tabsh</span> <b>#418</b> Voice push-to-talk<small>2 of 4 slices merged</small></div>
+  <div class="q"><span class="rp">tabsh</span> <b>#409</b> Archive columns<small>2 slices building</small></div>
+  <div class="q"><span class="rp">tabsh</span> <b>#440</b> Search filters<small>spec writing · 6 min</small></div>
+  <h4 style="margin-top:16px">Blocked</h4>
+  <div class="q"><span class="dot r"></span> <b>#402</b> Pairing QR<small>spec ended with no PR</small></div>
+ </div>
+
+ <div class="canvas">
+  <div class="rh">Blaise1030/tabsh <span class="mono">4 features · polled 12 s ago</span></div>
+  <div class="lane"><div class="lh"><b>#431 Factory loop on the board</b><span class="mono">spec PR #433 · opened 2 h ago</span></div>
+   <div class="flow"><div class="node done">Request<small>10:02</small></div><div class="edge d"></div>
+    <div class="node done">Spec<small>28 min</small></div><div class="edge a"></div>
+    <div class="node gate sel">Spec gate<small>waiting 2 h</small></div><div class="edge"></div>
+    <div class="node todo">Plan</div><div class="edge"></div><div class="node todo">Plan gate</div><div class="edge"></div>
+    <div class="fan"><span class="s todo">slices…</span></div><div class="edge"></div><div class="node todo">Verify</div><div class="edge"></div><div class="node todo">Accept</div></div></div>
+
+  <div class="lane"><div class="lh"><b>#418 Voice input push-to-talk</b><span class="mono">4 slices · 2 merged</span></div>
+   <div class="flow"><div class="node done">Request</div><div class="edge d"></div><div class="node done">Spec</div><div class="edge d"></div><div class="node done gate" style="background:var(--soft);border-color:var(--line);font-weight:400">Gate</div><div class="edge d"></div>
+    <div class="node done">Plan</div><div class="edge d"></div><div class="node done gate" style="background:var(--soft);border-color:var(--line);font-weight:400">Gate</div><div class="edge d"></div>
+    <div class="fan"><span class="s"><span class="dot g" style="animation:none"></span>#419 merged</span><span class="s"><span class="dot g" style="animation:none"></span>#420 merged</span><span class="s"><span class="dot b"></span>#421 in review · PR #432</span><span class="s"><span class="dot g"></span>#422 building</span></div>
+    <div class="edge"></div><div class="node todo">Verify</div><div class="edge"></div><div class="node todo">Accept</div></div></div>
+
+  <div class="lane"><div class="lh"><b>#436 Session export to markdown</b><span class="mono">3 slices merged · e2e green</span></div>
+   <div class="flow"><div class="node done">Request</div><div class="edge d"></div><div class="node done">Spec</div><div class="edge d"></div><div class="node done">Plan</div><div class="edge d"></div>
+    <div class="fan"><span class="s">✓ #437</span><span class="s">✓ #438</span><span class="s">✓ #439</span></div><div class="edge d"></div>
+    <div class="node done">Verify<small>12 min · 1 flaky seen</small></div><div class="edge a"></div><div class="node gate">Accept<small>waiting 5 min</small></div></div></div>
+
+  <div class="lane"><div class="lh"><b>#402 Remote pairing QR</b><span class="mono">blocked</span></div>
+   <div class="flow"><div class="node done">Request</div><div class="edge d"></div><div class="node blk">Spec ✕<small>no PR</small></div><div class="edge"></div><div class="node todo">Gate</div><div class="edge"></div><div class="node todo">Plan</div></div></div>
+  <div class="rh" style="margin-top:26px">Blaise1030/shipit <span class="mono">2 features · polled 31 s ago</span></div>
+  <div class="lane"><div class="lh"><b>#61 Spec template</b><span class="mono">plan PR #63 · waiting 1 h</span></div>
+   <div class="flow"><div class="node done">Request</div><div class="edge d"></div><div class="node done">Spec</div><div class="edge d"></div><div class="node done">Gate</div><div class="edge d"></div><div class="node done">Plan</div><div class="edge a"></div><div class="node gate">Plan gate<small>waiting 1 h</small></div><div class="edge"></div><div class="fan"><span class="s todo">slices…</span></div><div class="edge"></div><div class="node todo">Verify</div></div></div>
+  <div class="lane"><div class="lh"><b>#57 Skill eval harness</b><span class="mono">3 slices · 1 merged</span></div>
+   <div class="flow"><div class="node done">Request</div><div class="edge d"></div><div class="node done">Spec</div><div class="edge d"></div><div class="node done">Gate</div><div class="edge d"></div><div class="node done">Plan</div><div class="edge d"></div><div class="node done">Gate</div><div class="edge d"></div><div class="fan"><span class="s">✓ #58</span><span class="s"><span class="dot g"></span>#59 building</span><span class="s">#60 waiting on #59</span></div><div class="edge"></div><div class="node todo">Verify</div></div></div>
+ </div>
+
+ <div class="insp">
+  <div class="ih"><b>◆ Spec gate · #431</b> <span class="rp">tabsh</span><div class="mono">PR #433 · head a1f3c9e · card “factory #431 spec”</div></div>
+  <div class="tabs"><span class="tab on">📄 Spec</span><span class="tab">Terminal</span><span class="tab">Changes</span><span class="tab">Timeline</span></div>
+  <div class="doc"><h3>Factory: a local AI-SDLC loop on the board</h3>
+   <p class="mono">Status: draft</p><p><b>F3a.</b> <mark>Approving the spec never approves the plan.</mark></p>
+   <ul><li>No slice card exists until the plan has its own approval.</li><li>Each gate has its own PR and head check.</li></ul>
+   <p class="mono">Rendered by the file pane's Markdown view (sandboxed, scripts off). The Terminal tab is the card's live agent.</p></div>
+  <div class="act"><button class="btn">Approve spec</button><small>Approves head a1f3c9e. If the PR changes you'll be asked to re-read. Plan starts only after this.</small></div>
+ </div>
+</div>
+</body>
+</html>
