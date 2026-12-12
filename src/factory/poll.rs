@@ -97,15 +97,17 @@ fn fill_gate(
 ) {
     let Some(pr) = gate.pr.clone() else { return };
     let Ok(head) = gh.pr_head(&pr) else { return };
-    gate.doc_path = gh
-        .pr_files(&pr)
-        .ok()
-        .and_then(|files| super::snapshot::pick_doc(&gate.stage, &files));
     let worktree = cards
         .iter()
         .rev()
         .find(|c| c.issue == issue && c.stage == gate.stage)
         .and_then(|c| c.worktree.as_deref());
+    // The document must be a real file inside the worktree (never a symlink out of it, never a deleted file).
+    gate.doc_path = gh
+        .pr_files(&pr)
+        .ok()
+        .and_then(|files| super::snapshot::pick_doc(&gate.stage, &files))
+        .filter(|doc| worktree.is_none_or(|w| super::snapshot::doc_in_worktree(w, doc)));
     gate.worktree = super::snapshot::worktree_state(
         worktree.is_some(),
         worktree.and_then(|w| board.head_of(w)).as_deref(),
@@ -347,6 +349,14 @@ mod tests {
     }
 
     // F7.2, F7.3, F7.6: the gate in the snapshot carries what Read needs, from live GitHub and the worktree.
+    /// A worktree folder holding the spec document the fake PR lists.
+    fn worktree_dir(tag: &str) -> String {
+        let d = std::env::temp_dir().join(format!("tabsh-poll-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("docs/specs")).unwrap();
+        std::fs::write(d.join("docs/specs/d.md"), "# spec").unwrap();
+        d.to_str().unwrap().to_owned()
+    }
+
     fn at_the_spec_gate(gh: &FakeGh, board: &FakeBoard, worktree: Option<&str>) {
         *gh.files.borrow_mut() = vec!["docs/specs/d.md".into(), "src/x.rs".into()];
         board.cards.borrow_mut().push(Card {
@@ -364,7 +374,8 @@ mod tests {
     fn f7_2_the_gate_carries_the_pr_head_and_the_one_document() {
         let gh = FakeGh::new(&["spec", "awaiting-approval"]);
         let board = FakeBoard::default();
-        at_the_spec_gate(&gh, &board, Some("/wt/c1"));
+        let wt = worktree_dir(&line!().to_string());
+        at_the_spec_gate(&gh, &board, Some(&wt));
         *board.at.borrow_mut() = Some("abc123".into());
         let g = snapshot_of(&gh, &board, 1, 60)
             .unwrap()
@@ -401,7 +412,8 @@ mod tests {
     fn f7_6_a_worktree_off_the_pr_head_is_behind() {
         let gh = FakeGh::new(&["spec", "awaiting-approval"]);
         let board = FakeBoard::default();
-        at_the_spec_gate(&gh, &board, Some("/wt/c1"));
+        let wt = worktree_dir(&line!().to_string());
+        at_the_spec_gate(&gh, &board, Some(&wt));
         *board.at.borrow_mut() = Some("older".into());
         let g = snapshot_of(&gh, &board, 1, 60)
             .unwrap()
@@ -412,13 +424,31 @@ mod tests {
         assert_eq!(g.worktree, "behind");
     }
 
+    #[test]
+    fn f7_2_a_document_the_worktree_does_not_hold_is_not_offered() {
+        let gh = FakeGh::new(&["spec", "awaiting-approval"]);
+        let board = FakeBoard::default();
+        let wt = worktree_dir("gone");
+        std::fs::remove_file(format!("{wt}/docs/specs/d.md")).unwrap();
+        at_the_spec_gate(&gh, &board, Some(&wt));
+        *board.at.borrow_mut() = Some("abc123".into());
+        let g = snapshot_of(&gh, &board, 1, 60)
+            .unwrap()
+            .features
+            .remove(0)
+            .gate
+            .unwrap();
+        assert_eq!(g.doc_path, None);
+    }
+
     // A gh failure on one gate must not cost the whole snapshot.
     #[test]
     fn f7_2_a_pr_gh_cannot_read_leaves_the_gate_without_a_document() {
         let mut gh = FakeGh::new(&["spec", "awaiting-approval"]);
         gh.head = "";
         let board = FakeBoard::default();
-        at_the_spec_gate(&gh, &board, Some("/wt/c1"));
+        let wt = worktree_dir(&line!().to_string());
+        at_the_spec_gate(&gh, &board, Some(&wt));
         let g = snapshot_of(&gh, &board, 1, 60)
             .unwrap()
             .features

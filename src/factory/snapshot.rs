@@ -106,10 +106,24 @@ fn plain_relative(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= MAX_PATH
         && !path.starts_with('/')
+        && !path.starts_with('~')
         && !path.contains('\\')
+        && !path.chars().any(char::is_control)
         && path
             .split('/')
             .all(|p| !p.is_empty() && p != "." && p != "..")
+}
+
+/// Whether `doc` is a file that really lies inside `worktree`: a symlink in a PR
+/// must not lead the file pane out of it, and a file the PR deletes is not there.
+pub(crate) fn doc_in_worktree(worktree: &str, doc: &str) -> bool {
+    let (Ok(root), Ok(file)) = (
+        std::fs::canonicalize(worktree),
+        std::fs::canonicalize(std::path::Path::new(worktree).join(doc)),
+    ) else {
+        return false;
+    };
+    file.starts_with(&root) && file.is_file()
 }
 
 /// Where the card's worktree stands against the PR head (F7.3, F7.6).
@@ -533,6 +547,28 @@ mod tests {
             (g.card.as_deref(), g.worktree.as_str()),
             (Some("new"), "ok")
         );
+    }
+
+    // The file pane follows symlinks, so a document must resolve inside the worktree.
+    #[test]
+    fn f7_2_a_symlinked_document_that_leaves_the_worktree_is_refused() {
+        let root = std::env::temp_dir().join(format!("tabsh-doc-{}", std::process::id()));
+        let wt = root.join("wt");
+        std::fs::create_dir_all(wt.join("docs/specs")).unwrap();
+        std::fs::write(root.join("secret.md"), "secret").unwrap();
+        std::fs::write(wt.join("docs/specs/real.md"), "ok").unwrap();
+        std::os::unix::fs::symlink(root.join("secret.md"), wt.join("docs/specs/link.md")).unwrap();
+        let w = wt.to_str().unwrap();
+        assert!(doc_in_worktree(w, "docs/specs/real.md"));
+        assert!(!doc_in_worktree(w, "docs/specs/link.md"));
+        assert!(!doc_in_worktree(w, "docs/specs/deleted.md"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn f7_2_a_tilde_or_control_character_is_never_a_document_path() {
+        assert_eq!(pick_doc("spec", &files(&["~/specs/a.md"])), None);
+        assert_eq!(pick_doc("spec", &files(&["x\ndocs/specs/a.md"])), None);
     }
 
     // A document path the page would open must be a plain relative one.
