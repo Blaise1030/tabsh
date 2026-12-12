@@ -20,6 +20,7 @@ export const cardOf = (info: SessionInfo): Card => ({
   prError: null,
   cleanupNote: info.cleanup_note ?? null,
   repo: info.repo_root ? repoName(info.repo_root) : null,
+  factoryRepo: info.factory_repo ?? null,
   factoryIssue: info.factory_issue ?? null,
   factoryStage: info.factory_stage ?? null,
 });

@@ -231,3 +231,18 @@ export const prNumber = (url: string | null): number | null => {
   const m = url?.match(/\/pull\/(\d+)$/);
   return m ? Number(m[1]) : null;
 };
+
+/** The cards a factory card made (`tabsh new` from its terminal): the factory's, serving no issue. */
+export const otherCards = (
+  cards: {
+    id: string;
+    name: string;
+    status: string;
+    statusAt: number;
+    factoryRepo: string | null;
+    factoryIssue: number | null;
+  }[],
+): { id: string; name: string; status: string; statusAt: number }[] =>
+  cards
+    .filter((c) => c.factoryRepo !== null && c.factoryIssue === null)
+    .map(({ id, name, status, statusAt }) => ({ id, name, status, statusAt }));

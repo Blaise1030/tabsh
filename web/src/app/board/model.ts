@@ -37,6 +37,8 @@ export interface Card {
   cleanupNote: string | null;
   // A worktree card's repo, by name (its folder is named for the card): null on a plain card.
   repo: string | null;
+  // The repo a factory card belongs to (`owner/name`); null on a manual card.
+  factoryRepo: string | null;
   // The issue a factory card serves; null on a manual card.
   factoryIssue: number | null;
   factoryStage: string | null;
