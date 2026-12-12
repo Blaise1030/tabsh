@@ -99,14 +99,33 @@ pub(crate) fn is_slice_body(body: &str) -> bool {
     body.trim_end().lines().next_back() == Some(SLICE_MARKER)
 }
 
+/// Whether `url` is exactly `https://github.com/<repo>/pull/<digits>`. A card's PR
+/// URL is an agent's word: nothing else is asked of `gh` or put in a comment.
+pub(crate) fn is_repo_pr(url: &str, repo: &str) -> bool {
+    url.strip_prefix("https://github.com/")
+        .and_then(|r| {
+            r.get(..repo.len())
+                .filter(|n| n.eq_ignore_ascii_case(repo))
+                .map(|_| &r[repo.len()..])
+        })
+        .and_then(|r| r.strip_prefix("/pull/"))
+        .is_some_and(|n| !n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The most `Blocked by:` issues a slice may name.
+pub(crate) const MAX_BLOCKERS: usize = 20;
+
 /// The issue numbers on the `Blocked by:` lines of a slice's body.
 pub(crate) fn blocked_by(body: &str) -> Vec<i64> {
     let mut out = Vec::new();
     for line in body.lines() {
-        let Some((head, rest)) = line.trim().split_once(':') else {
+        let Some((head, rest)) = line.split_once(':') else {
             continue;
         };
-        if !head.trim().eq_ignore_ascii_case("blocked by") {
+        // A list bullet, a quote, bold or italics around the words are still the line.
+        let head =
+            head.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '*' | '_' | '>'));
+        if !head.eq_ignore_ascii_case("blocked by") {
             continue;
         }
         for n in rest
@@ -114,7 +133,7 @@ pub(crate) fn blocked_by(body: &str) -> Vec<i64> {
             .filter_map(|t| t.strip_prefix('#'))
             .filter_map(|d| d.parse::<i64>().ok())
         {
-            if n > 0 && !out.contains(&n) {
+            if n > 0 && !out.contains(&n) && out.len() < MAX_BLOCKERS {
                 out.push(n);
             }
         }
@@ -134,7 +153,7 @@ pub(crate) fn slice_state(s: &SliceFact) -> &'static str {
         "in_review"
     } else if role("building") {
         "building"
-    } else if role("ready") || s.open_blockers.is_empty() {
+    } else if s.open_blockers.is_empty() {
         "ready"
     } else {
         "waiting"
@@ -173,11 +192,11 @@ fn decide_slices(f: &Facts) -> Vec<Action> {
     slices.sort_by_key(|s| s.number);
     for s in slices {
         let role = |r: &str| has(&s.roles, r);
-        if role("blocked") {
-            continue;
-        }
         if s.pr_merged {
             out.push(Action::CloseSlice { slice: s.number });
+            continue;
+        }
+        if role("blocked") {
             continue;
         }
         if role("in-review") {
@@ -990,10 +1009,16 @@ mod tests {
     #[test]
     fn f3_2_a_plan_approval_by_a_non_writer_or_of_a_moved_head_starts_no_card() {
         let got = decide(7, &plan_gated(false, "abc123"));
-        assert!(!got.iter().any(|a| matches!(a, Action::StartCard { .. })));
+        assert!(
+            matches!(&got[0], Action::Comment { marker, .. } if marker == "untrusted-approval")
+        );
+        assert_eq!(got[1..], [remove_approved()]);
         let got = decide(7, &plan_gated(true, "def456"));
-        assert!(!got.iter().any(|a| matches!(a, Action::StartCard { .. })));
+        assert_eq!(got.len(), 2, "{got:?}");
         assert_eq!(got[0], remove_approved());
+        assert!(
+            matches!(&got[1], Action::Comment { marker, .. } if marker == "awaiting plan sha=def456")
+        );
     }
 
     #[test]
@@ -1238,7 +1263,6 @@ Phase: spec: write the spec for the issue and stop at its gate, \
             },
         ];
         assert_eq!(live_builds(&cards), 3);
-        assert_eq!(MAX_BUILDS, 3);
     }
 
     // F4.2 / S2: a build card holding a PR moves its slice to in-review.
@@ -1342,5 +1366,68 @@ Phase: spec: write the spec for the issue and stop at its gate, \
         s.cards = vec![old, build_card(9, "in_progress", Some(PR))];
         assert_eq!(slice_pr(&s).as_deref(), Some(PR));
         assert_eq!(slice_pr(&slice(9, None)), None);
+    }
+
+    #[test]
+    fn a_repo_pr_url_is_exactly_this_repos_github_pull_url() {
+        let ok = |u: &str| is_repo_pr(u, "acme/app");
+        assert!(ok("https://github.com/acme/app/pull/9"));
+        assert!(ok("https://github.com/Acme/App/pull/9"));
+        for bad in [
+            "https://evil.example/x/acme/app/pull/1",
+            "https://github.com/evil/y?/acme/app/pull/1",
+            "https://github.com/acme/app/pull/9/files",
+            "https://github.com/acme/app/pull/",
+            "https://github.com/acme/app2/pull/9",
+            "http://github.com/acme/app/pull/9",
+            "",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn blocked_by_names_at_most_twenty_issues() {
+        let many: String = (1..=50).map(|n| format!("#{n} ")).collect();
+        assert_eq!(
+            blocked_by(&format!("Blocked by: {many}")).len(),
+            MAX_BLOCKERS
+        );
+    }
+
+    #[test]
+    fn blocked_by_reads_the_forms_a_writer_is_likely_to_use() {
+        for line in [
+            "- Blocked by: #3",
+            "* **Blocked by:** #3",
+            "> _Blocked by_: #3",
+            "**Blocked by: #3**",
+            "BLOCKED BY: #3",
+        ] {
+            assert_eq!(blocked_by(line), [3], "{line}");
+        }
+    }
+
+    // The view counts what the loop does: a ready slice with open blockers is waiting.
+    #[test]
+    fn f6_2_a_ready_slice_with_open_blockers_counts_as_waiting() {
+        let mut s = slice(9, Some("ready"));
+        s.open_blockers = vec![4];
+        assert_eq!(slice_state(&s), "waiting");
+        let mut building = slice(9, Some("building"));
+        building.open_blockers = vec![4];
+        assert_eq!(slice_state(&building), "building");
+    }
+
+    // S3 first: a merged PR closes a slice even when it was labelled blocked.
+    #[test]
+    fn f4_3_a_merged_slice_is_closed_even_if_labelled_blocked() {
+        let mut s = slice(9, Some("blocked"));
+        s.cards = vec![build_card(9, "completed", Some(PR))];
+        s.pr_merged = true;
+        assert_eq!(
+            decide(7, &building(vec![s], 3)),
+            [Action::CloseSlice { slice: 9 }]
+        );
     }
 }

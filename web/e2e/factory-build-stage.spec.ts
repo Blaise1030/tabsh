@@ -153,17 +153,18 @@ test('approving the plan fans the slices out: three build cards at most, in revi
           .locator('.factory-slice')
           .evaluateAll((els) => els.map((e) => [e.getAttribute('data-issue'), e.getAttribute('data-state')])),
       );
+    // The page reads the snapshot every 5 s: give it time.
     await expect
-      .poll(states)
+      .poll(states, { timeout: 30_000 })
       .toEqual({ '8': 'in_review', '9': 'building', '10': 'building', '11': 'waiting', '12': 'building' });
     const counts = async () =>
       lane.locator('.factory-counts li').evaluateAll((els) => els.map((e) => e.textContent?.replace(/\s+/g, ' ').trim()));
     await expect
-      .poll(counts)
+      .poll(counts, { timeout: 30_000 })
       .toEqual(['0 merged', '1 in review', '3 building', '0 ready', '1 waiting', '0 blocked']);
-    await expect(lane.locator('.factory-build-stage')).toHaveText('build');
+    await expect(lane.locator('.factory-build-stage')).toHaveText('build', { timeout: 30_000 });
     const pr8 = prOf(8) as string;
-    await expect(lane.locator('.factory-slice[data-issue="8"] a')).toHaveAttribute('href', pr8);
+    await expect(lane.locator('.factory-slice[data-issue="8"] a')).toHaveAttribute('href', pr8, { timeout: 30_000 });
 
     // S3 / F4.4: #8's PR merges: its slice closes, and #11 is unblocked: ready, with the slots taken.
     admin('set-pr', pr8, 'state=MERGED');

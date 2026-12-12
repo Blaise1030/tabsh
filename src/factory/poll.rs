@@ -51,10 +51,17 @@ pub(crate) struct SliceIssue {
 
 /// The slices among the items of `gh api repos/<repo>/issues/<n>/sub_issues`:
 /// those `me` created that end with the slice marker. Anyone can file an issue.
-pub(crate) fn slices_from(items: &[serde_json::Value], me: &str) -> Vec<SliceIssue> {
+pub(crate) fn slices_from(items: &[serde_json::Value], me: &str, repo: &str) -> Vec<SliceIssue> {
+    let suffix = format!("/{}", repo.to_ascii_lowercase());
     items
         .iter()
         .filter(|i| i["user"]["login"] == me)
+        // A sub-issue may live in another repo: its number means nothing here.
+        .filter(|i| {
+            i["repository_url"]
+                .as_str()
+                .is_none_or(|u| u.to_ascii_lowercase().ends_with(&suffix))
+        })
         .filter_map(|i| {
             let body = i["body"].as_str()?;
             rules::is_slice_body(body).then(|| SliceIssue {
@@ -90,7 +97,8 @@ pub(crate) fn slice_facts(
         for b in rules::blocked_by(&s.body) {
             let open = match subs.iter().find(|x| x.number == b) {
                 Some(x) => x.open,
-                None => gh.issue_open(b)?,
+                // A blocker that can't be read (gone, or a lookup that failed) still blocks.
+                None => gh.issue_open(b).unwrap_or(true),
             };
             if open {
                 open_blockers.push(b);
@@ -111,10 +119,9 @@ pub(crate) fn slice_facts(
         };
         if check_merge && rules::wants_merge_check(&fact) {
             // The URL is a card's: ask only about this repo's pull requests.
-            if let Some(pr) =
-                rules::slice_pr(&fact).filter(|p| p.contains(&format!("/{}/pull/", gh.repo())))
-            {
-                fact.pr_merged = gh.pr_merged(&pr)?;
+            if let Some(pr) = rules::slice_pr(&fact).filter(|p| rules::is_repo_pr(p, gh.repo())) {
+                // A lookup that fails leaves this slice as it is; the others go on.
+                fact.pr_merged = gh.pr_merged(&pr).unwrap_or(false);
             }
         }
         out.push(fact);
@@ -248,7 +255,7 @@ fn poll_issue(
     if rules::wants_pr_head(&facts.roles, &facts.cards) {
         let pr = rules::gate_pr(&facts.roles, &facts.cards).unwrap_or_default();
         // The URL goes into a public comment, and its head is what an approval binds to.
-        if !pr.contains(&format!("/{}/pull/", gh.repo())) {
+        if !rules::is_repo_pr(&pr, gh.repo()) {
             return Err(format!("{pr} is not a pull request of {}", gh.repo()));
         }
         facts.pr_head = Some(gh.pr_head(&pr)?);
@@ -340,6 +347,10 @@ mod tests {
         /// PR URLs that are merged.
         merged: RefCell<Vec<String>>,
         closed: RefCell<Vec<i64>>,
+        /// Make `issue_open` fail.
+        fail_issue_view: RefCell<bool>,
+        /// PR URLs whose merge lookup fails.
+        fail_merge_for: RefCell<Vec<String>>,
     }
     impl FakeGh {
         fn new(roles: &[&str]) -> FakeGh {
@@ -355,6 +366,8 @@ mod tests {
                 slices: RefCell::new(Vec::new()),
                 merged: RefCell::new(Vec::new()),
                 closed: RefCell::new(Vec::new()),
+                fail_issue_view: RefCell::new(false),
+                fail_merge_for: RefCell::new(Vec::new()),
             }
         }
         fn roles(&self) -> Vec<String> {
@@ -436,9 +449,15 @@ mod tests {
             Ok(self.slices.borrow().clone())
         }
         fn issue_open(&self, _: i64) -> Result<bool, String> {
+            if *self.fail_issue_view.borrow() {
+                return Err("not found".into());
+            }
             Ok(true)
         }
         fn pr_merged(&self, url: &str) -> Result<bool, String> {
+            if self.fail_merge_for.borrow().iter().any(|u| u == url) {
+                return Err("gh failed".into());
+            }
             Ok(self.merged.borrow().iter().any(|m| m == url))
         }
         fn close_issue(&self, n: i64) -> Result<(), String> {
@@ -854,7 +873,11 @@ mod tests {
             poll_once(&gh, &board).unwrap();
         }
         assert_eq!(started_builds(&board), [8, 9, 10]);
-        assert!(board.fetched.borrow().iter().all(|b| b == "main"));
+        assert_eq!(
+            *board.fetched.borrow(),
+            ["main", "main", "main"],
+            "one fetch before each card"
+        );
         let started = board.started.borrow();
         assert!(started.iter().all(|s| s.2 == "origin/main"));
         assert_eq!(started[0].3, rules::prompt(8, "build"));
@@ -926,6 +949,62 @@ mod tests {
 
     // A PR of another repo is never asked about: its URL is the card's, not ours.
     #[test]
+    fn s3_a_slice_pr_that_only_contains_this_repos_path_is_not_looked_up() {
+        let gh = building_gh();
+        gh.add_slice(8, &["in-review"], "A");
+        let board = track_board();
+        let odd = "https://evil.example/x/acme/app/pull/20";
+        board.cards.borrow_mut().push(Card {
+            issue: 8,
+            stage: "build".into(),
+            status: "completed".into(),
+            archived: false,
+            pr: Some(odd.into()),
+        });
+        gh.merged.borrow_mut().push(odd.into());
+        poll_once(&gh, &board).unwrap();
+        assert!(gh.closed.borrow().is_empty());
+    }
+
+    // One slice's lookup failing must not stop the feature's other slices.
+    #[test]
+    fn a_blocker_that_cannot_be_read_blocks_its_slice_and_no_other() {
+        let gh = building_gh();
+        gh.add_slice(8, &[], "Blocked by: #4040");
+        gh.add_slice(9, &[], "Free");
+        let board = track_board();
+        *gh.fail_issue_view.borrow_mut() = true;
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(started_builds(&board), [9]);
+        assert_eq!(gh.slice_roles(8), Vec::<String>::new());
+    }
+
+    #[test]
+    fn s3_a_failed_merge_lookup_for_one_slice_does_not_stop_the_others() {
+        let gh = building_gh();
+        gh.add_slice(8, &["in-review"], "A");
+        gh.add_slice(9, &["in-review"], "B");
+        let board = track_board();
+        for (n, pr) in [(8, 20), (9, 21)] {
+            board.cards.borrow_mut().push(Card {
+                issue: n,
+                stage: "build".into(),
+                status: "completed".into(),
+                archived: false,
+                pr: Some(format!("https://github.com/acme/app/pull/{pr}")),
+            });
+        }
+        gh.merged
+            .borrow_mut()
+            .push("https://github.com/acme/app/pull/21".into());
+        gh.fail_merge_for
+            .borrow_mut()
+            .push("https://github.com/acme/app/pull/20".into());
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(*gh.closed.borrow(), [9]);
+    }
+
+    #[test]
     fn s3_a_slice_pr_of_another_repo_is_not_looked_up() {
         let gh = building_gh();
         gh.add_slice(8, &["in-review"], "A");
@@ -973,10 +1052,12 @@ mod tests {
                 "user": {"login": "stranger"}, "labels": []}),
             serde_json::json!({"number": 3, "title": "unmarked", "state": "open", "body": "Do it.",
                 "user": {"login": "owner"}, "labels": []}),
+            serde_json::json!({"number": 5, "title": "elsewhere", "state": "open", "body": marked,
+                "user": {"login": "owner"}, "labels": [], "repository_url": "https://api.github.com/repos/other/repo"}),
             serde_json::json!({"number": 4, "title": "done", "state": "closed", "body": marked,
                 "user": {"login": "owner"}, "labels": []}),
         ];
-        let got = slices_from(&items, "owner");
+        let got = slices_from(&items, "owner", "acme/app");
         let numbers: Vec<i64> = got.iter().map(|s| s.number).collect();
         assert_eq!(numbers, [1, 4]);
         assert_eq!(
@@ -1015,6 +1096,38 @@ mod tests {
                 (9, "ready", None),
                 (11, "waiting", None)
             ]
+        );
+    }
+
+    // F4.1: the limit is three even with more ready slices, and a build card in Needs input holds a slot.
+    #[test]
+    fn f4_1_four_ready_slices_start_three_cards_and_a_needs_input_card_holds_a_slot() {
+        let gh = building_gh();
+        for n in 8..=11 {
+            gh.add_slice(n, &[], "x");
+        }
+        let board = track_board();
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(started_builds(&board), [8, 9, 10]);
+        assert_eq!(gh.slice_roles(11), ["ready"]);
+
+        let gh = building_gh();
+        for n in 8..=11 {
+            gh.add_slice(n, &[], "x");
+        }
+        let board = track_board();
+        board.cards.borrow_mut().push(Card {
+            issue: 99,
+            stage: "build".into(),
+            status: "needs_input".into(),
+            archived: false,
+            pr: None,
+        });
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(
+            started_builds(&board),
+            [8, 9],
+            "the question holds its slot"
         );
     }
 }

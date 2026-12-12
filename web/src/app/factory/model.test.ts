@@ -282,3 +282,12 @@ test('F6.5: the stage reads in review when every open slice is in review, else b
   assert.equal(stage([slice(8, 'merged')]), 'build', 'every slice merged is not in review');
   assert.equal(buildLanes(snap([feature()]), [])[0].buildStage, null, 'a feature not building has none');
 });
+
+test('F6.2: only a pull request URL gets a number, so the lane links nothing else', () => {
+  const f = building([slice(9, 'in_review', 'https://github.com/acme/app/issues/20'), slice(10, 'in_review', PR)]);
+  const [lane] = buildLanes(snap([f]), []);
+  assert.deepEqual(
+    lane.slices.map((s) => s.prNumber),
+    [null, 20],
+  );
+});

@@ -341,7 +341,7 @@ impl Gh for RealGh<'_> {
         let pages = json(&gh(&["api", &path, "--paginate", "--slurp"])?)?;
         // Anyone can file an issue: only the loop's own login makes slices.
         let me = gh(&["api", "user", "--jq", ".login"])?;
-        Ok(slices_from(&flatten(pages), me.trim()))
+        Ok(slices_from(&flatten(pages), me.trim(), self.repo))
     }
     fn issue_open(&self, issue: i64) -> Result<bool, String> {
         let n = issue.to_string();
