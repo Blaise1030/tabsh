@@ -32,23 +32,51 @@ struct Listed {
     cut: bool,
 }
 
-/// F1.1: the repos the signed-in account can push to.
+/// F1.1: the repos the signed-in account can push to: one `gh api` call per
+/// page of 100, each under its own time limit, up to [`MAX_LISTED`]; one more
+/// page says whether the list was cut.
 async fn github_repos(
     credential: Option<Extension<Credential>>,
     headers: HeaderMap,
 ) -> Result<Json<Listed>, Refusal> {
     page_only(credential.as_ref(), &headers)?;
-    let out = gh_write(vec![
+    let mut pages = vec![];
+    let mut more = false;
+    for page in 1..=PAGES + 1 {
+        let out = gh_write(page_args(page))
+            .await
+            .map_err(|msg| (StatusCode::BAD_GATEWAY, msg))?;
+        let got = json(&out).map_err(|msg| (StatusCode::BAD_GATEWAY, msg))?;
+        let len = got.as_array().map_or(0, Vec::len);
+        if page > PAGES {
+            more = len > 0;
+            break;
+        }
+        pages.push(got);
+        if len < PER_PAGE {
+            break;
+        }
+    }
+    let (repos, cut) = pushable(serde_json::Value::Array(pages));
+    Ok(Json(Listed {
+        repos,
+        cut: cut || more,
+    }))
+}
+
+/// Repos per page of `user/repos`, GitHub's most.
+const PER_PAGE: usize = 100;
+/// The pages that hold [`MAX_LISTED`] repos.
+const PAGES: usize = MAX_LISTED / PER_PAGE;
+
+/// `gh api user/repos?…&page=<page>`: one page of the account's repos.
+fn page_args(page: usize) -> Vec<String> {
+    vec![
         "api".to_owned(),
-        "--paginate".to_owned(),
-        "--slurp".to_owned(),
-        "user/repos?affiliation=owner,collaborator,organization_member&per_page=100".to_owned(),
-    ])
-    .await
-    .map_err(|msg| (StatusCode::BAD_GATEWAY, msg))?;
-    let pages = json(&out).map_err(|msg| (StatusCode::BAD_GATEWAY, msg))?;
-    let (repos, cut) = pushable(pages);
-    Ok(Json(Listed { repos, cut }))
+        format!(
+            "user/repos?affiliation=owner,collaborator,organization_member&per_page={PER_PAGE}&page={page}"
+        ),
+    ]
 }
 
 #[derive(Deserialize)]
@@ -245,7 +273,7 @@ pub(crate) struct GithubRepo {
     pub(crate) private: bool,
 }
 
-/// The repos `gh api --paginate --slurp user/repos` lists that the account can
+/// The repos in `pages` (each one `gh api user/repos` page) that the account can
 /// push to, by name, at most [`MAX_LISTED`]; and whether the list was cut (F1.1).
 pub(crate) fn pushable(pages: serde_json::Value) -> (Vec<GithubRepo>, bool) {
     let mut repos: Vec<GithubRepo> = flatten(pages)
@@ -381,14 +409,34 @@ mod tests {
         }
     }
 
-    // F1.1: the route lists the pushable repos from one fixed-argv `gh api --paginate --slurp user/repos`.
+    /// A `gh` whose `user/repos` pages 1 to `full` hold 100 pushable repos each, and later pages none.
+    fn full_pages(full: usize) -> FakeGh {
+        FakeGh::with(
+            false,
+            "",
+            &format!(
+                r#"n=${{2##*page=}}; o="$(dirname "$0")/out"; if [ "$n" -le {full} ]; then {{ printf '['; i=0; while [ $i -lt 100 ]; do [ $i -gt 0 ] && printf ','; printf '{{"full_name":"acme/p%02dr%03d","private":false,"permissions":{{"push":true}}}}' $n $i; i=$((i+1)); done; printf ']'; }} > "$o"; else echo '[]' > "$o"; fi"#
+            ),
+        )
+    }
+
+    fn page_arg(page: usize) -> Vec<String> {
+        vec![
+            "api".to_owned(),
+            format!(
+                "user/repos?affiliation=owner,collaborator,organization_member&per_page=100&page={page}"
+            ),
+        ]
+    }
+
+    // F1.1: the route lists the pushable repos; a page short of 100 is the last, so one call here.
     #[tokio::test]
     async fn f1_1_the_route_lists_the_account_s_pushable_repos() {
-        let pages = serde_json::json!([[
+        let page = serde_json::json!([
             entry("acme/app", true, true),
             entry("acme/ro", false, false)
-        ]]);
-        let gh = FakeGh::printing(false, &pages.to_string());
+        ]);
+        let gh = FakeGh::printing(false, &page.to_string());
         let st = test_state();
         let (code, body) = read(&st, "/api/factory/github-repos", "t0k3n", Some(OWN), "").await;
         assert_eq!(code, StatusCode::OK, "{body}");
@@ -396,30 +444,31 @@ mod tests {
             body,
             serde_json::json!({"repos": [{"repo": "acme/app", "private": true}], "cut": false})
         );
-        assert_eq!(
-            gh.argv(),
-            [vec![
-                "api".to_owned(),
-                "--paginate".to_owned(),
-                "--slurp".to_owned(),
-                "user/repos?affiliation=owner,collaborator,organization_member&per_page=100"
-                    .to_owned(),
-            ]]
-        );
+        assert_eq!(gh.argv(), [page_arg(1)]);
     }
 
-    // F1.1: past 1000 the route says the list was cut.
+    // F1.1: past 1000 the route stops and says the list was cut: ten pages of 100, and an eleventh that is not empty.
     #[tokio::test]
     async fn f1_1_the_route_says_when_the_list_was_cut() {
-        let page: Vec<serde_json::Value> = (0..1001)
-            .map(|i| entry(&format!("acme/r{i:04}"), false, true))
-            .collect();
-        let _gh = FakeGh::printing(false, &serde_json::json!([page]).to_string());
+        let gh = full_pages(12);
         let st = test_state();
         let (code, body) = read(&st, "/api/factory/github-repos", "t0k3n", Some(OWN), "").await;
-        assert_eq!(code, StatusCode::OK);
+        assert_eq!(code, StatusCode::OK, "{body}");
         assert_eq!(body["cut"], true);
         assert_eq!(body["repos"].as_array().unwrap().len(), 1000);
+        assert_eq!(gh.argv(), (1..=11).map(page_arg).collect::<Vec<_>>());
+    }
+
+    // F1.1: exactly 1000 repos is not cut.
+    #[tokio::test]
+    async fn f1_1_exactly_1000_repos_is_not_cut() {
+        let gh = full_pages(10);
+        let st = test_state();
+        let (code, body) = read(&st, "/api/factory/github-repos", "t0k3n", Some(OWN), "").await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        assert_eq!(body["cut"], false);
+        assert_eq!(body["repos"].as_array().unwrap().len(), 1000);
+        assert_eq!(gh.calls().len(), 11);
     }
 
     // F1.3: the route answers the labels the repo lacks, from one fixed-argv `gh label list`.
@@ -679,7 +728,7 @@ mod tests {
                     .collect(),
             )
         };
-        // As `gh --paginate --slurp` answers: pages of 100.
+        // Pages of 100, as `gh api user/repos` answers them.
         let pages: Vec<serde_json::Value> = (0..11)
             .map(|p| {
                 serde_json::Value::Array(

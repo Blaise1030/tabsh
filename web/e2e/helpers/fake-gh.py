@@ -18,7 +18,7 @@ GitHub, as `gh` would, and records every call in `log`:
   pr view [--json F] [--jq .X] -- URL   a PR (or by branch name)
   pr list                               PRs
   pr create --head B ...                prints a new PR's URL
-  api user/repos --paginate --slurp     the account's repos (set-user-repos), as one page
+  api user/repos?…&per_page=P&page=N   page N of the account's repos (set-user-repos)
   repo clone OWNER/NAME DIR             a `git clone` of FAKE_GH_REMOTES/OWNER/NAME.git
 
 One world (labels, issues, PRs) per repo. With FAKE_GH_REPO set, every call is
@@ -349,7 +349,9 @@ def run(st, args):
             out({"login": st["login"]}, args)
             return 0
         if path.split("?")[0] == "user/repos":
-            print(json.dumps(wrap(st.get("user_repos", []))))
+            q = dict(kv.split("=", 1) for kv in path.split("?", 1)[1].split("&")) if "?" in path else {}
+            page, per = int(q.get("page", "1")), int(q.get("per_page", "30"))
+            print(json.dumps(wrap(st.get("user_repos", [])[(page - 1) * per:page * per])))
             return 0
         if rest[0] == "issues" and rest[2:] == ["events"]:
             print(json.dumps(wrap(w["issues"][rest[1]]["events"])))
