@@ -26,7 +26,7 @@ import { current, onSaved, saveSetting } from '../settings/settings.ts';
 import { icons } from '../ui/icons.tsx';
 import { detachError, detaching, detachPr } from './detach-pr.ts';
 import type { Section } from './diffs.tsx';
-import { mergeError, mergePr, mergingPr } from './merge-pr.ts';
+import { clickMerge, disarmMerge, mergeArmed, mergeError, mergingPr } from './merge-pr.ts';
 import {
   allOpen,
   BACK_LABEL,
@@ -42,7 +42,7 @@ import {
   diffToggleLabel,
   fileOpen,
   isViewed,
-  mergeLabel,
+  mergeStep,
   NO_PRS_HINT,
   openLabel,
   type PrChanges,
@@ -553,11 +553,29 @@ function PrSummary(props: { pr: CardPr }): JSX.Element {
   );
 }
 
-// A link showing GitHub's mark (an outline icon button, named by `openLabel`) that opens the PR in a new tab, and its trash button ("Detach pull request #<number>"),
+// A primary Merge button for an open PR (it asks first: "Confirm ?"), a link showing GitHub's mark (an outline icon button, named by `openLabel`) that opens the PR in a new tab, and its trash button ("Detach pull request #<number>"),
 // which takes it off the card only.
 function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
   return (
     <>
+      <Show when={canMerge(props.pr)}>
+        {(_) => {
+          const step = () => mergeStep(mergeArmed(props.session.id, props.pr.url), props.pr);
+          return (
+            <Button
+              size="xs"
+              class="pr-merge"
+              aria-label={step().label}
+              title={step().label}
+              disabled={mergingPr(props.session.id, props.pr.url)}
+              onClick={() => clickMerge(props.session, props.pr.url, props.pr.number)}
+              onBlur={() => disarmMerge(props.session.id, props.pr.url)}
+            >
+              {step().text}
+            </Button>
+          );
+        }}
+      </Show>
       <a
         class={cn(buttonVariants({ variant: 'outline', size: 'icon-xs' }), 'pr-link')}
         aria-label={openLabel(props.pr)}
@@ -568,19 +586,6 @@ function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
       >
         {icons.github()}
       </a>
-      <Show when={canMerge(props.pr)}>
-        <Button
-          variant="outline"
-          size="icon-xs"
-          class="pr-merge"
-          aria-label={mergeLabel(props.pr)}
-          title={mergeLabel(props.pr)}
-          disabled={mergingPr(props.session.id, props.pr.url)}
-          onClick={() => void mergePr(props.session, props.pr.url, props.pr.number)}
-        >
-          {icons.gitMerge()}
-        </Button>
-      </Show>
       <Button
         variant="outline"
         size="icon-xs"

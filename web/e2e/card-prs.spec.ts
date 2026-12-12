@@ -517,7 +517,7 @@ const LIGHT_TEXT: Record<PrState, Rgb> = {
 // #381 F1, F2: in the built-in dark themes and Nord, every badge's text reads at
 // 4.5:1 or more on the background it is drawn on; in a light theme too, and in
 // the colour it had before.
-test("an open PR's Merge button merges it, shows gh's refusal, and is gone once merged (#446)", async ({ page }) => {
+test("an open PR's Merge button asks to confirm, then merges it, shows gh's refusal, and is gone once merged (#446)", async ({ page }) => {
   test.setTimeout(60_000);
   const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-plain-')));
@@ -538,17 +538,35 @@ test("an open PR's Merge button merges it, shows gh's refusal, and is gone once 
     await target.click();
     await openInPanel(page, 'Pull requests');
     const body = page.locator('#pr');
-    const merge = body.getByRole('button', { name: 'Merge pull request #7', exact: true });
+    const merge = body.locator('.pr-merge');
+    await expect(merge).toHaveText('Merge');
+    // It sits on the title's row, as a text button.
+    const title = await boxOf(body.locator('.pr-title'));
+    const button = await boxOf(merge);
+    expect(button.y, 'Merge on the title row').toBeLessThan(bottom(title));
+    expect(bottom(button), 'Merge on the title row').toBeGreaterThan(title.y);
 
-    // gh refuses: its message shows and the PR stays open, Merge still there.
+    // The first click only asks: the button reads "Confirm ?" and gh is not asked to merge.
     writeFileSync(path.join(ghDir, 'refuse'), '');
     await merge.click();
+    await expect(merge).toHaveText('Confirm ?');
+    await expect(body.locator('.pr-merge-error')).toHaveCount(0);
+
+    // Leaving the button disarms it: a later click asks again rather than merging.
+    await body.locator('.pr-branch, .pr-title').first().click();
+    await expect(merge).toHaveText('Merge');
+    await expect(body.locator('.pr-merge-error')).toHaveCount(0);
+
+    // Confirmed while gh refuses: its message shows and the PR stays open, Merge still there.
+    await merge.click();
+    await merge.click();
     await expect(body.locator('.pr-merge-error')).toContainText('#7: Pull request is not mergeable');
-    await expect(merge).toBeVisible();
+    await expect(merge).toHaveText('Merge');
     await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'open');
 
-    // gh agrees: the row and the board badge turn merged, and Merge goes.
+    // Confirmed once gh agrees: the row and the board badge turn merged, and Merge goes.
     rmSync(path.join(ghDir, 'refuse'));
+    await merge.click();
     await merge.click();
     await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'merged');
     await expect(merge).toHaveCount(0);
@@ -1300,10 +1318,14 @@ async function expectTwoLines(
     expect(bottom(link), `${where}: GitHub on the title's first line`).toBeGreaterThan(first.y);
   }
   const chevron = row.locator('.pr-chevron');
-  // The row draws no icon but GitHub's, the trash's, the merge icon of an open PR (#446) and,
-  // when it has one, the chevron.
-  const merges = await row.locator('.pr-merge').count();
-  await expect(row.locator('svg'), `${where}: icons`).toHaveCount(2 + merges + (opts.chevron ? 1 : 0));
+  // The row draws no icon but GitHub's, the trash's and, when it has one, the chevron. An open
+  // PR's Merge (#446) is a text button on the title's line, before the link.
+  await expect(row.locator('svg'), `${where}: icons`).toHaveCount(opts.chevron ? 3 : 2);
+  for (const merge of await row.locator('.pr-merge').all()) {
+    const m = await boxOf(merge);
+    expect(m.x + m.width, `${where}: Merge before GitHub`).toBeLessThanOrEqual(link.x);
+    expect(Math.abs(mid(m) - mid(link)), `${where}: Merge on the buttons' line`).toBeLessThan(2);
+  }
   if (opts.chevron) {
     const c = await boxOf(chevron);
     expect(c.x, `${where}: chevron after Detach`).toBeGreaterThanOrEqual(right(trash));
@@ -1399,7 +1421,7 @@ test('a PR row: state and number on line 1, the title with GitHub and Detach bes
     }
     // C4: #8's line 2 holds only the two buttons (and the chevron): no text but line 1's.
     await expect(row(8).locator('.pr-title')).toHaveCount(0);
-    await expect(row(8)).toHaveText(/^\s*Open\s*#8\s*$/);
+    await expect(row(8)).toHaveText(/^\s*Open\s*#8\s*(Merge)?\s*$/);
     // C2: every row's link and trash are outside its button.
     for (const n of [7, 8, 9, 10, 11]) await expect(item(n).locator('a, button')).toHaveCount(0);
     // C5: #9's title wraps, and stays left of the buttons.

@@ -24,9 +24,9 @@ import {
   isWorktree,
   itemKey,
   menuEntries,
-  mergeLabel,
   mergeNotice,
   mergePath,
+  mergeStep,
   NO_PRS_HINT,
   openLabel,
   panelItems,
@@ -592,7 +592,6 @@ test('#446: only an open PR can be merged, and the button and path are named for
   assert.equal(canMerge({ state: 'open' }), true);
   assert.equal(canMerge({ state: 'merged' }), false);
   assert.equal(canMerge({ state: 'closed' }), false);
-  assert.equal(mergeLabel({ number: 7 }), 'Merge pull request #7');
   assert.equal(
     mergePath('c1', 'https://github.com/o/r/pull/7'),
     '/c1/prs/merge?url=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F7',
@@ -607,4 +606,17 @@ test('#446: a merge that leaves the PR open says so; a merged or detached one sa
   assert.equal(mergeNotice([pr(8, 'open')], url), null, 'detached meanwhile');
   assert.match(mergeNotice([pr(7, 'open')], url) ?? '', /^#7: /);
   assert.match(mergeNotice([pr(7, 'open')], url) ?? '', /GitHub hasn't reported it merged/);
+});
+
+test('#446: Merge asks first: the first click arms it as "Confirm ?", the second merges', () => {
+  assert.deepEqual(mergeStep(false, { number: 7 }), {
+    text: 'Merge',
+    label: 'Merge pull request #7',
+    click: 'arm',
+  });
+  assert.deepEqual(mergeStep(true, { number: 7 }), {
+    text: 'Confirm ?',
+    label: 'Confirm merging pull request #7',
+    click: 'merge',
+  });
 });

@@ -57,7 +57,17 @@ export function mergeNotice(
   if (pr.state !== 'open') return null;
   return `#${pr.number}: merge requested, but GitHub hasn't reported it merged yet`;
 }
-export const mergeLabel = (pr: { number: number }): string => `Merge pull request #${pr.number}`;
+// The Merge button asks before it merges: the first click arms it (text "Confirm ?"), the second
+// merges. `armed` is whether the first click was made; `label` is the accessible name, which starts
+// with the visible text.
+export function mergeStep(
+  armed: boolean,
+  pr: { number: number },
+): { text: string; label: string; click: 'arm' | 'merge' } {
+  return armed
+    ? { text: 'Confirm ?', label: `Confirm merging pull request #${pr.number}`, click: 'merge' }
+    : { text: 'Merge', label: `Merge pull request #${pr.number}`, click: 'arm' };
+}
 
 // The daemon path (under /api/sessions) that merges the PR card `id` holds at `url`.
 export const mergePath = (id: string, url: string): string => `/${id}/prs/merge?url=${encodeURIComponent(url)}`;
