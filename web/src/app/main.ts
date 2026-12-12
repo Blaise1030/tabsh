@@ -10,11 +10,13 @@ import { initBoard, openTerminalOnPhone } from './board/view.tsx';
 import { deliverAgentText, focusAgentSurface } from './chat/deliver.ts';
 import { daemonFetch, waitForDaemon } from './daemon/client.ts';
 import { DAEMON, MIXED_BLOCKED } from './daemon/config.ts';
+import { PAGE } from './daemon/page.ts';
 import { keepsTokenInAddress, localAppUrl } from './daemon/parse.ts';
 import { adoptToken, getToken } from './daemon/token.ts';
 import { initExplorer } from './explorer/explorer.ts';
 import { initFactory } from './factory/state.ts';
 import { initFilePane, loadedPane } from './files/open.tsx';
+import { PAGE_PATHS } from './nav/page.ts';
 import { startRouter } from './nav/router.ts';
 import { initPalette } from './palette/init.ts';
 import { initPanel, openPrTab, restorePanel } from './panel/panel.tsx';
@@ -63,7 +65,7 @@ if (location.hash && !keepsTokenInAddress(location.hostname))
 // A link with the token comes from a running daemon (it opens one at
 // startup), so it's safe to go straight to its copy, token in the fragment. Without one the
 // daemon may be down, and the gate explains how to start it.
-if (MIXED_BLOCKED && launched) location.replace(localAppUrl(DAEMON, getToken()));
+if (MIXED_BLOCKED && launched) location.replace(localAppUrl(DAEMON, getToken(), PAGE_PATHS[PAGE]));
 initPwa();
 
 // What the file pane needs from the rest of the page.
@@ -174,7 +176,9 @@ createRoot(() => {
     await sync().catch(console.error);
     initBoardEvents();
     initFactory();
-    if (!store.sessions.length) await newSession().catch(console.error);
+    // The board page opens a first terminal when it has none. The Factory page
+    // (F14) lists the factory's cards and makes none.
+    if (PAGE === 'board' && !store.sessions.length) await newSession().catch(console.error);
     const tab = (store.sessions.find((s) => s.id === activeId) ?? store.sessions[0])?.id ?? null;
     await startRouter({
       tab,
