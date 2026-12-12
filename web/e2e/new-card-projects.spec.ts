@@ -234,6 +234,9 @@ test('project picker: no X, actions above the projects, tight edge padding', asy
     expect(search!.x - box!.x).toBeLessThanOrEqual(8);
     expect(search!.y - box!.y).toBeLessThanOrEqual(8);
 
+    // Footer hints render their keys with the Kbd component.
+    await expect(dialog.locator('kbd[data-slot="kbd"]')).toHaveText(['↑', '↓', 'Enter', 'Esc']);
+
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   } finally {
