@@ -14,6 +14,7 @@ pub(crate) mod repos;
 pub(crate) mod request;
 pub(crate) mod rules;
 pub(crate) mod snapshot;
+pub(crate) mod supervisor;
 pub(crate) mod wait;
 
 /// The stages a factory card can serve, in order.
