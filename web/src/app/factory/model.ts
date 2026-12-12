@@ -214,7 +214,10 @@ export const laneId = (repo: string, issue: number): string => `factory-lane-${r
 const RAIL = ['you', 'blocked', 'a card', 'a slice'];
 /** What needs the developer first: waiting on you, then blocked, then the rest, each by issue. */
 export const railOrder = (lanes: Lane[]): Lane[] =>
-  [...lanes].sort((a, b) => RAIL.indexOf(a.waitingOn) - RAIL.indexOf(b.waitingOn) || a.issue - b.issue);
+  [...lanes].sort(
+    (a, b) =>
+      RAIL.indexOf(a.waitingOn) - RAIL.indexOf(b.waitingOn) || a.issue - b.issue || a.repo.localeCompare(b.repo),
+  );
 
 /** A snapshot is stale once it is older than 3 poll intervals. */
 export const pollState = (s: Snapshot | null, now: number): PollState =>

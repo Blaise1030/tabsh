@@ -405,3 +405,11 @@ test('F9.4: factory cards carry their repo, and a card with an issue but no repo
     [['a', 'acme/web']],
   );
 });
+
+test("F9.1: the rail keeps one repo's items together when two repos have the same issue number", () => {
+  const lanes = buildAllLanes([web(), api({ features: [feature({ issue: 7 })] })], []);
+  assert.deepEqual(
+    railOrder(lanes).map((l) => l.repo),
+    ['acme/api', 'acme/web'],
+  );
+});

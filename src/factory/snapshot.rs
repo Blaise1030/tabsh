@@ -598,10 +598,17 @@ mod tests {
         );
     }
 
-    // F9.2: 256 KB a repo.
-    #[test]
-    fn f9_2_a_snapshot_may_hold_256_kb() {
-        assert_eq!(MAX_BODY_BYTES, 256 * 1024);
+    // F9.2: 256 KB a repo: a body just past it is refused before it is read, one just under it is read.
+    #[tokio::test]
+    async fn f9_2_a_body_past_256_kb_is_413_and_one_under_it_is_read() {
+        let st = test_state();
+        let over = vec![b' '; 256 * 1024 + 1];
+        let (code, _) = call(&st, Method::PUT, "/api/factory/snapshot", over).await;
+        assert_eq!(code, StatusCode::PAYLOAD_TOO_LARGE);
+        // Under the limit it reaches the parser: not a 413 (here a 400 for the empty body).
+        let under = vec![b' '; 256 * 1024 - 1];
+        let (code, _) = call(&st, Method::PUT, "/api/factory/snapshot", under).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
