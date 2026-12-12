@@ -131,6 +131,7 @@ mod tests {
             (Method::POST, "/api/sessions/x/pr"),
             (Method::POST, "/api/sessions/x/prs"),
             (Method::DELETE, "/api/sessions/x/prs?url=a"),
+            (Method::POST, "/api/sessions/x/prs/merge?url=a"),
             (Method::GET, "/api/sessions/x/changes"),
             (Method::GET, "/api/remote"),
             (Method::PUT, "/api/remote"),

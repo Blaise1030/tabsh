@@ -43,6 +43,35 @@ export const openLabel = (pr: { number: number }): string => `Open pull request 
 // The daemon path (under /api/sessions) that detaches `url` from card `id`.
 export const detachPath = (id: string, url: string): string => `/${id}/prs?url=${encodeURIComponent(url)}`;
 
+// Only an open PR can be merged: merged and closed rows show no Merge button.
+export const canMerge = (pr: { state: string }): boolean => pr.state === 'open';
+// What to tell the user when the daemon accepted a merge but the card's PR is still open (auto-merge,
+// a merge queue, or a view that failed after: the poll catches up). Null when it shows merged, or the
+// card no longer holds it.
+export function mergeNotice(
+  prs: readonly { url: string; number: number; state: string }[],
+  url: string,
+): string | null {
+  const pr = prs.find((p) => p.url === url);
+  if (!pr) return null;
+  if (pr.state !== 'open') return null;
+  return `#${pr.number}: merge requested, but GitHub hasn't reported it merged yet`;
+}
+// The Merge button asks before it merges: the first click arms it (text "Confirm ?"), the second
+// merges. `armed` is whether the first click was made; `label` is the accessible name, which starts
+// with the visible text.
+export function mergeStep(
+  armed: boolean,
+  pr: { number: number },
+): { text: string; label: string; click: 'arm' | 'merge' } {
+  return armed
+    ? { text: 'Confirm ?', label: `Confirm merging pull request #${pr.number}`, click: 'merge' }
+    : { text: 'Merge', label: `Merge pull request #${pr.number}`, click: 'arm' };
+}
+
+// The daemon path (under /api/sessions) that merges the PR card `id` holds at `url`.
+export const mergePath = (id: string, url: string): string => `/${id}/prs/merge?url=${encodeURIComponent(url)}`;
+
 // A card with no branch previews each PR it holds from `gh pr diff`, under its row
 // (#388); a worktree card lists its own branch's changes instead.
 export const previewsPrs = (branch: string | null | undefined): boolean => !isWorktree(branch);

@@ -26,12 +26,14 @@ import { current, onSaved, saveSetting } from '../settings/settings.ts';
 import { icons } from '../ui/icons.tsx';
 import { detachError, detaching, detachPr } from './detach-pr.ts';
 import type { Section } from './diffs.tsx';
+import { clickMerge, disarmMerge, mergeArmed, mergeError, mergingPr } from './merge-pr.ts';
 import {
   allOpen,
   BACK_LABEL,
   BRANCH_LIST,
   type ChangedFile,
   type Changes,
+  canMerge,
   changeFile,
   changeNote,
   detachLabel,
@@ -40,6 +42,7 @@ import {
   diffToggleLabel,
   fileOpen,
   isViewed,
+  mergeStep,
   NO_PRS_HINT,
   openLabel,
   type PrChanges,
@@ -550,11 +553,29 @@ function PrSummary(props: { pr: CardPr }): JSX.Element {
   );
 }
 
-// A link showing GitHub's mark (an outline icon button, named by `openLabel`) that opens the PR in a new tab, and its trash button ("Detach pull request #<number>"),
+// A primary Merge button for an open PR (it asks first: "Confirm ?"), a link showing GitHub's mark (an outline icon button, named by `openLabel`) that opens the PR in a new tab, and its trash button ("Detach pull request #<number>"),
 // which takes it off the card only.
 function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
   return (
     <>
+      <Show when={canMerge(props.pr)}>
+        {(_) => {
+          const step = () => mergeStep(mergeArmed(props.session.id, props.pr.url), props.pr);
+          return (
+            <Button
+              size="xs"
+              class="pr-merge"
+              aria-label={step().label}
+              title={step().label}
+              disabled={mergingPr(props.session.id, props.pr.url)}
+              onClick={() => clickMerge(props.session, props.pr.url, props.pr.number)}
+              onBlur={() => disarmMerge(props.session.id, props.pr.url)}
+            >
+              {step().text}
+            </Button>
+          );
+        }}
+      </Show>
       <a
         class={cn(buttonVariants({ variant: 'outline', size: 'icon-xs' }), 'pr-link')}
         aria-label={openLabel(props.pr)}
@@ -752,6 +773,17 @@ function CardContent(props: { session: Session }): JSX.Element {
             </ul>
           </Show>
         </Show>
+        <For each={card().prs} keyed={byUrl}>
+          {(pr) => (
+            <Show when={mergeError(props.session.id, pr().url)}>
+              {(err) => (
+                <p role="alert" class="pr-merge-error m-0 wrap-anywhere text-destructive text-xs">
+                  {err()}
+                </p>
+              )}
+            </Show>
+          )}
+        </For>
         <Show when={detachError(props.session.id)}>
           {(err) => (
             <p role="alert" class="pr-detach-error m-0 wrap-anywhere text-destructive text-xs">
