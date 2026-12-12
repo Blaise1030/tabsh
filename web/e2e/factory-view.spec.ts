@@ -216,9 +216,9 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
       expect(arrow!.x, `arrow ${i} is right of card ${i}`).toBeGreaterThanOrEqual(a!.x + a!.width - 1);
       expect(arrow!.x + arrow!.width, `arrow ${i} is left of card ${i + 1}`).toBeLessThanOrEqual(b!.x + 1);
     }
-    // One big canvas: the rail floats on it, the lanes sit on it, on a dotted ground; nodes lift off it.
+    // One big canvas: the sidebar (holding the rail) floats on it, the lanes sit on it, on a dotted ground; nodes lift off it.
     const canvas = page.locator('#factory-canvas');
-    await expect(canvas.locator('#factory-rail')).toHaveCount(1);
+    await expect(canvas.locator('#factory-sidebar #factory-rail')).toHaveCount(1);
     await expect(canvas.locator('#factory-lanes .factory-lane')).toHaveCount(2);
     await expect(canvas).not.toHaveCSS('background-image', 'none');
     await expect(nodes.first()).not.toHaveCSS('box-shadow', 'none');
@@ -234,7 +234,7 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
     await expect(arrows.locator('.factory-edge-line')).toHaveCount(4);
     expect(await arrows.evaluateAll((els) => els.map((e) => e.getAttribute('data-state')))).toEqual(['done', 'current', 'todo', 'todo']);
     // No borders between the header, the rail, the canvas and the lanes: spacing and tones do it.
-    for (const sel of ['#factory > header', '#factory-canvas', '#factory-rail', '#factory-lanes', '#factory .factory-lane', '#factory .factory-node']) {
+    for (const sel of ['#factory > header', '#factory-canvas', '#factory-sidebar', '#factory-rail', '#factory-lanes', '#factory .factory-lane', '#factory .factory-node']) {
       const widths = await page.locator(sel).first().evaluate((el) => {
         const c = getComputedStyle(el);
         return [c.borderTopWidth, c.borderRightWidth, c.borderBottomWidth, c.borderLeftWidth];
@@ -245,11 +245,11 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
     const rows = page.locator('#factory-rail .factory-rail-row');
     await expect(rows).toHaveText([/#7 Add dark mode\s*Waits on you/, /#3 Older and idle\s*Waits on a card/]);
     expect(((await page.locator('#factory-rail').boundingBox())?.x ?? 1) < ((await page.locator('#factory-lanes').boundingBox())?.x ?? 0)).toBe(true);
-    // The rail is a foldable panel on a tone of its own (not the nodes'): its heading folds the list away and back.
+    // The rail folds, in a sidebar on a tone of its own (not the nodes'): its heading folds the list away and back.
     const fold = page.getByRole('button', { name: 'Needs you first' });
     await expect(fold).toHaveAttribute('aria-expanded', 'true');
     const tone = (sel: string) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(await tone('#factory-rail')).not.toBe(await tone('#factory .factory-node'));
+    expect(await tone('#factory-sidebar')).not.toBe(await tone('#factory .factory-node'));
     await fold.click();
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
     await expect(rows.first()).toBeHidden();

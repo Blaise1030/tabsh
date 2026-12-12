@@ -121,10 +121,11 @@ mod tests {
     /// The editor (CodeMirror, marked) loads on the first Cmd-click, and the
     /// explorer's tree library when the sidebar first opens, not with the
     /// page: nothing the entry script imports statically may contain them.
-    /// Nor the chat, the palette, New card, the tour, the card menu or the Pull
-    /// request tab's diff view, each loaded on first use (#271).
+    /// Nor the chat, the palette, New card, the tour, the card menu, the Pull
+    /// request tab's diff view or the Factory's New request, each loaded on
+    /// first use (#271).
     /// A string only each lazy surface's own code holds, and the surface.
-    const LAZY: [(&str, &str); 6] = [
+    const LAZY: [(&str, &str); 7] = [
         ("message-scroller", "the chat"),
         ("palette-input", "the palette"),
         ("new-card-folders", "New card"),
@@ -132,6 +133,7 @@ mod tests {
         ("drawer-move", "the card menu"),
         // The library's own element name: it can't be imported without holding this.
         ("diffs-container", "the Pull request tab's diff view"),
+        ("factory-request-form", "the Factory's New request"),
     ];
 
     #[test]

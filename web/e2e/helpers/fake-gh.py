@@ -11,6 +11,8 @@ GitHub, as `gh` would, and records every call in `log`:
   api repos/R/issues/N/events           labeled/unlabeled events, with actors
   api repos/R/issues/N/comments         comments (id, body, user, html_url, updated_at)
   issue close N                         closes the issue
+  issue create -R R --title=T --body=B --label L   a new open issue, labelled by
+                                        the login; prints its URL
   api repos/R/issues/N/sub_issues       the issue's sub-issues, with title, labels, state
   api repos/R/collaborators/L/permission   admin | write | read
   pr view [--json F] [--jq .X] -- URL   a PR (or by branch name)
@@ -23,6 +25,7 @@ A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   set-pr URL KEY=VALUE...      dump                       calls
   set-permission LOGIN LEVEL   fail-next N                (the next N calls fail)
   hang-next N                  (the next N calls hang for a minute, then fail)
+  fail-create N                (the next N `issue create` calls fail; other calls run)
 """
 import fcntl
 import json
@@ -130,6 +133,8 @@ def admin(st, args):
         st["collaborators"][rest[0]] = rest[1]
     elif op == "fail-next":
         st["fail_next"] = int(rest[0])
+    elif op == "fail-create":
+        st["fail_create"] = int(rest[0])
     elif op == "hang-next":
         st["hang_next"] = int(rest[0])
     elif op == "dump":
@@ -209,6 +214,32 @@ def run(st, args):
         for l in flag_values(args, "--remove-label"):
             issue["labels"] = [x for x in issue["labels"] if x != l]
             label_event(st, issue, "unlabeled", l, None)
+        return 0
+    if cmd == ["issue", "create"]:
+        if st.get("fail_create", 0) > 0:
+            st["fail_create"] -= 1
+            print("HTTP 403: Resource not accessible by integration", file=sys.stderr)
+            return 1
+        # Only the `--flag=value` spelling the daemon uses: a value is never a flag of its own.
+        joined = lambda flag: [a[len(flag) + 1:] for a in args if a.startswith(flag + "=")]
+        title, body = joined("--title"), joined("--body")
+        if not title or not body:
+            print("gh: --title and --body are required when not running interactively", file=sys.stderr)
+            return 1
+        labels = flag_values(args, "--label")
+        missing = [l for l in labels if l not in st["labels"]]
+        if missing:
+            print("could not add label: '%s' not found" % missing[0], file=sys.stderr)
+            return 1
+        n = max([int(k) for k in st["issues"]] + [st.get("next_issue", 100) - 1]) + 1
+        st["next_issue"] = n + 1
+        issue = new_issue(st, n, title[0])
+        issue["body"] = body[0]
+        for l in labels:
+            issue["labels"].append(l)
+            label_event(st, issue, "labeled", l, None)
+        repo = (flag_values(args, "-R") or [REPO])[0]
+        print(f"https://github.com/{repo}/issues/{n}")
         return 0
     if cmd == ["issue", "close"]:
         issue = st["issues"].get(args[2])

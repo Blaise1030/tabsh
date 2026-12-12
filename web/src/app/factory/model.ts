@@ -355,3 +355,61 @@ export const approveNote = (status: number, text: string): string => {
 
 /** The version Approve sends (F8.3): the one the page showed when it opened the document, else the gate's own. */
 export const approveVersion = (shown: string | undefined, g: Gate): string => shown ?? g.version;
+
+/** A row of the sidebar's Factories list: one repo the daemon holds a snapshot for (F13.1). */
+export interface FactoryRow {
+  repo: string;
+  poll: PollState;
+  /** Its features waiting on you. */
+  waiting: number;
+  /** The board's glyph: waiting on you is Needs input, a stale factory is parked, else running. */
+  status: 'needs_input' | 'in_progress' | 'backlog';
+}
+/** One row per snapshot, by repo name. */
+export const factoryRows = (all: Snapshot[], now: number): FactoryRow[] =>
+  [...all]
+    .sort((a, b) => a.repo.localeCompare(b.repo))
+    .map((s) => {
+      const poll = pollState(s, now);
+      const waiting = s.features.filter((f) => f.waiting_on === 'you').length;
+      return {
+        repo: s.repo,
+        poll,
+        waiting,
+        status: waiting > 0 ? 'needs_input' : poll.kind === 'stale' ? 'backlog' : 'in_progress',
+      };
+    });
+
+/** A Factories row's click (F13.2): it focuses its repo, or, already focused, shows all (null). */
+export const toggleFocus = (focus: string | null, repo: string): string | null => (focus === repo ? null : repo);
+
+/** What "Needs you first" lists (F13.3): the lanes of the groups on show, waiting on you first. */
+export const railFor = (groups: RepoGroup[]): Lane[] => railOrder(groups.flatMap((g) => g.lanes));
+
+/** The repo New request starts on (F12.1): the focused factory, else the first by name; null with none. */
+export const requestRepo = (repos: string[], focus: string | null): string | null =>
+  focus !== null && repos.includes(focus) ? focus : ([...repos].sort((a, b) => a.localeCompare(b))[0] ?? null);
+
+/** The daemon's limits on a request (F12.3): characters for the title, bytes for the body. */
+export const REQUEST_TITLE_LIMIT = 256;
+export const REQUEST_BODY_LIMIT = 16 * 1024;
+
+/** Why Create is not offered yet, in the daemon's words (F12.1, F12.3); null when the form may be sent. */
+export const requestProblem = (title: string, body: string): string | null => {
+  if (!title.trim()) return 'a title is required';
+  if ([...title].length > REQUEST_TITLE_LIMIT) return 'the title is over 256 characters';
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(title)) return 'the title must be one line of text';
+  if (!body.trim()) return 'a description is required';
+  if (new TextEncoder().encode(body).length > REQUEST_BODY_LIMIT) return 'the description is over 16 KB';
+  return null;
+};
+
+/** What the sidebar says once the issue exists (F12.2). */
+export const requestNote = (url: string, repo: string): string => {
+  const n = url.match(/\/issues\/(\d+)$/)?.[1];
+  return `Requested ${n ? `#${n} ` : ''}in ${repo}: the factory starts it on its next poll`;
+};
+
+/** What the form says on a refusal: the daemon's or `gh`'s own words (F12.2). */
+export const requestFailure = (status: number, text: string): string => text.trim() || `request failed (${status})`;
