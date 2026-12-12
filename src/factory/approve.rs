@@ -52,7 +52,7 @@ async fn approve(
     let repo = claim(&st, &req)?;
     let result = run_gh(&repo, req.issue).await;
     if let Err(msg) = result {
-        release(&st, req.issue, &req.version);
+        release(&st, &repo, req.issue, &req.version);
         return Err((StatusCode::BAD_GATEWAY, msg));
     }
     Ok(StatusCode::NO_CONTENT)
@@ -63,8 +63,7 @@ async fn approve(
 fn claim(st: &AppState, req: &Request) -> Result<String, Refusal> {
     let mut guard = st.factory.lock().unwrap();
     let snap = guard
-        .as_mut()
-        .filter(|s| s.repo == req.repo)
+        .get_mut(&req.repo)
         .ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no such repo"))?;
     let repo = snap.repo.clone();
     let feature = snap
@@ -88,10 +87,10 @@ fn claim(st: &AppState, req: &Request) -> Result<String, Refusal> {
 }
 
 /// Undoes `claim` after `gh` failed, so the developer can try again.
-fn release(st: &AppState, issue: i64, version: &str) {
+fn release(st: &AppState, repo: &str, issue: i64, version: &str) {
     let mut guard = st.factory.lock().unwrap();
     let gate = guard
-        .as_mut()
+        .get_mut(repo)
         .and_then(|s| s.features.iter_mut().find(|f| f.issue == issue))
         .and_then(|f| f.gate.as_mut());
     // Only the gate that was claimed: a newer snapshot's gate is not ours to reopen.
@@ -214,7 +213,7 @@ mod tests {
 
     fn state_with(s: Snapshot) -> AppState {
         let st = test_state();
-        *st.factory.lock().unwrap() = Some(s);
+        st.factory.lock().unwrap().insert(s.repo.clone(), s);
         st
     }
 
@@ -266,6 +265,42 @@ mod tests {
         assert_eq!(
             gh.calls(),
             ["issue edit 7 -R acme/app --add-label tabsh:factory:approved"]
+        );
+    }
+
+    // F9.4: two repos with the same issue and the same gate: approving one touches only that repo's gate and `gh -R`.
+    #[tokio::test]
+    async fn f9_4_approve_in_one_repo_leaves_the_other_repos_same_numbered_gate_alone() {
+        let gh = FakeGh::new(false);
+        let st = state_with(snapshot(&["spec", "awaiting-approval"]));
+        let mut other = snapshot(&["spec", "awaiting-approval"]);
+        other.repo = "acme/other".into();
+        st.factory.lock().unwrap().insert(other.repo.clone(), other);
+        let (code, _) = ok_post(&st, body("acme/other", 7, "abc123")).await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        assert_eq!(
+            gh.calls(),
+            ["issue edit 7 -R acme/other --add-label tabsh:factory:approved"]
+        );
+        let all = st.factory.lock().unwrap();
+        assert!(
+            all["acme/other"].features[0]
+                .gate
+                .as_ref()
+                .unwrap()
+                .approved
+        );
+        assert!(!all["acme/app"].features[0].gate.as_ref().unwrap().approved);
+        drop(all);
+        // A failed gh reopens only the claimed repo's gate.
+        release(&st, "acme/other", 7, "abc123");
+        let all = st.factory.lock().unwrap();
+        assert!(
+            !all["acme/other"].features[0]
+                .gate
+                .as_ref()
+                .unwrap()
+                .approved
         );
     }
 
@@ -388,7 +423,7 @@ mod tests {
             .unwrap();
         let res = crate::state::router(st.clone()).oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
-        assert!(st.factory.lock().unwrap().is_none());
+        assert!(st.factory.lock().unwrap().is_empty());
     }
 
     // F8.2: a failed gh reopens only the gate it claimed, not a newer one a poll published meanwhile.
@@ -397,8 +432,8 @@ mod tests {
         let mut s = snapshot(&["spec", "awaiting-approval", "approved"]);
         s.features[0].gate.as_mut().unwrap().version = "newer".into();
         let st = state_with(s);
-        release(&st, 7, "abc123");
-        let g = st.factory.lock().unwrap().clone().unwrap().features[0]
+        release(&st, "acme/app", 7, "abc123");
+        let g = st.factory.lock().unwrap()["acme/app"].features[0]
             .gate
             .clone()
             .unwrap();

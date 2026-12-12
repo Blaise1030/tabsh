@@ -107,7 +107,7 @@ test('Approve at the spec gate adds the one label; the loop then starts the plan
     await expect(button).toBeVisible({ timeout: 30_000 });
 
     // F8.5, F8.2, F8.3: refused before gh runs. No Origin; an issue that is not in the snapshot; a version the page did not show.
-    const snapshot = (await (await page.request.get(`${daemon.baseUrl}/api/factory`, { headers: auth })).json()).snapshot;
+    const snapshot = (await (await page.request.get(`${daemon.baseUrl}/api/factory`, { headers: auth })).json()).snapshots[0];
     const version = snapshot.features[0].gate.version as string;
     expect(version).not.toBe('');
     const ok = { ...auth, Origin: daemon.baseUrl };

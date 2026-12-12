@@ -1,6 +1,6 @@
 //! The factory's snapshot: what the loop saw at its last poll, as the Factory
 //! view reads it. The loop builds it (`build`) and `PUT`s it after each poll;
-//! the daemon keeps the latest in memory (`validate` first: the loop is a
+//! the daemon keeps the latest of each repo in memory (`validate` first: the loop is a
 //! client like any other) and `GET /api/factory` answers it. The view starts
 //! and stops nothing: the snapshot is the whole of what it learns from GitHub.
 
@@ -45,8 +45,10 @@ pub(crate) const WAITING_ON: [&str; 4] = ["you", "a card", "a slice", "blocked"]
 const MAX_FEATURES: usize = 500;
 const MAX_SLICES: usize = 100;
 const MAX_TITLE: usize = 300;
-const MAX_BODY_BYTES: usize = 512 * 1024;
+const MAX_BODY_BYTES: usize = 256 * 1024;
 const MAX_PATH: usize = 300;
+/// The most repos the daemon keeps a snapshot for.
+const MAX_REPOS: usize = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Snapshot {
@@ -384,15 +386,20 @@ async fn put_snapshot(
         return Err((StatusCode::FORBIDDEN, "not allowed from a device"));
     }
     validate(&s).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    *st.factory.lock().unwrap() = Some(s);
+    let mut all = st.factory.lock().unwrap();
+    if !all.contains_key(&s.repo) && all.len() >= MAX_REPOS {
+        return Err((StatusCode::CONFLICT, "too many repos"));
+    }
+    all.insert(s.repo.clone(), s);
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `{now, snapshot}`: the daemon's clock beside the snapshot, so a page on
-/// another device judges staleness by one clock, and `null` before any poll.
+/// `{now, snapshots}`: the daemon's clock beside every repo's snapshot (by
+/// repo), so a page on another device judges staleness by one clock; `[]`
+/// before any poll.
 async fn get_factory(State(st): State<AppState>) -> Json<serde_json::Value> {
-    let snapshot = st.factory.lock().unwrap().clone();
-    Json(serde_json::json!({ "now": now_ms(), "snapshot": snapshot }))
+    let snapshots: Vec<Snapshot> = st.factory.lock().unwrap().values().cloned().collect();
+    Json(serde_json::json!({ "now": now_ms(), "snapshots": snapshots }))
 }
 
 #[cfg(test)]
@@ -720,7 +727,7 @@ mod tests {
         let st = test_state();
         let (code, body) = call(&st, Method::GET, "/api/factory", vec![]).await;
         assert_eq!(code, StatusCode::OK);
-        assert!(body["snapshot"].is_null());
+        assert_eq!(body["snapshots"], serde_json::json!([]));
         assert!(body["now"].as_i64().unwrap() > 0);
     }
 
@@ -730,7 +737,87 @@ mod tests {
         let sent = serde_json::to_value(snapshot()).unwrap();
         assert_eq!(put_it(&st, &sent).await, StatusCode::NO_CONTENT);
         let (_, body) = call(&st, Method::GET, "/api/factory", vec![]).await;
-        assert_eq!(body["snapshot"], sent);
+        assert_eq!(body["snapshots"], serde_json::json!([sent]));
+    }
+
+    fn of_repo(repo: &str, polled_at: i64) -> serde_json::Value {
+        let mut s = snapshot();
+        s.repo = repo.to_owned();
+        s.polled_at = polled_at;
+        serde_json::to_value(s).unwrap()
+    }
+
+    // F9.2: a snapshot replaces only its own repo's; GET answers every repo's, by repo.
+    #[tokio::test]
+    async fn f9_2_snapshots_are_keyed_by_repo_and_a_put_replaces_only_its_own() {
+        let st = test_state();
+        assert_eq!(
+            put_it(&st, &of_repo("acme/web", 1)).await,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            put_it(&st, &of_repo("acme/api", 2)).await,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            put_it(&st, &of_repo("acme/web", 3)).await,
+            StatusCode::NO_CONTENT
+        );
+        let (_, body) = call(&st, Method::GET, "/api/factory", vec![]).await;
+        let got: Vec<(String, i64)> = body["snapshots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s["repo"].as_str().unwrap().to_owned(),
+                    s["polled_at"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![("acme/api".to_owned(), 2), ("acme/web".to_owned(), 3)]
+        );
+    }
+
+    // F9.2: an 11th repo is refused with 409; a repo already held still updates.
+    #[tokio::test]
+    async fn f9_2_an_eleventh_repo_is_409_and_a_known_one_still_updates() {
+        let st = test_state();
+        for i in 0..MAX_REPOS {
+            let r = format!("acme/r{i}");
+            assert_eq!(put_it(&st, &of_repo(&r, 1)).await, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(
+            put_it(&st, &of_repo("acme/r10", 1)).await,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            put_it(&st, &of_repo("acme/r3", 9)).await,
+            StatusCode::NO_CONTENT
+        );
+        let (_, body) = call(&st, Method::GET, "/api/factory", vec![]).await;
+        let all = body["snapshots"].as_array().unwrap();
+        assert_eq!(all.len(), MAX_REPOS);
+        assert!(all.iter().all(|s| s["repo"] != "acme/r10"));
+        assert!(
+            all.iter()
+                .any(|s| s["repo"] == "acme/r3" && s["polled_at"] == 9)
+        );
+    }
+
+    // F9.2: 256 KB a repo: a body just past it is refused before it is read, one just under it is read.
+    #[tokio::test]
+    async fn f9_2_a_body_past_256_kb_is_413_and_one_under_it_is_read() {
+        let st = test_state();
+        let over = vec![b' '; 256 * 1024 + 1];
+        let (code, _) = call(&st, Method::PUT, "/api/factory/snapshot", over).await;
+        assert_eq!(code, StatusCode::PAYLOAD_TOO_LARGE);
+        // Under the limit it reaches the parser: not a 413 (here a 400 for the empty body).
+        let under = vec![b' '; 256 * 1024 - 1];
+        let (code, _) = call(&st, Method::PUT, "/api/factory/snapshot", under).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
@@ -752,7 +839,7 @@ mod tests {
             assert_eq!(put_it(&st, &sent).await, StatusCode::BAD_REQUEST, "{bad}");
         }
         let (_, body) = call(&st, Method::GET, "/api/factory", vec![]).await;
-        assert_eq!(body["snapshot"], good);
+        assert_eq!(body["snapshots"], serde_json::json!([good]));
     }
 
     #[tokio::test]
@@ -801,7 +888,7 @@ mod tests {
         let (code, _) = call(&st, Method::PUT, "/api/factory/snapshot", big).await;
         assert_eq!(code, StatusCode::PAYLOAD_TOO_LARGE);
         let (_, body) = call(&st, Method::GET, "/api/factory", vec![]).await;
-        assert!(body["snapshot"].is_null());
+        assert_eq!(body["snapshots"], serde_json::json!([]));
     }
 
     // F6.2: the page links a slice's PR and counts its state, so the daemon takes only known ones.

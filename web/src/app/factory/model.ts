@@ -63,8 +63,13 @@ export interface Snapshot {
 /** What `GET /api/factory` answers. */
 export interface Envelope {
   now: number;
-  snapshot: Snapshot | null;
+  /** Every repo's latest snapshot, by repo. */
+  snapshots?: Snapshot[];
+  /** The answer of a daemon from before several repos shared the view: one snapshot. */
+  snapshot?: Snapshot | null;
 }
+/** The snapshots an answer holds: its list, else the one older daemons sent, else none. */
+export const snapshotsOf = (e: Envelope | null): Snapshot[] => e?.snapshots ?? (e?.snapshot ? [e.snapshot] : []);
 export interface CardRef {
   id: string;
   name: string;
@@ -74,6 +79,8 @@ export interface CardRef {
   issue: number;
   /** The stage the card serves (`spec`, `plan`, …), when it names one. */
   stage: string | null;
+  /** The repo (`owner/name`) of the issue: an issue number alone names nothing. */
+  repo: string;
 }
 export interface Node {
   stage: string;
@@ -178,11 +185,11 @@ const buildStage = (f: Feature, rows: SliceRow[]): string | null => {
   return open.length > 0 && open.every((r) => r.state === 'in_review') ? 'in review' : 'build';
 };
 
-/** One lane for each feature: its cards are those of the feature or of one of its slices. */
+/** One lane for each feature: its cards are those of this repo's feature or of one of its slices. */
 export const buildLanes = (s: Snapshot, cards: CardRef[]): Lane[] =>
   s.features.map((f) => {
     const issues = new Set([f.issue, ...f.slices.map((x) => x.issue)]);
-    const mine = cards.filter((c) => issues.has(c.issue));
+    const mine = cards.filter((c) => c.repo === s.repo && issues.has(c.issue));
     const nodes = nodesFor(f.stage).map((n) => {
       const want = cardStage(n.stage);
       const c = want ? newest(mine.filter((x) => x.stage === want)) : undefined;
@@ -210,10 +217,42 @@ export const buildLanes = (s: Snapshot, cards: CardRef[]): Lane[] =>
     };
   });
 
+/** The lanes of every repo's snapshot, in the order given. */
+export const buildAllLanes = (all: Snapshot[], cards: CardRef[]): Lane[] => all.flatMap((s) => buildLanes(s, cards));
+
+/** A repo's lanes under its header, with its own poll state. */
+export interface RepoGroup {
+  repo: string;
+  lanes: Lane[];
+  poll: PollState;
+}
+/**
+ * One group for each repo, by repo name; `only` (a repo, or null for All) keeps one. A repo
+ * the snapshots no longer hold reads as All, so a filter never strands an empty view.
+ */
+export const repoGroups = (all: Snapshot[], cards: CardRef[], now: number, only: string | null): RepoGroup[] => {
+  const keep = only !== null && all.some((s) => s.repo === only) ? only : null;
+  return all
+    .filter((s) => keep === null || s.repo === keep)
+    .sort((a, b) => a.repo.localeCompare(b.repo))
+    .map((s) => ({ repo: s.repo, lanes: buildLanes(s, cards), poll: pollState(s, now) }));
+};
+
+/** The snapshot polled last: the top bar follows it, so one stopped factory marks only its own repo. */
+export const newestSnapshot = (all: Snapshot[]): Snapshot | null =>
+  all.reduce<Snapshot | null>((a, s) => (!a || s.polled_at > a.polled_at ? s : a), null);
+
+/** A lane's anchor on the page: repo and issue, since an issue number is only one repo's. */
+export const laneId = (repo: string, issue: number): string =>
+  `factory-lane-${repo.indexOf('/')}-${repo.replace('/', '-')}-${issue}`;
+
 const RAIL = ['you', 'blocked', 'a card', 'a slice'];
 /** What needs the developer first: waiting on you, then blocked, then the rest, each by issue. */
 export const railOrder = (lanes: Lane[]): Lane[] =>
-  [...lanes].sort((a, b) => RAIL.indexOf(a.waitingOn) - RAIL.indexOf(b.waitingOn) || a.issue - b.issue);
+  [...lanes].sort(
+    (a, b) =>
+      RAIL.indexOf(a.waitingOn) - RAIL.indexOf(b.waitingOn) || a.issue - b.issue || a.repo.localeCompare(b.repo),
+  );
 
 /** A snapshot is stale once it is older than 3 poll intervals. */
 export const pollState = (s: Snapshot | null, now: number): PollState =>
@@ -233,10 +272,11 @@ export const factoryCards = (
     statusAt: number;
     factoryIssue: number | null;
     factoryStage: string | null;
+    factoryRepo: string | null;
   }[],
 ): CardRef[] =>
   cards.flatMap((c) =>
-    c.factoryIssue === null
+    c.factoryIssue === null || c.factoryRepo === null
       ? []
       : [
           {
@@ -246,6 +286,7 @@ export const factoryCards = (
             statusAt: c.statusAt,
             issue: c.factoryIssue,
             stage: c.factoryStage,
+            repo: c.factoryRepo,
           },
         ],
   );
