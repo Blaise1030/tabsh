@@ -9,7 +9,7 @@ use super::{
     daemon::{Env, request},
 };
 use crate::factory::{
-    poll::{Board, Gh, IssueRef, poll_once, snapshot_of},
+    poll::{Board, Gh, IssueRef, SliceIssue, issues_from, poll_once, slices_from, snapshot_of},
     rules::{self, Card},
     valid_repo,
 };
@@ -33,7 +33,7 @@ Needs: the tabsh daemon, `gh` signed in, and the /shipit and /buildit skills
 under ~/.claude/skills.";
 
 /// Build cards live at once, across repos.
-const CONCURRENCY: u32 = 3;
+const CONCURRENCY: u32 = rules::MAX_BUILDS;
 /// Seconds between polls. `TABSH_FACTORY_POLL_SECS` replaces it, for tests.
 const POLL_SECS: u64 = 60;
 
@@ -268,27 +268,11 @@ impl Gh for RealGh<'_> {
             "--state",
             "open",
             "--json",
-            "number,title,labels",
+            "number,title,labels,body",
             "--limit",
             "1000",
         ])?)?;
-        Ok(v.as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|i| {
-                let roles: Vec<String> = i["labels"]
-                    .as_array()?
-                    .iter()
-                    .filter_map(|l| rules::role_of(l["name"].as_str()?))
-                    .map(str::to_owned)
-                    .collect();
-                (!roles.is_empty()).then(|| IssueRef {
-                    number: i["number"].as_i64().unwrap_or(0),
-                    title: i["title"].as_str().unwrap_or_default().to_owned(),
-                    roles,
-                })
-            })
-            .collect())
+        Ok(issues_from(v.as_array().map_or(&[][..], |a| a.as_slice())))
     }
     fn events(&self, issue: i64) -> Result<serde_json::Value, String> {
         let path = format!("repos/{}/issues/{issue}/events", self.repo);
@@ -352,6 +336,28 @@ impl Gh for RealGh<'_> {
         let n = issue.to_string();
         gh(&["issue", "comment", &n, "-R", self.repo, "--body", body]).map(|_| ())
     }
+    fn slices(&self, feature: i64) -> Result<Vec<SliceIssue>, String> {
+        let path = format!("repos/{}/issues/{feature}/sub_issues", self.repo);
+        let pages = json(&gh(&["api", &path, "--paginate", "--slurp"])?)?;
+        // Anyone can file an issue: only the loop's own login makes slices.
+        let me = gh(&["api", "user", "--jq", ".login"])?;
+        Ok(slices_from(&flatten(pages), me.trim()))
+    }
+    fn issue_open(&self, issue: i64) -> Result<bool, String> {
+        let n = issue.to_string();
+        let out = gh(&[
+            "issue", "view", &n, "-R", self.repo, "--json", "state", "--jq", ".state",
+        ])?;
+        Ok(out.trim().eq_ignore_ascii_case("open"))
+    }
+    fn pr_merged(&self, url: &str) -> Result<bool, String> {
+        let out = gh(&["pr", "view", "--json", "state", "--jq", ".state", "--", url])?;
+        Ok(out.trim() == "MERGED")
+    }
+    fn close_issue(&self, issue: i64) -> Result<(), String> {
+        let n = issue.to_string();
+        gh(&["issue", "close", &n, "-R", self.repo]).map(|_| ())
+    }
 }
 
 struct RealBoard<'a> {
@@ -382,6 +388,31 @@ impl Board for RealBoard<'_> {
                 })
             })
             .collect())
+    }
+
+    fn live_builds(&self) -> Result<u32, String> {
+        // Every repo's build cards share the limit (F9.3): not filtered by repo.
+        let a = request(self.env, "GET", "/api/sessions?scope=factory", None)?;
+        if a.code != 200 {
+            return Err(format!("the daemon answered {}", a.code));
+        }
+        let all = json(&a.body)?;
+        let cards: Vec<Card> = all
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["parent"].is_null())
+            .filter_map(|c| {
+                Some(Card {
+                    issue: c["factory_issue"].as_i64()?,
+                    stage: c["factory_stage"].as_str()?.to_owned(),
+                    status: c["status"].as_str()?.to_owned(),
+                    archived: c["status"] == "archived",
+                    pr: None,
+                })
+            })
+            .collect();
+        Ok(rules::live_builds(&cards))
     }
 
     fn fetch(&self, branch: &str) -> Result<(), String> {

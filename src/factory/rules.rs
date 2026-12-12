@@ -72,6 +72,159 @@ pub(crate) struct Card {
     pub(crate) pr: Option<String>,
 }
 
+/// The marker a slice issue ends with: the loop builds only slices that carry it.
+pub(crate) const SLICE_MARKER: &str = "<!-- tabsh-factory:slice -->";
+
+/// Build cards that may be live at once.
+pub(crate) const MAX_BUILDS: u32 = 3;
+
+/// A slice (a sub-issue of a feature) as the loop looked it up.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SliceFact {
+    pub(crate) number: i64,
+    pub(crate) title: String,
+    pub(crate) open: bool,
+    /// The roles of its factory labels.
+    pub(crate) roles: Vec<String>,
+    /// The `Blocked by:` issues that are still open.
+    pub(crate) open_blockers: Vec<i64>,
+    /// The cards for this slice (any stage, any status).
+    pub(crate) cards: Vec<Card>,
+    /// Whether the PR its build card holds is merged. Looked up only when [`wants_merge_check`].
+    pub(crate) pr_merged: bool,
+}
+
+/// Whether `body` carries the slice marker as its last line.
+pub(crate) fn is_slice_body(body: &str) -> bool {
+    body.trim_end().lines().next_back() == Some(SLICE_MARKER)
+}
+
+/// The issue numbers on the `Blocked by:` lines of a slice's body.
+pub(crate) fn blocked_by(body: &str) -> Vec<i64> {
+    let mut out = Vec::new();
+    for line in body.lines() {
+        let Some((head, rest)) = line.trim().split_once(':') else {
+            continue;
+        };
+        if !head.trim().eq_ignore_ascii_case("blocked by") {
+            continue;
+        }
+        for n in rest
+            .split(|c: char| !c.is_ascii_digit() && c != '#')
+            .filter_map(|t| t.strip_prefix('#'))
+            .filter_map(|d| d.parse::<i64>().ok())
+        {
+            if n > 0 && !out.contains(&n) {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+/// A slice's state, as the Factory view counts it: `merged`, `in_review`,
+/// `building`, `ready`, `waiting` or `blocked`.
+pub(crate) fn slice_state(s: &SliceFact) -> &'static str {
+    let role = |r: &str| has(&s.roles, r);
+    if !s.open {
+        "merged"
+    } else if role("blocked") {
+        "blocked"
+    } else if role("in-review") {
+        "in_review"
+    } else if role("building") {
+        "building"
+    } else if role("ready") || s.open_blockers.is_empty() {
+        "ready"
+    } else {
+        "waiting"
+    }
+}
+
+/// The PR of a slice's newest live build card.
+pub(crate) fn slice_pr(s: &SliceFact) -> Option<String> {
+    s.cards
+        .iter()
+        .rev()
+        .filter(|c| c.stage == "build" && !c.archived)
+        .find_map(|c| c.pr.clone())
+}
+
+/// Whether the loop must look up if the slice's PR is merged (S3).
+pub(crate) fn wants_merge_check(s: &SliceFact) -> bool {
+    s.open && (has(&s.roles, "building") || has(&s.roles, "in-review")) && slice_pr(s).is_some()
+}
+
+/// Build cards that hold a slot: not archived, not Completed (a card in Needs input counts).
+pub(crate) fn live_builds(cards: &[Card]) -> u32 {
+    cards
+        .iter()
+        .filter(|c| c.stage == "build" && !c.archived && c.status != "completed")
+        .count() as u32
+}
+
+/// R7's slice rules: S3 (close a merged slice), S2 (a PR means in review), S1
+/// (a ready slice with a free slot gets a build card) and F4.4 (`ready` once
+/// its blockers close). Oldest slice first; the card is created before the label.
+fn decide_slices(f: &Facts) -> Vec<Action> {
+    let mut out = Vec::new();
+    let mut free = f.free_slots;
+    let mut slices: Vec<&SliceFact> = f.slices.iter().filter(|s| s.open).collect();
+    slices.sort_by_key(|s| s.number);
+    for s in slices {
+        let role = |r: &str| has(&s.roles, r);
+        if role("blocked") {
+            continue;
+        }
+        if s.pr_merged {
+            out.push(Action::CloseSlice { slice: s.number });
+            continue;
+        }
+        if role("in-review") {
+            continue;
+        }
+        if role("building") {
+            if slice_pr(s).is_some() {
+                out.push(Action::SliceLabels {
+                    slice: s.number,
+                    add: vec!["in-review"],
+                    remove: vec!["building"],
+                });
+            }
+            continue;
+        }
+        if !s.open_blockers.is_empty() {
+            continue;
+        }
+        if !role("ready") {
+            out.push(Action::SliceLabels {
+                slice: s.number,
+                add: vec!["ready"],
+                remove: Vec::new(),
+            });
+        }
+        let has_card = s.cards.iter().any(|c| c.stage == "build");
+        if !has_card {
+            if free == 0 {
+                continue;
+            }
+            free -= 1;
+            out.push(Action::StartCard {
+                issue: s.number,
+                stage: "build",
+                fetch: "main".into(),
+                base: "origin/main".into(),
+            });
+        }
+        out.push(Action::SliceLabels {
+            slice: s.number,
+            add: vec!["building"],
+            remove: vec!["ready"],
+        });
+    }
+    out
+}
+
 /// A write the loop makes, in the order given.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
@@ -91,6 +244,14 @@ pub(crate) enum Action {
     /// Post a comment whose first line is the marker `<!-- tabsh-factory:<marker> -->`,
     /// once: the loop skips it when a comment already carries the marker.
     Comment { marker: String, body: String },
+    /// Add and remove labels on a slice, by role.
+    SliceLabels {
+        slice: i64,
+        add: Vec<&'static str>,
+        remove: Vec<&'static str>,
+    },
+    /// Close a slice whose PR merged.
+    CloseSlice { slice: i64 },
 }
 
 /// What the loop looked up about one issue.
@@ -112,6 +273,10 @@ pub(crate) struct Facts {
     pub(crate) approved_by_writer: bool,
     /// The head branch of the gate's PR; the plan card is cut from it.
     pub(crate) pr_branch: Option<String>,
+    /// The feature's slices, when it is `building`.
+    pub(crate) slices: Vec<SliceFact>,
+    /// Build slots free right now, across repos.
+    pub(crate) free_slots: u32,
 }
 
 fn has(roles: &[String], role: &str) -> bool {
@@ -288,13 +453,27 @@ pub(crate) fn decide(issue: i64, f: &Facts) -> Vec<Action> {
             out.push(remove_approved);
             return out;
         }
-        // R5's crash case: the plan card exists, so the approval was already
-        // honoured; its own pushes moved the head. Only the swap is left.
-        let swap = Action::Labels {
-            add: vec!["plan"],
-            remove: vec!["spec", "awaiting-approval", "approved"],
+        // R5's and R6's crash case: the next stage's card exists, so the
+        // approval was already honoured; its own pushes moved the head. Only
+        // the swap is left.
+        let (next, swap) = if stage == "plan" {
+            (
+                "track",
+                Action::Labels {
+                    add: vec!["building"],
+                    remove: vec!["plan", "awaiting-approval", "approved"],
+                },
+            )
+        } else {
+            (
+                "plan",
+                Action::Labels {
+                    add: vec!["plan"],
+                    remove: vec!["spec", "awaiting-approval", "approved"],
+                },
+            )
         };
-        if stage == "spec" && f.cards.iter().any(|c| c.stage == "plan") {
+        if f.cards.iter().any(|c| c.stage == next) {
             return vec![swap];
         }
         let Some(head) = f.pr_head.as_deref() else {
@@ -309,17 +488,16 @@ pub(crate) fn decide(issue: i64, f: &Facts) -> Vec<Action> {
             out.extend(gate_comment(stage, &pr, head, &f.markers));
             return out;
         }
-        // R5. (The plan's own approval, R6, is the next slice's.)
-        if stage == "spec"
-            && let Some(branch) = f
-                .pr_branch
-                .as_deref()
-                .filter(|b| crate::git::ops::valid_branch(b))
+        // R5 (spec) and R6 (plan): the next card is cut from the PR's branch.
+        if let Some(branch) = f
+            .pr_branch
+            .as_deref()
+            .filter(|b| crate::git::ops::valid_branch(b))
         {
             return vec![
                 Action::StartCard {
                     issue,
-                    stage: "plan",
+                    stage: next,
                     fetch: branch.to_owned(),
                     base: format!("origin/{branch}"),
                 },
@@ -327,6 +505,10 @@ pub(crate) fn decide(issue: i64, f: &Facts) -> Vec<Action> {
             ];
         }
         return Vec::new();
+    }
+    // R7: a building feature's slices.
+    if has(&f.roles, "building") && !has(&f.roles, "blocked") {
+        return decide_slices(f);
     }
     Vec::new()
 }
@@ -359,20 +541,32 @@ pub(crate) const ORCHESTRATOR: &str =
 /// text: never the issue's title or body, which anyone who can file an issue
 /// can write.
 pub(crate) fn prompt(issue: i64, stage: &str) -> String {
+    let command = if stage == "build" {
+        "/buildit"
+    } else {
+        "/shipit"
+    };
     let phase = match stage {
         "spec" => "spec: write the spec for the issue and stop at its gate, with a draft PR",
         "plan" => {
             "plan: write the plan for the approved spec, push it to the spec PR's branch \
                    (`git push origin HEAD:<that branch>`) and stop at its gate"
         }
+        "track" => {
+            "track: create one sub-issue of this issue for each slice of the approved plan. \
+             End each slice's body with the line `<!-- tabsh-factory:slice -->`, and put each \
+             slice it waits on on a line `Blocked by: #<number>`. Then stop"
+        }
+        "build" => "build: build the slice and stop at its merge gate, with a draft pull request",
         other => other,
     };
     let approved = match stage {
         "plan" => "The owner approved the spec.\n",
+        "track" => "The owner approved the plan.\n",
         _ => "",
     };
     format!(
-        "/shipit #{issue}\n\
+        "{command} #{issue}\n\
          Phase: {phase}\n\
          {approved}{ORCHESTRATOR}\n\
          Labels: {}\n\
@@ -743,16 +937,85 @@ mod tests {
         );
     }
 
+    // The plan gate with an approval on it, as the loop looked it up.
+    fn plan_gated(approved_by_writer: bool, head: &str) -> Facts {
+        Facts {
+            roles: roles(&["plan", "awaiting-approval", "approved"]),
+            cards: vec![
+                card("spec", "completed", Some(PR)),
+                card("plan", "completed", Some(PR)),
+            ],
+            approved_by_writer,
+            pr_head: Some(head.into()),
+            pr_branch: Some("docs/issue-7-spec".into()),
+            markers: vec!["awaiting plan sha=abc123".into()],
+            ..Default::default()
+        }
+    }
+    fn building_swap() -> Action {
+        Action::Labels {
+            add: vec!["building"],
+            remove: vec!["plan", "awaiting-approval", "approved"],
+        }
+    }
+
+    // F3.2 (R6): a writer's approval of the plan they saw starts the track card
+    // on the spec's branch, then swaps plan for building. (This replaces slice 5's
+    // test that an approved plan gate starts nothing: slice 7 is where it starts one.)
     #[test]
-    fn f3a_1_an_approved_plan_gate_starts_no_card_in_this_slice() {
-        let mut f = gated(true, "abc123");
-        f.roles = roles(&["plan", "awaiting-approval", "approved"]);
-        f.cards = vec![
-            card("spec", "completed", Some(PR)),
-            card("plan", "completed", Some(PR)),
-        ];
-        f.markers = vec!["awaiting plan sha=abc123".into()];
-        assert_eq!(decide(7, &f), []);
+    fn f3_2_a_writers_approval_of_the_plan_starts_the_track_card_then_swaps_to_building() {
+        assert_eq!(
+            decide(7, &plan_gated(true, "abc123")),
+            [
+                Action::StartCard {
+                    issue: 7,
+                    stage: "track",
+                    fetch: "docs/issue-7-spec".into(),
+                    base: "origin/docs/issue-7-spec".into(),
+                },
+                building_swap(),
+            ]
+        );
+    }
+
+    #[test]
+    fn f3_2_a_track_card_in_any_status_means_only_the_swap_is_left() {
+        for status in ["in_progress", "needs_input", "completed", "backlog"] {
+            let mut f = plan_gated(true, "moved-by-the-track-card");
+            f.cards.push(card("track", status, None));
+            assert_eq!(decide(7, &f), [building_swap()], "{status}");
+        }
+    }
+
+    #[test]
+    fn f3_2_a_plan_approval_by_a_non_writer_or_of_a_moved_head_starts_no_card() {
+        let got = decide(7, &plan_gated(false, "abc123"));
+        assert!(!got.iter().any(|a| matches!(a, Action::StartCard { .. })));
+        let got = decide(7, &plan_gated(true, "def456"));
+        assert!(!got.iter().any(|a| matches!(a, Action::StartCard { .. })));
+        assert_eq!(got[0], remove_approved());
+    }
+
+    #[test]
+    fn f3_2_the_track_card_is_told_the_owner_approved_the_plan_and_what_to_write() {
+        let p = prompt(7, "track");
+        assert!(p.starts_with("/shipit #7\n"), "{p}");
+        assert!(p.contains("\nThe owner approved the plan.\n"), "{p}");
+        assert!(
+            p.contains(SLICE_MARKER) && p.contains("Blocked by: #"),
+            "{p}"
+        );
+        assert!(p.contains(ORCHESTRATOR));
+        assert!(!prompt(7, "plan").contains("approved the plan"));
+    }
+
+    // F4.1: a build card runs /buildit on the slice.
+    #[test]
+    fn f4_1_the_build_card_runs_buildit_with_the_orchestrator_sentence() {
+        let p = prompt(12, "build");
+        assert!(p.starts_with("/buildit #12\n"), "{p}");
+        assert!(p.contains(ORCHESTRATOR));
+        assert!(p.contains("tabsh pr add <url>"));
     }
 
     // F2.2: what the card is told.
@@ -820,5 +1083,264 @@ Phase: spec: write the spec for the issue and stop at its gate, \
         assert_eq!(latest_labeler(&serde_json::json!({}), "x"), None);
         assert!(can_write("write") && can_write("admin"));
         assert!(!can_write("read") && !can_write("triage") && !can_write(""));
+    }
+
+    // ---- slices: R7, S1 to S3 ----
+
+    fn slice(n: i64, role: Option<&str>) -> SliceFact {
+        SliceFact {
+            number: n,
+            title: format!("Slice {n}"),
+            open: true,
+            roles: role.map(|r| r.to_string()).into_iter().collect(),
+            ..Default::default()
+        }
+    }
+    fn build_card(n: i64, status: &str, pr: Option<&str>) -> Card {
+        Card {
+            issue: n,
+            stage: "build".into(),
+            status: status.into(),
+            archived: false,
+            pr: pr.map(String::from),
+        }
+    }
+    fn building(slices: Vec<SliceFact>, free: u32) -> Facts {
+        Facts {
+            roles: roles(&["building"]),
+            cards: vec![card("track", "in_progress", None)],
+            slices,
+            free_slots: free,
+            ..Default::default()
+        }
+    }
+    fn start_build(n: i64) -> Action {
+        Action::StartCard {
+            issue: n,
+            stage: "build",
+            fetch: "main".into(),
+            base: "origin/main".into(),
+        }
+    }
+    fn slice_labels(n: i64, add: &[&'static str], remove: &[&'static str]) -> Action {
+        Action::SliceLabels {
+            slice: n,
+            add: add.to_vec(),
+            remove: remove.to_vec(),
+        }
+    }
+
+    // Sub-issue and `Blocked by:` parsing.
+    #[test]
+    fn a_slice_body_must_end_with_the_marker() {
+        assert!(is_slice_body(&format!("Do it.\n\n{SLICE_MARKER}")));
+        assert!(is_slice_body(&format!("Do it.\n{SLICE_MARKER}\n\n")));
+        assert!(!is_slice_body("Do it."));
+        assert!(!is_slice_body(&format!("{SLICE_MARKER}\nthen more text")));
+        assert!(!is_slice_body(""));
+    }
+
+    #[test]
+    fn blocked_by_lines_name_the_issues_a_slice_waits_on() {
+        let body =
+            format!("Why.\n\nBlocked by: #3, #12\nblocked by: #5\nSee #99 too.\n{SLICE_MARKER}");
+        assert_eq!(blocked_by(&body), [3, 12, 5]);
+        assert_eq!(
+            blocked_by("No deps. Blocked by nothing."),
+            Vec::<i64>::new()
+        );
+        assert_eq!(blocked_by("Blocked by: #3, #3"), [3]);
+    }
+
+    // F4.4: no label and no card while a `Blocked by:` issue is open; `ready` once they close.
+    #[test]
+    fn f4_4_a_slice_with_open_blockers_gets_no_label_and_no_card() {
+        let mut s = slice(8, None);
+        s.open_blockers = vec![5];
+        assert_eq!(decide(7, &building(vec![s], 3)), []);
+        let mut ready = slice(8, Some("ready"));
+        ready.open_blockers = vec![5];
+        assert_eq!(decide(7, &building(vec![ready], 3)), []);
+    }
+
+    #[test]
+    fn f4_4_once_the_blockers_close_the_slice_is_labelled_ready() {
+        assert_eq!(
+            decide(7, &building(vec![slice(8, None)], 0)),
+            [slice_labels(8, &["ready"], &[])]
+        );
+    }
+
+    // F4.1 / S1: ready slices start build cards from origin/main, oldest first, while a slot is free.
+    #[test]
+    fn f4_1_ready_slices_get_a_build_card_oldest_first_up_to_the_free_slots() {
+        let slices = vec![
+            slice(11, Some("ready")),
+            slice(9, Some("ready")),
+            slice(10, Some("ready")),
+        ];
+        assert_eq!(
+            decide(7, &building(slices, 2)),
+            [
+                start_build(9),
+                slice_labels(9, &["building"], &["ready"]),
+                start_build(10),
+                slice_labels(10, &["building"], &["ready"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn f4_1_no_free_slot_starts_no_card() {
+        assert_eq!(decide(7, &building(vec![slice(9, Some("ready"))], 0)), []);
+    }
+
+    #[test]
+    fn f4_1_an_unlabelled_unblocked_slice_is_made_ready_then_built_in_the_same_poll() {
+        assert_eq!(
+            decide(7, &building(vec![slice(9, None)], 1)),
+            [
+                slice_labels(9, &["ready"], &[]),
+                start_build(9),
+                slice_labels(9, &["building"], &["ready"]),
+            ]
+        );
+    }
+
+    // S1's crash case: a card exists for the slice, so never a second one; only the label.
+    #[test]
+    fn f4_1_a_slice_that_already_has_a_build_card_gets_only_the_label() {
+        for status in ["in_progress", "needs_input", "completed", "backlog"] {
+            let mut s = slice(9, Some("ready"));
+            s.cards = vec![build_card(9, status, None)];
+            assert_eq!(
+                decide(7, &building(vec![s], 3)),
+                [slice_labels(9, &["building"], &["ready"])],
+                "{status}"
+            );
+        }
+    }
+
+    // F4.1: the limit counts live build cards, a card in Needs input too; a Completed or archived one frees its slot.
+    #[test]
+    fn f4_1_the_limit_counts_live_build_cards_including_needs_input() {
+        let mut archived = build_card(4, "in_progress", None);
+        archived.archived = true;
+        let cards = vec![
+            build_card(1, "in_progress", None),
+            build_card(2, "needs_input", None),
+            build_card(3, "completed", None),
+            archived,
+            card("spec", "in_progress", None),
+            Card {
+                issue: 5,
+                ..build_card(5, "backlog", None)
+            },
+        ];
+        assert_eq!(live_builds(&cards), 3);
+        assert_eq!(MAX_BUILDS, 3);
+    }
+
+    // F4.2 / S2: a build card holding a PR moves its slice to in-review.
+    #[test]
+    fn f4_2_a_building_slice_whose_card_holds_a_pr_becomes_in_review() {
+        let mut s = slice(9, Some("building"));
+        s.cards = vec![build_card(9, "in_progress", Some(PR))];
+        assert_eq!(
+            decide(7, &building(vec![s], 3)),
+            [slice_labels(9, &["in-review"], &["building"])]
+        );
+        let mut no_pr = slice(9, Some("building"));
+        no_pr.cards = vec![build_card(9, "in_progress", None)];
+        assert_eq!(decide(7, &building(vec![no_pr], 3)), []);
+    }
+
+    // S3: the slice's PR merged: close the slice.
+    #[test]
+    fn f4_3_a_slice_whose_pr_merged_is_closed() {
+        let mut s = slice(9, Some("in-review"));
+        s.cards = vec![build_card(9, "completed", Some(PR))];
+        assert!(wants_merge_check(&s));
+        s.pr_merged = true;
+        assert_eq!(
+            decide(7, &building(vec![s], 3)),
+            [Action::CloseSlice { slice: 9 }]
+        );
+    }
+
+    #[test]
+    fn f4_3_only_a_slice_with_a_build_pr_needs_the_merge_lookup() {
+        assert!(!wants_merge_check(&slice(9, Some("ready"))));
+        let mut done = slice(9, Some("in-review"));
+        done.cards = vec![build_card(9, "completed", Some(PR))];
+        done.open = false;
+        assert!(!wants_merge_check(&done));
+    }
+
+    // F3.6: a `building` issue with zero slices stays `building` while its tracking card is live.
+    #[test]
+    fn f3_6_a_building_issue_with_no_slices_and_a_live_track_card_does_not_move() {
+        for status in ["in_progress", "needs_input"] {
+            let f = Facts {
+                roles: roles(&["building"]),
+                cards: vec![card("track", status, None)],
+                free_slots: 3,
+                ..Default::default()
+            };
+            assert_eq!(decide(7, &f), [], "{status}");
+        }
+    }
+
+    #[test]
+    fn a_blocked_building_issue_runs_no_slice_rule() {
+        let mut f = building(vec![slice(9, Some("ready"))], 3);
+        f.roles = roles(&["building", "blocked"]);
+        assert_eq!(decide(7, &f), []);
+    }
+
+    // F6.2: slice states, as the counts name them.
+    #[test]
+    fn f6_2_a_slice_is_in_one_state_by_its_label_and_blockers() {
+        let mut closed = slice(1, Some("in-review"));
+        closed.open = false;
+        let mut waiting = slice(2, None);
+        waiting.open_blockers = vec![1];
+        let states: Vec<&str> = [
+            closed,
+            slice(3, Some("in-review")),
+            slice(4, Some("building")),
+            slice(5, Some("ready")),
+            waiting,
+            slice(7, Some("blocked")),
+        ]
+        .iter()
+        .map(slice_state)
+        .collect();
+        assert_eq!(
+            states,
+            [
+                "merged",
+                "in_review",
+                "building",
+                "ready",
+                "waiting",
+                "blocked"
+            ]
+        );
+        assert_eq!(
+            slice_state(&slice(8, None)),
+            "ready",
+            "about to be labelled"
+        );
+    }
+
+    #[test]
+    fn f6_2_a_slice_shows_the_pr_of_its_newest_live_build_card() {
+        let mut s = slice(9, Some("in-review"));
+        let mut old = build_card(9, "in_progress", Some("https://github.com/acme/app/pull/1"));
+        old.archived = true;
+        s.cards = vec![old, build_card(9, "in_progress", Some(PR))];
+        assert_eq!(slice_pr(&s).as_deref(), Some(PR));
+        assert_eq!(slice_pr(&slice(9, None)), None);
     }
 }

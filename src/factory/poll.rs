@@ -2,7 +2,7 @@
 //! rules, make the writes. `gh` and the board are traits, so the poll is
 //! tested against in-memory fakes; `cli/factory.rs` supplies the real ones.
 
-use super::rules::{self, Action, Card, Facts};
+use super::rules::{self, Action, Card, Facts, SliceFact};
 
 /// An open issue that carries factory labels.
 #[derive(Clone, Debug)]
@@ -12,6 +12,114 @@ pub(crate) struct IssueRef {
     pub(crate) title: String,
     /// The roles of its factory labels (`request`, `spec`, …).
     pub(crate) roles: Vec<String>,
+}
+
+/// The feature issues among the items of `gh issue list --json number,title,labels,body`:
+/// those with a factory label that are not slices (a slice carries the `ready`,
+/// `building`, `in-review` or `blocked` labels too, and is no feature).
+pub(crate) fn issues_from(items: &[serde_json::Value]) -> Vec<IssueRef> {
+    items
+        .iter()
+        .filter_map(|i| {
+            let roles: Vec<String> = i["labels"]
+                .as_array()?
+                .iter()
+                .filter_map(|l| rules::role_of(l["name"].as_str()?))
+                .map(str::to_owned)
+                .collect();
+            let slice = i["body"].as_str().is_some_and(rules::is_slice_body);
+            (!roles.is_empty() && !slice).then(|| IssueRef {
+                number: i["number"].as_i64().unwrap_or(0),
+                title: i["title"].as_str().unwrap_or_default().to_owned(),
+                roles,
+            })
+        })
+        .collect()
+}
+
+/// A sub-issue of a feature that the loop may build: created by the loop's own
+/// `gh` login and ending with the slice marker (the real `gh` filters).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SliceIssue {
+    pub(crate) number: i64,
+    pub(crate) title: String,
+    pub(crate) open: bool,
+    /// The roles of its factory labels.
+    pub(crate) roles: Vec<String>,
+    pub(crate) body: String,
+}
+
+/// The slices among the items of `gh api repos/<repo>/issues/<n>/sub_issues`:
+/// those `me` created that end with the slice marker. Anyone can file an issue.
+pub(crate) fn slices_from(items: &[serde_json::Value], me: &str) -> Vec<SliceIssue> {
+    items
+        .iter()
+        .filter(|i| i["user"]["login"] == me)
+        .filter_map(|i| {
+            let body = i["body"].as_str()?;
+            rules::is_slice_body(body).then(|| SliceIssue {
+                number: i["number"].as_i64().unwrap_or(0),
+                title: i["title"].as_str().unwrap_or_default().to_owned(),
+                open: i["state"] == "open",
+                roles: i["labels"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|l| rules::role_of(l["name"].as_str()?))
+                    .map(str::to_owned)
+                    .collect(),
+                body: body.to_owned(),
+            })
+        })
+        .filter(|s| s.number > 0)
+        .collect()
+}
+
+/// What the loop knows of a feature's slices. `check_merge` also asks GitHub
+/// whether each in-flight slice's PR merged (S3); the snapshot does not need it.
+pub(crate) fn slice_facts(
+    gh: &dyn Gh,
+    feature: i64,
+    cards: &[Card],
+    check_merge: bool,
+) -> Result<Vec<SliceFact>, String> {
+    let subs = gh.slices(feature)?;
+    let mut out = Vec::new();
+    for s in &subs {
+        let mut open_blockers = Vec::new();
+        for b in rules::blocked_by(&s.body) {
+            let open = match subs.iter().find(|x| x.number == b) {
+                Some(x) => x.open,
+                None => gh.issue_open(b)?,
+            };
+            if open {
+                open_blockers.push(b);
+            }
+        }
+        let mut fact = SliceFact {
+            number: s.number,
+            title: s.title.clone(),
+            open: s.open,
+            roles: s.roles.clone(),
+            open_blockers,
+            cards: cards
+                .iter()
+                .filter(|c| c.issue == s.number)
+                .cloned()
+                .collect(),
+            pr_merged: false,
+        };
+        if check_merge && rules::wants_merge_check(&fact) {
+            // The URL is a card's: ask only about this repo's pull requests.
+            if let Some(pr) =
+                rules::slice_pr(&fact).filter(|p| p.contains(&format!("/{}/pull/", gh.repo())))
+            {
+                fact.pr_merged = gh.pr_merged(&pr)?;
+            }
+        }
+        out.push(fact);
+    }
+    Ok(out)
 }
 
 /// What the loop asks of GitHub, as `gh` answers it.
@@ -32,12 +140,21 @@ pub(crate) trait Gh {
     fn pr_branch(&self, url: &str) -> Result<String, String>;
     fn edit_labels(&self, issue: i64, add: &[String], remove: &[String]) -> Result<(), String>;
     fn comment(&self, issue: i64, body: &str) -> Result<(), String>;
+    /// The feature's slices (sub-issues, open and closed).
+    fn slices(&self, feature: i64) -> Result<Vec<SliceIssue>, String>;
+    /// Whether an issue is open (a `Blocked by:` issue outside the feature).
+    fn issue_open(&self, issue: i64) -> Result<bool, String>;
+    /// Whether the PR at `url` is merged.
+    fn pr_merged(&self, url: &str) -> Result<bool, String>;
+    fn close_issue(&self, issue: i64) -> Result<(), String>;
 }
 
 /// What the loop asks of the board and the clone.
 pub(crate) trait Board {
     /// The factory cards of this repo that serve an issue (side terminals left out), oldest first.
     fn cards(&self) -> Result<Vec<Card>, String>;
+    /// Build cards that hold a slot, across every repo on the board.
+    fn live_builds(&self) -> Result<u32, String>;
     /// `git fetch origin <branch>` in the clone.
     fn fetch(&self, branch: &str) -> Result<(), String>;
     /// Starts a worktree card cut from `base`, In progress, and returns its id.
@@ -56,9 +173,11 @@ pub(crate) trait Board {
 pub(crate) fn poll_once(gh: &dyn Gh, board: &dyn Board) -> Result<Vec<String>, String> {
     let issues = gh.issues()?;
     let cards = board.cards()?;
+    // Slots free now; each build card this poll starts takes one.
+    let mut free = rules::MAX_BUILDS.saturating_sub(board.live_builds()?);
     let mut log = Vec::new();
     for issue in issues {
-        if let Err(e) = poll_issue(gh, board, &issue, &cards, &mut log) {
+        if let Err(e) = poll_issue(gh, board, &issue, &cards, &mut free, &mut log) {
             log.push(format!("#{}: {e}", issue.number));
         }
     }
@@ -72,12 +191,26 @@ pub(crate) fn snapshot_of(
     polled_at: i64,
     interval_secs: u64,
 ) -> Result<super::snapshot::Snapshot, String> {
+    let issues = gh.issues()?;
+    let cards = board.cards()?;
+    // A feature whose slices can't be read shows none, rather than costing the snapshot.
+    let slices = issues
+        .iter()
+        .filter(|i| i.roles.iter().any(|r| r == "building"))
+        .map(|i| {
+            (
+                i.number,
+                slice_facts(gh, i.number, &cards, false).unwrap_or_default(),
+            )
+        })
+        .collect();
     Ok(super::snapshot::build(
         gh.repo(),
         polled_at,
         interval_secs,
-        &gh.issues()?,
-        &board.cards()?,
+        &issues,
+        &cards,
+        &slices,
     ))
 }
 
@@ -85,11 +218,12 @@ fn poll_issue(
     gh: &dyn Gh,
     board: &dyn Board,
     issue: &IssueRef,
-    cards: &[Card],
+    all_cards: &[Card],
+    free: &mut u32,
     log: &mut Vec<String>,
 ) -> Result<(), String> {
     let n = issue.number;
-    let cards: Vec<Card> = cards.iter().filter(|c| c.issue == n).cloned().collect();
+    let cards: Vec<Card> = all_cards.iter().filter(|c| c.issue == n).cloned().collect();
     let mut facts = Facts {
         roles: issue.roles.clone(),
         cards,
@@ -131,6 +265,10 @@ fn poll_issue(
         let comments = gh.comments(n)?;
         facts.markers = rules::markers_in(comments.iter().map(String::as_str));
     }
+    facts.free_slots = *free;
+    if issue.roles.iter().any(|r| r == "building") {
+        facts.slices = slice_facts(gh, n, all_cards, true)?;
+    }
     for action in rules::decide(n, &facts) {
         match action {
             Action::StartCard {
@@ -141,7 +279,10 @@ fn poll_issue(
             } => {
                 board.fetch(&fetch)?;
                 let id = board.start_card(issue, stage, &base, &rules::prompt(issue, stage))?;
-                log.push(format!("#{n}: started the {stage} card {id}"));
+                if stage == "build" {
+                    *free = free.saturating_sub(1);
+                }
+                log.push(format!("#{issue}: started the {stage} card {id}"));
             }
             Action::Labels { add, remove } => {
                 let names =
@@ -156,6 +297,20 @@ fn poll_issue(
             Action::Comment { marker, body } => {
                 gh.comment(n, &rules::comment_body(&marker, &body))?;
                 log.push(format!("#{n}: commented ({marker})"));
+            }
+            Action::SliceLabels { slice, add, remove } => {
+                let names =
+                    |roles: &[&str]| roles.iter().map(|r| rules::label(r)).collect::<Vec<_>>();
+                gh.edit_labels(slice, &names(&add), &names(&remove))?;
+                log.push(format!(
+                    "#{slice}: labels +{} -{}",
+                    add.join(","),
+                    remove.join(",")
+                ));
+            }
+            Action::CloseSlice { slice } => {
+                gh.close_issue(slice)?;
+                log.push(format!("#{slice}: closed, its PR merged"));
             }
         }
     }
@@ -180,6 +335,11 @@ mod tests {
         /// Fail the next label edit.
         fail_edit: RefCell<bool>,
         asked_events: RefCell<u32>,
+        /// The feature's sub-issues, as `slices` answers them.
+        slices: RefCell<Vec<SliceIssue>>,
+        /// PR URLs that are merged.
+        merged: RefCell<Vec<String>>,
+        closed: RefCell<Vec<i64>>,
     }
     impl FakeGh {
         fn new(roles: &[&str]) -> FakeGh {
@@ -192,10 +352,31 @@ mod tests {
                 head: RefCell::new("abc123"),
                 fail_edit: RefCell::new(false),
                 asked_events: RefCell::new(0),
+                slices: RefCell::new(Vec::new()),
+                merged: RefCell::new(Vec::new()),
+                closed: RefCell::new(Vec::new()),
             }
         }
         fn roles(&self) -> Vec<String> {
             self.roles.borrow().clone()
+        }
+        fn add_slice(&self, number: i64, roles: &[&str], body: &str) {
+            self.slices.borrow_mut().push(SliceIssue {
+                number,
+                title: format!("Slice {number}"),
+                open: true,
+                roles: roles.iter().map(|r| r.to_string()).collect(),
+                body: format!("{body}\n{}", rules::SLICE_MARKER),
+            });
+        }
+        fn slice_roles(&self, number: i64) -> Vec<String> {
+            let slices = self.slices.borrow();
+            slices
+                .iter()
+                .find(|s| s.number == number)
+                .unwrap()
+                .roles
+                .clone()
         }
     }
     impl Gh for FakeGh {
@@ -234,14 +415,39 @@ mod tests {
         fn pr_branch(&self, _: &str) -> Result<String, String> {
             Ok("docs/issue-7-spec".into())
         }
-        fn edit_labels(&self, _: i64, add: &[String], remove: &[String]) -> Result<(), String> {
+        fn edit_labels(&self, n: i64, add: &[String], remove: &[String]) -> Result<(), String> {
             if self.fail_edit.replace(false) {
                 return Err("gh failed".into());
             }
-            let mut roles = self.roles.borrow_mut();
             let role = |l: &String| l.strip_prefix("tabsh:factory:").unwrap().to_owned();
+            if n != 7 {
+                let mut slices = self.slices.borrow_mut();
+                let s = slices.iter_mut().find(|s| s.number == n).unwrap();
+                s.roles.retain(|r| !remove.iter().any(|l| role(l) == *r));
+                s.roles.extend(add.iter().map(role));
+                return Ok(());
+            }
+            let mut roles = self.roles.borrow_mut();
             roles.retain(|r| !remove.iter().any(|l| role(l) == *r));
             roles.extend(add.iter().map(role));
+            Ok(())
+        }
+        fn slices(&self, _: i64) -> Result<Vec<SliceIssue>, String> {
+            Ok(self.slices.borrow().clone())
+        }
+        fn issue_open(&self, _: i64) -> Result<bool, String> {
+            Ok(true)
+        }
+        fn pr_merged(&self, url: &str) -> Result<bool, String> {
+            Ok(self.merged.borrow().iter().any(|m| m == url))
+        }
+        fn close_issue(&self, n: i64) -> Result<(), String> {
+            self.closed.borrow_mut().push(n);
+            self.slices
+                .borrow_mut()
+                .iter_mut()
+                .filter(|s| s.number == n)
+                .for_each(|s| s.open = false);
             Ok(())
         }
         fn comment(&self, _: i64, body: &str) -> Result<(), String> {
@@ -255,10 +461,15 @@ mod tests {
         cards: RefCell<Vec<Card>>,
         started: RefCell<Vec<(i64, String, String, String)>>,
         fetched: RefCell<Vec<String>>,
+        /// Live build cards of other repos.
+        elsewhere: RefCell<u32>,
     }
     impl Board for FakeBoard {
         fn cards(&self) -> Result<Vec<Card>, String> {
             Ok(self.cards.borrow().clone())
+        }
+        fn live_builds(&self) -> Result<u32, String> {
+            Ok(*self.elsewhere.borrow() + rules::live_builds(&self.cards.borrow()))
         }
         fn fetch(&self, branch: &str) -> Result<(), String> {
             self.fetched.borrow_mut().push(branch.to_owned());
@@ -568,5 +779,242 @@ mod tests {
         let board = FakeBoard::default();
         poll_once(&gh, &board).unwrap();
         assert_eq!(*gh.asked_events.borrow(), 0);
+    }
+
+    // ---- the plan is approved and the slices build (slice 7) ----
+
+    const SPEC_BRANCH: &str = "docs/issue-7-spec";
+    fn plan_gh() -> FakeGh {
+        let gh = FakeGh::new(&["plan", "awaiting-approval", "approved"]);
+        gh.comments
+            .borrow_mut()
+            .push(rules::comment_body("awaiting plan sha=abc123", "x"));
+        gh
+    }
+    fn plan_board() -> FakeBoard {
+        let board = FakeBoard::default();
+        board.cards.borrow_mut().push(spec_card("completed"));
+        board.cards.borrow_mut().push(Card {
+            stage: "plan".into(),
+            ..spec_card("completed")
+        });
+        board
+    }
+
+    // F3.2: a writer's approval of the plan starts one track card on the spec's
+    // branch, told the owner approved the plan; the feature is `building`.
+    #[test]
+    fn f3_2_plan_approval_starts_one_track_card_from_the_spec_branch_and_moves_to_building() {
+        let gh = plan_gh();
+        let board = plan_board();
+        for _ in 0..3 {
+            poll_once(&gh, &board).unwrap();
+        }
+        assert_eq!(*board.fetched.borrow(), [SPEC_BRANCH]);
+        let started = board.started.borrow();
+        assert_eq!(started.len(), 1, "{started:?}");
+        assert_eq!(started[0].1, "track");
+        assert_eq!(started[0].2, format!("origin/{SPEC_BRANCH}"));
+        assert!(started[0].3.contains("The owner approved the plan."));
+        assert_eq!(gh.roles(), ["building"]);
+    }
+
+    fn building_gh() -> FakeGh {
+        FakeGh::new(&["building"])
+    }
+    fn track_board() -> FakeBoard {
+        let board = FakeBoard::default();
+        board.cards.borrow_mut().push(Card {
+            stage: "track".into(),
+            ..spec_card("in_progress")
+        });
+        board
+    }
+    fn started_builds(board: &FakeBoard) -> Vec<i64> {
+        board
+            .started
+            .borrow()
+            .iter()
+            .filter(|s| s.1 == "build")
+            .map(|s| s.0)
+            .collect()
+    }
+
+    // F4.1 / F4.4: four slices, one blocked by another: three build cards from
+    // a fetched origin/main, oldest first; the blocked one waits.
+    #[test]
+    fn f4_1_four_slices_one_blocked_start_three_build_cards_and_the_blocked_one_waits() {
+        let gh = building_gh();
+        gh.add_slice(8, &[], "First.");
+        gh.add_slice(9, &[], "Second.");
+        gh.add_slice(10, &[], "Third.");
+        gh.add_slice(11, &[], "Fourth.\nBlocked by: #8");
+        let board = track_board();
+        for _ in 0..3 {
+            poll_once(&gh, &board).unwrap();
+        }
+        assert_eq!(started_builds(&board), [8, 9, 10]);
+        assert!(board.fetched.borrow().iter().all(|b| b == "main"));
+        let started = board.started.borrow();
+        assert!(started.iter().all(|s| s.2 == "origin/main"));
+        assert_eq!(started[0].3, rules::prompt(8, "build"));
+        assert_eq!(gh.slice_roles(8), ["building"]);
+        assert_eq!(
+            gh.slice_roles(11),
+            Vec::<String>::new(),
+            "no label, no card"
+        );
+    }
+
+    // F4.1: the limit is across repos and counts the cards already live.
+    #[test]
+    fn f4_1_builds_in_other_repos_use_up_the_slots() {
+        let gh = building_gh();
+        gh.add_slice(8, &[], "A");
+        gh.add_slice(9, &[], "B");
+        let board = track_board();
+        *board.elsewhere.borrow_mut() = 2;
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(started_builds(&board), [8]);
+        assert_eq!(gh.slice_roles(9), ["ready"], "ready, waiting for a slot");
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(started_builds(&board), [8], "the slot is still taken");
+    }
+
+    // F4.2: a build card with a PR moves its slice to in-review.
+    #[test]
+    fn f4_2_a_build_card_with_a_pr_moves_its_slice_to_in_review() {
+        let gh = building_gh();
+        gh.add_slice(8, &["building"], "A");
+        let board = track_board();
+        board.cards.borrow_mut().push(Card {
+            issue: 8,
+            stage: "build".into(),
+            status: "in_progress".into(),
+            archived: false,
+            pr: Some("https://github.com/acme/app/pull/20".into()),
+        });
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(gh.slice_roles(8), ["in-review"]);
+        assert!(gh.closed.borrow().is_empty());
+    }
+
+    // S3: a merged PR closes its slice; F4.4: the slice that waited on it becomes ready.
+    #[test]
+    fn f4_4_a_merged_slice_is_closed_and_the_slice_that_waited_on_it_is_then_built() {
+        let gh = building_gh();
+        gh.add_slice(8, &["in-review"], "A");
+        gh.add_slice(11, &[], "D.\nBlocked by: #8");
+        let board = track_board();
+        let pr = "https://github.com/acme/app/pull/20";
+        board.cards.borrow_mut().push(Card {
+            issue: 8,
+            stage: "build".into(),
+            status: "completed".into(),
+            archived: false,
+            pr: Some(pr.into()),
+        });
+        poll_once(&gh, &board).unwrap();
+        assert!(gh.closed.borrow().is_empty(), "not merged yet");
+        assert!(started_builds(&board).is_empty());
+        gh.merged.borrow_mut().push(pr.into());
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(*gh.closed.borrow(), [8]);
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(started_builds(&board), [11]);
+    }
+
+    // A PR of another repo is never asked about: its URL is the card's, not ours.
+    #[test]
+    fn s3_a_slice_pr_of_another_repo_is_not_looked_up() {
+        let gh = building_gh();
+        gh.add_slice(8, &["in-review"], "A");
+        let board = track_board();
+        let other = "https://github.com/other/repo/pull/20";
+        board.cards.borrow_mut().push(Card {
+            issue: 8,
+            stage: "build".into(),
+            status: "completed".into(),
+            archived: false,
+            pr: Some(other.into()),
+        });
+        gh.merged.borrow_mut().push(other.into());
+        poll_once(&gh, &board).unwrap();
+        assert!(gh.closed.borrow().is_empty());
+    }
+
+    // A slice carries factory labels too, but it is no feature: it gets no lane and no stage rules.
+    #[test]
+    fn issues_from_leaves_out_slices_and_issues_without_factory_labels() {
+        let marked = format!("Do it.\n{}", rules::SLICE_MARKER);
+        let item = |n: i64, label: &str, body: &str| {
+            serde_json::json!({"number": n, "title": "t", "body": body,
+                "labels": [{"name": label}]})
+        };
+        let items = vec![
+            item(1, "tabsh:factory:building", "A feature."),
+            item(2, "tabsh:factory:building", &marked),
+            item(3, "tabsh:factory:ready", &marked),
+            item(4, "bug", "x"),
+            item(5, "tabsh:factory:request", ""),
+        ];
+        let numbers: Vec<i64> = issues_from(&items).iter().map(|i| i.number).collect();
+        assert_eq!(numbers, [1, 5]);
+    }
+
+    // F4.4: a blocker outside the feature is looked up; a sub-issue the loop did not make is not a slice.
+    #[test]
+    fn slices_from_keeps_only_marked_sub_issues_made_by_the_loops_login() {
+        let marked = format!("Do it.\n{}", rules::SLICE_MARKER);
+        let items = vec![
+            serde_json::json!({"number": 1, "title": "mine", "state": "open", "body": marked,
+                "user": {"login": "owner"}, "labels": [{"name": "tabsh:factory:ready"}, {"name": "bug"}]}),
+            serde_json::json!({"number": 2, "title": "theirs", "state": "open", "body": marked,
+                "user": {"login": "stranger"}, "labels": []}),
+            serde_json::json!({"number": 3, "title": "unmarked", "state": "open", "body": "Do it.",
+                "user": {"login": "owner"}, "labels": []}),
+            serde_json::json!({"number": 4, "title": "done", "state": "closed", "body": marked,
+                "user": {"login": "owner"}, "labels": []}),
+        ];
+        let got = slices_from(&items, "owner");
+        let numbers: Vec<i64> = got.iter().map(|s| s.number).collect();
+        assert_eq!(numbers, [1, 4]);
+        assert_eq!(
+            (got[0].title.as_str(), got[0].open, &got[0].roles[..]),
+            ("mine", true, &["ready".to_string()][..])
+        );
+        assert!(!got[1].open);
+    }
+
+    // F6.2 / F6.5: the snapshot's `building` row holds each slice with its state and PR.
+    #[test]
+    fn f6_2_the_snapshot_holds_each_slice_with_its_state_and_pr() {
+        let gh = building_gh();
+        gh.add_slice(8, &["in-review"], "A");
+        gh.add_slice(9, &[], "B");
+        gh.add_slice(11, &[], "C.\nBlocked by: #9");
+        let board = track_board();
+        let pr = "https://github.com/acme/app/pull/20";
+        board.cards.borrow_mut().push(Card {
+            issue: 8,
+            stage: "build".into(),
+            status: "completed".into(),
+            archived: false,
+            pr: Some(pr.into()),
+        });
+        let s = snapshot_of(&gh, &board, 1, 60).unwrap();
+        let slices = &s.features[0].slices;
+        let got: Vec<(i64, &str, Option<&str>)> = slices
+            .iter()
+            .map(|x| (x.issue, x.state.as_str(), x.pr.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (8, "in_review", Some(pr)),
+                (9, "ready", None),
+                (11, "waiting", None)
+            ]
+        );
     }
 }
