@@ -105,7 +105,7 @@ jobs:
         with:
           name: e2e-daemon
           path: target/debug/tabsh
-          retention-days: 1
+          retention-days: 3
 
   e2e:
     name: E2E shard ${{ matrix.shard }}/4
