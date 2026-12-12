@@ -100,6 +100,8 @@ Every other `web/e2e/factory-*.spec.ts` starts a hand-run loop. Those tests stay
 
 ## Approach
 
+Mockup: [`2026-12-13-factory-autostart-mockup.html`](2026-12-13-factory-autostart-mockup.html), with five scenes: first visit, pick a repo, the labels question, the repo rows in each state, and Remove. The mockup only illustrates; where it differs from the flows, the flows decide.
+
 **Chosen: the daemon supervises one `tabsh factory --supervised` process per added repo.** A table holds the added repos. A supervisor in `AppState` starts, restarts and stops their loops, and reports their states through `GET /api/factory`. The new routes are `page_only` and reach `gh` only with fixed argv. The loop's code is unchanged apart from `--supervised`. The label code moves from `cli/factory.rs` to `factory/labels.rs`, so the loop and the Add route share one copy. The supervisor reuses `wait::run_with_timeout` and `wait::next_wait`.
 
 Rejected:
