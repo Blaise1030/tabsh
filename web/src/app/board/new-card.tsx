@@ -67,6 +67,18 @@ type Image = { file: File; url: string };
 let content: HTMLElement;
 let formEl: HTMLFormElement;
 let promptEl: HTMLTextAreaElement;
+// Built once: the field's props are rebuilt when Expand toggles, and a new ref would stack another listener.
+const promptRef = [
+  (el: HTMLTextAreaElement) => {
+    promptEl = el;
+  },
+  listen('keydown', (e: KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.isComposing && (isMac ? e.metaKey : e.ctrlKey)) {
+      e.preventDefault();
+      formEl.requestSubmit();
+    }
+  }),
+];
 let cwdEl: HTMLInputElement;
 let folder: FolderPicker;
 let tagsPanel: TagsPanel;
@@ -676,19 +688,9 @@ export function NewCard(): JSX.Element {
               onAddImages={addImages}
               onRemoveImage={removeImage}
               field={{
-                ref: [
-                  (el: HTMLTextAreaElement) => {
-                    promptEl = el;
-                  },
-                  listen('keydown', (e) => {
-                    if (e.key === 'Enter' && (isMac ? e.metaKey : e.ctrlKey)) {
-                      e.preventDefault();
-                      formEl.requestSubmit();
-                    }
-                  }),
-                ],
+                ref: promptRef,
                 class: cn(
-                  'max-h-[50vh] min-h-[calc(2lh+.5rem)] px-3 text-[1.0625rem] leading-normal [field-sizing:content]',
+                  'max-h-[50vh] min-h-[calc(2lh+.5rem)] px-3 text-[1.0625rem] leading-normal md:text-[1.0625rem] [field-sizing:content]',
                   big() && 'min-h-64 max-h-[65vh] max-[799px]:min-h-[calc(2lh+.5rem)] max-[799px]:max-h-[50vh]',
                 ),
                 name: 'prompt',

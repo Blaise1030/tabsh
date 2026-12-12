@@ -286,6 +286,8 @@ test("New card's prompt is the chat Composer: field, attachments and paperclip i
   await expect(composer.locator('img')).toHaveAttribute('src', /^blob:/);
   await composer.getByRole('button', { name: 'Remove shot.png' }).click();
   await expect(composer.getByText('shot.png')).toHaveCount(0);
+  // The prompt keeps its larger type on a desktop-wide window (the field's own md: size would shrink it).
+  await expect(composer.locator('textarea')).toHaveCSS('font-size', '17px');
   await expect(dialog.getByRole('button', { name: 'Send' })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Stop' })).toHaveCount(0);
 });
