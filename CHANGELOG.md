@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.15.3
+
+[compare changes](https://github.com/Blaise1030/tabsh/compare/v1.15.2...v1.15.3)
+
+### Fixes
+
+- **web:** Stop handing the token to loopback requests ([032232e1](https://github.com/Blaise1030/tabsh/commit/032232e1))
+
 ## v1.15.2
 
 [compare changes](https://github.com/Blaise1030/tabsh/compare/v1.15.0...v1.15.2)
