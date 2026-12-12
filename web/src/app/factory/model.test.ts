@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  approveNote,
+  approveOffer,
+  approveQuestion,
   buildLanes,
   type CardRef,
   changedSince,
@@ -180,6 +183,7 @@ test('F6.1: a lane reads as a board card: status, repo, newest card time, and it
       doc_path: null,
       card: null,
       worktree: 'ok',
+      approved: false,
     },
   });
   const [lane] = buildLanes(snap([f]), [
@@ -239,6 +243,7 @@ const gate = (over: Partial<Gate> = {}): Gate => ({
   doc_path: 'docs/specs/d.md',
   card: 'c1',
   worktree: 'ok',
+  approved: false,
   ...over,
 });
 
@@ -276,4 +281,29 @@ test('F7.4 the lane carries its gate, so the row shows the PR link beside Read',
   const lane = buildLanes(snap([feature({ stage: 'spec_gate', gate: g })]), [])[0];
   assert.deepEqual(lane.gate, g);
   assert.equal(lane.pr, g.pr);
+});
+
+// F8.2: the button appears only on a gate not yet approved.
+test('F8.2 a gate offers Approve until the approved label is on the issue', () => {
+  assert.equal(approveOffer(gate({ approved: false })), 'ready');
+  assert.equal(approveOffer(gate({ approved: true })), 'approved');
+});
+
+// F8.1: the question names the document and the issue.
+test('F8.1 the confirm question names the document and the issue', () => {
+  assert.equal(approveQuestion(gate({ stage: 'spec' }), 7), 'Approve the spec for #7?');
+  assert.equal(approveQuestion(gate({ stage: 'plan' }), 12), 'Approve the plan for #12?');
+  assert.equal(approveQuestion(gate({ stage: 'verify' }), 3), 'Approve the verify report for #3?');
+});
+
+// F8.1, F8.3, F8.4: the row says what happened, with the daemon's or gh's own words.
+test('F8.1 success says the next stage starts within a minute', () => {
+  assert.equal(approveNote(204, ''), 'approved: next stage starts within a minute');
+});
+test('F8.3 a changed version says to reload, in the daemon words', () => {
+  assert.equal(approveNote(409, 'changed since you opened it: reload'), 'changed since you opened it: reload');
+});
+test("F8.4 a gh failure is shown with gh's own message", () => {
+  assert.equal(approveNote(502, 'HTTP 403: Resource not accessible'), 'HTTP 403: Resource not accessible');
+  assert.equal(approveNote(502, ''), 'approve failed (502)');
 });
