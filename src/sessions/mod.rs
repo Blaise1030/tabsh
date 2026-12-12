@@ -295,6 +295,8 @@ struct NewSession {
     factory_repo: Option<String>,
     factory_issue: Option<i64>,
     factory_stage: Option<String>,
+    /// The card whose terminal made this one (`tabsh new` sends `TABSH_SESSION_ID`).
+    origin: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -387,7 +389,26 @@ async fn create_session(
         .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
 }
 
-fn create_card(st: &AppState, body: NewSession) -> Result<SessionInfo, ApiErr> {
+fn create_card(st: &AppState, mut body: NewSession) -> Result<SessionInfo, ApiErr> {
+    // A card made from a factory card's terminal is the factory's too: its
+    // repo, no issue and no stage. The id is not checked against the caller:
+    // it only decides where the card is shown.
+    if body.factory_repo.is_none()
+        && let Some(origin) = body.origin.as_deref()
+    {
+        body.factory_repo = st
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT factory_repo FROM sessions WHERE id = ?1",
+                params![origin],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+            .flatten();
+    }
     let mode = match body.mode.as_deref() {
         None => "tui",
         Some(mode @ ("tui" | "ui")) => mode,
@@ -1430,6 +1451,35 @@ mod tests {
         assert!(plain["factory_repo"].is_null());
         assert!(plain["factory_issue"].is_null());
         assert!(plain["factory_stage"].is_null());
+    }
+
+    // F10.7: a card made from a factory card's terminal is a factory card of
+    // the same repo, with no issue or stage; any other origin changes nothing.
+    #[tokio::test]
+    async fn f10_7_a_card_made_by_a_factory_card_joins_its_repo_and_serves_no_issue() {
+        let st = test_state();
+        let (_, parent) = create(
+            &st,
+            serde_json::json!({"cwd": "/tmp", "factory_repo": "acme/app",
+                "factory_issue": 7, "factory_stage": "build"}),
+        )
+        .await;
+        let (code, kid) = create(
+            &st,
+            serde_json::json!({"cwd": "/tmp", "origin": parent["id"]}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{kid}");
+        assert_eq!(kid["factory_repo"], "acme/app");
+        assert!(kid["factory_issue"].is_null());
+        assert!(kid["factory_stage"].is_null());
+        // A manual card, or one that is not there, as origin: a manual card.
+        let (_, manual) = create(&st, serde_json::json!({"cwd": "/tmp"})).await;
+        for origin in [manual["id"].clone(), serde_json::json!("nope")] {
+            let (code, c) = create(&st, serde_json::json!({"cwd": "/tmp", "origin": origin})).await;
+            assert_eq!(code, StatusCode::OK, "{c}");
+            assert!(c["factory_repo"].is_null(), "{c}");
+        }
     }
 
     #[tokio::test]

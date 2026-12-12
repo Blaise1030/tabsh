@@ -9,6 +9,7 @@ use super::{
     daemon::{Env, request},
 };
 use crate::factory::{
+    cleanup::{Worktree, worktrees_from},
     poll::{Board, Gh, IssueRef, SliceIssue, issues_from, poll_once, slices_from, snapshot_of},
     rules::{self, Card},
     valid_repo,
@@ -413,6 +414,14 @@ impl Board for RealBoard<'_> {
             })
             .collect();
         Ok(rules::live_builds(&cards))
+    }
+
+    fn worktrees(&self) -> Result<Vec<Worktree>, String> {
+        let a = request(self.env, "GET", "/api/sessions?scope=factory", None)?;
+        if a.code != 200 {
+            return Err(format!("the daemon answered {}", a.code));
+        }
+        Ok(worktrees_from(&json(&a.body)?, self.repo))
     }
 
     fn fetch(&self, branch: &str) -> Result<(), String> {

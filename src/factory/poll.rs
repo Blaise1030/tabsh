@@ -172,6 +172,17 @@ pub(crate) trait Board {
         base: &str,
         prompt: &str,
     ) -> Result<String, String>;
+    /// The worktrees of this repo's factory cards that are still on disk.
+    fn worktrees(&self) -> Result<Vec<super::cleanup::Worktree>, String> {
+        Ok(Vec::new())
+    }
+    /// Removes one, without `--force`.
+    fn remove_worktree(
+        &self,
+        w: &super::cleanup::Worktree,
+    ) -> Result<super::cleanup::Removal, String> {
+        super::cleanup::remove(w)
+    }
 }
 
 /// Polls once and returns a line for each write it made (or failed to).
@@ -188,6 +199,7 @@ pub(crate) fn poll_once(gh: &dyn Gh, board: &dyn Board) -> Result<Vec<String>, S
             log.push(format!("#{}: {e}", issue.number));
         }
     }
+    super::cleanup::clean_worktrees(gh, board, &mut log);
     Ok(log)
 }
 

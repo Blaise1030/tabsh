@@ -146,6 +146,7 @@ pub(super) fn new(
         "factory_repo": factory_repo,
         "factory_issue": factory_issue,
         "factory_stage": factory_stage,
+        "origin": env.session,
     })
     .to_string();
     // A worktree is made while the daemon answers: git can take a while.
@@ -359,6 +360,28 @@ mod tests {
             here().to_str(),
             "the folder defaults to the caller's"
         );
+    }
+
+    // F10.7: the caller's card id goes with the request as `origin`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn f10_7_new_sends_the_callers_card_as_origin() {
+        let st = test_state();
+        let url = serve(&st).await;
+        let (parent, kid) = tokio::task::spawn_blocking(move || {
+            let make = |e: &Env, a: &[&str]| new(&args(a), e, &mut &b""[..], &here()).unwrap();
+            let parent = make(&env(&url, None), &["--factory-repo", "acme/app"]);
+            let mut from_it = env(&url, None);
+            from_it.session = Some(parent.clone());
+            (parent, make(&from_it, &["--name", "subtask"]))
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            column(&st, &kid, "factory_repo").as_deref(),
+            Some("acme/app"),
+            "the card made from {parent}'s terminal"
+        );
+        assert_eq!(column(&st, &kid, "factory_stage"), None);
     }
 
     #[tokio::test(flavor = "multi_thread")]
