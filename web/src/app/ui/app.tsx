@@ -18,6 +18,8 @@ import {
   toggleDrawerExpanded,
 } from '../board/view.tsx';
 import { DIVIDER } from '../explorer/sidebar.tsx';
+import { closeFactory, openFactory } from '../factory/state.ts';
+import { FactoryView, factoryWaiting } from '../factory/view.tsx';
 import { Button } from '../kit/button.tsx';
 import { later } from '../kit/later.tsx';
 import { cn } from '../kit/utils.ts';
@@ -25,7 +27,7 @@ import { Palette } from '../palette/init.ts';
 import { coversAgent, Panel, PanelButton } from '../panel/panel.tsx';
 import { grouping, TabStrip } from '../sessions/groups.tsx';
 import { KeyBar } from '../sessions/keybar.tsx';
-import { active, isChatCard, noTab, type Session, sessionList } from '../sessions/store.ts';
+import { active, isChatCard, mode, noTab, type Session, sessionList } from '../sessions/store.ts';
 import { TagMenuHost } from '../sessions/tags.tsx';
 import { TermHost, termSessions } from '../sessions/terminal.tsx';
 import { Welcome } from '../welcome/welcome.ts';
@@ -91,7 +93,7 @@ function TabBar(): JSX.Element {
         // On the board it keeps only Board, the view chip, Filter and
         // Settings, the last three at the right end.
         shown() &&
-          'on-board [&>:not(#board-btn,.settings-btn,#board-filter-btn,#board-view-chip,[popover])]:hidden [&>#board-btn]:mr-auto',
+          'on-board [&>:not(#board-btn,#factory-btn,.settings-btn,#board-filter-btn,#board-view-chip,[popover])]:hidden [&>#factory-btn]:mr-auto',
         // Over the board only, beside the drawer on a wide window; gone while
         // the drawer covers the page or the connection gate shows.
         'split:z-5 split:col-start-1 split:row-start-1 split:min-w-0 split:self-center drawer-full:hidden drawer-expanded:hidden [body:has(#gate:not([hidden]))_&]:invisible',
@@ -106,6 +108,18 @@ function TabBar(): JSX.Element {
         aria-pressed={shown() ? 'true' : 'false'}
       >
         <BoardIcon />
+      </Button>
+      {/* Beside the board: the Factory view, and the one count that crosses over
+          from it, the gates and cards waiting on you (F10.4). It lists no card. */}
+      <Button
+        variant="ghost"
+        size="sm"
+        id="factory-btn"
+        aria-pressed={mode() === 'factory' ? 'true' : 'false'}
+        class="aria-pressed:bg-muted aria-pressed:text-foreground"
+        onClick={() => (mode() === 'factory' ? closeFactory() : openFactory())}
+      >
+        {factoryWaiting() ? `Factory (${factoryWaiting()})` : 'Factory'}
       </Button>
       <TabStrip />
       <BarButton icon={icons.plus} label="New terminal" title="New terminal" newSession />
@@ -239,12 +253,15 @@ function Stage(): JSX.Element {
         'flex min-h-0 flex-1 [&.dragging]:cursor-col-resize [&.dragging]:select-none [&.dragging_iframe]:pointer-events-none',
         // The drawer has the page: the board steps aside.
         expanded() && 'expanded [&_#board]:hidden',
+        // The Factory view stands where the board does.
+        mode() === 'factory' && '[&_#board]:hidden',
         // Too narrow to share: the drawer covers the board. Wide: the board
         // and drawer are the page grid's own cells.
         'drawer-full:[&_#board]:hidden split:contents split:[&>#board]:col-start-1 split:[&>#board]:row-start-2 split:[&>#board]:min-h-0',
       )}
     >
       <Board />
+      <FactoryView />
       <div
         id="drawer-divider"
         // On the seam, full height, so the drag handle reaches the top of the terminal.

@@ -1,0 +1,210 @@
+// The factory's third slice (#428): open Factory, see each feature's lane up to its gate,
+// the rail of what needs you, when the loop last polled, and the one count that crosses
+// over to the board. Same seams as factory-spec-stage.spec.ts.
+//
+// Seams (see the plan's "Test seams"): `gh` is the stateful fake `helpers/fake-gh.py`
+// (TABSH_GH), the card's agent is `helpers/fake-factory-agent.py` (TABSH_FACTORY_AGENT),
+// the loop is its own `tabsh factory` process in a clone whose `origin` is a local
+// bare repo named like `acme/app`, and HOME holds fake /shipit and /buildit skills.
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startDaemon } from './daemon.ts';
+import { expect, openApp, setOnboarded, test } from './fixture.ts';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const BIN = process.env.TABSH_BIN ?? path.resolve(here, '../../target/debug/tabsh');
+const FAKE_GH = path.resolve(here, 'helpers/fake-gh.py');
+const FAKE_AGENT = path.resolve(here, 'helpers/fake-factory-agent.py');
+const TITLE = 'Add dark mode';
+
+interface FakeIssue {
+  labels: string[];
+  comments: { body: string }[];
+}
+interface Dump {
+  labels: string[];
+  issues: Record<string, FakeIssue>;
+}
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.t', ...args], { cwd, encoding: 'utf8' }).trim();
+
+// A bare `origin` named like `acme/app`, a clone of it, and HOME with the skills.
+function world(root: string) {
+  const bare = path.join(root, 'remotes/acme/app.git');
+  mkdirSync(path.dirname(bare), { recursive: true });
+  git(root, 'init', '-q', '--bare', '-b', 'main', bare);
+  const seed = path.join(root, 'seed');
+  git(root, 'clone', '-q', bare, seed);
+  git(seed, 'checkout', '-q', '-b', 'main');
+  writeFileSync(path.join(seed, 'README.md'), 'hello\n');
+  git(seed, 'add', '.');
+  git(seed, 'commit', '-qm', 'init');
+  git(seed, 'push', '-q', 'origin', 'main');
+  const clone = path.join(root, 'clone');
+  git(root, 'clone', '-q', bare, clone);
+  // After the clone, so the clone's origin/main is behind: the loop must fetch.
+  writeFileSync(path.join(seed, 'UPSTREAM.md'), 'merged after the clone\n');
+  git(seed, 'add', '.');
+  git(seed, 'commit', '-qm', 'upstream');
+  git(seed, 'push', '-q', 'origin', 'main');
+  const home = path.join(root, 'home');
+  for (const skill of ['shipit', 'buildit']) mkdirSync(path.join(home, '.claude/skills', skill), { recursive: true });
+  return { clone, home };
+}
+
+
+const lane = (page: import('@playwright/test').Page) => page.locator('#factory .factory-lane[data-issue="7"]');
+
+test('Factory shows each feature up to its gate, what waits on me, and nothing leaks to the board', async ({ page }) => {
+  test.setTimeout(150_000);
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-factory-view-')));
+  const { clone, home } = world(root);
+  const state = path.join(root, 'gh-state.json');
+  const prompts = path.join(root, 'prompts');
+  mkdirSync(prompts);
+  const env = {
+    FAKE_GH_STATE: state,
+    TABSH_GH: FAKE_GH,
+    TABSH_BIN: BIN,
+    TABSH_FACTORY_AGENT: `python3 ${FAKE_AGENT} {prompt}`,
+    TABSH_FACTORY_POLL_SECS: '1',
+    FAKE_AGENT_PROMPT_DIR: prompts,
+  };
+  const daemon = await startDaemon({ env });
+  let loop: ChildProcess | null = null;
+  const startLoop = () => {
+    const e: Record<string, string | undefined> = {
+      ...process.env,
+      ...env,
+      HOME: home,
+      TABSH_URL: daemon.baseUrl,
+      TABSH_DB: path.join(daemon.dir, 'state.db'),
+    };
+    delete e.TABSH_SESSION_ID;
+    loop = spawn(BIN, ['factory'], { cwd: clone, env: e, stdio: ['ignore', 'pipe', 'pipe'] });
+    loop.stdout?.resume();
+    loop.stderr?.resume();
+  };
+  const stopLoop = async () => {
+    const l = loop as ChildProcess | null;
+    if (!l) return;
+    l.kill('SIGTERM');
+    await new Promise((r) => l.on('close', r));
+    loop = null;
+  };
+  const admin = (...args: string[]) =>
+    execFileSync(FAKE_GH, ['__admin__', ...args], { env: { ...process.env, ...env }, encoding: 'utf8' });
+  const dump = () => JSON.parse(admin('dump')) as Dump;
+  const auth = { Authorization: `Bearer ${daemon.token}` };
+
+  try {
+    await setOnboarded(page, daemon, true);
+    admin('add-issue', '7', TITLE);
+    execFileSync(BIN, ['factory', 'labels'], {
+      cwd: clone,
+      env: { ...process.env, ...env, HOME: home, TABSH_URL: daemon.baseUrl, TABSH_DB: path.join(daemon.dir, 'state.db') },
+    });
+    startLoop();
+    admin('label', '7', 'tabsh:factory:request', 'owner');
+    await expect.poll(() => dump().issues['7'].labels, { timeout: 90_000 }).toContain('tabsh:factory:awaiting-approval');
+
+    // The page's own bell, chime and notification seams, to prove manual mode stays silent (F10.4).
+    await page.addInitScript(() => {
+      const w = window as unknown as { oscillators: number; notes: string[][] };
+      w.oscillators = 0;
+      w.notes = [];
+      class Stub {
+        static permission = 'granted';
+        static requestPermission = async () => 'granted';
+        constructor(title: string) {
+          w.notes.push([title]);
+        }
+        close() {}
+      }
+      (window as unknown as { Notification: unknown }).Notification = Stub;
+      const make = AudioContext.prototype.createOscillator;
+      AudioContext.prototype.createOscillator = function (this: AudioContext) {
+        w.oscillators++;
+        return make.call(this);
+      };
+    });
+    await openApp(page, daemon);
+    const quiet = () =>
+      page.evaluate(() => {
+        const w = window as unknown as { oscillators: number; notes: string[][] };
+        return { sound: w.oscillators, notes: w.notes.length, title: document.title, icon: document.querySelector<HTMLLinkElement>('link[rel~="icon"]')?.href };
+      });
+    const before = await quiet();
+
+    // F6.1: open Factory from the palette: the lane up to the spec gate, as stops of their own.
+    await page.locator('#settings-btn').click();
+    await page.locator('#palette-input').fill('Open Factory');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#factory')).toBeVisible();
+    await expect(lane(page)).toHaveAttribute('data-stage', 'spec_gate');
+    await expect(lane(page)).toContainText(TITLE);
+    await expect(lane(page).locator('.factory-node[data-state="current"]')).toHaveText('spec gate');
+    await expect(lane(page).locator('.factory-node[data-gate]')).toHaveText(['spec gate', 'plan gate']);
+    await expect(lane(page).locator('.factory-node')).toHaveText(['request', 'spec', 'spec gate', 'plan', 'plan gate']);
+    await expect(lane(page)).toHaveAttribute('data-waiting', 'you');
+    // The rail lists it, waiting on me; its card is the lane's, and opens.
+    await expect(page.locator('#factory-rail .factory-rail-row[data-issue="7"]')).toContainText('Waits on you');
+    // F10.2: only factory cards: the spec card is here, no manual card is.
+    await expect(lane(page).locator('.factory-card')).toHaveText(['acme/app#7 spec']);
+    // F6.3: when the loop last polled.
+    await expect(page.locator('#factory-polled')).toHaveText(/^last polled /);
+    await expect(page.locator('#factory-polled')).toHaveAttribute('data-state', 'fresh');
+    // F10.3: in Factory mode the palette lists only factory cards.
+    await page.locator('#settings-btn').click();
+    await page.locator('#palette-input').fill('>');
+    await expect(page.getByRole('dialog', { name: 'Command menu' }).locator('[data-slot="command-item"]')).toHaveText([/acme\/app#7 spec/]);
+    await page.keyboard.press('Escape');
+
+    // F6.3: stop the loop: the snapshot goes stale after 3 intervals.
+    await stopLoop();
+    await expect(page.locator('#factory-polled')).toHaveAttribute('data-state', 'stale', { timeout: 30_000 });
+    await expect(page.locator('#factory-polled')).toContainText('stale');
+
+    // F5.1: with no gate, a card asking a question is the feature waiting on me, not blocked.
+    admin('unlabel', '7', 'tabsh:factory:awaiting-approval', 'owner');
+    const cards = (await (await page.request.get(`${daemon.baseUrl}/api/sessions?scope=factory`, { headers: auth })).json()) as Array<{ id: string }>;
+    // Back on the board first: manual mode must stay silent for what follows.
+    await page.locator('#factory-btn').click();
+    await expect(page.locator('#factory')).toBeHidden();
+    // (the PATCH is a hook's, which would chime and notify on a manual card)
+    const patch = await page.request.patch(`${daemon.baseUrl}/api/sessions/${cards[0].id}/status`, {
+      headers: auth,
+      data: { status: 'needs_input', note: 'Which colour?', source: 'hook' },
+    });
+    expect(patch.ok()).toBe(true);
+    startLoop();
+    // The one crossing: a count on the toggle, listing no card.
+    await expect(page.locator('#factory-btn')).toHaveText('Factory (1)');
+    await expect(page.locator('body')).not.toContainText('acme/app#7');
+    await page.waitForTimeout(500);
+    expect(await quiet()).toEqual(before);
+
+    // The row says it waits on me, and the card is not blocked.
+    await page.locator('#factory-btn').click();
+    await expect(lane(page)).toHaveAttribute('data-stage', 'spec');
+    await expect(lane(page)).toHaveAttribute('data-waiting', 'you');
+    await expect(lane(page).locator('.factory-waiting')).toHaveText('Waits on you');
+    // F6.4: the view wrote nothing to GitHub.
+    const writes = (JSON.parse(admin('calls')) as string[][]).filter((c) => ['edit', 'comment', 'create'].some((w) => c.includes(w)));
+    expect(writes.filter((c) => c.includes('comment'))).toHaveLength(1); // the gate's marker, nothing from the view
+
+    // Back to the board and its cards: the factory ones are gone from the palette.
+    await page.locator('#factory-btn').click();
+    await page.locator('#settings-btn').click();
+    await page.locator('#palette-input').fill('>');
+    await expect(page.getByRole('dialog', { name: 'Command menu' })).not.toContainText('acme/app#7');
+  } finally {
+    await stopLoop().catch(() => {});
+    await daemon.cleanup();
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+});

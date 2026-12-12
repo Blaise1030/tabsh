@@ -115,6 +115,13 @@ export function onActivate(fn: () => void): void {
 // The open tabs in strip order, replaced on open, close and reorder; and the
 // active one, which only the router's tab step sets (through activate).
 export const [sessionList, setSessionList] = syncSignal<Session[]>([]);
+// Which cards the page lists: the board's (manual) or the factory's. The two
+// never mix: each has its own list, and only the one in `mode` is the page's,
+// so the board, the tabs, the palette, the badge and the chimes of one mode
+// never see the other's cards (F10).
+export type Mode = 'manual' | 'factory';
+export const [mode, setModeSignal] = syncSignal<Mode>('manual');
+const held: Record<Mode, Session[]> = { manual: [], factory: [] };
 export const [active, setActive] = syncSignal<Session | null>(null);
 // The panel's selected terminal: a side terminal of the active card, set only
 // by the panel step. Its tab is selected whether or not the panel shows.
@@ -200,6 +207,19 @@ export const store: { readonly sessions: Session[]; readonly active: Session | n
 // The tab step found no tab to show: the empty state's cue. False until
 // that step first runs, so the empty state stays hidden while tabs restore.
 export const [noTab, setNoTab] = syncSignal(false);
+// Shows the other mode's cards. Its list is read from the daemon by the sync
+// that follows; the one left is kept as it was, terminals and all.
+export function switchMode(next: Mode): void {
+  if (next === mode()) return;
+  held[mode()] = sessionList();
+  setActive(null);
+  setPanelTerm(null);
+  setSessionList(held[next]);
+  setModeSignal(next);
+  go({ tab: null, drawer: false }, 'replace');
+  updateBadge();
+  void sync().catch(() => {});
+}
 export function setSessions(next: Session[]): void {
   setSessionList(next);
 }
@@ -263,7 +283,10 @@ export const sync = coalesceAsync(async () => {
   // one opened while it was on its way is new, not gone.
   const askedCards = new Set(store.sessions);
   const askedSides = new Set(store.sessions.flatMap((s) => s.sides()));
-  const list = (await api<SessionInfo[]>('GET', '')) ?? [];
+  const asked = mode();
+  const list = (await api<SessionInfo[]>('GET', `?scope=${asked}`)) ?? [];
+  // The page changed mode while it was asked: this list is the other mode's.
+  if (mode() !== asked) return;
   const { cards, sides } = splitSessions(list);
   const cardIds = new Set(cards.map((s) => s.id));
   for (const s of store.sessions.filter((s) => askedCards.has(s) && !cardIds.has(s.id))) removeSession(s);

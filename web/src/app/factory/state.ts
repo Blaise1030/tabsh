@@ -1,0 +1,37 @@
+// The Factory's state on this page: the loop's latest snapshot, read from the
+// daemon, and switching the page to the factory's cards and back. The view
+// starts and stops nothing: it only reads.
+import { daemonFetch } from '../daemon/client.ts';
+import { syncSignal } from '../kit/sync-signal.ts';
+import { go } from '../nav/router.ts';
+import { switchMode } from '../sessions/store.ts';
+import type { Envelope } from './model.ts';
+
+export const [envelope, setEnvelope] = syncSignal<Envelope | null>(null);
+
+/** Reads the snapshot. A daemon that doesn't know the route, or can't be reached, leaves the last one. */
+export async function refreshFactory(): Promise<void> {
+  const res = await daemonFetch('/api/factory').catch(() => null);
+  if (!res?.ok) return;
+  const body = (await res.json().catch(() => null)) as Envelope | null;
+  if (body && typeof body.now === 'number') setEnvelope(body);
+}
+
+/** Shows the Factory view: the board's place, with the factory's cards. */
+export function openFactory(): void {
+  switchMode('factory');
+  go({ view: 'board', drawer: false });
+  void refreshFactory();
+}
+
+/** Back to the board and its own cards. */
+export function closeFactory(): void {
+  switchMode('manual');
+}
+
+const REFRESH_MS = 5000;
+
+export function initFactory(): void {
+  void refreshFactory();
+  setInterval(() => void refreshFactory(), REFRESH_MS);
+}
