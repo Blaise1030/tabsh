@@ -45,18 +45,19 @@ pub(crate) fn check(images: Vec<Image>) -> Result<Vec<Checked>, Refusal> {
     let mut checked = Vec::with_capacity(images.len());
     let mut total = 0;
     for Image { name, data } in images {
+        let shown = shown_name(&name);
         let Ok(bytes) = STANDARD.decode(data.as_bytes()) else {
-            return bad(&format!("{name} is not valid base64"));
+            return bad(&format!("{shown} is not valid base64"));
         };
         if bytes.len() > IMAGE_LIMIT {
-            return bad(&format!("{name} is over 5 MB"));
+            return bad(&format!("{shown} is over 5 MB"));
         }
         total += bytes.len();
         if total > TOTAL_LIMIT {
             return bad("the images are over 10 MB in total");
         }
         let Some(ext) = kind(&bytes) else {
-            return bad(&format!("{name} is not a PNG, JPEG, GIF or WebP image"));
+            return bad(&format!("{shown} is not a PNG, JPEG, GIF or WebP image"));
         };
         checked.push(Checked {
             name: stored_name(&name, ext),
@@ -64,6 +65,19 @@ pub(crate) fn check(images: Vec<Image>) -> Result<Vec<Checked>, Refusal> {
         });
     }
     Ok(checked)
+}
+
+/// The sent name as a refusal shows it: on one line, with no control or bidi
+/// character, and at most 60 characters (then `…`).
+fn shown_name(name: &str) -> String {
+    let mut kept = name
+        .chars()
+        .filter(|c| !super::request::breaks_the_line(*c));
+    let mut shown: String = kept.by_ref().take(NAME_LIMIT).collect();
+    if kept.next().is_some() {
+        shown.push('…');
+    }
+    shown
 }
 
 /// The extension of the image type the bytes' signature shows, or None for any
@@ -344,6 +358,28 @@ pub(in crate::factory) mod tests {
                 Ok(_) => panic!("accepted, want {want:?}"),
             }
         }
+    }
+
+    // F3.1 (security review): a refusal names the image as sent, but never a line break,
+    // a control or bidi character, nor more than 60 characters of it.
+    #[test]
+    fn f3_1_a_refusal_names_the_image_on_one_short_line() {
+        let name = format!("{}\u{202e}\n{}.svg", "a".repeat(30), "b".repeat(100));
+        let Err((_, msg)) = check(vec![image(&name, b"<svg/>")]) else {
+            panic!("accepted");
+        };
+        assert_eq!(
+            msg,
+            format!(
+                "{}{}… is not a PNG, JPEG, GIF or WebP image",
+                "a".repeat(30),
+                "b".repeat(30)
+            )
+        );
+        let Err((_, msg)) = check(vec![image("short.png", b"<svg/>")]) else {
+            panic!("accepted");
+        };
+        assert_eq!(msg, "short.png is not a PNG, JPEG, GIF or WebP image");
     }
 
     /// The answers of a full run, on a branch that does not exist yet.

@@ -12,7 +12,9 @@ use crate::auth::Credential;
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
+    middleware::{self, Next},
+    response::Response,
     routing::post,
 };
 use serde::{Deserialize, Serialize};
@@ -28,8 +30,18 @@ const REQUEST_LIMIT_BYTES: usize = 14 * 1024 * 1024;
 pub(crate) fn routes() -> Router<AppState> {
     Router::new().route(
         "/api/factory/request",
-        post(request).layer(DefaultBodyLimit::max(REQUEST_LIMIT_BYTES)),
+        post(request)
+            .layer(DefaultBodyLimit::max(REQUEST_LIMIT_BYTES))
+            // F12.4 before the body is read: a device or a script never gets 14 MB parsed.
+            .layer(middleware::from_fn(page_first)),
     )
+}
+
+/// F12.4: Approve's own check, run before the body is read.
+async fn page_first(req: axum::extract::Request, next: Next) -> Result<Response, Refusal> {
+    let credential = req.extensions().get::<Credential>().cloned().map(Extension);
+    page_only(credential.as_ref(), req.headers())?;
+    Ok(next.run(req).await)
 }
 
 #[derive(Deserialize)]
@@ -50,13 +62,9 @@ struct Created {
 
 async fn request(
     State(st): State<AppState>,
-    credential: Option<Extension<Credential>>,
-    headers: HeaderMap,
     Json(req): Json<Request>,
 ) -> Result<(StatusCode, Json<Created>), Refusal> {
-    // F12.4: Approve's own check, first.
-    page_only(credential.as_ref(), &headers)?;
-    // F12.3: everything is checked before `gh` runs; `gh` gets the snapshot's key.
+    // F12.4 ran first, in `page_first`. F12.3: everything is checked before `gh` runs; `gh` gets the snapshot's key.
     let repo = polled_repo(&st, &req.repo)?;
     check_text(&req.title, &req.body)?;
     let _claim = InFlight::claim(&repo, &req.title)?;
@@ -64,6 +72,11 @@ async fn request(
     let images = images::check(req.images)?;
     let gh_failed = |msg| (StatusCode::BAD_GATEWAY, msg);
     // F2.1, F2.2: the images first, in one commit; then the issue, linking each by that commit.
+    // Image requests to one repo take turns, so each commits on the tip the last one left.
+    let _turn = match images.is_empty() {
+        true => None,
+        false => Some(repo_turn(&repo).lock_owned().await),
+    };
     let body = if images.is_empty() {
         req.body
     } else {
@@ -89,6 +102,20 @@ fn now_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+
+/// One lock per repo for requests with images: two at once would race for the
+/// attachments branch, and GitHub would refuse the second's ref update.
+fn repo_turn(repo: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static TURNS: std::sync::Mutex<
+        std::collections::BTreeMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>,
+    > = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    TURNS
+        .lock()
+        .unwrap()
+        .entry(repo.to_owned())
+        .or_default()
+        .clone()
 }
 
 /// The requests `gh` is filing now, by (repo, title): the same one sent again
@@ -162,7 +189,7 @@ fn check_text(title: &str, body: &str) -> Result<(), Refusal> {
 /// A character that would make a title not one line of plain text: a control
 /// character, a Unicode line or paragraph separator, or a bidi control that
 /// would show it in another order than it was typed.
-fn breaks_the_line(c: char) -> bool {
+pub(super) fn breaks_the_line(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}')
         || ('\u{202a}'..='\u{202e}').contains(&c)
@@ -422,6 +449,27 @@ mod tests {
             .collect()
     }
 
+    // F3.3 (security review): a device, or a call with no Origin, is refused before its
+    // body (up to 14 MB) is read: a body that isn't a request still answers 403.
+    #[tokio::test]
+    async fn f3_3_a_device_or_a_call_without_an_origin_is_refused_before_the_body_is_read() {
+        let gh = FakeGh::scripted(&[]);
+        let st = polling();
+        let not_a_request = serde_json::json!("not a request");
+        let (code, msg) = post(&st, "t0k3n", None, not_a_request.clone()).await;
+        assert_eq!(
+            (code, msg.as_str()),
+            (StatusCode::FORBIDDEN, "a browser Origin is required")
+        );
+        let (_, token) = crate::remote::mint(&st, "Pixel").unwrap();
+        let (code, msg) = post(&st, &token, Some(OWN), not_a_request).await;
+        assert_eq!(
+            (code, msg.as_str()),
+            (StatusCode::FORBIDDEN, "not allowed from a device")
+        );
+        assert!(gh.argv().is_empty());
+    }
+
     // F2.2, F3.4: the images are committed, then `issue create` gets the description, a blank
     // line and one line per image, linked by the commit; every call stays in the snapshot's repo.
     #[tokio::test]
@@ -525,6 +573,34 @@ mod tests {
         drop(held);
         let (code, msg) = ok_post(&st, same()).await;
         assert_eq!(code, StatusCode::CREATED, "{msg}");
+    }
+
+    // F2.4 (code review): two image requests to one repo at once take turns, so the
+    // second commits on the first's tip instead of racing it for the branch.
+    #[tokio::test]
+    async fn f2_4_two_image_requests_to_one_repo_take_turns() {
+        let script = [
+            new_branch(1),
+            vec![created()],
+            existing_branch(1),
+            vec![created()],
+        ]
+        .concat();
+        let gh = FakeGh::scripted(&script);
+        let st = polling();
+        let (a, b) = tokio::join!(
+            ok_post(&st, with_images("First", "Please", &[("a.png", PNG)])),
+            ok_post(&st, with_images("Second", "Please", &[("b.png", PNG)])),
+        );
+        assert_eq!(
+            (a.0, b.0),
+            (StatusCode::CREATED, StatusCode::CREATED),
+            "{a:?} {b:?}"
+        );
+        let calls = gh.argv();
+        assert_eq!(calls.len(), 13);
+        assert_eq!(calls[5][..2], ["issue", "create"]);
+        assert_eq!(calls[12][..2], ["issue", "create"]);
     }
 
     // F2.4: an images call that fails answers 502 with gh's message, and files no issue.
