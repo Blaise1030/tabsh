@@ -91,6 +91,9 @@ pub(crate) struct Gate {
     /// `ok`, `missing` (no worktree on this machine) or `behind` (its HEAD is not the PR head).
     #[serde(default = "ok")]
     pub(crate) worktree: String,
+    /// The `approved` label is on the issue now: Approve is spent (F8.2).
+    #[serde(default)]
+    pub(crate) approved: bool,
 }
 
 fn ok() -> String {
@@ -228,6 +231,7 @@ fn feature_of(issue: &IssueRef, cards: &[Card]) -> Feature {
         } else {
             "missing".to_owned()
         },
+        approved: has(roles, "approved"),
     });
     Feature {
         issue: issue.number,
@@ -358,6 +362,7 @@ pub(crate) fn routes() -> Router<AppState> {
             put(put_snapshot).layer(DefaultBodyLimit::max(MAX_BODY_BYTES)),
         )
         .route("/api/factory", get(get_factory))
+        .merge(super::approve::routes())
 }
 
 fn now_ms() -> i64 {
@@ -368,8 +373,16 @@ fn now_ms() -> i64 {
 
 async fn put_snapshot(
     State(st): State<AppState>,
+    credential: Option<axum::Extension<crate::auth::Credential>>,
     Json(s): Json<Snapshot>,
 ) -> Result<StatusCode, (StatusCode, &'static str)> {
+    // Only the loop (the main token) publishes: Approve acts on what this holds.
+    if matches!(
+        credential,
+        Some(axum::Extension(crate::auth::Credential::Device(_)))
+    ) {
+        return Err((StatusCode::FORBIDDEN, "not allowed from a device"));
+    }
     validate(&s).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     *st.factory.lock().unwrap() = Some(s);
     Ok(StatusCode::NO_CONTENT)

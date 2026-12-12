@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  approveNote,
+  approveOffer,
+  approveQuestion,
+  approveVersion,
   buildLanes,
   type CardRef,
   changedSince,
@@ -9,6 +13,7 @@ import {
   factoryCards,
   type Gate,
   nextPoll,
+  otherCards,
   pollState,
   railOrder,
   readState,
@@ -181,6 +186,7 @@ test('F6.1: a lane reads as a board card: status, repo, newest card time, and it
       doc_path: null,
       card: null,
       worktree: 'ok',
+      approved: false,
     },
   });
   const [lane] = buildLanes(snap([f]), [
@@ -240,6 +246,7 @@ const gate = (over: Partial<Gate> = {}): Gate => ({
   doc_path: 'docs/specs/d.md',
   card: 'c1',
   worktree: 'ok',
+  approved: false,
   ...over,
 });
 
@@ -346,4 +353,55 @@ test('F6.2: only a pull request URL gets a number, so the lane links nothing els
     lane.slices.map((s) => s.prNumber),
     [null, 20],
   );
+});
+
+test('F10.7: a card a factory card made is an other card: it has the factory repo and serves no issue', () => {
+  const raw = (id: string, factoryRepo: string | null, factoryIssue: number | null) => ({
+    id,
+    name: id,
+    status: 'in_progress',
+    statusAt: 3,
+    factoryRepo,
+    factoryIssue,
+    factoryStage: factoryIssue === null ? null : 'build',
+  });
+  const cards = [raw('sub', 'acme/app', null), raw('stage', 'acme/app', 7), raw('manual', null, null)];
+  assert.deepEqual(
+    otherCards(cards).map((c) => c.id),
+    ['sub'],
+  );
+  // It is in no lane: lanes hold the cards of an issue.
+  const inLanes = buildLanes(snap([feature()]), factoryCards(cards)).flatMap((l) => l.cards.map((c) => c.id));
+  assert.deepEqual(inLanes, ['stage']);
+});
+
+// F8.2: the button appears only on a gate not yet approved.
+test('F8.2 a gate offers Approve until the approved label is on the issue', () => {
+  assert.equal(approveOffer(gate({ approved: false })), 'ready');
+  assert.equal(approveOffer(gate({ approved: true })), 'approved');
+});
+
+// F8.1: the question names the document and the issue.
+test('F8.1 the confirm question names the document and the issue', () => {
+  assert.equal(approveQuestion(gate({ stage: 'spec' }), 7), 'Approve the spec for #7?');
+  assert.equal(approveQuestion(gate({ stage: 'plan' }), 12), 'Approve the plan for #12?');
+  assert.equal(approveQuestion(gate({ stage: 'verify' }), 3), 'Approve the verify report for #3?');
+});
+
+// F8.1, F8.3, F8.4: the row says what happened, with the daemon's or gh's own words.
+test('F8.1 success says the next stage starts within a minute', () => {
+  assert.equal(approveNote(204, ''), 'approved: next stage starts within a minute');
+});
+test('F8.3 a changed version says to reload, in the daemon words', () => {
+  assert.equal(approveNote(409, 'changed since you opened it: reload'), 'changed since you opened it: reload');
+});
+test("F8.4 a gh failure is shown with gh's own message", () => {
+  assert.equal(approveNote(502, 'HTTP 403: Resource not accessible'), 'HTTP 403: Resource not accessible');
+  assert.equal(approveNote(502, ''), 'approve failed (502)');
+});
+
+// F8.3: the version sent is the one the page showed, so a spec that changed after it was read is refused.
+test('F8.3 Approve sends the version the page showed, else the gate version', () => {
+  assert.equal(approveVersion('abc', gate({ version: 'def' })), 'abc');
+  assert.equal(approveVersion(undefined, gate({ version: 'def' })), 'def');
 });

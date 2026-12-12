@@ -3,6 +3,8 @@
 //! (its keys) and which cards a page may see (its scope). The loop itself is
 //! `cli/factory.rs`; its pure rules are in `rules.rs`.
 
+pub(crate) mod approve;
+pub(crate) mod cleanup;
 pub(crate) mod poll;
 pub(crate) mod rules;
 pub(crate) mod snapshot;

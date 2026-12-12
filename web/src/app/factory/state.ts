@@ -5,7 +5,7 @@ import { daemonFetch } from '../daemon/client.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { go } from '../nav/router.ts';
 import { switchMode } from '../sessions/store.ts';
-import type { Envelope, Read } from './model.ts';
+import { approveNote, type Envelope, type Read } from './model.ts';
 
 export const [envelope, setEnvelope] = syncSignal<Envelope | null>(null);
 /** When this page (its own clock) received the envelope: the countdown runs on from the daemon's `now`. */
@@ -49,4 +49,19 @@ export const gateKey = (repo: string, issue: number, stage: string): string => `
 export function readDocument(key: string, version: string, read: Extract<Read, { kind: 'read' }>): void {
   setShownVersions({ ...shownVersions(), [key]: version });
   go({ tab: read.card, drawer: true, file: read.path });
+}
+
+/** What each gate's Approve last said, by `repo#issue:stage`. */
+export const [approveNotes, setApproveNotes] = syncSignal<Record<string, string>>({});
+
+/** Asks the daemon to add the approved label (F8.1). `version` is the one the page showed; the daemon refuses a changed one (F8.3). */
+export async function approveGate(key: string, repo: string, issue: number, version: string): Promise<void> {
+  const res = await daemonFetch('/api/factory/approve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repo, issue, version }),
+  }).catch(() => null);
+  const note = res ? approveNote(res.status, await res.text().catch(() => '')) : 'could not reach the daemon';
+  setApproveNotes({ ...approveNotes(), [key]: note });
+  if (res?.ok) void refreshFactory();
 }

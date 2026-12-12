@@ -14,11 +14,15 @@ import { go } from '../nav/router.ts';
 import { mode, sessionList } from '../sessions/store.ts';
 import { icons } from '../ui/icons.tsx';
 import {
+  approveOffer,
+  approveQuestion,
+  approveVersion,
   buildLanes,
   changedSince,
   factoryCards,
   type Lane,
   nextPoll,
+  otherCards,
   pollState,
   railOrder,
   readState,
@@ -28,7 +32,7 @@ import {
   type SliceState,
   waitingCount,
 } from './model.ts';
-import { envelope, gateKey, readDocument, receivedAt, shownVersions } from './state.ts';
+import { approveGate, approveNotes, envelope, gateKey, readDocument, receivedAt, shownVersions } from './state.ts';
 
 const lanes = createMemo((): Lane[] => {
   const snapshot = envelope()?.snapshot;
@@ -45,6 +49,20 @@ const lanes = createMemo((): Lane[] => {
   );
   return buildLanes(snapshot, cards);
 });
+
+/** The cards the factory's cards made with `tabsh new`: they serve no issue, so no lane holds them. */
+const others = createMemo(() =>
+  otherCards(
+    sessionList().map((s) => ({
+      id: s.id,
+      name: s.name(),
+      status: s.card().status,
+      statusAt: s.card().statusAt,
+      factoryRepo: s.card().factoryRepo,
+      factoryIssue: s.card().factoryIssue,
+    })),
+  ),
+);
 
 /** What the toggle beside the board counts: the gates and cards waiting on you. */
 export const factoryWaiting = createMemo(() => {
@@ -323,6 +341,32 @@ function GateRead(props: { lane: Lane }): JSX.Element {
           <Show when={read()?.kind === 'behind'}>
             <span class={cn(note, 'factory-read-note')}>worktree is behind the PR</span>
           </Show>
+          <Show when={approveOffer(g()) === 'ready'}>
+            <Button
+              type="button"
+              size="xs"
+              class="factory-approve cursor-pointer"
+              onClick={(e: MouseEvent) => {
+                e.stopPropagation();
+                if (!confirm(approveQuestion(g(), props.lane.issue))) return;
+                void approveGate(key(), props.lane.repo, props.lane.issue, approveVersion(shownVersions()[key()], g()));
+              }}
+            >
+              Approve {noun()}
+            </Button>
+          </Show>
+          <Show when={approveOffer(g()) === 'approved'}>
+            <span class={cn(note, 'factory-approved')} role="status">
+              approved: next stage starts within a minute
+            </span>
+          </Show>
+          <Show when={approveOffer(g()) === 'ready' && approveNotes()[key()]}>
+            {(msg) => (
+              <span class={cn(note, 'factory-approve-note')} role="status">
+                {msg()}
+              </span>
+            )}
+          </Show>
           <Show when={changed()}>
             <span class={cn(note, 'factory-changed text-destructive')} role="status">
               changed since the gate opened: re-read before approving
@@ -544,6 +588,30 @@ export function FactoryView(): JSX.Element {
             fallback={<p class="text-sm text-muted-foreground">No feature issues are open.</p>}
           >
             <For each={lanes()}>{(lane) => <LaneView lane={lane} />}</For>
+          </Show>
+          <Show when={others().length}>
+            <section aria-label="Other cards" class="flex flex-col gap-1.5">
+              <h2 class="text-[.6875rem] font-medium text-muted-foreground">Other cards</h2>
+              <ul class="flex flex-wrap gap-1">
+                <For each={others()}>
+                  {(c) => (
+                    <li>
+                      <button
+                        type="button"
+                        class={cn(
+                          'factory-card rounded-sm bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-1.5 py-0.5 text-[.6875rem] text-muted-foreground hover:bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)] hover:text-foreground',
+                          FOCUS,
+                        )}
+                        data-status={c.status}
+                        onClick={() => open(c.id)}
+                      >
+                        {c.name}
+                      </button>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </section>
           </Show>
         </div>
       </div>

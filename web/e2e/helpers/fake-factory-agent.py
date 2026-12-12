@@ -49,6 +49,10 @@ if track:
 if build:
     import time
 
+    # FAKE_AGENT_SUBTASK: hand a subtask to its own card, as a factory agent does.
+    if os.environ.get("FAKE_AGENT_SUBTASK") == issue:
+        run(tabsh, "new", "--name", f"subtask of #{issue}")
+
     hold = os.environ.get("FAKE_AGENT_HOLD_DIR")
     while hold and not os.path.exists(os.path.join(hold, f"{issue}.go")):
         time.sleep(0.2)
@@ -60,6 +64,10 @@ if build:
     run("git", "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
     url = run(gh, "pr", "create", "--title", f"Slice {issue}", "--head", branch, "--base", "main")
     run(tabsh, "pr", "add", url)
+    # FAKE_AGENT_DIRTY: leave a change that is not committed.
+    if os.environ.get("FAKE_AGENT_DIRTY") == issue:
+        with open("wip.txt", "w") as f:
+            f.write("not committed\n")
     run(tabsh, "status", "completed", "--note", f"fake build agent done with #{issue}")
     sys.exit(0)
 
