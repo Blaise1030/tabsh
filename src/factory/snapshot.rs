@@ -48,8 +48,8 @@ const MAX_SLICES: usize = 100;
 const MAX_TITLE: usize = 300;
 const MAX_BODY_BYTES: usize = 256 * 1024;
 const MAX_PATH: usize = 300;
-/// The most repos the daemon keeps a snapshot for.
-const MAX_REPOS: usize = 10;
+/// The most repos the factory watches: those with a snapshot and those added, together.
+pub(crate) const MAX_REPOS: usize = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Snapshot {
@@ -391,6 +391,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/factory", get(get_factory))
         .merge(super::approve::routes())
         .merge(super::request::routes())
+        .merge(super::repos::routes())
 }
 
 fn now_ms() -> i64 {
@@ -412,8 +413,12 @@ async fn put_snapshot(
         return Err((StatusCode::FORBIDDEN, "not allowed from a device"));
     }
     validate(&s).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    // `factory`, then `db`: the cap counts the added repos too (autostart F1.9),
+    // and an added repo's own snapshot is never refused.
     let mut all = st.factory.lock().unwrap();
-    if !all.contains_key(&s.repo) && all.len() >= MAX_REPOS {
+    let added = super::repos::added(&st.db.lock().unwrap());
+    let known = all.contains_key(&s.repo) || added.contains(&s.repo);
+    if !known && super::repos::watched(&added, &all) >= MAX_REPOS {
         return Err((StatusCode::CONFLICT, "too many repos"));
     }
     all.insert(s.repo.clone(), s);
@@ -425,7 +430,8 @@ async fn put_snapshot(
 /// before any poll.
 async fn get_factory(State(st): State<AppState>) -> Json<serde_json::Value> {
     let snapshots: Vec<Snapshot> = st.factory.lock().unwrap().values().cloned().collect();
-    Json(serde_json::json!({ "now": now_ms(), "snapshots": snapshots }))
+    let repos = super::repos::listed(&st);
+    Json(serde_json::json!({ "now": now_ms(), "snapshots": snapshots, "repos": repos }))
 }
 
 #[cfg(test)]
@@ -830,6 +836,31 @@ mod tests {
         assert!(
             all.iter()
                 .any(|s| s["repo"] == "acme/r3" && s["polled_at"] == 9)
+        );
+
+        // Autostart F1.9: an added repo counts toward the ten, and its own snapshot is never refused.
+        let st = test_state();
+        st.db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO factory_repos (repo, added_at) VALUES ('acme/added', 1)",
+                [],
+            )
+            .unwrap();
+        for i in 0..MAX_REPOS - 1 {
+            let r = format!("acme/r{i}");
+            assert_eq!(put_it(&st, &of_repo(&r, 1)).await, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(
+            put_it(&st, &of_repo("acme/other", 1)).await,
+            StatusCode::CONFLICT,
+            "nine snapshots and one added repo are ten"
+        );
+        assert_eq!(
+            put_it(&st, &of_repo("acme/added", 1)).await,
+            StatusCode::NO_CONTENT,
+            "the added repo's own snapshot"
         );
     }
 

@@ -90,6 +90,7 @@ async fn daemon() {
     });
     let self_url = self_url(&host, &port);
     let remote = remote::load(&db).unwrap_or_else(|e| panic!("failed to read {db_path}: {e}"));
+    let repos = factory::supervisor::Supervisor::for_daemon(&db_path, &self_url);
     let port_number: u16 = port
         .parse()
         .unwrap_or_else(|e| panic!("invalid port {port}: {e}"));
@@ -111,6 +112,7 @@ async fn daemon() {
         host: fixed_host(&host),
         merge_cleanup_at: Default::default(),
         factory: Default::default(),
+        repos: Arc::new(repos),
     };
     state
         .chats

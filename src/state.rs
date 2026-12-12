@@ -12,7 +12,8 @@ use std::{
 /// The database is the source of truth for which sessions exist; `live`
 /// holds the ones with a running shell. Lock order: `starting` (one
 /// session's turn), then `live`, then `db`, then a session's `output`
-/// (as `flush` takes them).
+/// (as `flush` takes them). `factory` comes before `db`: the repo cap counts
+/// both (`factory::repos`).
 #[derive(Clone)]
 pub(crate) struct AppState {
     pub(crate) db: Arc<Mutex<Connection>>,
@@ -48,6 +49,8 @@ pub(crate) struct AppState {
     /// Each repo's latest factory snapshot (by `owner/name`), for the Factory view (`factory::snapshot`).
     pub(crate) factory:
         Arc<Mutex<std::collections::BTreeMap<String, crate::factory::snapshot::Snapshot>>>,
+    /// The added repos' clones and loops (`factory::supervisor`).
+    pub(crate) repos: Arc<crate::factory::supervisor::Supervisor>,
 }
 
 /// Builds the app router with all routes and the guard middleware applied.
@@ -143,6 +146,9 @@ mod tests {
             (Method::PUT, "/api/factory/snapshot"),
             (Method::POST, "/api/factory/approve"),
             (Method::POST, "/api/factory/request"),
+            (Method::GET, "/api/factory/github-repos"),
+            (Method::GET, "/api/factory/github-repos/labels?repo=a/b"),
+            (Method::POST, "/api/factory/repos"),
             (Method::GET, "/api/remote"),
             (Method::PUT, "/api/remote"),
             (Method::POST, "/api/remote/devices"),

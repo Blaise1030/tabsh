@@ -1023,7 +1023,7 @@ mod tests {
     fn f2_7_supervised_is_a_flag_and_without_it_nothing_changes() {
         let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(a(&[]), Some(Args::default()));
-        assert_eq!(a(&["--provider", "Codex"]).unwrap().supervised, false);
+        assert!(!a(&["--provider", "Codex"]).unwrap().supervised);
         let s = a(&["--supervised"]).expect("--supervised is known");
         assert!(s.supervised);
         assert!(!s.labels);

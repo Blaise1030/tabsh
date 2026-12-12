@@ -97,6 +97,22 @@ impl Supervisor {
         }
     }
 
+    /// The daemon's own: the repos folder beside its database (as an absolute
+    /// path, since a loop runs in its clone), and this binary as the loop.
+    pub(crate) fn for_daemon(db_path: &str, self_url: &str) -> Self {
+        let db = Path::new(db_path);
+        let dir = db
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let db = db
+            .file_name()
+            .map_or_else(|| db.to_path_buf(), |f| dir.join(f));
+        let program = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("tabsh"));
+        Supervisor::new(&dir, program, self_url, &db.display().to_string())
+    }
+
     /// One that records what it is asked and runs nothing: for route tests.
     #[cfg(test)]
     pub(crate) fn inert() -> Self {
@@ -124,6 +140,19 @@ impl Supervisor {
             .unwrap()
             .get(repo)
             .map(|e| e.state.clone())
+    }
+
+    /// Sets `repo`'s state, as if a clone had got there.
+    #[cfg(test)]
+    pub(crate) fn set(&self, repo: &str, state: RepoState) {
+        let mut all = self.repos.lock().unwrap();
+        let e = all.entry(repo.to_owned()).or_insert_with(|| Entry {
+            state: RepoState::Cloning,
+            generation: 0,
+            stdin: None,
+            group: None,
+        });
+        e.state = state;
     }
 
     /// Claims `repo` for one add; None while another add of it runs.
@@ -219,10 +248,14 @@ impl Supervisor {
             clone_command(repo, &staging),
             self.clone_limit,
             |group| {
-                if let Some(e) = self.repos.lock().unwrap().get_mut(repo) {
-                    if e.generation == generation {
-                        e.group = Some(group);
-                    }
+                if let Some(e) = self
+                    .repos
+                    .lock()
+                    .unwrap()
+                    .get_mut(repo)
+                    .filter(|e| e.generation == generation)
+                {
+                    e.group = Some(group);
                 }
             },
         );
