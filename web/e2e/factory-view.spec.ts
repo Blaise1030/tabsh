@@ -177,7 +177,7 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
     await expect(lane(page)).toHaveAttribute('data-waiting', 'you');
     // F6.1: the lane is drawn as a board card: status glyph, repo badge, title, time, a status line.
     await expect(lane(page).locator('.row-line1 .status-glyph[data-status="needs_input"]')).toBeVisible();
-    await expect(lane(page).locator('.card-project-badge')).toHaveText('AA');
+    await expect(lane(page).locator('.factory-feature .card-project-badge')).toHaveText('AA');
     await expect(lane(page).locator('.card-title')).toHaveText(`#7 ${TITLE}`);
     await expect(lane(page).locator('.row-since')).toHaveText(/^(now|\d+[mhd])$/);
     await expect(lane(page).locator('.row-line2-text')).toHaveText('Waits on you');
@@ -200,8 +200,25 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
       expect(arrow!.x, `arrow ${i} is right of card ${i}`).toBeGreaterThanOrEqual(a!.x + a!.width - 1);
       expect(arrow!.x + arrow!.width, `arrow ${i} is left of card ${i + 1}`).toBeLessThanOrEqual(b!.x + 1);
     }
+    // One big canvas: the rail floats on it, the lanes sit on it, on a dotted ground; nodes lift off it.
+    const canvas = page.locator('#factory-canvas');
+    await expect(canvas.locator('#factory-rail')).toHaveCount(1);
+    await expect(canvas.locator('#factory-lanes .factory-lane')).toHaveCount(2);
+    await expect(canvas).not.toHaveCSS('background-image', 'none');
+    await expect(nodes.first()).not.toHaveCSS('box-shadow', 'none');
+    // The feature is the first node: an arrow leads from it to the request stage, then on through the stages.
+    const feature = lane(page).locator('.factory-feature');
+    await expect(feature.locator('.card-title')).toHaveText(`#7 ${TITLE}`);
+    const link = lane(page).locator('.factory-link');
+    await expect(link).toHaveCount(1);
+    const [fb, rb, nb] = await Promise.all([feature, link, nodes.first()].map((l) => l.boundingBox()));
+    expect(rb!.x).toBeGreaterThanOrEqual(fb!.x + fb!.width - 1);
+    expect(rb!.x + rb!.width).toBeLessThanOrEqual(nb!.x + 1);
+    // Each arrow carries the state of the stage it points at, and draws a line to it.
+    await expect(arrows.locator('.factory-edge-line')).toHaveCount(4);
+    expect(await arrows.evaluateAll((els) => els.map((e) => e.getAttribute('data-state')))).toEqual(['done', 'current', 'todo', 'todo']);
     // No borders between the header, the rail, the canvas and the lanes: spacing and tones do it.
-    for (const sel of ['#factory > header', '#factory-rail', '#factory-lanes', '#factory .factory-lane', '#factory .factory-node']) {
+    for (const sel of ['#factory > header', '#factory-canvas', '#factory-rail', '#factory-lanes', '#factory .factory-lane', '#factory .factory-node']) {
       const widths = await page.locator(sel).first().evaluate((el) => {
         const c = getComputedStyle(el);
         return [c.borderTopWidth, c.borderRightWidth, c.borderBottomWidth, c.borderLeftWidth];
@@ -330,6 +347,12 @@ test('Factory counts down to the next poll, reads overdue (not negative, not fro
     await page.locator('#palette-input').fill('Open Factory');
     await page.keyboard.press('Enter');
     await expect(page.locator('#factory')).toBeVisible();
+
+    // At the developer's window width, the whole flow of a feature is on screen: no panning to see its last stage.
+    await page.setViewportSize({ width: 1042, height: 428 });
+    const canvasBox = (await page.locator('#factory-canvas').boundingBox())!;
+    const lastNode = (await page.locator('#factory .factory-lane[data-issue="7"] .factory-node').last().boundingBox())!;
+    expect(lastNode.x + lastNode.width).toBeLessThanOrEqual(canvasBox.x + canvasBox.width);
 
     const countdown = page.locator('#factory-countdown');
     await expect(countdown).toHaveAttribute('data-state', 'counting');
