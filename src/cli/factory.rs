@@ -291,20 +291,6 @@ impl Labels for RealGh<'_> {
     }
 }
 
-/// The bodies of the comments `login` wrote, from `gh api --paginate --slurp` pages.
-fn own_bodies(pages: Vec<serde_json::Value>, login: &str) -> Vec<String> {
-    flatten(serde_json::Value::Array(pages))
-        .iter()
-        .filter(|c| c["user"]["login"] == login)
-        .filter_map(|c| c["body"].as_str().map(str::to_owned))
-        .collect()
-}
-
-/// [`own_bodies`] of `gh api --paginate --slurp`'s whole answer (a list of pages).
-fn slurped_bodies(slurped: &serde_json::Value, login: &str) -> Vec<String> {
-    own_bodies(slurped.as_array().cloned().unwrap_or_default(), login)
-}
-
 /// The comments `login` wrote, with their id, last edit and page, from `gh api --paginate --slurp`'s answer.
 fn slurped_comments(slurped: &serde_json::Value, login: &str) -> Vec<Comment> {
     flatten(slurped.clone())
@@ -1102,6 +1088,13 @@ mod tests {
         assert!(require_labels(&all).is_ok());
     }
 
+    fn bodies(slurped: &serde_json::Value, login: &str) -> Vec<String> {
+        slurped_comments(slurped, login)
+            .into_iter()
+            .map(|c| c.body)
+            .collect()
+    }
+
     #[test]
     fn only_the_loops_own_comments_count_for_markers() {
         let comments = serde_json::json!([
@@ -1110,12 +1103,12 @@ mod tests {
             {"body": "plain", "user": {"login": "me"}},
         ]);
         assert_eq!(
-            own_bodies(vec![comments], "me"),
+            bodies(&serde_json::json!([comments]), "me"),
             ["<!-- tabsh-factory:awaiting sha=y -->", "plain"]
         );
     }
 
-    // `comments()` hands `own_bodies` what `gh api --paginate --slurp` answered:
+    // `comments()` hands `slurped_comments` what `gh api --paginate --slurp` answered:
     // a list of pages. Markers read back from it are what keep a comment to one.
     #[test]
     fn markers_are_found_in_the_shape_gh_slurp_answers() {
@@ -1125,7 +1118,7 @@ mod tests {
             {"body": "<!-- tabsh-factory:awaiting sha=y -->", "user": {"login": "me"}},
         ]]);
         assert_eq!(
-            slurped_bodies(&slurped, "me"),
+            bodies(&slurped, "me"),
             [
                 "<!-- tabsh-factory:untrusted-approval -->",
                 "<!-- tabsh-factory:awaiting sha=y -->"
@@ -1141,7 +1134,7 @@ mod tests {
             [{"body": "<!-- tabsh-factory:b -->", "user": {"login": "me"}}, {"body": "x", "user": {"login": "you"}}],
         ]);
         assert_eq!(
-            slurped_bodies(&pages, "me"),
+            bodies(&pages, "me"),
             ["<!-- tabsh-factory:a -->", "<!-- tabsh-factory:b -->"]
         );
     }

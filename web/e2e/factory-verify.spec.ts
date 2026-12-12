@@ -98,8 +98,11 @@ test('the last merge starts one verify card on fresh main; a failure goes back t
   const prOf = (slice: number) => Object.entries(dump().prs).find(([, p]) => p.headRefName === `feat/slice-${slice}`)?.[0];
   const merge = (slice: number) => admin('set-pr', prOf(slice) as string, 'state=MERGED');
   const reports = () => dump().issues['7'].comments.filter((c) => c.body.includes('tabsh-factory:verify-report'));
+  // The calls that add `approved` (the loop's own edits only ever remove it).
   const approveCalls = () =>
-    (JSON.parse(admin('calls')) as string[][]).filter((c) => c.includes('--add-label') && c.includes(L('approved')));
+    (JSON.parse(admin('calls')) as string[][]).filter((c) =>
+      c.some((a, i) => a === '--add-label' && c[i + 1] === L('approved')),
+    );
   const lane = page.locator('#factory .factory-lane[data-issue="7"]');
 
   try {
@@ -156,6 +159,9 @@ test('the last merge starts one verify card on fresh main; a failure goes back t
     expect(labels(7)).not.toContain(L('awaiting-approval'));
     await expect.poll(() => labels(20), { timeout: 120_000 }).toContain(L('in-review'));
 
+    // Still the one round-1 card: the failing report started no second one.
+    expect(await verifies()).toHaveLength(1);
+
     // The regression slice merges: round 2 starts, and this time it is green.
     writeFileSync(verdict, 'pass');
     merge(20);
@@ -192,6 +198,11 @@ test('the last merge starts one verify card on fresh main; a failure goes back t
     await expect.poll(() => dump().issues['7'].state, { timeout: 120_000 }).toBe('closed');
     expect(labels(7)).not.toContain(L('approved'));
     expect(labels(7)).not.toContain(L('awaiting-approval'));
+    // F4a.5: deploying stays outside: nothing merged, reviewed, edited or closed a pull request.
+    const prWrites = (JSON.parse(admin('calls')) as string[][]).filter(
+      (c) => c[0] === 'pr' && ['merge', 'edit', 'review', 'close', 'ready'].includes(c[1]),
+    );
+    expect(prWrites).toEqual([]);
   } finally {
     (loop as ChildProcess | null)?.kill('SIGKILL');
     await daemon.cleanup();

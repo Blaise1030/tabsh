@@ -1807,4 +1807,27 @@ mod tests {
         assert_eq!((g.version.as_str(), g.report.as_deref()), ("", None));
         assert_eq!(super::super::snapshot::validate(&s), Ok(()));
     }
+
+    // F4.3: every slice closed, one of them without a merged PR: the feature is blocked with one
+    // comment naming it, and no verify card starts.
+    #[test]
+    fn f4_3_a_slice_closed_without_a_merged_pr_blocks_the_feature() {
+        let gh = FakeGh::new(&["building"]);
+        let board = FakeBoard::default();
+        all_slices_merged(&gh, &board, &[8]);
+        gh.add_slice(9, &["in-review"], "x");
+        gh.slices
+            .borrow_mut()
+            .iter_mut()
+            .for_each(|s| s.open = false);
+        poll_once(&gh, &board).unwrap();
+        assert!(board.started.borrow().is_empty());
+        assert!(
+            gh.roles().contains(&"blocked".to_string()),
+            "{:?}",
+            gh.roles()
+        );
+        let markers = rules::markers_in(gh.comments.borrow().iter().map(String::as_str));
+        assert_eq!(markers, ["unmerged #9"]);
+    }
 }

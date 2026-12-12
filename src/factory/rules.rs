@@ -909,10 +909,10 @@ pub(crate) fn decide(issue: i64, f: &Facts) -> Vec<Action> {
         }
     }
     // R13, R12, R10: a feature in verification.
-    if verify_stage(&f.roles) {
-        if let Some(out) = decide_verifying(f) {
-            return out;
-        }
+    if verify_stage(&f.roles)
+        && let Some(out) = decide_verifying(f)
+    {
+        return out;
     }
     // R4, R11, F5.2: the stage's card ended without a result.
     if let Some((stage, n)) = stuck(&f.roles, &f.cards, has_report(&f.markers)) {
@@ -2108,10 +2108,7 @@ Phase: spec: write the spec for the issue and stop at its gate, \
             markers: vec!["verify-report abc round=1".into()],
             ..f.clone()
         };
-        assert!(
-            !decide(7, &reported).contains(&blocked_labels()),
-            "a report is R10's, not a block"
-        );
+        assert_eq!(decide(7, &reported), [], "a report is R10's, not a block");
         let gated = Facts {
             roles: roles(&["verifying", "awaiting-approval"]),
             ..f
@@ -2382,7 +2379,7 @@ Phase: spec: write the spec for the issue and stop at its gate, \
             "never retried to green",
             "never skipped",
             "one sub-issue of this issue",
-            SLICE_MARKER,
+            "<!-- tabsh-factory:slice -->",
             "tabsh:factory:ready",
             "round=2",
         ] {
@@ -2399,7 +2396,7 @@ Phase: spec: write the spec for the issue and stop at its gate, \
         };
         let mut f = reported(&["verifying"]);
         f.slices = vec![merged_slice(8), slice(20, Some("ready"))];
-        assert_eq!(decide(7, &f), [back.clone()]);
+        assert_eq!(decide(7, &f), std::slice::from_ref(&back));
         // Even at the gate with a writer's approval: R13 comes before R12, so nothing closes.
         let mut gated = at_verify_gate(true);
         gated.slices = vec![slice(20, Some("ready"))];

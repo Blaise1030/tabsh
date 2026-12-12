@@ -47,6 +47,8 @@ export interface Gate {
   worktree: 'ok' | 'missing' | 'behind';
   /** The `approved` label is on the issue: Approve is spent. */
   approved: boolean;
+  /** At the verify gate: the report comment on GitHub (F4a.3). */
+  report?: string | null;
 }
 /** What the gate row offers for the document (F7.2, F7.3, F7.6). */
 export type Read =
@@ -130,8 +132,9 @@ export const changedSince = (shown: string | undefined, g: Gate | null): boolean
 
 export type PollState = { kind: 'none' } | { kind: 'fresh' | 'stale'; polledAt: number };
 
-/** The stages a lane draws as nodes: the ones up to the plan gate. */
+/** The stages a lane draws as nodes: the ones up to the plan gate, and once verifying, the verify stops (F6.6). */
 const SHOWN = ['request', 'spec', 'spec_gate', 'plan', 'plan_gate'];
+const VERIFY = ['verify', 'verify_gate'];
 const LABELS: Record<string, string> = {
   request: 'request',
   spec: 'spec',
@@ -140,13 +143,15 @@ const LABELS: Record<string, string> = {
   plan_gate: 'plan gate',
   build: 'build',
   verify: 'verify',
+  verify_gate: 'verify gate',
 };
 /** A stage as the view names it; the gates are stops of their own. */
 export const stageLabel = (stage: string): string => LABELS[stage] ?? stage;
 
 const nodesFor = (stage: string): Node[] => {
-  const at = SHOWN.indexOf(stage);
-  return SHOWN.map((s, i) => ({
+  const shown = VERIFY.includes(stage) ? [...SHOWN, ...VERIFY] : SHOWN;
+  const at = shown.indexOf(stage);
+  return shown.map((s, i) => ({
     stage: s,
     label: stageLabel(s),
     gate: s.endsWith('_gate'),
@@ -328,6 +333,16 @@ export const approveOffer = (g: Gate): 'ready' | 'approved' => (g.approved ? 'ap
 /** The confirm question (F8.1). */
 export const approveQuestion = (g: Gate, issue: number): string =>
   `Approve the ${g.stage === 'verify' ? 'verify report' : g.stage} for #${issue}?`;
+
+/** What a gate's buttons call its document: the verify gate's is the report. */
+export const gateNoun = (g: Gate): string => (g.stage === 'verify' ? 'report' : g.stage);
+
+/** Read report's link (F4a.3): the verify gate's report comment, rendered by GitHub. Nothing else is a link. */
+export const reportLink = (g: Gate, repo: string, issue: number): string | null => {
+  const prefix = `https://github.com/${repo}/issues/${issue}#issuecomment-`;
+  const url = g.report ?? '';
+  return g.stage === 'verify' && url.startsWith(prefix) && /^\d{1,20}$/.test(url.slice(prefix.length)) ? url : null;
+};
 
 /** What the row says after the daemon answered (F8.1, F8.3, F8.4): the daemon's or gh's own words on a refusal. */
 export const approveNote = (status: number, text: string): string => {
