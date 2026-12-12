@@ -26,19 +26,18 @@ struct Request {
     version: String,
 }
 
-type Refusal = (StatusCode, String);
+pub(super) type Refusal = (StatusCode, String);
 
-fn refuse(code: StatusCode, msg: &str) -> Refusal {
+pub(super) fn refuse(code: StatusCode, msg: &str) -> Refusal {
     (code, msg.to_owned())
 }
 
-async fn approve(
-    State(st): State<AppState>,
-    credential: Option<Extension<Credential>>,
-    headers: HeaderMap,
-    Json(req): Json<Request>,
-) -> Result<StatusCode, Refusal> {
-    // F8.5: a page asks, a script or a phone does not.
+/// F8.5 (and F12.4): a page asks, a script or a phone does not. The one check
+/// every route that writes to GitHub on the owner's behalf runs first.
+pub(super) fn page_only(
+    credential: Option<&Extension<Credential>>,
+    headers: &HeaderMap,
+) -> Result<(), Refusal> {
     if matches!(credential, Some(Extension(Credential::Device(_)))) {
         return Err(refuse(StatusCode::FORBIDDEN, "not allowed from a device"));
     }
@@ -48,6 +47,16 @@ async fn approve(
             "a browser Origin is required",
         ));
     }
+    Ok(())
+}
+
+async fn approve(
+    State(st): State<AppState>,
+    credential: Option<Extension<Credential>>,
+    headers: HeaderMap,
+    Json(req): Json<Request>,
+) -> Result<StatusCode, Refusal> {
+    page_only(credential.as_ref(), &headers)?;
     // F8.2 + F8.3: the snapshot decides; `gh` gets its repo, never the request's text.
     let repo = claim(&st, &req)?;
     let result = run_gh(&repo, req.issue).await;
@@ -103,7 +112,7 @@ fn release(st: &AppState, repo: &str, issue: i64, version: &str) {
 /// The one write: `gh issue edit <n> -R <repo> --add-label tabsh:factory:approved`.
 /// Adds a label and nothing else; `gh`'s own message is the error.
 async fn run_gh(repo: &str, issue: i64) -> Result<(), String> {
-    let args = [
+    gh_write(vec![
         "issue".to_owned(),
         "edit".to_owned(),
         issue.to_string(),
@@ -111,17 +120,25 @@ async fn run_gh(repo: &str, issue: i64) -> Result<(), String> {
         repo.to_owned(),
         "--add-label".to_owned(),
         rules::label("approved"),
-    ];
+    ])
+    .await
+    .map(drop)
+}
+
+/// Runs `gh` with a fixed argv (never a shell string) on the blocking pool and
+/// answers its stdout, or `gh`'s own stderr as the error.
+pub(super) async fn gh_write(args: Vec<String>) -> Result<String, String> {
     let out = tokio::task::spawn_blocking(move || {
         std::process::Command::new(crate::git::ops::gh_path())
             .args(&args)
+            .env("GH_PROMPT_DISABLED", "1")
             .output()
     })
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| format!("could not run gh: {e}"))?;
     if out.status.success() {
-        return Ok(());
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
     let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
     Err(if msg.is_empty() {
@@ -132,7 +149,7 @@ async fn run_gh(repo: &str, issue: i64) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::factory::snapshot::{Snapshot, build};
     use crate::factory::{poll::IssueRef, rules::Card};
@@ -144,7 +161,7 @@ mod tests {
     const PR: &str = "https://github.com/acme/app/pull/9";
 
     /// A snapshot with issue 7 at its spec gate (head `abc123`) and issue 8 mid-spec.
-    fn snapshot(roles7: &[&str]) -> Snapshot {
+    pub(in crate::factory) fn snapshot(roles7: &[&str]) -> Snapshot {
         let issue = |number, roles: &[&str]| IssueRef {
             number,
             title: format!("Issue {number}"),
@@ -169,17 +186,25 @@ mod tests {
         s
     }
 
-    /// A `gh` that logs its argv, one call per line, and fails when `fail` is set.
-    struct FakeGh {
+    /// A `gh` that logs its argv, one call per line (and each argument whole, in
+    /// `argv`), prints `stdout`, and fails when `fail` is set.
+    pub(in crate::factory) struct FakeGh {
         _g: std::sync::MutexGuard<'static, ()>,
         log: std::path::PathBuf,
+        argv: std::path::PathBuf,
     }
 
     impl FakeGh {
-        fn new(fail: bool) -> Self {
+        pub(in crate::factory) fn new(fail: bool) -> Self {
+            Self::printing(fail, "")
+        }
+        pub(in crate::factory) fn printing(fail: bool, stdout: &str) -> Self {
             let g = GH_ENV.lock().unwrap_or_else(|e| e.into_inner());
             let dir = scratch();
             let log = dir.join("calls");
+            let argv = dir.join("argv");
+            let out = dir.join("out");
+            std::fs::write(&out, stdout).unwrap();
             let gh = dir.join("gh");
             let body = if fail {
                 "echo 'HTTP 403: Resource not accessible' >&2\nexit 1\n"
@@ -188,20 +213,41 @@ mod tests {
             };
             std::fs::write(
                 &gh,
-                format!("#!/bin/sh\necho \"$@\" >> '{}'\n{body}", log.display()),
+                format!(
+                    "#!/bin/sh\necho \"$@\" >> '{log}'\nfor a in \"$@\"; do printf '%s\\0' \"$a\" >> '{argv}'; done\nprintf '\\1\\0' >> '{argv}'\ncat '{out}'\n{body}",
+                    log = log.display(),
+                    argv = argv.display(),
+                    out = out.display(),
+                ),
             )
             .unwrap();
             std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
             // SAFETY: GH_ENV, held by `self`, serialises TABSH_GH.
             unsafe { std::env::set_var("TABSH_GH", &gh) };
-            FakeGh { _g: g, log }
+            FakeGh { _g: g, log, argv }
         }
-        fn calls(&self) -> Vec<String> {
+        pub(in crate::factory) fn calls(&self) -> Vec<String> {
             std::fs::read_to_string(&self.log)
                 .unwrap_or_default()
                 .lines()
                 .map(str::to_owned)
                 .collect()
+        }
+        /// Each call's arguments, each one whole (spaces, newlines and all).
+        pub(in crate::factory) fn argv(&self) -> Vec<Vec<String>> {
+            let raw = std::fs::read(&self.argv).unwrap_or_default();
+            let mut calls = vec![];
+            let mut call = vec![];
+            let mut parts: Vec<&[u8]> = raw.split(|b| *b == 0).collect();
+            parts.pop(); // what follows the last NUL: nothing
+            for arg in parts {
+                if arg == [1] {
+                    calls.push(std::mem::take(&mut call));
+                } else {
+                    call.push(String::from_utf8_lossy(arg).into_owned());
+                }
+            }
+            calls
         }
     }
 
@@ -212,7 +258,7 @@ mod tests {
         }
     }
 
-    fn state_with(s: Snapshot) -> AppState {
+    pub(in crate::factory) fn state_with(s: Snapshot) -> AppState {
         let st = test_state();
         st.factory.lock().unwrap().insert(s.repo.clone(), s);
         st
@@ -225,9 +271,20 @@ mod tests {
         origin: Option<&str>,
         body: serde_json::Value,
     ) -> (StatusCode, String) {
+        post_to(st, "/api/factory/approve", token, origin, body).await
+    }
+
+    /// POSTs `body` to `uri` with `token` and, unless `origin` is None, an Origin.
+    pub(in crate::factory) async fn post_to(
+        st: &AppState,
+        uri: &str,
+        token: &str,
+        origin: Option<&str>,
+        body: serde_json::Value,
+    ) -> (StatusCode, String) {
         let mut req = HttpRequest::builder()
             .method(Method::POST)
-            .uri("/api/factory/approve")
+            .uri(uri)
             .header("Host", "127.0.0.1:7681")
             .header("Authorization", format!("Bearer {token}"))
             .header("Content-Type", "application/json")
@@ -246,7 +303,7 @@ mod tests {
         (code, String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    const OWN: &str = "http://127.0.0.1:7681";
+    pub(in crate::factory) const OWN: &str = "http://127.0.0.1:7681";
 
     async fn ok_post(st: &AppState, body: serde_json::Value) -> (StatusCode, String) {
         post_it(st, "t0k3n", Some(OWN), body).await

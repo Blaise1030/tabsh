@@ -390,6 +390,7 @@ pub(crate) fn routes() -> Router<AppState> {
         )
         .route("/api/factory", get(get_factory))
         .merge(super::approve::routes())
+        .merge(super::request::routes())
 }
 
 fn now_ms() -> i64 {

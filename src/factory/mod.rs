@@ -8,6 +8,7 @@ pub(crate) mod cleanup;
 pub(crate) mod lock;
 pub(crate) mod poll;
 pub(crate) mod provider;
+pub(crate) mod request;
 pub(crate) mod rules;
 pub(crate) mod snapshot;
 pub(crate) mod wait;
