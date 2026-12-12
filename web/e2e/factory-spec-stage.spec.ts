@@ -85,7 +85,7 @@ test('a request becomes a spec card and a PR awaiting approval, off the board', 
     FAKE_AGENT_PROMPT_DIR: prompts,
   };
   const daemon = await startDaemon({ env });
-  let loop: ChildProcess | null = null;
+  let loop = null as ChildProcess | null; // assigned in a closure, so a plain `: ... = null` narrows to never
   let loopOut = '';
   const loopEnv = () => {
     const e: Record<string, string | undefined> = {
