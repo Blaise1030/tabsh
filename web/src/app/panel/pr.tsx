@@ -24,7 +24,7 @@ import { active, type CardPr, type Session } from '../sessions/store.ts';
 import type { DiffLayout } from '../settings/schema.ts';
 import { current, onSaved, saveSetting } from '../settings/settings.ts';
 import { icons } from '../ui/icons.tsx';
-import { detachError, detaching, detachPr } from './detach-pr.ts';
+import { detachError, detaching, detachPr, mergePr, mergingPr } from './detach-pr.ts';
 import type { Section } from './diffs.tsx';
 import {
   allOpen,
@@ -40,6 +40,7 @@ import {
   diffToggleLabel,
   fileOpen,
   isViewed,
+  mergeLabel,
   NO_PRS_HINT,
   openLabel,
   type PrChanges,
@@ -565,6 +566,19 @@ function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
       >
         {icons.github()}
       </a>
+      <Show when={props.pr.state === 'open'}>
+        <Button
+          variant="outline"
+          size="xs"
+          class="pr-merge"
+          aria-label={mergeLabel(props.pr)}
+          title={mergeLabel(props.pr)}
+          disabled={mergingPr(props.session.id, props.pr.url)}
+          onClick={() => void mergePr(props.session, props.pr.url)}
+        >
+          Merge
+        </Button>
+      </Show>
       <Button
         variant="outline"
         size="icon-xs"

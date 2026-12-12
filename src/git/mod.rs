@@ -25,6 +25,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/sessions/{id}/changes", get(changes))
         .route("/api/sessions/{id}/prs/changes", get(pr_changes))
         .route("/api/sessions/{id}/prs/description", get(pr_description))
+        .route("/api/sessions/{id}/prs/merge", post(merge_pr))
 }
 
 /// Throttled merge-state poll over every card holding a PR to view (F5.3):
@@ -692,6 +693,51 @@ async fn pr_description(
         let (gh, url) = held_pr_for_gh(&st, &id, &q.url)?;
         let body = ops::pr_body(&gh, &url).map_err(|e| api_err(StatusCode::BAD_REQUEST, e.0))?;
         Ok(Json(serde_json::json!({ "url": url, "body": body })))
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+}
+
+/// Merges a PR the card holds (`?url=<held url>`, the Pull request tab's Merge
+/// button): the same two checks as `prs/description` (`held_pr_for_gh`), then
+/// `ops::pr_merge`, then the PR is viewed again and the card's row refreshed, and
+/// every page told. Only an open PR is merged (409 otherwise); a `gh` failure is
+/// 400 with its own message and changes nothing. Answers the card's `SessionInfo`.
+async fn merge_pr(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<AttachPr>,
+) -> Result<Json<SessionInfo>, ApiErr> {
+    tokio::task::spawn_blocking(move || {
+        let (gh, url) = held_pr_for_gh(&st, &id, &q.url)?;
+        let err = |e: rusqlite::Error| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        let (card, held) = {
+            let db = st.db.lock().unwrap();
+            let info = store::info(&db, &id)
+                .map_err(err)?
+                .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "no such card"))?;
+            let card = info.parent.unwrap_or(info.id);
+            let held = store::prs(&db, &card).map_err(err)?;
+            (card, held)
+        };
+        if held.iter().find(|p| p.url == url).map(|p| p.state.as_str()) != Some("open") {
+            return Err(api_err(
+                StatusCode::CONFLICT,
+                "the pull request is not open",
+            ));
+        }
+        ops::pr_merge(&gh, &url).map_err(|e| api_err(StatusCode::BAD_REQUEST, e.0))?;
+        // The merge went through even if the view fails; the poll catches up then.
+        if let Ok(view) = ops::pr_view_url(&gh, &url) {
+            if view.url == url {
+                refresh_pr(&st, &card, &view, &held);
+            }
+        }
+        let db = st.db.lock().unwrap();
+        store::info(&db, &card)
+            .map_err(err)?
+            .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "no such card"))
+            .map(Json)
     })
     .await
     .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
@@ -1602,6 +1648,75 @@ mod tests {
         assert_eq!(body["prs"], serde_json::json!([]));
         assert!(body["pr_url"].is_null(), "{body}");
         assert!(held(&st, &card.id).is_empty());
+    }
+
+    async fn merge(st: &crate::AppState, id: &str, url: &str) -> (StatusCode, serde_json::Value) {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(format!(
+                "/api/sessions/{id}/prs/merge?url={}",
+                url.replace(':', "%3A").replace('/', "%2F")
+            ))
+            .header("Host", "127.0.0.1:7681")
+            .header("Authorization", format!("Bearer {}", st.token))
+            .extension(crate::test_support::loopback_peer())
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let res = router(st.clone()).oneshot(req).await.unwrap();
+        let code = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (code, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    /// Merge runs `gh pr merge --merge -- <url>`, then views the PR again, so the
+    /// card's row turns merged and every page is told; a refusal is 400 with
+    /// `gh`'s message; a PR that is not open or not held never reaches `gh`.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn merge_route_merges_refreshes_the_row_and_surfaces_gh_errors() {
+        let _g = GH_ENV.lock().unwrap();
+        let dir = crate::test_support::scratch();
+        let body = "for last; do :; done\n\
+            if [ \"$1\" = auth ]; then exit 0; fi\n\
+            if [ \"$2\" = merge ]; then [ -f refuse ] && { echo 'not mergeable' >&2; exit 1; }; touch merged; exit 0; fi\n\
+            if [ \"$2\" = view ]; then s=OPEN; [ -f merged ] && s=MERGED; echo \"{\\\"state\\\":\\\"$s\\\",\\\"url\\\":\\\"$last\\\",\\\"number\\\":7,\\\"title\\\":\\\"Held\\\",\\\"headRefName\\\":\\\"b7\\\",\\\"baseRefName\\\":\\\"main\\\",\\\"headRefOid\\\":\\\"abc\\\"}\"; exit 0; fi\nexit 1";
+        let (gh, log) = fake_gh(&dir, &format!("cd '{}'\n{body}", dir.display()));
+        unsafe { std::env::set_var("TABSH_GH", &gh) };
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let card = store::insert_card(&st.db.lock().unwrap(), &store::NewCard::default()).unwrap();
+        hold_pr(&st.db.lock().unwrap(), &card.id, PR_7, "b7");
+
+        // Not held: 404, and gh never merges.
+        let (code, _) = merge(&st, &card.id, PR_8).await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+
+        // A refusal shows gh's message and leaves the row open.
+        std::fs::write(dir.join("refuse"), "").unwrap();
+        let (code, b) = merge(&st, &card.id, PR_7).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{b}");
+        assert_eq!(
+            b["error"].as_str().unwrap_or_default(),
+            "not mergeable",
+            "{b}"
+        );
+        assert_eq!(held(&st, &card.id)[0].state, "open");
+        std::fs::remove_file(dir.join("refuse")).unwrap();
+
+        let mut events = st.events.subscribe();
+        let (code, b) = merge(&st, &card.id, PR_7).await;
+        unsafe { std::env::remove_var("TABSH_GH") };
+        assert_eq!(code, StatusCode::OK, "{b}");
+        assert_eq!(held(&st, &card.id)[0].state, "merged");
+        assert_eq!(answered(&b), vec![row(PR_7, "Held", "merged")]);
+        assert!(pr_event(&mut events).is_some(), "a pr event");
+        let args = std::fs::read_to_string(&log).unwrap();
+        assert!(args.contains("merge\n--merge\n--\n"), "{args}");
+
+        // Merged now: not open, 409.
+        let (code, _) = merge(&st, &card.id, PR_7).await;
+        assert_eq!(code, StatusCode::CONFLICT);
     }
 
     /// Matching as attach dedupes: the card holds the URL `gh` reported (no

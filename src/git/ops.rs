@@ -1276,6 +1276,28 @@ pub(crate) fn pr_body(gh: &Path, url: &str) -> Result<String, GitError> {
     Ok(parsed.body.unwrap_or_default())
 }
 
+/// Merges the PR at `url` with a merge commit (`gh pr merge --merge -- <url>`),
+/// fixed argv from no repo, never a shell, prompts off. `gh`'s own stderr is the
+/// error (a draft, failing checks, a branch rule, a conflict).
+pub(crate) fn pr_merge(gh: &Path, url: &str) -> Result<(), GitError> {
+    let mut cmd = Command::new(gh);
+    cmd.args(["pr", "merge", "--merge", "--", url])
+        .current_dir("/")
+        .env("GH_PROMPT_DISABLED", "1");
+    let out = cmd
+        .output()
+        .map_err(|e| GitError(format!("could not run gh: {e}")))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+    Err(GitError(if msg.is_empty() {
+        "gh pr merge failed".into()
+    } else {
+        msg
+    }))
+}
+
 /// Where worktree cards' checkouts live: beside the database, as an
 /// absolute path even when `TABSH_DB` is relative, so a card's worktree
 /// never lands under some session's cwd (#269).

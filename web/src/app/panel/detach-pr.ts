@@ -10,7 +10,7 @@ import { applyCard } from '../board/status.ts';
 import { ApiError, api } from '../daemon/client.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import type { Session, SessionInfo } from '../sessions/store.ts';
-import { detachPath } from './model.ts';
+import { detachPath, mergePath } from './model.ts';
 
 const [errors, setErrors] = syncSignal<ReadonlyMap<string, string>>(new Map());
 
@@ -45,5 +45,28 @@ export async function detachPr(session: Session, url: string): Promise<void> {
     const next = new Set(leaving());
     next.delete(key);
     setLeaving(next);
+  }
+}
+
+// Merging a row's PR: in flight per card and URL, and the daemon's reason when gh refuses.
+const [merging, setMerging] = syncSignal<ReadonlySet<string>>(new Set());
+export const mergingPr = (id: string, url: string): boolean => merging().has(leaveKey(id, url));
+
+// The Merge button: the daemon runs `gh pr merge`, refreshes the row and tells every
+// page; the card's new list is applied here at once. A refusal shows as `detachError`.
+export async function mergePr(session: Session, url: string): Promise<void> {
+  const key = leaveKey(session.id, url);
+  if (merging().has(key)) return;
+  setMerging(new Set([...merging(), key]));
+  try {
+    const info = await api<SessionInfo>('POST', mergePath(session.id, url));
+    if (info) applyCard(session, { ...session.card(), prs: prsOf(info) });
+    setError(session.id, null);
+  } catch (err) {
+    setError(session.id, err instanceof ApiError ? err.message : "Couldn't merge the pull request");
+  } finally {
+    const next = new Set(merging());
+    next.delete(key);
+    setMerging(next);
   }
 }

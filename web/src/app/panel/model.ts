@@ -43,6 +43,11 @@ export const openLabel = (pr: { number: number }): string => `Open pull request 
 // The daemon path (under /api/sessions) that detaches `url` from card `id`.
 export const detachPath = (id: string, url: string): string => `/${id}/prs?url=${encodeURIComponent(url)}`;
 
+export const mergeLabel = (pr: { number: number }): string => `Merge pull request #${pr.number}`;
+
+// The daemon path (under /api/sessions) that merges the PR card `id` holds at `url`.
+export const mergePath = (id: string, url: string): string => `/${id}/prs/merge?url=${encodeURIComponent(url)}`;
+
 // A card with no branch previews each PR it holds from `gh pr diff`, under its row
 // (#388); a worktree card lists its own branch's changes instead.
 export const previewsPrs = (branch: string | null | undefined): boolean => !isWorktree(branch);
