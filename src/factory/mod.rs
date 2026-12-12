@@ -10,6 +10,7 @@ pub(crate) mod labels;
 pub(crate) mod lock;
 pub(crate) mod poll;
 pub(crate) mod provider;
+pub(crate) mod repos;
 pub(crate) mod request;
 pub(crate) mod rules;
 pub(crate) mod snapshot;
