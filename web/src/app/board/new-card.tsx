@@ -18,6 +18,7 @@
 // biome-ignore-all lint/a11y/noNoninteractiveElementToInteractiveRole: the folder field's listbox, filled by folder-picker.ts
 import type { JSX } from '@solidjs/web';
 import { createEffect, For, flush, Show } from 'solid-js';
+import { PromptBox } from '../chat/composer.tsx';
 import { ApiError, api, daemonFetch, uploadFile } from '../daemon/client.ts';
 import { Button } from '../kit/button.tsx';
 import { Dialog, DialogContent, DialogTitle } from '../kit/dialog.tsx';
@@ -66,6 +67,18 @@ type Image = { file: File; url: string };
 let content: HTMLElement;
 let formEl: HTMLFormElement;
 let promptEl: HTMLTextAreaElement;
+// Built once: the field's props are rebuilt when Expand toggles, and a new ref would stack another listener.
+const promptRef = [
+  (el: HTMLTextAreaElement) => {
+    promptEl = el;
+  },
+  listen('keydown', (e: KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.isComposing && (isMac ? e.metaKey : e.ctrlKey)) {
+      e.preventDefault();
+      formEl.requestSubmit();
+    }
+  }),
+];
 let cwdEl: HTMLInputElement;
 let folder: FolderPicker;
 let tagsPanel: TagsPanel;
@@ -356,25 +369,11 @@ async function submit(e: Event): Promise<void> {
 const CHIP =
   'inline-flex h-7.5 min-w-0 max-w-96 items-center gap-1.5 rounded-lg border border-border bg-transparent px-2.5 text-[.8125rem] text-foreground outline-none hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 data-open:bg-accent [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground [&_.tag-badge]:text-xs';
 
-const named = (icon: () => SVGSVGElement, text: string): JSX.Element => [icon(), <span class="truncate">{text}</span>];
+// The agent control sits in the composer's toolbar, drawn like the chat's model button.
+const AGENT_BUTTON =
+  'inline-flex h-7 min-w-0 max-w-64 items-center gap-1.5 rounded-md border-0 bg-transparent px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-open:bg-accent [&_svg]:size-3.5 [&_svg]:shrink-0';
 
-function Thumb(props: { image: Image }): JSX.Element {
-  const x = props.image;
-  return (
-    <span class="group relative size-18 overflow-hidden rounded-lg border border-border bg-muted">
-      <img class="block size-full object-cover" src={x.url} alt={x.file.name} title={x.file.name} />
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        class="absolute top-1 right-1 rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 hover:bg-black/60 hover:text-white focus-visible:opacity-100"
-        aria-label={`Remove ${x.file.name}`}
-        ref={listen('click', () => removeImage(x))}
-      >
-        {icons.close()}
-      </Button>
-    </span>
-  );
-}
+const named = (icon: () => SVGSVGElement, text: string): JSX.Element => [icon(), <span class="truncate">{text}</span>];
 
 // Compose's first chip: a saved project (badge + name) or a one-off folder.
 // Clicking it goes back to the picker (F1.5, F2.4).
@@ -453,7 +452,7 @@ function AgentMenu(): JSX.Element {
   return (
     // Not modal, as before: a press outside closes it and reaches what it hit.
     <DropdownMenu modal={false}>
-      <DropdownMenuTrigger aria-label="Agent" class={CHIP}>
+      <DropdownMenuTrigger aria-label="Agent" class={AGENT_BUTTON}>
         {providerIcon(prov()?.command ?? '')()}
         <span class="truncate">{provider() || 'Agent'}</span>
         <span class="ml-0.5 shrink-0 rounded bg-foreground/8 px-1.5 text-[.6875rem] font-medium text-muted-foreground">
@@ -527,7 +526,6 @@ export function NewCard(): JSX.Element {
     (next) => setPickedTags(next),
     () => setTagsOpen(false),
   );
-  let files!: HTMLInputElement;
   const dialog = (
     <Dialog open={open()} onOpenChange={(next) => (next ? setOpen(true) : close())}>
       <DialogContent
@@ -545,8 +543,8 @@ export function NewCard(): JSX.Element {
           // folder listbox and any non-portaled popovers.
           step() === 'pick' && !editing() ? 'overflow-hidden' : 'overflow-visible',
           // Picker/folder: tighter inset so the list isn't floating in empty space.
-          // Compose keeps the roomier Linear-style padding.
-          step() === 'compose' || editing() ? 'gap-3 px-4 pt-3.5 pb-4' : 'gap-1 p-1.5',
+          // Compose has none: the composer's box is the card.
+          step() === 'compose' || editing() ? 'gap-0 p-0' : 'gap-1 p-1.5',
           big() && step() === 'compose' && 'w-[min(64rem,100%-2rem)]',
           // On a phone it rises from the bottom as a sheet, in thumb reach,
           // with a grab bar on top, clear of the home indicator unless the
@@ -648,137 +646,108 @@ export function NewCard(): JSX.Element {
           class={cn('flex flex-col gap-3', step() !== 'compose' && !editing() && 'hidden')}
           onSubmit={submit}
         >
-          <header class="flex items-start gap-2">
-            <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-              {/* An edited card stays in its folder. */}
-              <Show
-                when={!editing()}
-                fallback={
-                  <span
-                    class={cn(CHIP, 'cursor-default text-muted-foreground hover:bg-transparent')}
-                    title={folderText()}
-                  >
-                    {icons.folder()}
-                    <span class="truncate">{folderText()}</span>
-                  </span>
-                }
-              >
-                <ProjectOrFolderChip />
-              </Show>
-              <span class="inline-flex text-muted-foreground [&_svg]:size-3.5" aria-hidden="true">
-                {icons.chevronRight()}
-              </span>
-              <AgentMenu />
-            </div>
-            <div class="-mt-1 -mr-1.5 flex gap-0.5">
-              {/* A phone's sheet is already full width: no room to grow into. */}
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                class="max-[799px]:hidden"
-                aria-label={big() ? 'Collapse' : 'Expand'}
-                aria-pressed={big() ? 'true' : 'false'}
-                ref={listen('click', () => setBig(!big()))}
-              >
-                {big() ? icons.shrink() : icons.expand()}
-              </Button>
-              <Button variant="ghost" size="icon-sm" value="cancel" aria-label="Close" ref={listen('click', close)}>
-                {icons.close()}
-              </Button>
-            </div>
-          </header>
-          <section class="flex flex-col gap-3">
-            <textarea
-              ref={[
-                (el) => {
-                  promptEl = el;
-                },
-                listen('keydown', (e) => {
-                  if (e.key === 'Enter' && (isMac ? e.metaKey : e.ctrlKey)) {
-                    e.preventDefault();
-                    formEl.requestSubmit();
-                  }
-                }),
-              ]}
-              class={cn(
-                'max-h-[50vh] min-h-[calc(2lh+.5rem)] w-full resize-none border-0 bg-transparent py-1 text-[1.0625rem] leading-normal text-inherit outline-none [field-sizing:content] placeholder:text-muted-foreground',
-                big() && 'min-h-64 max-h-[65vh] max-[799px]:min-h-[calc(2lh+.5rem)] max-[799px]:max-h-[50vh]',
-              )}
-              name="prompt"
-              rows={2}
-              required
-              aria-label="First prompt"
-              placeholder="What should the agent do?"
-              onPaste={(e) => {
-                const pasted = [...(e.clipboardData?.files ?? [])].filter(isImage);
-                if (!pasted.length) return;
-                e.preventDefault(); // the image, not its file name as text
-                addImages(pasted);
+          <section>
+            <PromptBox
+              // A disabled chip (Worktree outside a repo) must not dim the whole box, as InputGroup does by default.
+              class="h-auto rounded-[inherit] border-0 bg-transparent has-disabled:bg-transparent has-disabled:opacity-100 dark:bg-transparent dark:has-disabled:bg-transparent"
+              images={images()}
+              onAddImages={addImages}
+              onRemoveImage={removeImage}
+              toolbarClass="flex-wrap"
+              header={
+                <>
+                  <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                    {/* An edited card stays in its folder. */}
+                    <Show
+                      when={!editing()}
+                      fallback={
+                        <span
+                          class={cn(CHIP, 'cursor-default text-muted-foreground hover:bg-transparent')}
+                          title={folderText()}
+                        >
+                          {icons.folder()}
+                          <span class="truncate">{folderText()}</span>
+                        </span>
+                      }
+                    >
+                      <ProjectOrFolderChip />
+                    </Show>
+                    {/* An edited card stays in Backlog. */}
+                    <Show when={!editing()}>
+                      <ColumnChip />
+                    </Show>
+                    <TagsChip />
+                  </div>
+                  <div class="-mt-1 -mr-1.5 flex gap-0.5">
+                    {/* A phone's sheet is already full width: no room to grow into. */}
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      class="max-[799px]:hidden"
+                      aria-label={big() ? 'Collapse' : 'Expand'}
+                      aria-pressed={big() ? 'true' : 'false'}
+                      ref={listen('click', () => setBig(!big()))}
+                    >
+                      {big() ? icons.shrink() : icons.expand()}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      value="cancel"
+                      aria-label="Close"
+                      ref={listen('click', close)}
+                    >
+                      {icons.close()}
+                    </Button>
+                  </div>
+                </>
+              }
+              field={{
+                ref: promptRef,
+                class: cn(
+                  'max-h-[50vh] min-h-[calc(2lh+.5rem)] px-3 text-[1.0625rem] leading-normal md:text-[1.0625rem] [field-sizing:content]',
+                  big() && 'min-h-64 max-h-[65vh] max-[799px]:min-h-[calc(2lh+.5rem)] max-[799px]:max-h-[50vh]',
+                ),
+                name: 'prompt',
+                rows: 2,
+                required: true,
+                'aria-label': 'First prompt',
+                placeholder: 'What should the agent do?',
               }}
-            />
-            <Show when={images().length}>
-              <div class="flex flex-wrap gap-2">
-                <For each={images()}>{(x) => <Thumb image={x} />}</For>
-              </div>
-            </Show>
-          </section>
-          <div class="flex flex-wrap items-center gap-1.5">
-            {/* An edited card stays in Backlog. */}
-            <Show when={!editing()}>
-              <ColumnChip />
-            </Show>
-            <TagsChip />
-            <Show when={!editing()}>
-              <label class={cn(CHIP, 'cursor-text')}>
-                <Switch
-                  size="sm"
-                  aria-label="Worktree"
-                  disabled={!worktreeToggle(repoAnswer()).enabled}
-                  checked={worktreeOn()}
-                  onCheckedChange={(on) => setWorktreeOn(on)}
-                />
-                <span>Worktree</span>
-                <Show when={worktreeToggle(repoAnswer()).branchLabel}>
-                  {(label) => <span class="truncate">{label()}</span>}
+            >
+              <AgentMenu />
+              <Show when={!editing()}>
+                <label class={cn(CHIP, 'cursor-text')}>
+                  <Switch
+                    size="sm"
+                    aria-label="Worktree"
+                    disabled={!worktreeToggle(repoAnswer()).enabled}
+                    checked={worktreeOn()}
+                    onCheckedChange={(on) => setWorktreeOn(on)}
+                  />
+                  <span>Worktree</span>
+                  <Show when={worktreeToggle(repoAnswer()).branchLabel}>
+                    {(label) => <span class="truncate">{label()}</span>}
+                  </Show>
+                </label>
+              </Show>
+              {/* Together at the right, so a wrapped toolbar keeps Create card beside Create more. */}
+              <span class="ml-auto flex items-center gap-3">
+                <Show when={!editing()}>
+                  <label class="inline-flex cursor-pointer items-center gap-2 text-[.8125rem] text-muted-foreground">
+                    <Switch size="sm" name="more" />
+                    Create more
+                  </label>
                 </Show>
-              </label>
-            </Show>
-          </div>
+                <Button type="submit" disabled={busy()}>
+                  {editing() ? (busy() ? 'Saving…' : 'Save') : busy() ? 'Creating…' : 'Create card'}
+                </Button>
+              </span>
+            </PromptBox>
+          </section>
           <p class="new-card-error m-0 text-[.8125rem] text-destructive" role="alert" hidden={error() === null}>
             {error() ?? ''}
           </p>
-          <footer class="flex items-center gap-3">
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Attach images"
-              title="Attach images (or drop them here)"
-              ref={listen('click', () => files.click())}
-            >
-              {icons.paperclip()}
-            </Button>
-            <input
-              ref={files}
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              onChange={() => {
-                addImages(files.files ?? []);
-                files.value = '';
-              }}
-            />
-            <Show when={!editing()}>
-              <label class="ml-auto inline-flex cursor-pointer items-center gap-2 text-[.8125rem] text-muted-foreground">
-                <Switch size="sm" name="more" />
-                Create more
-              </label>
-            </Show>
-            {/* Editing a card: no Create more, so Save keeps to the right. */}
-            <Button type="submit" class={editing() ? 'ml-auto' : ''} disabled={busy()}>
-              {editing() ? (busy() ? 'Saving…' : 'Save') : busy() ? 'Creating…' : 'Create card'}
-            </Button>
-          </footer>
           {/* Files dragged over the dialog: a dashed outline and a hint over it all. */}
           <div
             class={cn(

@@ -2310,6 +2310,8 @@ test('tags ticked in the Tags panel show on the card, and are offered next time'
   await field.fill('bu'); // a search: it finds bug, and makes no tag
   await expect(rows).toHaveText(['bug']);
   await field.fill('perf'); // typed but not entered: still counts
+  await page.keyboard.press('Escape'); // the open panel would cover Create card
+  await expect(page.locator('#new-card .tags-submenu')).toBeHidden();
   await page.locator('#new-card button[type="submit"]').click();
 
   await expect(card(page, 'Tag me').locator('.tag-badge')).toHaveText(['ui', 'perf']);
@@ -2756,9 +2758,9 @@ test("images attached to a new card reach its agent's prompt as paths", async ({
     { name: 'shot.png', mimeType: 'image/png', buffer: png },
     { name: 'other.png', mimeType: 'image/png', buffer: png },
   ]);
-  await expect(dialog.getByRole('img', { name: /\.png$/ })).toHaveCount(2);
+  await expect(dialog.getByText(/\.png$/)).toHaveCount(2);
   await dialog.getByRole('button', { name: 'Remove other.png' }).click();
-  await expect(dialog.getByRole('img', { name: /\.png$/ })).toHaveAttribute('alt', 'shot.png');
+  await expect(dialog.getByText(/\.png$/)).toHaveText('shot.png');
   // The agent writes its prompt to a file, so the test can read it.
   await newCard(page, 'Look at this', project, WRITES_PROMPT);
   await expect(card(page, 'Look at this')).toBeVisible();
