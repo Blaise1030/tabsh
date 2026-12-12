@@ -80,6 +80,9 @@ pub(crate) struct Gate {
     /// `ok`, `missing` (no worktree on this machine) or `behind` (its HEAD is not the PR head).
     #[serde(default = "ok")]
     pub(crate) worktree: String,
+    /// The `approved` label is on the issue now: Approve is spent (F8.2).
+    #[serde(default)]
+    pub(crate) approved: bool,
 }
 
 fn ok() -> String {
@@ -213,6 +216,7 @@ fn feature_of(issue: &IssueRef, cards: &[Card]) -> Feature {
         } else {
             "missing".to_owned()
         },
+        approved: has(roles, "approved"),
     });
     Feature {
         issue: issue.number,
@@ -316,6 +320,7 @@ pub(crate) fn routes() -> Router<AppState> {
             put(put_snapshot).layer(DefaultBodyLimit::max(MAX_BODY_BYTES)),
         )
         .route("/api/factory", get(get_factory))
+        .merge(super::approve::routes())
 }
 
 fn now_ms() -> i64 {
