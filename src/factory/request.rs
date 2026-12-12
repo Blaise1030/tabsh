@@ -512,22 +512,19 @@ mod tests {
         assert!(gh.argv().is_empty());
     }
 
-    // F3.5: the same request with images twice at once: one 201, one 409, one commit.
+    // F3.5: the same request with images while one is being filed: 409 before any commit.
     #[tokio::test]
-    async fn f3_5_the_same_request_with_images_in_flight_twice_commits_once() {
+    async fn f3_5_the_same_request_with_images_in_flight_is_409_before_any_commit() {
         let gh = FakeGh::scripted(&[new_branch(1), vec![created()]].concat());
         let st = polling();
         let same = || with_images("Dark mode", "Please", &[("a.png", PNG)]);
-        let (a, b) = tokio::join!(ok_post(&st, same()), ok_post(&st, same()));
-        let mut codes = [a.0, b.0];
-        codes.sort();
-        assert_eq!(codes, [StatusCode::CREATED, StatusCode::CONFLICT]);
-        let commits = gh
-            .argv()
-            .iter()
-            .filter(|c| c.iter().any(|a| a.ends_with("/git/commits")))
-            .count();
-        assert_eq!(commits, 1);
+        let held = InFlight::claim("acme/app", "Dark mode").ok().unwrap();
+        let (code, msg) = ok_post(&st, same()).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{msg}");
+        assert!(gh.argv().is_empty());
+        drop(held);
+        let (code, msg) = ok_post(&st, same()).await;
+        assert_eq!(code, StatusCode::CREATED, "{msg}");
     }
 
     // F2.4: an images call that fails answers 502 with gh's message, and files no issue.
