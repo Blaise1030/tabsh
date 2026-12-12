@@ -954,20 +954,22 @@ pub(crate) fn decide(issue: i64, f: &Facts) -> Vec<Action> {
             // for a retry. No live card holds the key, since the newest ended.
             // (A plan retry comes with its own slice.) Spec and verify are cut from main.
             (false, true) if matches!(stage, "spec" | "verify") => {
-                let mut out = vec![Action::StartCard {
-                    issue,
-                    stage,
-                    fetch: "main".into(),
-                    base: "origin/main".into(),
-                }];
-                // A verify retry runs the next round: mark it, so its report is the one that counts.
+                // A verify retry runs the next round: mark it first, so a failed comment never
+                // leaves a live card running a round the loop does not know of.
                 let round = round_marker(next_round(&f.markers));
+                let mut out = Vec::new();
                 if stage == "verify" && !f.markers.contains(&round) {
                     out.push(Action::Comment {
                         marker: round,
                         body: "The verify card starts again on `main`.".into(),
                     });
                 }
+                out.push(Action::StartCard {
+                    issue,
+                    stage,
+                    fetch: "main".into(),
+                    base: "origin/main".into(),
+                });
                 out
             }
             (false, true) => Vec::new(),
@@ -2682,10 +2684,12 @@ Phase: spec: write the spec for the issue and stop at its gate, \
             ],
             ..Default::default()
         };
+        // The marker first: were the card started first and the comment then failed, the
+        // live card would run round 2 while the loop still read round 1's report.
         let got = decide(7, &f);
         assert_eq!(got.len(), 2, "{got:?}");
-        assert_eq!(got[0], start_verify());
-        assert!(is_comment(&got[1], "verifying round=2"), "{got:?}");
+        assert!(is_comment(&got[0], "verifying round=2"), "{got:?}");
+        assert_eq!(got[1], start_verify());
     }
 
     // F4a.4: a report edited while the gate waits gets a new marker at once, so the
