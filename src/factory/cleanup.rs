@@ -116,7 +116,8 @@ pub(crate) fn remove(w: &Worktree) -> Result<Removal, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::factory::poll::{IssueRef, SliceIssue};
+    use crate::factory::poll::{IssueRef, NoProvider, SliceIssue};
+    use crate::factory::provider::Provider;
     use crate::factory::rules::Card;
     use std::cell::RefCell;
     use std::process::Command;
@@ -199,7 +200,17 @@ mod tests {
         fn fetch(&self, _: &str) -> Result<(), String> {
             unimplemented!()
         }
-        fn start_card(&self, _: i64, _: &str, _: &str, _: &str) -> Result<String, String> {
+        fn provider(&self) -> Result<Provider, NoProvider> {
+            unimplemented!()
+        }
+        fn start_card(
+            &self,
+            _: i64,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &Provider,
+        ) -> Result<String, String> {
             unimplemented!()
         }
         fn worktrees(&self) -> Result<Vec<Worktree>, String> {

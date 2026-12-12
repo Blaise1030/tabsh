@@ -11,7 +11,11 @@ use super::{
 use crate::factory::{
     cleanup::{Worktree, worktrees_from},
     lock::Lock,
-    poll::{Board, Gh, IssueRef, SliceIssue, issues_from, poll_once, slices_from, snapshot_of},
+    poll::{
+        Board, Gh, IssueRef, NoProvider, SliceIssue, issues_from, poll_once, slices_from,
+        snapshot_of,
+    },
+    provider::{self, Provider},
     rules::{self, Card},
     valid_repo,
     wait::{next_wait, run_with_timeout},
@@ -22,7 +26,7 @@ use std::{
     time::Duration,
 };
 
-pub(super) const HELP: &str = "usage: tabsh factory [labels]
+pub(super) const HELP: &str = "usage: tabsh factory [labels] [--provider <name>]
 
 Run in a clone of a GitHub repository. `tabsh factory` watches the repo's issues
 for the factory labels and runs each stage of a feature as a tabsh card in its
@@ -32,8 +36,13 @@ and keeps no state of its own: labels, comments, PRs and cards are the state.
 
 `tabsh factory labels` creates the labels the factory needs that the repo lacks.
 
-Needs: the tabsh daemon, `gh` signed in, and the /shipit and /buildit skills
-under ~/.claude/skills.";
+Cards run on an agent provider from the board's settings: --provider <name> (or
+TABSH_FACTORY_PROVIDER), else the first one. The name is matched without regard
+to case; a provider that is missing, or lacks its command or resume command, is
+an error, never a fallback to Claude Code.
+
+Needs: the tabsh daemon, `gh` signed in, and for Claude Code the /shipit and
+/buildit skills under ~/.claude/skills (any other provider: its program on PATH).";
 
 /// Build cards live at once, across repos.
 const CONCURRENCY: u32 = rules::MAX_BUILDS;
@@ -62,10 +71,13 @@ trait Probe {
     /// `owner/name` of the clone's `origin`, if it is a clone of a repo.
     fn repo(&self) -> Option<String>;
     fn skill(&self, name: &str) -> bool;
+    /// Whether `program` is a file on `PATH`.
+    fn on_path(&self, program: &str) -> bool;
 }
 
-/// The repo, or each check that failed (F1.1, F1.2).
-fn preflight(p: &dyn Probe) -> Result<String, Vec<String>> {
+/// The repo, or each check that failed (F1.1, F1.2). `provider` is what the board
+/// gives (F11.2); the skills are Claude Code's, any other provider needs its program (F11.5).
+fn preflight(p: &dyn Probe, provider: &Result<Provider, String>) -> Result<String, Vec<String>> {
     let mut failed = Vec::new();
     if !p.daemon_up() {
         failed.push("the tabsh daemon is not running (or refused this tabsh's token)".to_owned());
@@ -79,10 +91,23 @@ fn preflight(p: &dyn Probe) -> Result<String, Vec<String>> {
             "this folder is not a clone of a GitHub repository (no usable `origin`)".to_owned(),
         );
     }
-    for skill in ["shipit", "buildit"] {
-        if !p.skill(skill) {
-            failed.push(format!("the /{skill} skill is not under ~/.claude/skills"));
+    match provider {
+        // Only after the daemon answered: a down daemon is already named.
+        Err(why) if p.daemon_up() => failed.push(why.clone()),
+        Err(_) => {}
+        Ok(prov) if prov.is_claude() => {
+            for skill in ["shipit", "buildit"] {
+                if !p.skill(skill) {
+                    failed.push(format!("the /{skill} skill is not under ~/.claude/skills"));
+                }
+            }
         }
+        Ok(prov) if !p.on_path(prov.program()) => failed.push(format!(
+            "{} is not on PATH (the launch command of the {} provider)",
+            prov.program(),
+            prov.name
+        )),
+        Ok(_) => {}
     }
     match repo {
         Some(r) if failed.is_empty() => Ok(r),
@@ -194,6 +219,15 @@ fn flatten(pages: serde_json::Value) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// Whether `program` is a file on `PATH` (or, with a slash, the file itself).
+fn on_path(program: &str) -> bool {
+    if program.contains('/') {
+        return Path::new(program).is_file();
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(program).is_file()))
+}
+
 struct RealProbe<'a> {
     env: &'a Env,
     here: &'a Path,
@@ -215,6 +249,9 @@ impl Probe for RealProbe<'_> {
             .ok()
             .filter(|o| o.status.success())?;
         repo_of_url(&String::from_utf8_lossy(&out.stdout))
+    }
+    fn on_path(&self, program: &str) -> bool {
+        on_path(program)
     }
     fn skill(&self, name: &str) -> bool {
         std::env::var_os("HOME")
@@ -400,6 +437,45 @@ struct RealBoard<'a> {
     repo: &'a str,
     env: &'a Env,
     here: &'a Path,
+    /// `--provider` / `TABSH_FACTORY_PROVIDER`: the provider's name, else the board's first.
+    wanted: Option<&'a str>,
+}
+
+/// The `TABSH_FACTORY_AGENT` seam: its command, with Claude Code's resume (F11.6).
+fn agent_override(var: Option<String>) -> Option<Provider> {
+    var.filter(|c| !c.is_empty()).map(|command| Provider {
+        name: "Claude Code".into(),
+        command,
+        resume: "claude --resume {session}".into(),
+    })
+}
+
+/// The provider cards run on, from the daemon's settings as they are now (F11.1).
+/// `TABSH_FACTORY_AGENT` replaces command and resume (a test seam, F11.6).
+fn load_provider(env: &Env, wanted: Option<&str>) -> Result<Provider, String> {
+    if let Some(p) = agent_override(std::env::var("TABSH_FACTORY_AGENT").ok()) {
+        return Ok(p);
+    }
+    provider_from(&read_settings(env)?, wanted)
+}
+
+fn read_settings(env: &Env) -> Result<serde_json::Value, String> {
+    if agent_override(std::env::var("TABSH_FACTORY_AGENT").ok()).is_some() {
+        return Ok(serde_json::Value::Null);
+    }
+    let a = request(env, "GET", "/api/settings", None)?;
+    if a.code != 200 {
+        return Err(format!("the daemon answered {} for its settings", a.code));
+    }
+    json(&a.body)
+}
+
+/// The override (F11.6) if set, else the board's provider.
+fn provider_from(settings: &serde_json::Value, wanted: Option<&str>) -> Result<Provider, String> {
+    match agent_override(std::env::var("TABSH_FACTORY_AGENT").ok()) {
+        Some(p) => Ok(p),
+        None => provider::pick(settings, wanted),
+    }
 }
 
 impl RealBoard<'_> {
@@ -465,16 +541,22 @@ impl Board for RealBoard<'_> {
         }
     }
 
+    fn provider(&self) -> Result<Provider, NoProvider> {
+        let settings = read_settings(self.env).map_err(NoProvider::Unreachable)?;
+        provider_from(&settings, self.wanted).map_err(NoProvider::Unusable)
+    }
+
     fn start_card(
         &self,
         issue: i64,
         stage: &str,
         base: &str,
         prompt: &str,
+        provider: &Provider,
     ) -> Result<String, String> {
         let name = rules::card_name(self.repo, issue, stage);
-        let (n, command) = (issue.to_string(), std::env::var("TABSH_FACTORY_AGENT").ok());
-        let mut args: Vec<&str> = vec![
+        let n = issue.to_string();
+        let args: Vec<&str> = vec![
             "--worktree",
             "--base",
             base,
@@ -490,10 +572,11 @@ impl Board for RealBoard<'_> {
             prompt,
             "--status",
             "in_progress",
+            "--command",
+            &provider.command,
+            "--resume",
+            &provider.resume,
         ];
-        if let Some(c) = command.as_deref().filter(|c| !c.is_empty()) {
-            args.extend(["--command", c]);
-        }
         let args: Vec<String> = args.into_iter().map(String::from).collect();
         cards::new(&args, self.env, &mut std::io::empty(), self.here).map(|id| id.trim().to_owned())
     }
@@ -557,18 +640,38 @@ fn publish(gh: &dyn Gh, board: &dyn Board, env: &Env, secs: u64) -> Result<(), S
     }
 }
 
+/// `(labels only, --provider's value)`, or None for an argument it does not know.
+fn parse_args(args: &[String]) -> Option<(bool, Option<String>)> {
+    let (mut labels, mut provider) = (false, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "labels" => labels = true,
+            "--provider" => provider = Some(it.next()?.clone()),
+            other => provider = Some(other.strip_prefix("--provider=")?.to_owned()),
+        }
+    }
+    // An empty name is a mistake, not "the first provider".
+    (provider.as_deref().is_none_or(|p| !p.trim().is_empty())).then_some((labels, provider))
+}
+
 /// Runs `tabsh factory [labels]` from `here` and gives the exit code.
 pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
-    let labels_only = match args {
-        [] => false,
-        [a] if a == "labels" => true,
-        _ => {
-            eprintln!("tabsh factory: unexpected argument (see `tabsh factory --help`)");
-            return 1;
-        }
+    let Some((labels_only, flag)) = parse_args(args) else {
+        eprintln!("tabsh factory: unexpected argument (see `tabsh factory --help`)");
+        return 1;
     };
+    let wanted = flag.or_else(|| {
+        std::env::var("TABSH_FACTORY_PROVIDER")
+            .ok()
+            .filter(|p| !p.trim().is_empty())
+    });
+    if wanted.is_some() && agent_override(std::env::var("TABSH_FACTORY_AGENT").ok()).is_some() {
+        eprintln!("tabsh factory: TABSH_FACTORY_AGENT is set, so --provider is ignored");
+    }
     let probe = RealProbe { env, here };
-    let repo = match preflight(&probe) {
+    let provider = load_provider(env, wanted.as_deref());
+    let repo = match preflight(&probe, &provider) {
         Ok(repo) => repo,
         Err(failed) => {
             for f in failed {
@@ -622,6 +725,7 @@ pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
         repo: &repo,
         env,
         here,
+        wanted: wanted.as_deref(),
     };
     // A failed poll changes nothing and says so in one line; the wait doubles
     // for each one in a row and resets after a good poll (F1.5).
@@ -657,8 +761,12 @@ mod tests {
         gh: bool,
         repo: Option<&'static str>,
         skills: &'static [&'static str],
+        path: &'static [&'static str],
     }
     impl Probe for FakeProbe {
+        fn on_path(&self, program: &str) -> bool {
+            self.path.contains(&program)
+        }
         fn daemon_up(&self) -> bool {
             self.daemon
         }
@@ -678,13 +786,28 @@ mod tests {
             gh: true,
             repo: Some("acme/app"),
             skills: &["shipit", "buildit"],
+            path: &[],
         }
+    }
+    fn claude() -> Result<Provider, String> {
+        Ok(Provider {
+            name: "Claude Code".into(),
+            command: "claude {prompt}".into(),
+            resume: "claude --resume {session}".into(),
+        })
+    }
+    fn codex() -> Result<Provider, String> {
+        Ok(Provider {
+            name: "Codex".into(),
+            command: "codex {prompt}".into(),
+            resume: "codex resume {session}".into(),
+        })
     }
 
     // F1.1: everything in place: the repo, and what the banner says.
     #[test]
     fn f1_1_with_everything_in_place_it_names_the_repo_and_prints_the_banner() {
-        assert_eq!(preflight(&good()).as_deref(), Ok("acme/app"));
+        assert_eq!(preflight(&good(), &claude()).as_deref(), Ok("acme/app"));
         let b = banner("acme/app", 60);
         assert!(b.contains("acme/app"));
         for l in rules::labels() {
@@ -735,7 +858,7 @@ mod tests {
             ),
         ];
         for (probe, word) in cases {
-            let failed = preflight(&probe).unwrap_err();
+            let failed = preflight(&probe, &claude()).unwrap_err();
             assert_eq!(failed.len(), 1, "{failed:?}");
             assert!(failed[0].contains(word), "{failed:?} for {word}");
         }
@@ -744,9 +867,10 @@ mod tests {
             gh: false,
             repo: None,
             skills: &[],
+            path: &[],
         };
         assert_eq!(
-            preflight(&none).unwrap_err().len(),
+            preflight(&none, &claude()).unwrap_err().len(),
             5,
             "all of them, not the first"
         );
@@ -803,6 +927,81 @@ mod tests {
         for _ in 0..2 {
             assert!(publish_note(Err("the daemon answered 500: x".into()), &mut told).is_some());
         }
+    }
+
+    // F11.5: the skills are Claude Code's; another provider needs its program on PATH instead.
+    #[test]
+    fn f11_5_another_provider_needs_its_program_not_the_skills() {
+        let no_skills = FakeProbe {
+            skills: &[],
+            path: &["codex"],
+            ..good()
+        };
+        assert_eq!(preflight(&no_skills, &codex()).as_deref(), Ok("acme/app"));
+        let missing = FakeProbe {
+            skills: &["shipit", "buildit"],
+            path: &[],
+            ..good()
+        };
+        let failed = preflight(&missing, &codex()).unwrap_err();
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert!(
+            failed[0].contains("codex") && failed[0].contains("PATH"),
+            "{failed:?}"
+        );
+        let failed = preflight(&no_skills, &claude()).unwrap_err();
+        assert_eq!(
+            failed.len(),
+            2,
+            "Claude Code still needs both skills: {failed:?}"
+        );
+    }
+
+    // F11.2: a provider the board cannot give stops the start, naming it; a down daemon is not blamed twice.
+    #[test]
+    fn f11_2_a_missing_provider_fails_the_preflight_naming_it() {
+        let err = Err("the board has no agent provider named Aider".to_owned());
+        let failed = preflight(&good(), &err).unwrap_err();
+        assert_eq!(failed, ["the board has no agent provider named Aider"]);
+        let down = FakeProbe {
+            daemon: false,
+            ..good()
+        };
+        let failed = preflight(&down, &err).unwrap_err();
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert!(failed[0].contains("daemon"), "{failed:?}");
+    }
+
+    #[test]
+    fn f11_1_the_provider_comes_from_the_flag() {
+        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&[]), Some((false, None)));
+        assert_eq!(a(&["labels"]), Some((true, None)));
+        assert_eq!(
+            a(&["--provider", "Codex"]),
+            Some((false, Some("Codex".into())))
+        );
+        assert_eq!(
+            a(&["--provider=Cursor CLI"]),
+            Some((false, Some("Cursor CLI".into())))
+        );
+        assert_eq!(a(&["--provider"]), None);
+        assert_eq!(a(&["--provider="]), None, "an empty name is refused");
+        assert_eq!(a(&["--bogus"]), None);
+    }
+
+    // F11.6: the seam replaces command and resume.
+    #[test]
+    fn f11_6_the_agent_variable_overrides_command_and_resume() {
+        let p = agent_override(Some("python3 fake.py {prompt}".into())).unwrap();
+        assert_eq!(p.command, "python3 fake.py {prompt}");
+        assert_eq!(p.resume, "claude --resume {session}");
+        assert!(
+            p.is_claude(),
+            "the seam keeps the skill prompt and the skills check"
+        );
+        assert_eq!(agent_override(Some(String::new())), None);
+        assert_eq!(agent_override(None), None);
     }
 
     #[test]
