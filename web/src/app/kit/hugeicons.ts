@@ -74,6 +74,12 @@ export const hugeicons = {
     ['circle', { cx: '6', cy: '6', r: '2', stroke: 'currentColor' }],
     ['circle', { cx: '18', cy: '18', r: '2', stroke: 'currentColor' }],
   ],
+  // git-merge (Lucide, ISC), drawn in the same grid and stroke as the rest.
+  gitMerge: [
+    ['circle', { cx: '18', cy: '18', r: '2', stroke: 'currentColor' }],
+    ['circle', { cx: '6', cy: '6', r: '2', stroke: 'currentColor' }],
+    ['path', { d: 'M6 8V21M6 8C6 14 10 18 16 18', stroke: 'currentColor' }],
+  ],
   // SidebarRightIcon
   panel: [
     [

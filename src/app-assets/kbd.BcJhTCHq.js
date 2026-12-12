@@ -1,5 +1,5 @@
 import { E as template, d as getNextElement, w as spread, y as runHydrationEvents } from "./web.dev.Cycj7s1z.js";
-import { E as cn } from "./icons.DKeXDLar.js";
+import { E as cn } from "./icons.DGhlbJwI.js";
 // src/app/kit/kbd.tsx
 var _tmpl$ = /* @__PURE__ */ template(`<kbd>`);
 var Kbd = (props) => (() => {

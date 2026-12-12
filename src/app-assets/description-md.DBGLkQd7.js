@@ -1,5 +1,5 @@
 import { c as createComponent } from "./solid.dev.0vK90Kku.js";
-import { n as chatTree, r as visit, t as Markdown } from "./markdown.DXQLrWne.js";
+import { n as chatTree, r as visit, t as Markdown } from "./markdown.Bk_YW8oH.js";
 // src/app/panel/description-tree.ts
 var WEB = /^https?:\/\//i;
 var IMAGE = "Image";

@@ -1,15 +1,15 @@
 import { C as setStyleProperty, E as template, b as scope, d as getNextElement, f as getNextMarker, h as memo, m as insert, o as claimElement, u as effect, x as setAttribute } from "./web.dev.Cycj7s1z.js";
 import { U as getOwner, V as flush, a as Show, c as createComponent, d as createMemo, n as For } from "./solid.dev.0vK90Kku.js";
-import { b as applyView, f as setBoardLayout, h as toggleBoard, x as boardViews, y as activeViewId } from "./view.C7JAMmqm.js";
-import { J as STATUS_NAMES, m as focusAgentSurface } from "./mic-button.CbJX7H70.js";
+import { b as applyView, f as setBoardLayout, h as toggleBoard, x as boardViews, y as activeViewId } from "./view.CneLj6oI.js";
+import { J as STATUS_NAMES, m as focusAgentSurface } from "./mic-button.0GaYyVXs.js";
 import { i as daemonFetch, t as ApiError } from "./client.Bp2RwSXm.js";
-import { a as CommandInput, i as CommandGroupLabel, n as CommandEmpty, o as CommandItem, r as CommandGroup, s as CommandList, t as Command } from "./command.DObgWpw6.js";
-import { n as DialogContent, r as DialogTitle, t as Dialog } from "./dialog.BzN7hgNT.js";
+import { a as CommandInput, i as CommandGroupLabel, n as CommandEmpty, o as CommandItem, r as CommandGroup, s as CommandList, t as Command } from "./command.Di1Yk-ni.js";
+import { n as DialogContent, r as DialogTitle, t as Dialog } from "./dialog.DLcBzGwk.js";
 import { t as syncSignal } from "./sync-signal.D-_mCEbV.js";
-import { _ as go, b as isPaletteEntry, h as backPastPalette, m as back, n as icons, r as providerIcon, t as glyph, v as here, y as isLeavingPalette } from "./icons.DKeXDLar.js";
-import { E as previewChime, S as sessionMatches, b as parseQuery, d as searchFiles, f as toggleExplorer, o as closeSelectedFile, r as showWelcome, v as visits, x as recentFirst, y as itemMatches } from "./welcome.55DBf73K.js";
+import { _ as go, b as isPaletteEntry, h as backPastPalette, m as back, n as icons, r as providerIcon, t as glyph, v as here, y as isLeavingPalette } from "./icons.DGhlbJwI.js";
+import { E as previewChime, S as sessionMatches, b as parseQuery, d as searchFiles, f as toggleExplorer, o as closeSelectedFile, r as showWelcome, v as visits, x as recentFirst, y as itemMatches } from "./welcome.C7Ur_20a.js";
 import { t as __vitePreload } from "./preload-helper.ClfaHOv8.js";
-import { At as comboFromEvent, Ct as saveSetting, Ft as FONTS, H as store, It as FONT_SIZES, Lt as THEMES, Mt as keyLabel, Pt as CARD_SOUNDS, Rt as TYPING_SOUNDS, Tt as setPreviewing, _t as applySettings, at as renameSession, gt as KEYBINDINGS, jt as comboProblem, kt as providerNameProblem, vt as current, x as isChatCard } from "./card-menu.C9ZuQ84-.js";
+import { At as comboFromEvent, Ct as saveSetting, Ft as FONTS, H as store, It as FONT_SIZES, Lt as THEMES, Mt as keyLabel, Pt as CARD_SOUNDS, Rt as TYPING_SOUNDS, Tt as setPreviewing, _t as applySettings, at as renameSession, gt as KEYBINDINGS, jt as comboProblem, kt as providerNameProblem, vt as current, x as isChatCard } from "./card-menu.hl3w_kRp.js";
 import { h as previewSound } from "./steps.COG1mOoM.js";
 import { d as isMac } from "./api.BppvIBa4.js";
 // src/app/remote/model.ts

@@ -553,7 +553,8 @@ test("an open PR's Merge button merges it, shows gh's refusal, and is gone once 
     await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'merged');
     await expect(merge).toHaveCount(0);
     await expect(body.locator('.pr-detach-error')).toHaveCount(0);
-    expect(readFileSync(path.join(ghDir, 'gh.log'), 'utf8')).toContain(`pr\nmerge\n--merge\n--\n${PR_URL}`);
+    // The fake gh writes MERGED only when `pr merge -- <url>` ran for the held URL.
+    expect(readFileSync(path.join(ghDir, 'state'), 'utf8').trim()).toBe('MERGED');
   } finally {
     await daemon.cleanup();
     rmSync(ghDir, { recursive: true, force: true });
@@ -1299,8 +1300,10 @@ async function expectTwoLines(
     expect(bottom(link), `${where}: GitHub on the title's first line`).toBeGreaterThan(first.y);
   }
   const chevron = row.locator('.pr-chevron');
-  // The row draws no icon but GitHub's, the trash's and, when it has one, the chevron.
-  await expect(row.locator('svg'), `${where}: icons`).toHaveCount(opts.chevron ? 3 : 2);
+  // The row draws no icon but GitHub's, the trash's, the merge icon of an open PR (#446) and,
+  // when it has one, the chevron.
+  const merges = await row.locator('.pr-merge').count();
+  await expect(row.locator('svg'), `${where}: icons`).toHaveCount(2 + merges + (opts.chevron ? 1 : 0));
   if (opts.chevron) {
     const c = await boxOf(chevron);
     expect(c.x, `${where}: chevron after Detach`).toBeGreaterThanOrEqual(right(trash));

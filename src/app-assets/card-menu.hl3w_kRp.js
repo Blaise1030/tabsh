@@ -1,13 +1,13 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/move-menu.Boa5SJXk.js","_astro/web.dev.Cycj7s1z.js","_astro/solid.dev.0vK90Kku.js","_astro/icons.DKeXDLar.js","_astro/sync-signal.D-_mCEbV.js","_astro/preload-helper.ClfaHOv8.js","_astro/events.Dp1GUFqR.js","_astro/tags-submenu.CGCNcsPR.js","_astro/listing.B5BUw87T.js","_astro/dropdown-menu.BBO3pv0O.js","_astro/links.DCAV-IYA.js","_astro/sides.rBkmav1O.js","_astro/typeahead.Bl39W1wq.js","_astro/listen.FyvB8rK1.js","_astro/create-pr.Bp_6c35j.js","_astro/client.Bp2RwSXm.js","_astro/mic-button.CbJX7H70.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/move-menu.BZ4yyO5D.js","_astro/web.dev.Cycj7s1z.js","_astro/solid.dev.0vK90Kku.js","_astro/icons.DGhlbJwI.js","_astro/sync-signal.D-_mCEbV.js","_astro/preload-helper.ClfaHOv8.js","_astro/events.Dp1GUFqR.js","_astro/tags-submenu.BMQX6IIC.js","_astro/listing.B5BUw87T.js","_astro/dropdown-menu.CNGLeSOE.js","_astro/links.C0TOdko_.js","_astro/sides.rBkmav1O.js","_astro/typeahead.Bl39W1wq.js","_astro/listen.FyvB8rK1.js","_astro/create-pr.CHdwJk9Q.js","_astro/client.Bp2RwSXm.js","_astro/mic-button.0GaYyVXs.js"])))=>i.map(i=>d[i]);
 import { A as onCleanup, J as untrack, O as merge, V as flush, a as Show, c as createComponent, d as createMemo, h as createSignal, k as omit, n as For, p as createRenderEffect, s as children, u as createEffect } from "./solid.dev.0vK90Kku.js";
 import { D as heldRead, E as template, S as setProperty, T as style, _ as ref, a as applyRef, b as scope, c as delegateEvents, d as getNextElement, f as getNextMarker, g as readShallow, h as memo, m as insert, s as className, u as effect, v as render, x as setAttribute, y as runHydrationEvents } from "./web.dev.Cycj7s1z.js";
 import { t as syncSignal } from "./sync-signal.D-_mCEbV.js";
 import { c as socketUrl, i as daemonFetch, n as api } from "./client.Bp2RwSXm.js";
-import { J as STATUS_NAMES, P as prsOf, S as asStatus, a as Popover, d as useFieldControl, l as createPopoverController, m as focusAgentSurface, o as PopoverContent, t as MicButton, u as joinField } from "./mic-button.CbJX7H70.js";
-import { $t as watchValue, B as createChange, E as cn, Jt as watchFieldsets, L as usePart, P as rootScope, Qt as pageDocument, R as usePrimitive, S as onPlace, V as inputSource, X as definePrimitive, Xt as afterReset, _ as go, en as writeValue, f as openInPane, k as createParts, n as icons, t as glyph, u as loadedPane, v as here, w as Button } from "./icons.DKeXDLar.js";
+import { J as STATUS_NAMES, P as prsOf, S as asStatus, a as Popover, d as useFieldControl, l as createPopoverController, m as focusAgentSurface, o as PopoverContent, t as MicButton, u as joinField } from "./mic-button.0GaYyVXs.js";
+import { $t as watchValue, B as createChange, E as cn, Jt as watchFieldsets, L as usePart, P as rootScope, Qt as pageDocument, R as usePrimitive, S as onPlace, V as inputSource, X as definePrimitive, Xt as afterReset, _ as go, en as writeValue, f as openInPane, k as createParts, n as icons, t as glyph, u as loadedPane, v as here, w as Button } from "./icons.DGhlbJwI.js";
 import { t as __vitePreload } from "./preload-helper.ClfaHOv8.js";
 import { r as on, t as isComposing } from "./events.Dp1GUFqR.js";
-import { t as findLinks, w as badgeVariants } from "./links.DCAV-IYA.js";
+import { t as findLinks, w as badgeVariants } from "./links.C0TOdko_.js";
 import { d as isMac, f as narrow, r as exists } from "./api.BppvIBa4.js";
 import { t as listen } from "./listen.FyvB8rK1.js";
 // src/app/sessions/activity.ts
@@ -3350,7 +3350,7 @@ function later(load, options = {}) {
 // src/app/board/card-menu.ts
 var loaded = null;
 var mounted = false;
-var menus = () => __vitePreload(() => import("./move-menu.Boa5SJXk.js").then((m) => {
+var menus = () => __vitePreload(() => import("./move-menu.BZ4yyO5D.js").then((m) => {
 	loaded = m;
 	return m;
 }), __vite__mapDeps([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]));

@@ -1,13 +1,13 @@
 const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/dist.CLVYvPA1.js","_astro/dist.BoO_W3VH.js","_astro/dist.CM_1ZPGA.js","_astro/dist.CiO0AQI-.js","_astro/dist.2opGZ206.js","_astro/dist.CTU5SQqV.js","_astro/dist.CR2M_hvf.js","_astro/dist.aYlJblkI.js","_astro/dist.C_-ihAdY.js","_astro/dist.DCJZY7PL.js","_astro/dist.m0pXVdIw.js","_astro/dist.BLKlpdV7.js","_astro/dist.BODgzNKT.js","_astro/dist.KsfkRoxj.js","_astro/dist.DFLO2lUY.js"])))=>i.map(i=>d[i]);
 import { E as template, _ as ref, b as scope, d as getNextElement, f as getNextMarker, h as memo, m as insert, s as className, u as effect, v as render, x as setAttribute } from "./web.dev.Cycj7s1z.js";
 import { J as untrack, c as createComponent, d as createMemo, j as onSettled, m as createRoot, n as For, u as createEffect } from "./solid.dev.0vK90Kku.js";
-import { E as cn, _ as go, n as icons, p as setDirtyFiles, s as dirtyFiles, v as here, w as Button } from "./icons.DKeXDLar.js";
+import { E as cn, _ as go, n as icons, p as setDirtyFiles, s as dirtyFiles, v as here, w as Button } from "./icons.DGhlbJwI.js";
 import { t as syncSignal } from "./sync-signal.D-_mCEbV.js";
 import { a as formatSize, c as readFile, d as isMac, i as fileVersion, l as saveFile, n as displayPath, o as fromDisk$1, s as rawBlobUrl, t as FileError, u as toDisk } from "./api.BppvIBa4.js";
 import { $ as showDialog, A as syntaxHighlighting, B as dropCursor, Ct as countColumn, E as indentUnit, F as ViewPlugin, G as highlightActiveLineGutter, H as getPanel, I as WidgetType, J as keymap, K as highlightSpecialChars, L as activateHover, M as Decoration, N as Direction, O as matchBrackets, Ot as tags, P as EditorView, Q as runScopeHandlers, R as crosshairCursor, S as getIndentation, St as combineConfig, T as indentString, Tt as fromCodePoint, V as getDialog, W as highlightActiveLine, Y as lineNumbers, Z as rectangularSelection, _t as StateField, at as ChangeSet, bt as codePointAt, c as StreamLanguage, ct as EditorSelection, et as showPanel, f as defaultHighlightStyle, ft as Prec, g as foldGutter, gt as StateEffect, it as ChangeDesc, j as syntaxTree, jt as NodeProp, l as bracketMatching, lt as EditorState, mt as RangeSetBuilder, n as IndentContext, nt as crelt, ot as CharCategory, q as hoverTooltip, rt as Annotation, st as Compartment, t as HighlightStyle, ut as Facet, v as foldKeymap, vt as Text, w as indentOnInput, wt as findClusterBreak, x as getIndentUnit, xt as codePointSize, yt as Transaction, z as drawSelection } from "./dist.CiO0AQI-.js";
 import { i as closeBracketsKeymap, n as autocompletion, o as completionKeymap, r as closeBrackets } from "./dist.2opGZ206.js";
 import { t as __vitePreload } from "./preload-helper.ClfaHOv8.js";
-import { t as Kbd } from "./kbd.DbcAK86d.js";
+import { t as Kbd } from "./kbd.BcJhTCHq.js";
 // src/app/files/comments.ts
 var HIDDEN = /[\p{Cc}\p{Cf}\u{E0000}-\u{E007F}\u{115F}\u{1160}\u{3164}\u{FFA0}]|[\u{FE00}-\u{FE0F}]|[\u{E0100}-\u{E01EF}]|\u{034F}/gu;
 function oneLine(s, max) {

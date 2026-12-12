@@ -1,7 +1,7 @@
 import { D as isStatic, O as merge, c as createComponent, k as omit } from "./solid.dev.0vK90Kku.js";
 import { E as template, d as getNextElement, l as dynamic, w as spread, y as runHydrationEvents } from "./web.dev.Cycj7s1z.js";
-import { $ as authorOwned, B as createChange, D as cva, E as cn, Q as attrs, Vt as isDisabled, X as definePrimitive, Yt as watchFormDisabled, et as awake, it as madeLabel, k as createParts, lt as references, mt as deriveFromOptions, ot as onProps, q as trackInput, rt as liveAttrs, ut as subscribe } from "./icons.DKeXDLar.js";
-import { et as settleFlag, lt as animateIn, ut as animateOut, vt as openAttrs } from "./links.DCAV-IYA.js";
+import { $ as authorOwned, B as createChange, D as cva, E as cn, Q as attrs, Vt as isDisabled, X as definePrimitive, Yt as watchFormDisabled, et as awake, it as madeLabel, k as createParts, lt as references, mt as deriveFromOptions, ot as onProps, q as trackInput, rt as liveAttrs, ut as subscribe } from "./icons.DGhlbJwI.js";
+import { et as settleFlag, lt as animateIn, ut as animateOut, vt as openAttrs } from "./links.C0TOdko_.js";
 // node_modules/@ui-sdk/core/dist/foundation/kernel/live.js
 function live(read) {
 	return {

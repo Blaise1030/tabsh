@@ -1,14 +1,14 @@
 import { E as template, d as getNextElement, h as memo, m as insert, w as spread, y as runHydrationEvents } from "./web.dev.Cycj7s1z.js";
-import { B as createChange, Bt as hiddenInputStyle, Ct as isPromise, D as cva, E as cn, Et as createDetails, F as useAround, Ht as labelsOf, It as bindInternals, K as sourceOf, Kt as takeTypedText, L as usePart, Lt as bindValueInput, Nt as warn, O as createChildFlag, P as rootScope, Pt as callbackName, R as usePrimitive, St as announcePending, Ut as nameFromLabels, Vt as isDisabled, X as definePrimitive, Y as log, Z as watchers, a as hugeicons, dt as selects, ft as sameValue, ht as deriveState, i as buildSvg, in as isAfter, k as createParts, mt as deriveFromOptions, nn as createOrder, ot as onProps, pt as afterBind, qt as valueMissingMessage, tn as trusted, w as Button, z as changeSource } from "./icons.DKeXDLar.js";
-import { $ as later, At as isApple, D as shortcutOf, E as bindPartShortcut, J as elements, Ot as formatShortcut, Q as keyWhileBound, St as scrollToShow, T as adoptPlatform, Tt as ariaKeyshortcuts, X as labelElements, Z as flagWhileBound, _t as idPart, ct as animateEntering, et as settleFlag, k as shortcuts, kt as initialApple, l as useControllerEntry, vt as openAttrs, yt as moveIndex } from "./links.DCAV-IYA.js";
+import { B as createChange, Bt as hiddenInputStyle, Ct as isPromise, D as cva, E as cn, Et as createDetails, F as useAround, Ht as labelsOf, It as bindInternals, K as sourceOf, Kt as takeTypedText, L as usePart, Lt as bindValueInput, Nt as warn, O as createChildFlag, P as rootScope, Pt as callbackName, R as usePrimitive, St as announcePending, Ut as nameFromLabels, Vt as isDisabled, X as definePrimitive, Y as log, Z as watchers, a as hugeicons, dt as selects, ft as sameValue, ht as deriveState, i as buildSvg, in as isAfter, k as createParts, mt as deriveFromOptions, nn as createOrder, ot as onProps, pt as afterBind, qt as valueMissingMessage, tn as trusted, w as Button, z as changeSource } from "./icons.DGhlbJwI.js";
+import { $ as later, At as isApple, D as shortcutOf, E as bindPartShortcut, J as elements, Ot as formatShortcut, Q as keyWhileBound, St as scrollToShow, T as adoptPlatform, Tt as ariaKeyshortcuts, X as labelElements, Z as flagWhileBound, _t as idPart, ct as animateEntering, et as settleFlag, k as shortcuts, kt as initialApple, l as useControllerEntry, vt as openAttrs, yt as moveIndex } from "./links.C0TOdko_.js";
 import { a as foldText, c as matchSegments, i as normalize, l as matchVersion, o as leadingSpaces, r as labelOf, s as matchRanges, t as createTypeahead, u as startsWord } from "./typeahead.Bl39W1wq.js";
 import { a as isBrowser, i as isAndroid } from "./sides.rBkmav1O.js";
 import { t as announce } from "./announce.B_Sop5rY.js";
-import { f as direct, p as live } from "./item.QxMG1SO9.js";
+import { f as direct, p as live } from "./item.xxp92fTv.js";
 import { i as selectEvent, t as isComposing } from "./events.Dp1GUFqR.js";
-import { n as itemIconPart, r as optionIcon, t as Textarea } from "./textarea.CEO9NYu3.js";
+import { n as itemIconPart, r as optionIcon, t as Textarea } from "./textarea.D5f4U3Nw.js";
 import { A as onCleanup, O as merge, S as useContext, _ as createUniqueId, c as createComponent, k as omit, l as createContext, n as For } from "./solid.dev.0vK90Kku.js";
-import "./dialog.BzN7hgNT.js";
+import "./dialog.DLcBzGwk.js";
 // node_modules/@ui-sdk/core/dist/components/command/command-data.js
 var asCommand = (entry) => typeof entry === "string" ? {
 	value: entry,

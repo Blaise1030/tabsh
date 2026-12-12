@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/announce.CkF3AYww.js","_astro/announce.B_Sop5rY.js","_astro/pane.B4WqOMr0.js","_astro/web.dev.Cycj7s1z.js","_astro/solid.dev.0vK90Kku.js","_astro/sync-signal.D-_mCEbV.js","_astro/api.BppvIBa4.js","_astro/dist.CiO0AQI-.js","_astro/dist.2opGZ206.js","_astro/preload-helper.ClfaHOv8.js","_astro/kbd.DbcAK86d.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/announce.CkF3AYww.js","_astro/announce.B_Sop5rY.js","_astro/pane.Umm-eDvn.js","_astro/web.dev.Cycj7s1z.js","_astro/solid.dev.0vK90Kku.js","_astro/sync-signal.D-_mCEbV.js","_astro/api.BppvIBa4.js","_astro/dist.CiO0AQI-.js","_astro/dist.2opGZ206.js","_astro/preload-helper.ClfaHOv8.js","_astro/kbd.BcJhTCHq.js"])))=>i.map(i=>d[i]);
 import { A as onCleanup, C as $PROXY, D as isStatic, J as untrack, O as merge$2, S as useContext, U as getOwner, V as flush, _ as createUniqueId, a as Show, b as isHydrating, c as createComponent, d as createMemo, f as createProjection, h as createSignal, j as onSettled, k as omit, l as createContext, m as createRoot, q as runWithOwner, s as children, u as createEffect } from "./solid.dev.0vK90Kku.js";
 import { E as template, d as getNextElement, f as getNextMarker, i as SVGElements, l as dynamic, m as insert, n as MathMLElements, v as render, w as spread, x as setAttribute, y as runHydrationEvents } from "./web.dev.Cycj7s1z.js";
 import { t as syncSignal } from "./sync-signal.D-_mCEbV.js";
@@ -8175,7 +8175,7 @@ function loadedPane() {
 	return pane;
 }
 function filePane() {
-	paneLoad ??= __vitePreload(() => import("./pane.B4WqOMr0.js").then((m) => {
+	paneLoad ??= __vitePreload(() => import("./pane.Umm-eDvn.js").then((m) => {
 		errorDispose?.();
 		errorDispose = void 0;
 		m.init(host);
@@ -8312,6 +8312,24 @@ var hugeicons = {
 			cx: "18",
 			cy: "18",
 			r: "2",
+			stroke: "currentColor"
+		}]
+	],
+	gitMerge: [
+		["circle", {
+			cx: "18",
+			cy: "18",
+			r: "2",
+			stroke: "currentColor"
+		}],
+		["circle", {
+			cx: "6",
+			cy: "6",
+			r: "2",
+			stroke: "currentColor"
+		}],
+		["path", {
+			d: "M6 8V21M6 8C6 14 10 18 16 18",
 			stroke: "currentColor"
 		}]
 	],

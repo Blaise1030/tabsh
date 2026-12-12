@@ -1,8 +1,8 @@
 import { k as omit } from "./solid.dev.0vK90Kku.js";
 import { E as template, d as getNextElement, w as spread, y as runHydrationEvents } from "./web.dev.Cycj7s1z.js";
-import { E as cn } from "./icons.DKeXDLar.js";
+import { E as cn } from "./icons.DGhlbJwI.js";
 import { d as writeStyle } from "./events.Dp1GUFqR.js";
-import { A as checkName } from "./links.DCAV-IYA.js";
+import { A as checkName } from "./links.C0TOdko_.js";
 // node_modules/@ui-sdk/core/dist/foundation/lists/item-icon.js
 var marks = /* @__PURE__ */ new WeakMap();
 function mark(el, attribute) {

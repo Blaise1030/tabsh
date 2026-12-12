@@ -570,14 +570,14 @@ function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
       <Show when={canMerge(props.pr)}>
         <Button
           variant="outline"
-          size="xs"
+          size="icon-xs"
           class="pr-merge"
           aria-label={mergeLabel(props.pr)}
           title={mergeLabel(props.pr)}
           disabled={mergingPr(props.session.id, props.pr.url)}
           onClick={() => void mergePr(props.session, props.pr.url)}
         >
-          Merge
+          {icons.gitMerge()}
         </Button>
       </Show>
       <Button

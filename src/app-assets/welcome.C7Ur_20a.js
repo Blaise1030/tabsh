@@ -1,23 +1,23 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/view.MIIEKs5_.js","_astro/web.dev.Cycj7s1z.js","_astro/solid.dev.0vK90Kku.js","_astro/listen.FyvB8rK1.js","_astro/listing.B5BUw87T.js","_astro/palette.D7F9IseD.js","_astro/view.C7JAMmqm.js","_astro/mic-button.CbJX7H70.js","_astro/sync-signal.D-_mCEbV.js","_astro/icons.DKeXDLar.js","_astro/preload-helper.ClfaHOv8.js","_astro/events.Dp1GUFqR.js","_astro/links.DCAV-IYA.js","_astro/sides.rBkmav1O.js","_astro/client.Bp2RwSXm.js","_astro/item.QxMG1SO9.js","_astro/card-menu.C9ZuQ84-.js","_astro/api.BppvIBa4.js","_astro/kbd.DbcAK86d.js","_astro/command.DObgWpw6.js","_astro/typeahead.Bl39W1wq.js","_astro/announce.B_Sop5rY.js","_astro/textarea.CEO9NYu3.js","_astro/dialog.BzN7hgNT.js","_astro/keyboard.X5ed_1sM.js","_astro/steps.COG1mOoM.js","_astro/description-md.qY2oFXfV.js","_astro/markdown.DXQLrWne.js","_astro/rolldown-runtime.nwr4M8im.js","_astro/ccount.Dkq8ZATN.js","_astro/diffs.CGVq2e9Q.js","_astro/appendItems.By-6x2Ca.js","_astro/lib.D6eivFBK.js","_astro/view.JjTnOuda.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/view.MIIEKs5_.js","_astro/web.dev.Cycj7s1z.js","_astro/solid.dev.0vK90Kku.js","_astro/listen.FyvB8rK1.js","_astro/listing.B5BUw87T.js","_astro/palette.DqRDWPEU.js","_astro/view.CneLj6oI.js","_astro/mic-button.0GaYyVXs.js","_astro/sync-signal.D-_mCEbV.js","_astro/icons.DGhlbJwI.js","_astro/preload-helper.ClfaHOv8.js","_astro/events.Dp1GUFqR.js","_astro/links.C0TOdko_.js","_astro/sides.rBkmav1O.js","_astro/client.Bp2RwSXm.js","_astro/item.xxp92fTv.js","_astro/card-menu.hl3w_kRp.js","_astro/api.BppvIBa4.js","_astro/kbd.BcJhTCHq.js","_astro/command.Di1Yk-ni.js","_astro/typeahead.Bl39W1wq.js","_astro/announce.B_Sop5rY.js","_astro/textarea.D5f4U3Nw.js","_astro/dialog.DLcBzGwk.js","_astro/keyboard.X5ed_1sM.js","_astro/steps.COG1mOoM.js","_astro/description-md.DBGLkQd7.js","_astro/markdown.Bk_YW8oH.js","_astro/rolldown-runtime.nwr4M8im.js","_astro/ccount.Dkq8ZATN.js","_astro/diffs.CGVq2e9Q.js","_astro/appendItems.By-6x2Ca.js","_astro/lib.D6eivFBK.js","_astro/view.CHggyuRh.js"])))=>i.map(i=>d[i]);
 import { A as onCleanup, J as untrack, O as merge, U as getOwner, a as Show, c as createComponent, d as createMemo, k as omit, n as For, o as Switch, p as createRenderEffect, r as Match, u as createEffect } from "./solid.dev.0vK90Kku.js";
 import { D as heldRead, E as template, S as setProperty, _ as ref, a as applyRef, b as scope, d as getNextElement, f as getNextMarker, g as readShallow, h as memo, m as insert, o as claimElement, s as className, t as Dynamic, u as effect, x as setAttribute } from "./web.dev.Cycj7s1z.js";
 import { t as syncSignal } from "./sync-signal.D-_mCEbV.js";
 import { a as gateMode, d as watchUrl, i as daemonFetch, l as uploadFile, n as api, t as ApiError } from "./client.Bp2RwSXm.js";
-import { A as panelCovers, B as setPanelTurn, C as looked, Ct as saveSetting, D as onActivate, F as sessionList, G as ctrlHeld, H as store, I as setPanelCovers, J as setCtrlHeld, K as openSession, L as setPanelFocused, M as panelTerm, Nt as matchesKey, O as onScreen, Q as typeKey, R as setPanelOpenSignal, St as onSaved, T as newTabAt, V as setShownTurn, Vt as applyCard, W as TermHost, X as syncTerminalVisibility, Y as sideSessions, _ as cycleTab, d as clearBell, g as closeSession, j as panelOpen, m as active, u as later, v as findTerm, vt as current, x as isChatCard, xt as onApply, y as focusedTerm, yt as keyHint, z as setPanelTerm } from "./card-menu.C9ZuQ84-.js";
-import { G as prBadge, H as PR_BADGE, P as prsOf, U as canCreatePr, i as modalOpen, m as focusAgentSurface, p as deliverAgentText } from "./mic-button.CbJX7H70.js";
-import { B as createChange, D as cva, E as cn, Ot as resolveSource, S as onPlace, T as buttonVariants, X as definePrimitive, _ as go, c as forgetFile, d as onFileEvents, dt as selects, f as openInPane, g as forward, k as createParts, m as back, mt as deriveFromOptions, n as icons, o as confirmClose, ot as onProps, s as dirtyFiles, ut as subscribe, v as here, w as Button, x as navigationType, xt as opensElsewhere, yt as buttonElement } from "./icons.DKeXDLar.js";
+import { A as panelCovers, B as setPanelTurn, C as looked, Ct as saveSetting, D as onActivate, F as sessionList, G as ctrlHeld, H as store, I as setPanelCovers, J as setCtrlHeld, K as openSession, L as setPanelFocused, M as panelTerm, Nt as matchesKey, O as onScreen, Q as typeKey, R as setPanelOpenSignal, St as onSaved, T as newTabAt, V as setShownTurn, Vt as applyCard, W as TermHost, X as syncTerminalVisibility, Y as sideSessions, _ as cycleTab, d as clearBell, g as closeSession, j as panelOpen, m as active, u as later, v as findTerm, vt as current, x as isChatCard, xt as onApply, y as focusedTerm, yt as keyHint, z as setPanelTerm } from "./card-menu.hl3w_kRp.js";
+import { G as prBadge, H as PR_BADGE, P as prsOf, U as canCreatePr, i as modalOpen, m as focusAgentSurface, p as deliverAgentText } from "./mic-button.0GaYyVXs.js";
+import { B as createChange, D as cva, E as cn, Ot as resolveSource, S as onPlace, T as buttonVariants, X as definePrimitive, _ as go, c as forgetFile, d as onFileEvents, dt as selects, f as openInPane, g as forward, k as createParts, m as back, mt as deriveFromOptions, n as icons, o as confirmClose, ot as onProps, s as dirtyFiles, ut as subscribe, v as here, w as Button, x as navigationType, xt as opensElsewhere, yt as buttonElement } from "./icons.DGhlbJwI.js";
 import { t as __vitePreload } from "./preload-helper.ClfaHOv8.js";
 import { s as isRTL } from "./sides.rBkmav1O.js";
-import { Ct as stepFor, St as scrollToShow, W as createRovingFocus, _t as idPart, bt as orientationOf, dt as bindTabStop, lt as animateIn, ut as animateOut, yt as moveIndex } from "./links.DCAV-IYA.js";
-import { n as itemIconPart, t as Textarea } from "./textarea.CEO9NYu3.js";
-import { d as hiddenAttrs, p as live$1, u as bindFindable } from "./item.QxMG1SO9.js";
-import { n as DropdownMenuContent, o as DropdownMenuSeparator, r as DropdownMenuItem, s as DropdownMenuTrigger, t as DropdownMenu } from "./dropdown-menu.BBO3pv0O.js";
+import { Ct as stepFor, St as scrollToShow, W as createRovingFocus, _t as idPart, bt as orientationOf, dt as bindTabStop, lt as animateIn, ut as animateOut, yt as moveIndex } from "./links.C0TOdko_.js";
+import { n as itemIconPart, t as Textarea } from "./textarea.D5f4U3Nw.js";
+import { d as hiddenAttrs, p as live$1, u as bindFindable } from "./item.xxp92fTv.js";
+import { n as DropdownMenuContent, o as DropdownMenuSeparator, r as DropdownMenuItem, s as DropdownMenuTrigger, t as DropdownMenu } from "./dropdown-menu.CNGLeSOE.js";
 import { f as narrow, i as fileVersion } from "./api.BppvIBa4.js";
 import { t as listen } from "./listen.FyvB8rK1.js";
 import { c as rootName, f as shellQuote, i as folderOf, n as cdCommand, o as opensSearch, s as pastedPath, t as absolutePath, u as shown$2 } from "./listing.B5BUw87T.js";
-import { a as layoutBox, i as directionBetween, n as SegmentedControlItem, r as bindIndicator, t as SegmentedControl } from "./segmented-control.uqzs3DI5.js";
-import { n as DialogContent, r as DialogTitle, t as Dialog } from "./dialog.BzN7hgNT.js";
-import { n as creatingPr, t as createPr } from "./create-pr.Bp_6c35j.js";
+import { a as layoutBox, i as directionBetween, n as SegmentedControlItem, r as bindIndicator, t as SegmentedControl } from "./segmented-control.lByqEbB0.js";
+import { n as DialogContent, r as DialogTitle, t as Dialog } from "./dialog.DLcBzGwk.js";
+import { n as creatingPr, t as createPr } from "./create-pr.CHdwJk9Q.js";
 import { u as welcomeFromQuery } from "./steps.COG1mOoM.js";
 // src/app/sound/chime.ts
 var CHIMES = {
@@ -375,7 +375,7 @@ function visit(visits, id) {
 }
 // src/app/palette/init.ts
 var view$2 = null;
-var Palette = later(() => __vitePreload(() => import("./palette.D7F9IseD.js").then((m) => {
+var Palette = later(() => __vitePreload(() => import("./palette.DqRDWPEU.js").then((m) => {
 	view$2 = m;
 	m.init();
 	return m.Palette;
@@ -1836,7 +1836,7 @@ var mdRequested = false;
 function loadMd() {
 	if (mdRequested) return;
 	mdRequested = true;
-	__vitePreload(() => import("./description-md.qY2oFXfV.js").then((m) => {
+	__vitePreload(() => import("./description-md.DBGLkQd7.js").then((m) => {
 		setMd(m);
 	}, (err) => {
 		console.error(err);
@@ -2726,7 +2726,7 @@ function PrActions(props) {
 				return !!canMerge(props.pr);
 			})() ? createComponent(Button, {
 				variant: "outline",
-				size: "xs",
+				size: "icon-xs",
 				class: "pr-merge",
 				get "aria-label"() {
 					return mergeLabel(props.pr);
@@ -2738,7 +2738,9 @@ function PrActions(props) {
 					return mergingPr(props.session.id, props.pr.url);
 				},
 				onClick: () => void mergePr(props.session, props.pr.url),
-				children: "Merge"
+				get children() {
+					return icons.gitMerge();
+				}
 			}) : void 0;
 		}),
 		createComponent(Button, {
@@ -4206,7 +4208,7 @@ function initPanel() {
 	});
 }
 // src/app/welcome/welcome.ts
-var view = () => __vitePreload(() => import("./view.JjTnOuda.js"), __vite__mapDeps([33,1,2,7,8,9,10,11,12,13,16,14,17,3,6,15,18,23,24,25]));
+var view = () => __vitePreload(() => import("./view.CHggyuRh.js"), __vite__mapDeps([33,1,2,7,8,9,10,11,12,13,16,14,17,3,6,15,18,23,24,25]));
 var Welcome = later(() => view().then((m) => m.Welcome));
 function showWelcome() {
 	if (gateMode() !== null) return;

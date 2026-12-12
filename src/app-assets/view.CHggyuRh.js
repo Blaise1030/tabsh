@@ -1,11 +1,11 @@
 import { C as setStyleProperty, E as template, T as style, _ as ref, a as applyRef, b as scope, d as getNextElement, f as getNextMarker, g as readShallow, h as memo, m as insert, s as className, u as effect, x as setAttribute } from "./web.dev.Cycj7s1z.js";
 import { J as untrack, c as createComponent, j as onSettled, n as For, o as Switch, r as Match, u as createEffect } from "./solid.dev.0vK90Kku.js";
-import { b as SETUP_PROMPT } from "./mic-button.CbJX7H70.js";
-import { Ct as saveSetting, Ft as FONTS, Gt as setStatus, Lt as THEMES, Rt as TYPING_SOUNDS, vt as current, wt as saveSettings, zt as fontStack } from "./card-menu.C9ZuQ84-.js";
-import { u as openSetupCard } from "./view.C7JAMmqm.js";
+import { b as SETUP_PROMPT } from "./mic-button.0GaYyVXs.js";
+import { Ct as saveSetting, Ft as FONTS, Gt as setStatus, Lt as THEMES, Rt as TYPING_SOUNDS, vt as current, wt as saveSettings, zt as fontStack } from "./card-menu.hl3w_kRp.js";
+import { u as openSetupCard } from "./view.CneLj6oI.js";
 import { a as gateMode } from "./client.Bp2RwSXm.js";
-import { E as cn, _ as go, n as icons, r as providerIcon, t as glyph, w as Button } from "./icons.DKeXDLar.js";
-import { n as DialogContent, t as Dialog } from "./dialog.BzN7hgNT.js";
+import { E as cn, _ as go, n as icons, r as providerIcon, t as glyph, w as Button } from "./icons.DGhlbJwI.js";
+import { n as DialogContent, t as Dialog } from "./dialog.DLcBzGwk.js";
 import { t as listen } from "./listen.FyvB8rK1.js";
 import { t as syncSignal } from "./sync-signal.D-_mCEbV.js";
 import { a as closesAfterSetup, c as viewChoice, d as SOUND_PACKS, f as keySound, i as clampStep, l as viewSettings, m as playSample, n as WELCOME_SCREENS, o as dismissWelcome, p as loadPack, r as agentSetupPatch, s as typingBeats, t as PREVIEW_COMMAND } from "./steps.COG1mOoM.js";

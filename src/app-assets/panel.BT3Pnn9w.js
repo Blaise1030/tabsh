@@ -1,22 +1,22 @@
 const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["_astro/client.Di0TLGK2.js","_astro/client.Bp2RwSXm.js","_astro/sync-signal.D-_mCEbV.js","_astro/solid.dev.0vK90Kku.js"])))=>i.map(i=>d[i]);
 import { E as template, _ as ref, a as applyRef, b as scope, d as getNextElement, f as getNextMarker, g as readShallow, h as memo, l as dynamic, m as insert, s as className, u as effect, w as spread, x as setAttribute, y as runHydrationEvents } from "./web.dev.Cycj7s1z.js";
 import { A as onCleanup, D as isStatic, J as untrack, O as merge, a as Show, c as createComponent, d as createMemo, k as omit, l as createContext, n as For, o as Switch, r as Match, u as createEffect } from "./solid.dev.0vK90Kku.js";
-import { V as withImages, _ as registerComposer, a as Popover, c as PopoverTrigger, g as isImageFile, h as insertIntoComposer, o as PopoverContent, s as PopoverTitle, t as MicButton } from "./mic-button.CbJX7H70.js";
+import { V as withImages, _ as registerComposer, a as Popover, c as PopoverTrigger, g as isImageFile, h as insertIntoComposer, o as PopoverContent, s as PopoverTitle, t as MicButton } from "./mic-button.0GaYyVXs.js";
 import { i as daemonFetch, l as uploadFile, t as ApiError } from "./client.Bp2RwSXm.js";
-import { D as cva, E as cn, X as definePrimitive, a as hugeicons, gt as createController, i as buildSvg, k as createParts, mt as deriveFromOptions, n as icons, ot as onProps, r as providerIcon, w as Button } from "./icons.DKeXDLar.js";
+import { D as cva, E as cn, X as definePrimitive, a as hugeicons, gt as createController, i as buildSvg, k as createParts, mt as deriveFromOptions, n as icons, ot as onProps, r as providerIcon, w as Button } from "./icons.DGhlbJwI.js";
 import { s as isRTL } from "./sides.rBkmav1O.js";
-import { bt as orientationOf, dt as bindTabStop, jt as prefersReducedMotion } from "./links.DCAV-IYA.js";
+import { bt as orientationOf, dt as bindTabStop, jt as prefersReducedMotion } from "./links.C0TOdko_.js";
 import { l as registerUninherited, n as isEditing, o as ahead, r as on } from "./events.Dp1GUFqR.js";
 import { r as repeatWhileHeld, t as createDragSession } from "./pointer.MFpm0yfG.js";
-import { a as ItemMedia, c as CollapsibleContent, i as ItemDescription, l as CollapsibleTrigger, n as ItemActions, o as ItemTitle, p as live, r as ItemContent, s as Collapsible, t as Item } from "./item.QxMG1SO9.js";
+import { a as ItemMedia, c as CollapsibleContent, i as ItemDescription, l as CollapsibleTrigger, n as ItemActions, o as ItemTitle, p as live, r as ItemContent, s as Collapsible, t as Item } from "./item.xxp92fTv.js";
 import { t as syncSignal } from "./sync-signal.D-_mCEbV.js";
-import { a as CommandInput, d as InputGroupButton, f as InputGroupTextarea, l as InputGroup, n as CommandEmpty, o as CommandItem, s as CommandList, t as Command, u as InputGroupAddon } from "./command.DObgWpw6.js";
+import { a as CommandInput, d as InputGroupButton, f as InputGroupTextarea, l as InputGroup, n as CommandEmpty, o as CommandItem, s as CommandList, t as Command, u as InputGroupAddon } from "./command.Di1Yk-ni.js";
 import { t as __vitePreload } from "./preload-helper.ClfaHOv8.js";
 import { t as listen } from "./listen.FyvB8rK1.js";
-import { n as SegmentedControlItem, t as SegmentedControl } from "./segmented-control.uqzs3DI5.js";
-import { t as Switch$1 } from "./switch.D-BoZi8o.js";
+import { n as SegmentedControlItem, t as SegmentedControl } from "./segmented-control.lByqEbB0.js";
+import { t as Switch$1 } from "./switch.vNB9bq3f.js";
 import { f as narrow, p as phone, s as rawBlobUrl } from "./api.BppvIBa4.js";
-import { a as ZoomableImage, i as USER_IMAGE, o as CopyButton, t as Markdown } from "./markdown.DXQLrWne.js";
+import { a as ZoomableImage, i as USER_IMAGE, o as CopyButton, t as Markdown } from "./markdown.Bk_YW8oH.js";
 // node_modules/@ui-sdk/core/dist/foundation/kernel/inline-style.js
 function css(declarations) {
 	let text = "";
