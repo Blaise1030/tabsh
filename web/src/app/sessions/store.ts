@@ -284,7 +284,7 @@ export const sync = coalesceAsync(async () => {
   const askedCards = new Set(store.sessions);
   const askedSides = new Set(store.sessions.flatMap((s) => s.sides()));
   const asked = mode();
-  const list = (await api<SessionInfo[]>('GET', `?scope=${asked}`)) ?? [];
+  const list = (await api<SessionInfo[]>('GET', asked === 'factory' ? '?scope=factory' : '')) ?? [];
   // The page changed mode while it was asked: this list is the other mode's.
   if (mode() !== asked) return;
   const { cards, sides } = splitSessions(list);
