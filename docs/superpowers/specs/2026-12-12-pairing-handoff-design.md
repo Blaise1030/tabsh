@@ -1,6 +1,6 @@
 # Stop handing the token to loopback requests
 
-- Status: draft
+- Status: approved (2026-12-12)
 - Tracker: none yet
 - Areas: `src/web/pages.rs`, `src/web/guard.rs` (comments only), `src/main.rs` (warning text), `web/src/app/ui/gate.tsx`, `web/src/app/daemon/config.ts`, `docs/architecture.md`
 - Cost: $unknown · model session · review session · generated 2026-12-12
