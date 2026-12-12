@@ -17,27 +17,40 @@ import {
   approveOffer,
   approveQuestion,
   approveVersion,
-  buildLanes,
+  buildAllLanes,
   changedSince,
   factoryCards,
   type Lane,
+  laneId,
+  newestSnapshot,
   nextPoll,
   otherCards,
   pollState,
+  type RepoGroup,
   railOrder,
   readState,
+  repoGroups,
   SLICE_NAMES,
   SLICE_STATES,
   type SliceRow,
   type SliceState,
   waitingCount,
 } from './model.ts';
-import { approveGate, approveNotes, envelope, gateKey, readDocument, receivedAt, shownVersions } from './state.ts';
+import {
+  approveGate,
+  approveNotes,
+  envelope,
+  gateKey,
+  readDocument,
+  receivedAt,
+  repoFilter,
+  setRepoFilter,
+  shownVersions,
+  snapshots,
+} from './state.ts';
 
-const lanes = createMemo((): Lane[] => {
-  const snapshot = envelope()?.snapshot;
-  if (!snapshot) return [];
-  const cards = factoryCards(
+const cards = createMemo(() =>
+  factoryCards(
     sessionList().map((s) => ({
       id: s.id,
       name: s.name(),
@@ -45,10 +58,10 @@ const lanes = createMemo((): Lane[] => {
       statusAt: s.card().statusAt,
       factoryStage: s.card().factoryStage,
       factoryIssue: s.card().factoryIssue,
+      factoryRepo: s.card().factoryRepo,
     })),
-  );
-  return buildLanes(snapshot, cards);
-});
+  ),
+);
 
 /** The cards the factory's cards made with `tabsh new`: they serve no issue, so no lane holds them. */
 const others = createMemo(() =>
@@ -64,16 +77,19 @@ const others = createMemo(() =>
   ),
 );
 
-/** What the toggle beside the board counts: the gates and cards waiting on you. */
-export const factoryWaiting = createMemo(() => {
-  const snapshot = envelope()?.snapshot;
-  return snapshot ? waitingCount(buildLanes(snapshot, [])) : 0;
-});
+/** The server's clock when it answered: stale is judged by it, not this page's. */
+const serverNow = () => envelope()?.now ?? 0;
 
-const poll = createMemo(() => {
-  const env = envelope();
-  return pollState(env?.snapshot ?? null, env?.now ?? 0);
-});
+/** One group for each repo the daemon holds a snapshot of, narrowed by the top bar's filter. */
+const groups = createMemo((): RepoGroup[] => repoGroups(snapshots(), cards(), serverNow(), repoFilter()));
+/** What the rail lists: the lanes of the repos shown. */
+const lanes = createMemo((): Lane[] => groups().flatMap((g) => g.lanes));
+
+/** What the toggle beside the board counts: the gates and cards waiting on you, in every repo. */
+export const factoryWaiting = createMemo(() => waitingCount(buildAllLanes(snapshots(), [])));
+
+/** The top bar's poll state follows the newest snapshot: one stopped factory marks only its own repo. */
+const poll = createMemo(() => pollState(newestSnapshot(snapshots()), serverNow()));
 
 const WAITING: Record<string, string> = {
   you: 'Waits on you',
@@ -280,16 +296,19 @@ function Rail(): JSX.Element {
                         FOCUS,
                       )}
                       data-issue={lane.issue}
+                      data-repo={lane.repo}
                       data-waiting={lane.waitingOn}
-                      onClick={() => document.getElementById(`factory-lane-${lane.issue}`)?.scrollIntoView()}
+                      onClick={() => document.getElementById(laneId(lane.repo, lane.issue))?.scrollIntoView()}
                     >
                       <span class="block truncate font-medium">
                         #{lane.issue} {lane.title}
                       </span>
-                      <span class="block text-[.75rem] leading-4 text-muted-foreground">
+                      <span class="block truncate text-[.75rem] leading-4 text-muted-foreground">
                         {WAITING[lane.waitingOn] ?? lane.waitingOn}
+                        {' · '}
+                        <span class="factory-rail-repo">{lane.repo}</span>
                       </span>
-                    </button>
+                    </button>{' '}
                   </li>
                 )}
               </For>
@@ -385,8 +404,9 @@ function LaneView(props: { lane: Lane }): JSX.Element {
   const pr = (n: Lane['nodes'][number]) => (n.gate && n.state === 'current' ? lane().prNumber : null);
   return (
     <article
-      id={`factory-lane-${lane().issue}`}
+      id={laneId(lane().repo, lane().issue)}
       class="factory-lane flex items-center"
+      data-repo={lane().repo}
       data-issue={lane().issue}
       data-stage={lane().stage}
       data-waiting={lane().waitingOn}
@@ -534,7 +554,7 @@ function Countdown(): JSX.Element {
   const next = createMemo(() => {
     const env = envelope();
     // The daemon's clock, carried on by this page's own since the envelope arrived.
-    return nextPoll(env?.snapshot ?? null, (env?.now ?? 0) + Math.max(0, tick() - receivedAt()));
+    return nextPoll(newestSnapshot(snapshots()), (env?.now ?? 0) + Math.max(0, tick() - receivedAt()));
   });
   return (
     <Show when={next()}>
@@ -551,16 +571,67 @@ function Countdown(): JSX.Element {
   );
 }
 
+const polledText = (p: ReturnType<typeof poll>): string => {
+  if (p.kind === 'none') return 'No factory has run yet.';
+  const when = new Date(p.polledAt).toLocaleTimeString();
+  return p.kind === 'stale' ? `last polled ${when} (stale: the factory may have stopped)` : `last polled ${when}`;
+};
+
 function PolledLine(): JSX.Element {
   return (
     <p id="factory-polled" class="text-xs text-muted-foreground" data-state={poll().kind}>
-      {(() => {
-        const p = poll();
-        if (p.kind === 'none') return 'No factory has run yet.';
-        const when = new Date(p.polledAt).toLocaleTimeString();
-        return p.kind === 'stale' ? `last polled ${when} (stale: the factory may have stopped)` : `last polled ${when}`;
-      })()}
+      {polledText(poll())}
     </p>
+  );
+}
+
+// The top bar's repo filter: All, then each repo. Only worth showing once there is a choice.
+function RepoFilter(): JSX.Element {
+  const repos = createMemo(() =>
+    snapshots()
+      .map((s) => s.repo)
+      .sort((a, b) => a.localeCompare(b)),
+  );
+  const current = () => (repoFilter() !== null && repos().includes(repoFilter() as string) ? repoFilter() : null);
+  const chip = (label: string, value: string | null) => (
+    <Button
+      type="button"
+      variant="ghost"
+      class="factory-repo-filter-option h-auto cursor-pointer rounded-md px-2 py-0.5 text-[.75rem] text-muted-foreground aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
+      aria-pressed={current() === value ? 'true' : 'false'}
+      data-repo={value ?? undefined}
+      onClick={() => void setRepoFilter(value)}
+    >
+      {label}
+    </Button>
+  );
+  return (
+    <Show when={repos().length > 1}>
+      <fieldset
+        id="factory-repo-filter"
+        aria-label="Repo"
+        class="m-0 flex min-w-0 flex-wrap items-center gap-1 border-0 p-0"
+      >
+        {chip('All', null)}
+        <For each={repos()}>{(r) => chip(r, r)}</For>
+      </fieldset>
+    </Show>
+  );
+}
+
+// A repo's header over its lanes: its own name and its own last poll, with its own stale mark.
+function GroupHeader(props: { group: RepoGroup }): JSX.Element {
+  return (
+    <h2 class="factory-repo-header flex min-w-0 items-center gap-2 text-[.8125rem] font-medium">
+      <ProjectBadge name={props.group.repo} />
+      <span class="min-w-0 truncate">{props.group.repo}</span>
+      <span
+        class="factory-repo-polled text-[.75rem] font-normal text-muted-foreground data-[state=stale]:text-destructive"
+        data-state={props.group.poll.kind}
+      >
+        {polledText(props.group.poll)}
+      </span>
+    </h2>
   );
 }
 
@@ -575,6 +646,7 @@ export function FactoryView(): JSX.Element {
       <header class="flex items-baseline gap-3 px-4 py-2">
         <h1 class="text-sm font-medium">Factory</h1>
         <PolledLine />
+        <RepoFilter />
         <Countdown />
       </header>
       <div
@@ -587,7 +659,14 @@ export function FactoryView(): JSX.Element {
             when={lanes().length}
             fallback={<p class="text-sm text-muted-foreground">No feature issues are open.</p>}
           >
-            <For each={lanes()}>{(lane) => <LaneView lane={lane} />}</For>
+            <For each={groups()}>
+              {(g) => (
+                <section class="factory-repo flex flex-col gap-3" data-repo={g.repo} aria-label={g.repo}>
+                  <GroupHeader group={g} />
+                  <For each={g.lanes}>{(lane) => <LaneView lane={lane} />}</For>
+                </section>
+              )}
+            </For>
           </Show>
           <Show when={others().length}>
             <section aria-label="Other cards" class="flex flex-col gap-1.5">

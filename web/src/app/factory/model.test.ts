@@ -5,6 +5,7 @@ import {
   approveOffer,
   approveQuestion,
   approveVersion,
+  buildAllLanes,
   buildLanes,
   type CardRef,
   changedSince,
@@ -12,12 +13,15 @@ import {
   type FeatureSlice,
   factoryCards,
   type Gate,
+  newestSnapshot,
   nextPoll,
   otherCards,
   pollState,
   railOrder,
   readState,
+  repoGroups,
   type Snapshot,
+  snapshotsOf,
   stageLabel,
   waitingCount,
 } from './model.ts';
@@ -45,6 +49,7 @@ const card = (id: string, issue: number, status = 'in_progress'): CardRef => ({
   issue,
   statusAt: 0,
   stage: 'spec',
+  repo: 'acme/app',
 });
 
 test('F6.1: each feature is one lane with its title, stage, what it waits on and its cards', () => {
@@ -134,11 +139,27 @@ test('F10.2: a lane is built only from the cards it is given, none of another fe
 
 test('F10.2: a manual card, which serves no issue, is never a factory card', () => {
   const cards = factoryCards([
-    { id: 'm', name: 'my own card', status: 'in_progress', statusAt: 5, factoryIssue: null, factoryStage: null },
-    { id: 'f', name: 'acme/app#7 spec', status: 'completed', statusAt: 8, factoryIssue: 7, factoryStage: 'spec' },
+    {
+      id: 'm',
+      name: 'my own card',
+      status: 'in_progress',
+      statusAt: 5,
+      factoryIssue: null,
+      factoryStage: null,
+      factoryRepo: null,
+    },
+    {
+      id: 'f',
+      name: 'acme/app#7 spec',
+      status: 'completed',
+      statusAt: 8,
+      factoryIssue: 7,
+      factoryStage: 'spec',
+      factoryRepo: 'acme/app',
+    },
   ]);
   assert.deepEqual(cards, [
-    { id: 'f', name: 'acme/app#7 spec', status: 'completed', statusAt: 8, issue: 7, stage: 'spec' },
+    { id: 'f', name: 'acme/app#7 spec', status: 'completed', statusAt: 8, issue: 7, stage: 'spec', repo: 'acme/app' },
   ]);
 });
 
@@ -404,4 +425,105 @@ test("F8.4 a gh failure is shown with gh's own message", () => {
 test('F8.3 Approve sends the version the page showed, else the gate version', () => {
   assert.equal(approveVersion('abc', gate({ version: 'def' })), 'abc');
   assert.equal(approveVersion(undefined, gate({ version: 'def' })), 'def');
+});
+
+const web = (over: Partial<Snapshot> = {}) => snap([feature({ issue: 7 })], { repo: 'acme/web', ...over });
+const api = (over: Partial<Snapshot> = {}) =>
+  snap([feature({ issue: 7 }), feature({ issue: 9 })], { repo: 'acme/api', ...over });
+
+test('F9.1: lanes are grouped under a header per repo, in repo order, each with its own lanes', () => {
+  const groups = repoGroups([web(), api()], [], 100_000, null);
+  assert.deepEqual(
+    groups.map((g) => [g.repo, g.lanes.map((l) => l.issue)]),
+    [
+      ['acme/api', [7, 9]],
+      ['acme/web', [7]],
+    ],
+  );
+});
+
+test('F9.1: the filter shows one repo, All shows every repo, and a repo that is gone reads as All', () => {
+  const all = [web(), api()];
+  assert.deepEqual(
+    repoGroups(all, [], 0, 'acme/web').map((g) => g.repo),
+    ['acme/web'],
+  );
+  assert.deepEqual(
+    repoGroups(all, [], 0, null).map((g) => g.repo),
+    ['acme/api', 'acme/web'],
+  );
+  assert.deepEqual(
+    repoGroups(all, [], 0, 'acme/gone').map((g) => g.repo),
+    ['acme/api', 'acme/web'],
+  );
+});
+
+test('F9.1: every lane names its repo, so the rail can too', () => {
+  const lanes = buildAllLanes([web(), api()], []);
+  assert.deepEqual(
+    lanes.map((l) => `${l.repo}#${l.issue}`),
+    ['acme/web#7', 'acme/api#7', 'acme/api#9'],
+  );
+});
+
+test('F9.2: each repo has its own poll state: a stopped factory is stale and the others are not', () => {
+  const stopped = web({ polled_at: 1_000, interval_secs: 60 });
+  const live = api({ polled_at: 900_000, interval_secs: 60 });
+  const groups = repoGroups([stopped, live], [], 1_000_000, null);
+  const by = Object.fromEntries(groups.map((g) => [g.repo, g.poll.kind]));
+  assert.deepEqual(by, { 'acme/web': 'stale', 'acme/api': 'fresh' });
+});
+
+test('F9.2: the top bar follows the newest snapshot, so one stopped factory does not mark the rest stale', () => {
+  const picked = newestSnapshot([web({ polled_at: 1_000 }), api({ polled_at: 5_000 })]);
+  assert.equal(picked?.repo, 'acme/api');
+  assert.equal(newestSnapshot([]), null);
+});
+
+test("F9.2: the daemon's answer is its snapshots; an older single snapshot reads as a list of one", () => {
+  assert.deepEqual(
+    snapshotsOf({ now: 1, snapshots: [web(), api()] }).map((s) => s.repo),
+    ['acme/web', 'acme/api'],
+  );
+  assert.deepEqual(
+    snapshotsOf({ now: 1, snapshot: web() }).map((s) => s.repo),
+    ['acme/web'],
+  );
+  assert.deepEqual(snapshotsOf({ now: 1, snapshot: null }), []);
+  assert.deepEqual(snapshotsOf(null), []);
+});
+
+test('F9.4: a card belongs to a lane by repo and issue, never by issue alone', () => {
+  const mine = { ...card('mine', 7), repo: 'acme/web' };
+  const theirs = { ...card('theirs', 7), repo: 'acme/api' };
+  const [lane] = buildLanes(web(), [mine, theirs]);
+  assert.deepEqual(
+    lane.cards.map((c) => c.id),
+    ['mine'],
+  );
+  const slices = feature({ slices: [{ issue: 12, title: 's', state: 'building', pr: null }] });
+  const [bl] = buildLanes(snap([slices], { repo: 'acme/web' }), [
+    { ...card('b1', 12), repo: 'acme/web', stage: 'build' },
+    { ...card('b2', 12), repo: 'acme/api', stage: 'build' },
+  ]);
+  assert.equal(bl.slices[0].cardId, 'b1');
+});
+
+test('F9.4: factory cards carry their repo, and a card with an issue but no repo is not one', () => {
+  const cards = factoryCards([
+    { id: 'a', name: 'n', status: 's', statusAt: 1, factoryIssue: 7, factoryStage: 'spec', factoryRepo: 'acme/web' },
+    { id: 'b', name: 'n', status: 's', statusAt: 1, factoryIssue: 7, factoryStage: 'spec', factoryRepo: null },
+  ]);
+  assert.deepEqual(
+    cards.map((c) => [c.id, c.repo]),
+    [['a', 'acme/web']],
+  );
+});
+
+test("F9.1: the rail keeps one repo's items together when two repos have the same issue number", () => {
+  const lanes = buildAllLanes([web(), api({ features: [feature({ issue: 7 })] })], []);
+  assert.deepEqual(
+    railOrder(lanes).map((l) => l.repo),
+    ['acme/api', 'acme/web'],
+  );
 });
