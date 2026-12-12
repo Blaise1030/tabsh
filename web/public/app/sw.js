@@ -1,9 +1,12 @@
 // tabsh service worker: makes /app/ installable and repeat loads fast.
+// Each page (the board at /app/, the Factory at /app/factory/) keeps its own
+// shell, stored under its own path.
 // It never caches the daemon API, sockets, or anything carrying the token:
 // those always go straight to the network.
-const CACHE = 'tabsh-app-v1';
+const CACHE = 'tabsh-app-v2';
 const SHELL = [
   '/app/',
+  '/app/factory/',
   '/app/manifest.webmanifest',
   '/app/icon-192.png',
   '/app/icon-512.png',
@@ -43,16 +46,17 @@ self.addEventListener('fetch', (event) => {
   ) {
     return;
   }
-  // The page itself: fresh when the daemon is up, cached shell when not.
-  if (request.mode === 'navigate' || url.pathname === '/app/') {
+  // A page itself: fresh when the daemon is up, its own cached shell when not.
+  if (request.mode === 'navigate' || url.pathname === '/app/' || url.pathname === '/app/factory/') {
+    const shell = url.pathname;
     event.respondWith(
       fetch(request)
         .then((res) => {
           const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put('/app/', copy));
+          caches.open(CACHE).then((cache) => cache.put(shell, copy));
           return res;
         })
-        .catch(() => caches.match('/app/')),
+        .catch(() => caches.match(shell).then((hit) => hit || caches.match('/app/'))),
     );
     return;
   }

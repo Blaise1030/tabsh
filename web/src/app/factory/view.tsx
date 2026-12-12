@@ -1,7 +1,7 @@
 // The Factory view: one lane for each open feature, a sidebar on the left (New
 // request, the running factories, what needs you first), and when the loop last
-// polled. It shows the factory's cards only (the page is in factory mode while it
-// is open); its writes to GitHub are Approve and New request.
+// polled. It is the Factory page's (`/app/factory/`, F14), which lists the factory's
+// cards only; its writes to GitHub are Approve and New request.
 import type { JSX } from '@solidjs/web';
 import { createMemo, For, onCleanup, Show } from 'solid-js';
 import { STATUS_NAMES } from '../board/glyph.ts';
@@ -13,7 +13,7 @@ import { later } from '../kit/later.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { cn } from '../kit/utils.ts';
 import { go } from '../nav/router.ts';
-import { mode, sessionList } from '../sessions/store.ts';
+import { sessionList } from '../sessions/store.ts';
 import { icons } from '../ui/icons.tsx';
 import {
   approveOffer,
@@ -96,7 +96,7 @@ const groups = createMemo((): RepoGroup[] => repoGroups(snapshots(), cards(), se
 /** The lanes of the repos shown. */
 const lanes = createMemo((): Lane[] => groups().flatMap((g) => g.lanes));
 
-/** What the toggle beside the board counts: the gates and cards waiting on you, in every repo. */
+/** What the board page's Factory link counts: the gates and cards waiting on you, in every repo (F10.4). */
 export const factoryWaiting = createMemo(() => waitingCount(buildAllLanes(snapshots(), [])));
 
 /** The top bar's poll state follows the newest snapshot: one stopped factory marks only its own repo. */
@@ -804,7 +804,7 @@ export function FactoryView(): JSX.Element {
     <section
       id="factory"
       aria-label="Factory"
-      hidden={mode() !== 'factory' || !boardShown()}
+      hidden={!boardShown()}
       class="flex min-h-0 min-w-0 flex-1 flex-col drawer-full:hidden drawer-expanded:hidden split:col-start-1 split:row-start-2"
     >
       <header class="flex items-baseline gap-3 px-4 py-2">

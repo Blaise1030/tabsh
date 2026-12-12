@@ -1,11 +1,10 @@
-// The Factory's state on this page: the loop's latest snapshot, read from the
-// daemon, and switching the page to the factory's cards and back. The view
-// starts and stops nothing; it writes to GitHub only through Approve and New
-// request.
+// The Factory's state: the loop's latest snapshot, read from the daemon on both
+// pages (the board page shows only its waiting count, F10.4; the Factory page,
+// F14, everything). The view starts and stops nothing; it writes to GitHub only
+// through Approve and New request.
 import { daemonFetch } from '../daemon/client.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { go } from '../nav/router.ts';
-import { switchMode } from '../sessions/store.ts';
 import {
   approveNote,
   type Envelope,
@@ -34,18 +33,6 @@ export async function refreshFactory(): Promise<void> {
     setReceivedAt(Date.now());
     setEnvelope(body);
   }
-}
-
-/** Shows the Factory view: the board's place, with the factory's cards. */
-export function openFactory(): void {
-  switchMode('factory');
-  go({ view: 'board', drawer: false });
-  void refreshFactory();
-}
-
-/** Back to the board and its own cards. */
-export function closeFactory(): void {
-  switchMode('manual');
 }
 
 const REFRESH_MS = 5000;

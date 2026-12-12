@@ -17,17 +17,17 @@ import {
   layout,
   toggleDrawerExpanded,
 } from '../board/view.tsx';
+import { linkTo, PAGE } from '../daemon/page.ts';
 import { DIVIDER } from '../explorer/sidebar.tsx';
-import { closeFactory, openFactory } from '../factory/state.ts';
 import { FactoryView, factoryWaiting } from '../factory/view.tsx';
-import { Button } from '../kit/button.tsx';
+import { Button, buttonVariants } from '../kit/button.tsx';
 import { later } from '../kit/later.tsx';
 import { cn } from '../kit/utils.ts';
 import { Palette } from '../palette/init.ts';
 import { coversAgent, Panel, PanelButton } from '../panel/panel.tsx';
 import { grouping, TabStrip } from '../sessions/groups.tsx';
 import { KeyBar } from '../sessions/keybar.tsx';
-import { active, isChatCard, mode, noTab, type Session, sessionList } from '../sessions/store.ts';
+import { active, isChatCard, noTab, type Session, sessionList } from '../sessions/store.ts';
 import { TagMenuHost } from '../sessions/tags.tsx';
 import { TermHost, termSessions } from '../sessions/terminal.tsx';
 import { Welcome } from '../welcome/welcome.ts';
@@ -80,8 +80,26 @@ const ChatPanel = later(() => import('../chat/panel.tsx').then((m) => m.ChatPane
 const BAR =
   'box-border flex h-[2.625rem] items-center gap-1.5 border-0 bg-background px-2 shadow-none pointer-coarse:[&_[data-size^=icon]]:size-11';
 
+// The link to the app's other page, in this tab (F14.2): Factory on the board
+// page, with the one count that crosses over from it, the gates and cards
+// waiting on you (F10.4; it lists no card); Board on the Factory page.
+function PageLink(): JSX.Element {
+  const waiting = factoryWaiting;
+  const link = cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'page-link');
+  return PAGE === 'factory' ? (
+    <a id="board-link" class={link} href={linkTo('board')}>
+      Board
+    </a>
+  ) : (
+    <a id="factory-link" class={link} href={linkTo('factory')}>
+      {waiting() ? `Factory (${waiting()})` : 'Factory'}
+    </a>
+  );
+}
+
 // The tab bar spans the page: a tab owns the agent and the panel under it. On
-// the board it keeps the Board button, Filter (once onboarded) and Settings.
+// the board it keeps the Board button, the Factory link, Filter (once
+// onboarded) and Settings; on the Factory page, the Board link and Settings.
 function TabBar(): JSX.Element {
   const shown = boardShown;
   const groups = grouping;
@@ -90,10 +108,15 @@ function TabBar(): JSX.Element {
       class={cn(
         'tabbar',
         BAR,
-        // On the board it keeps only Board, the view chip, Filter and
-        // Settings, the last three at the right end.
+        // On the board it keeps only Board, the Factory link, the view chip,
+        // Filter and Settings, the last three at the right end. On the Factory
+        // page, only the Board link and Settings.
         shown() &&
-          'on-board [&>:not(#board-btn,#factory-btn,.settings-btn,#board-filter-btn,#board-view-chip,[popover])]:hidden [&>#factory-btn]:mr-auto',
+          PAGE === 'board' &&
+          'on-board [&>:not(#board-btn,#factory-link,.settings-btn,#board-filter-btn,#board-view-chip,[popover])]:hidden [&>#factory-link]:mr-auto',
+        shown() &&
+          PAGE === 'factory' &&
+          'on-board [&>:not(#board-link,.settings-btn,[popover])]:hidden [&>#board-link]:mr-auto',
         // Over the board only, beside the drawer on a wide window; gone while
         // the drawer covers the page or the connection gate shows.
         'split:z-5 split:col-start-1 split:row-start-1 split:min-w-0 split:self-center drawer-full:hidden drawer-expanded:hidden [body:has(#gate:not([hidden]))_&]:invisible',
@@ -109,18 +132,7 @@ function TabBar(): JSX.Element {
       >
         <BoardIcon />
       </Button>
-      {/* Beside the board: the Factory view, and the one count that crosses over
-          from it, the gates and cards waiting on you (F10.4). It lists no card. */}
-      <Button
-        variant="ghost"
-        size="sm"
-        id="factory-btn"
-        aria-pressed={mode() === 'factory' ? 'true' : 'false'}
-        class="aria-pressed:bg-muted aria-pressed:text-foreground"
-        onClick={() => (mode() === 'factory' ? closeFactory() : openFactory())}
-      >
-        {factoryWaiting() ? `Factory (${factoryWaiting()})` : 'Factory'}
-      </Button>
+      <PageLink />
       <TabStrip />
       <BarButton icon={icons.plus} label="New terminal" title="New terminal" newSession />
       <BarButton
@@ -253,15 +265,15 @@ function Stage(): JSX.Element {
         'flex min-h-0 flex-1 [&.dragging]:cursor-col-resize [&.dragging]:select-none [&.dragging_iframe]:pointer-events-none',
         // The drawer has the page: the board steps aside.
         expanded() && 'expanded [&_#board]:hidden',
-        // The Factory view stands where the board does.
-        mode() === 'factory' && '[&_#board]:hidden',
+        // On the Factory page, the Factory view stands where the board does.
+        PAGE === 'factory' && '[&_#board]:hidden',
         // Too narrow to share: the drawer covers the board. Wide: the board
         // and drawer are the page grid's own cells.
         'drawer-full:[&_#board]:hidden split:contents split:[&>#board]:col-start-1 split:[&>#board]:row-start-2 split:[&>#board]:min-h-0',
       )}
     >
       <Board />
-      <FactoryView />
+      {PAGE === 'factory' && <FactoryView />}
       <div
         id="drawer-divider"
         // On the seam, full height, so the drag handle reaches the top of the terminal.

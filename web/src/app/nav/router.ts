@@ -109,6 +109,14 @@ export function backPastPalette(): void {
   else if (navigation.canGoBack) leavePalette(navigation.back());
 }
 
+// Another of the app's pages (F14.4: the board's or the Factory's), from a
+// palette row: a cross-document load, which the palette's close must not
+// cancel with a navigation of its own. It replaces the palette's entry, so
+// Back from that page lands where the palette opened, closed.
+export function leaveTo(url: string): void {
+  leavePalette(navigation.navigate(url, { history: isPaletteEntry() ? 'replace' : 'auto' }));
+}
+
 // A traversal off the palette's entry is on its way: the palette's close
 // must not start another navigation over it.
 export function isLeavingPalette(): boolean {

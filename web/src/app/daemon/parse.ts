@@ -1,3 +1,5 @@
+import { type PageKind, pageHref } from '../nav/page.ts';
+
 // Accepts a pairing link, its `#token=…` fragment, or the bare token.
 export function parseToken(text: string): string | null {
   const t = text.trim();
@@ -14,9 +16,15 @@ export function keepsTokenInAddress(hostname: string): boolean {
 }
 
 // The copy of the page the daemon serves, for WebKit, which won't let the
-// hosted page reach a plain-http daemon. The token rides in the fragment only
-// when the hosted page holds one; there is no handoff through the daemon.
-export function localAppUrl(daemon: string, token: string | null): string {
+// hosted page reach a plain-http daemon: the same page (`path`, the board's
+// `/app/` or the Factory's `/app/factory/`). The token rides in the fragment
+// only when the hosted page holds one; there is no handoff through the daemon.
+export function localAppUrl(daemon: string, token: string | null, path = '/app/'): string {
   const base = daemon.replace(/\/+$/, '').replace(/:\/\/(127\.0\.0\.1|localhost):/, '://tabsh.localhost:');
-  return `${base}/app/${token ? `#token=${token}` : ''}`;
+  return `${base}${path}${token ? `#token=${token}` : ''}`;
 }
+
+// A link from this page to the app's other one (F14.2), from where this page
+// is: the token's fragment rides along only where the address keeps it.
+export const pageLink = (to: PageKind, here: { hostname: string; search: string; hash: string }): string =>
+  pageHref(to, { search: here.search, hash: here.hash, keepsToken: keepsTokenInAddress(here.hostname) });

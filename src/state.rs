@@ -92,6 +92,8 @@ mod tests {
             (Method::GET, "/open"),
             (Method::GET, "/app"),
             (Method::GET, "/app/"),
+            (Method::GET, "/app/factory"),
+            (Method::GET, "/app/factory/"),
             (Method::GET, "/sounds/mx-blue/press_key1.mp3"),
             (Method::GET, "/api/sessions"),
             (Method::POST, "/api/sessions"),
@@ -201,7 +203,10 @@ mod tests {
             let res = app.oneshot(req).await.unwrap();
             // The page paths are the only exceptions, and only as GET/HEAD.
             let page = (method == Method::GET || method == Method::HEAD)
-                && matches!(*path, "/" | "/open" | "/app" | "/app/")
+                && matches!(
+                    *path,
+                    "/" | "/open" | "/app" | "/app/" | "/app/factory" | "/app/factory/"
+                )
                 || path.starts_with("/sounds/");
             if page {
                 assert_ne!(

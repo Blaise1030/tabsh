@@ -2,6 +2,7 @@
 
 import { STATUS_NAMES } from '../board/glyph.ts';
 import type { Status } from '../board/model.ts';
+import { type PageKind, pageRow } from '../nav/page.ts';
 import { lastSeen, remoteMessage, remoteScreen, tailscaleDownloadLink } from '../remote/model.ts';
 import type { RemoteView } from '../remote/share.ts';
 import { CARD_SOUNDS, FONT_SIZES, FONTS, THEMES, type ThemeColors, TYPING_SOUNDS } from '../settings/catalog.ts';
@@ -88,9 +89,9 @@ export function pages(ctx: {
   performance: AboutRow[] | null;
   toggleExplorer(): void;
   toggleBoard(): void;
-  // The Factory view, and whether the page is showing it (then the row goes back to the board).
-  toggleFactory(): void;
-  factoryOpen: boolean;
+  // Which page this is (the board's or the Factory's, F14), and going to the other one.
+  page: PageKind;
+  goToPage(to: PageKind): void;
   setBoardLayout(layout: BoardLayout): void;
   // The board's saved views, the active one, and picking one (null clears).
   views: { id: string; name: string }[];
@@ -204,10 +205,11 @@ export function pages(ctx: {
               run: ctx.toggleBoard,
             },
             {
-              label: ctx.factoryOpen ? 'Factory: back to the board' : 'Open Factory',
+              // The other page, in this tab (F14.4).
+              label: pageRow(ctx.page).label,
               icon: icons.boardPage,
-              keywords: 'factory features specs plans gates approve ai sdlc',
-              run: ctx.toggleFactory,
+              keywords: 'factory board page features specs plans gates approve ai sdlc',
+              run: () => ctx.goToPage(pageRow(ctx.page).to),
             },
             ...BOARD_LAYOUT_ROWS.map(([layout, name]) => ({
               label: `Board layout: ${name}`,

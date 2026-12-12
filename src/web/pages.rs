@@ -15,13 +15,22 @@ const APP_HTML: &str = include_str!("../app.html");
 /// The page's daemon address as built for the hosted site, emptied when this
 /// daemon serves it so the page talks to its own origin.
 const HOSTED_DAEMON_META: &str = r#"<meta name="tabsh-daemon" content="http://127.0.0.1:7681">"#;
-static APP_PAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    APP_HTML.replacen(
+static APP_PAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| own_origin(APP_HTML));
+/// The Factory page (F14), built beside the board's (`npm run build` copies it
+/// here). It shares the board page's bundle in `src/app-assets/`, and is
+/// served the same way.
+const FACTORY_HTML: &str = include_str!("../factory.html");
+static FACTORY_PAGE: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| own_origin(FACTORY_HTML));
+
+/// A page as built for the hosted site, made to talk to this daemon's own origin.
+fn own_origin(html: &str) -> String {
+    html.replacen(
         HOSTED_DAEMON_META,
         r#"<meta name="tabsh-daemon" content="">"#,
         1,
     )
-});
+}
 /// The hosted site's policy for /app/ (web/public/_headers), for our copy.
 const APP_CSP: &str = "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/@xterm/; \
 style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/@xterm/ https://fonts.googleapis.com; font-src https://fonts.gstatic.com; \
@@ -83,6 +92,17 @@ pub(crate) async fn open_local_app() -> Redirect {
 }
 
 pub(crate) async fn local_app() -> Response {
+    page(APP_PAGE.as_str())
+}
+
+/// The Factory page at /app/factory/: the board page's headers and token flow (F14.1).
+pub(crate) async fn local_factory() -> Response {
+    page(FACTORY_PAGE.as_str())
+}
+
+/// One of the app's pages, with the hosted site's policy for /app/ and no referrer:
+/// the URL carries the place, and the token's fragment on another device.
+fn page(html: &'static str) -> Response {
     (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -95,7 +115,7 @@ pub(crate) async fn local_app() -> Response {
                 "same-origin",
             ),
         ],
-        APP_PAGE.as_str(),
+        html,
     )
         .into_response()
 }
@@ -117,6 +137,10 @@ pub(crate) async fn about(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both pages the daemon serves, built from web/ and embedded: each test of a page's
+    /// markup holds for the board's and the Factory's (F14.1).
+    const PAGES: [(&str, &str); 2] = [("board", APP_HTML), ("factory", FACTORY_HTML)];
 
     /// The editor (CodeMirror, marked) loads on the first Cmd-click, and the
     /// explorer's tree library when the sidebar first opens, not with the
@@ -146,12 +170,19 @@ mod tests {
                 .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
                 .unwrap_or_else(|| panic!("missing asset {name}"))
         };
-        let entry = APP_HTML
-            .split(r#"<script type="module" src="/_astro/"#)
-            .nth(1)
-            .and_then(|rest| rest.split('"').next())
-            .expect("the page loads one module script");
-        let mut seen = vec![entry.to_owned()];
+        let mut seen: Vec<String> = PAGES
+            .iter()
+            .map(|(page, html)| {
+                html.split(r#"<script type="module" src="/_astro/"#)
+                    .nth(1)
+                    .and_then(|rest| rest.split('"').next())
+                    .unwrap_or_else(|| panic!("the {page} page loads one module script"))
+                    .to_owned()
+            })
+            .collect();
+        // F14.1: the Factory page shares the board page's bundle: one entry script for both.
+        assert_eq!(seen[0], seen[1], "the pages load different entry scripts");
+        seen.dedup();
         let mut i = 0;
         while i < seen.len() {
             let js = asset(&seen[i]);
@@ -224,19 +255,24 @@ mod tests {
     /// The CSP allows no inline script, so the page must have none.
     #[test]
     fn app_page_has_no_inline_code() {
-        for tag in APP_HTML.split("<script").skip(1) {
-            let open = tag.split('>').next().unwrap();
-            assert!(open.contains("src="), "inline script: <script{open}>");
-        }
-        for attr in [
-            " onclick=",
-            " onload=",
-            " onerror=",
-            " onsubmit=",
-            " oninput=",
-            " onkeydown=",
-        ] {
-            assert!(!APP_HTML.contains(attr), "inline handler {attr}");
+        for (page, html) in PAGES {
+            for tag in html.split("<script").skip(1) {
+                let open = tag.split('>').next().unwrap();
+                assert!(
+                    open.contains("src="),
+                    "{page}: inline script: <script{open}>"
+                );
+            }
+            for attr in [
+                " onclick=",
+                " onload=",
+                " onerror=",
+                " onsubmit=",
+                " oninput=",
+                " onkeydown=",
+            ] {
+                assert!(!html.contains(attr), "{page}: inline handler {attr}");
+            }
         }
     }
 
@@ -247,9 +283,10 @@ mod tests {
     fn the_cdn_serves_xterm_only() {
         const CDN: &str = "https://cdn.jsdelivr.net/";
         let demo = include_str!("../../web/src/pages/demo/index.astro");
-        let app_source = include_str!("../../web/src/pages/app/index.astro");
+        let app_source = include_str!("../../web/src/components/AppPage.astro");
         for (page, html) in [
             ("app", APP_HTML),
+            ("factory", FACTORY_HTML),
             ("app source", app_source),
             ("demo", demo),
         ] {
@@ -352,8 +389,12 @@ mod tests {
 
     #[test]
     fn local_app_points_at_its_own_origin() {
-        assert_eq!(APP_HTML.matches(HOSTED_DAEMON_META).count(), 1);
+        for (page, html) in PAGES {
+            assert_eq!(html.matches(HOSTED_DAEMON_META).count(), 1, "{page}");
+        }
         assert!(!APP_PAGE.contains(HOSTED_DAEMON_META));
+        assert!(!FACTORY_PAGE.contains(HOSTED_DAEMON_META));
+        assert!(FACTORY_PAGE.contains(r#"<meta name="tabsh-daemon" content="">"#));
     }
 
     /// The app's URL carries the place (tab, file path), so no request from
@@ -364,21 +405,69 @@ mod tests {
         assert_eq!(res.headers()[header::REFERRER_POLICY], "no-referrer");
     }
 
+    /// F14.1: the Factory page is served as the board page is: the same policy, no referrer,
+    /// its own window, never cached stale, and its own markup.
+    #[tokio::test]
+    async fn the_factory_page_has_the_board_pages_headers() {
+        let board = local_app().await;
+        let factory = local_factory().await;
+        assert_eq!(factory.status(), axum::http::StatusCode::OK);
+        for name in [
+            header::CONTENT_TYPE,
+            header::CONTENT_SECURITY_POLICY,
+            header::X_CONTENT_TYPE_OPTIONS,
+            header::REFERRER_POLICY,
+            header::CACHE_CONTROL,
+            header::HeaderName::from_static("cross-origin-opener-policy"),
+        ] {
+            assert_eq!(
+                factory.headers().get(&name),
+                board.headers().get(&name),
+                "{name}"
+            );
+        }
+        assert_eq!(factory.headers()[header::CONTENT_SECURITY_POLICY], APP_CSP);
+        assert_eq!(factory.headers()[header::REFERRER_POLICY], "no-referrer");
+        assert_eq!(
+            factory.headers()["cross-origin-opener-policy"],
+            "same-origin"
+        );
+        let body = axum::body::to_bytes(factory.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(std::str::from_utf8(&body).unwrap(), FACTORY_PAGE.as_str());
+    }
+
+    /// F14.1: each page says which it is, so the one bundle shows the board or the Factory.
+    #[test]
+    fn each_page_names_itself() {
+        assert!(APP_HTML.contains(r#"<meta name="tabsh-page" content="board">"#));
+        assert!(FACTORY_HTML.contains(r#"<meta name="tabsh-page" content="factory">"#));
+        assert!(FACTORY_HTML.contains("<title>Factory · tabsh</title>"));
+    }
+
     /// The body is one mount point: the markup comes from script.
     #[test]
     fn app_body_is_one_mount_point() {
-        let body = APP_HTML.split("<body").nth(1).expect("the page has a body");
-        assert!(body.contains(r#"id="app""#), "no mount point");
-        assert!(!body.contains(r#"id="tabs""#), "the body still has markup");
+        for (page, html) in PAGES {
+            let body = html.split("<body").nth(1).expect("the page has a body");
+            assert!(body.contains(r#"id="app""#), "{page}: no mount point");
+            assert!(
+                !body.contains(r#"id="tabs""#),
+                "{page}: the body still has markup"
+            );
+        }
     }
 
     #[test]
     fn app_page_scripts_are_embedded() {
         use crate::web::assets;
-        // Every /_astro/ file the page references must be servable by the daemon.
-        for src in APP_HTML.split("/_astro/").skip(1) {
-            let name = src.split(['"', '\'', ')']).next().unwrap();
-            assert!(assets::has_app_asset(name), "missing {name}");
+        // Every /_astro/ file either page references must be servable by the daemon.
+        for (page, html) in PAGES {
+            for src in html.split("/_astro/").skip(1) {
+                let name = src.split(['"', '\'', ')']).next().unwrap();
+                assert!(assets::has_app_asset(name), "{page}: missing {name}");
+            }
         }
         assert!(assets::has_js_asset());
     }
