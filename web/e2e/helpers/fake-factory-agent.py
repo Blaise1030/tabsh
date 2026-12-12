@@ -5,7 +5,10 @@ The factory starts it as a card's agent: `python3 fake-factory-agent.py "$TABSH_
 in the card's worktree. It reads the issue number from the prompt, commits a
 spec, pushes it, opens a PR through the fake `gh`, attaches it with `tabsh pr
 add` and marks the card Completed with `tabsh status completed` (no Claude hook
-does that here). With FAKE_AGENT_MODE=no-pr it completes without a PR.
+does that here). With FAKE_AGENT_MODE=no-pr it completes without a PR; with `blocked` it prints
+the line shipit ends a run with when it cannot settle a question (BLOCKED) and
+completes without a PR. FAKE_AGENT_MODE_FILE, when set, holds the mode and is
+read when the agent runs, so a spec can change it between cards.
 
 Needs: TABSH_BIN (the tabsh binary), TABSH_GH (the fake gh), git.
 """
@@ -31,7 +34,12 @@ def run(*cmd):
     return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
 
 
-if os.environ.get("FAKE_AGENT_MODE") != "no-pr":
+mode = os.environ.get("FAKE_AGENT_MODE", "")
+if os.environ.get("FAKE_AGENT_MODE_FILE") and os.path.exists(os.environ["FAKE_AGENT_MODE_FILE"]):
+    mode = open(os.environ["FAKE_AGENT_MODE_FILE"]).read().strip()
+if mode == "blocked":
+    print(f"BLOCKED: a question about #{issue} I cannot settle", flush=True)
+if mode not in ("no-pr", "blocked"):
     branch = f"docs/issue-{issue}-spec"
     os.makedirs("docs/superpowers/specs", exist_ok=True)
     path = f"docs/superpowers/specs/2026-01-01-issue-{issue}-design.md"

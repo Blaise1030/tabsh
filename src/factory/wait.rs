@@ -1,0 +1,77 @@
+//! How long the loop waits for `gh` and between polls (F1.5).
+
+use std::{
+    process::{Command, Output, Stdio},
+    sync::mpsc,
+    time::Duration,
+};
+
+/// The longest wait between polls after failures.
+const MAX_WAIT_SECS: u64 = 300;
+
+/// Seconds to wait before the next poll: `base` after a good poll, doubled
+/// for each failed poll in a row, up to five minutes (never below `base`).
+pub(crate) fn next_wait(base: u64, failures: u32) -> u64 {
+    let doubled = base.saturating_mul(1u64.checked_shl(failures).unwrap_or(u64::MAX));
+    doubled.min(MAX_WAIT_SECS.max(base))
+}
+
+/// Runs `cmd` and gives its output, or kills it after `limit`.
+pub(crate) fn run_with_timeout(mut cmd: Command, limit: Duration) -> Result<Output, String> {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = cmd.spawn().map_err(|e| format!("can't run it: {e}"))?;
+    let pid = child.id();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    match rx.recv_timeout(limit) {
+        Ok(out) => out.map_err(|e| e.to_string()),
+        Err(_) => {
+            // SAFETY: a plain kill(2) of the child this call started.
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            Err(format!("timed out after {} s", limit.as_secs().max(1)))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    // F1.5: the wait doubles after each failure, up to 5 minutes, and a good poll resets it.
+    #[test]
+    fn f1_5_the_wait_doubles_per_failure_up_to_five_minutes_and_resets() {
+        let waits: Vec<u64> = (0..6).map(|n| next_wait(60, n)).collect();
+        assert_eq!(waits, [60, 120, 240, 300, 300, 300]);
+        assert_eq!(next_wait(60, 0), 60, "a good poll resets it");
+        assert_eq!(next_wait(1, 3), 8);
+        assert_eq!(next_wait(1, 40), 300, "no overflow");
+        assert_eq!(next_wait(600, 2), 600, "never below the base");
+    }
+
+    // F1.5: a call that runs past its limit is killed and reported, not waited for.
+    #[test]
+    fn f1_5_a_call_past_its_timeout_is_killed_and_reported() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("20");
+        let start = Instant::now();
+        let err = run_with_timeout(cmd, Duration::from_millis(300)).unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn f1_5_a_call_within_its_timeout_gives_its_output() {
+        let mut cmd = Command::new("echo");
+        cmd.arg("hi");
+        let out = run_with_timeout(cmd, Duration::from_secs(10)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hi");
+    }
+}

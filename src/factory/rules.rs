@@ -64,6 +64,8 @@ pub(crate) fn latest_labeler(events: &serde_json::Value, label: &str) -> Option<
 /// A card the board holds, as far as the rules care.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Card {
+    /// The card's id on the board, for the comment that points at it.
+    pub(crate) id: String,
     pub(crate) issue: i64,
     pub(crate) stage: String,
     pub(crate) status: String,
@@ -141,6 +143,66 @@ fn r3_card<'a>(roles: &[String], cards: &'a [Card]) -> Option<&'a Card> {
     newest(cards, "spec").filter(|c| c.status == "completed" && !c.archived && c.pr.is_some())
 }
 
+/// R1: two stage labels, or `request` on an issue already in a stage. Re-adding
+/// `request` is a conflict, not a restart (F3.4).
+fn conflict(roles: &[String]) -> bool {
+    let stages = STAGE_ROLES.iter().filter(|s| has(roles, s)).count();
+    stages > 1 || (stages == 1 && has(roles, "request"))
+}
+
+/// The marker of R1's comment.
+const CONFLICT_MARKER: &str = "conflict";
+
+/// The card stage an issue's one stage label waits on. `building` waits on
+/// slices, not a card of its own.
+fn waiting_stage(roles: &[String]) -> Option<&'static str> {
+    match STAGE_ROLES
+        .iter()
+        .filter(|s| has(roles, s))
+        .collect::<Vec<_>>()[..]
+    {
+        [&"spec"] => Some("spec"),
+        [&"plan"] => Some("plan"),
+        [&"verifying"] => Some("verify"),
+        _ => None,
+    }
+}
+
+/// Whether a verify card left its report (the marker R10 acts on).
+fn has_report(markers: &[String]) -> bool {
+    markers.iter().any(|m| m.starts_with("verify-report "))
+}
+
+/// R4, R11 and F5.2: the stage the issue waits on, and how many cards that
+/// stage has had, when its newest card ended without a result: archived, or
+/// Completed with no PR (spec, plan) or no report (verify). A card still
+/// working or waiting on the developer is not stuck (F5.1).
+fn stuck(roles: &[String], cards: &[Card], report: bool) -> Option<(&'static str, usize)> {
+    if has(roles, "awaiting-approval") {
+        return None;
+    }
+    let stage = waiting_stage(roles)?;
+    let newest = newest(cards, stage)?;
+    let result = if stage == "verify" {
+        report
+    } else {
+        newest.pr.is_some()
+    };
+    let ended = newest.archived || (newest.status == "completed" && !result);
+    ended.then(|| (stage, cards.iter().filter(|c| c.stage == stage).count()))
+}
+
+/// The marker of the comment that explains a block. It carries how many cards
+/// the stage has had, so a retry that ends the same way is told again.
+pub(crate) fn blocked_marker(stage: &str, cards: usize) -> String {
+    format!("blocked-{stage} cards={cards}")
+}
+
+/// Whether the loop needs the issue's comments to apply R1, R3, R4 or R11.
+pub(crate) fn wants_comments(roles: &[String], cards: &[Card]) -> bool {
+    conflict(roles) || r3_card(roles, cards).is_some() || stuck(roles, cards, false).is_some()
+}
+
 /// The marker text of the gate comment for a PR head.
 pub(crate) fn awaiting_marker(sha: &str) -> String {
     format!("awaiting sha={sha}")
@@ -148,6 +210,21 @@ pub(crate) fn awaiting_marker(sha: &str) -> String {
 
 /// The writes for one issue: the first rule that matches.
 pub(crate) fn decide(issue: i64, f: &Facts) -> Vec<Action> {
+    // R1: conflicting labels: say so once, change nothing.
+    if conflict(&f.roles) {
+        if f.markers.iter().any(|m| m == CONFLICT_MARKER) {
+            return Vec::new();
+        }
+        return vec![Action::Comment {
+            marker: CONFLICT_MARKER.to_owned(),
+            body: format!(
+                "This issue has labels that contradict each other ({}). The factory does \
+                 nothing with it until one stage label is left and `{}` is gone.",
+                f.roles.join(", "),
+                label("request")
+            ),
+        }];
+    }
     // R2: a writer's `request` starts the spec card, then swaps the label.
     if wants_request_check(&f.roles) {
         if !f.request_by_writer {
@@ -192,6 +269,43 @@ pub(crate) fn decide(issue: i64, f: &Facts) -> Vec<Action> {
             remove: Vec::new(),
         });
         return out;
+    }
+    // R4, R11, F5.2: the stage's card ended without a result.
+    if let Some((stage, n)) = stuck(&f.roles, &f.cards, has_report(&f.markers)) {
+        let marker = blocked_marker(stage, n);
+        let posted = f.markers.contains(&marker);
+        let card = newest(&f.cards, stage)
+            .map(|c| c.id.as_str())
+            .unwrap_or_default();
+        let comment = Action::Comment {
+            body: format!(
+                "The {stage} card (id {card}) ended without a result, so the factory stopped \
+                 on this issue. Look at the card, then remove the label `{}` to try again.",
+                label("blocked")
+            ),
+            marker,
+        };
+        let block = Action::Labels {
+            add: vec!["blocked"],
+            remove: Vec::new(),
+        };
+        return match (has(&f.roles, "blocked"), posted) {
+            // Held until a collaborator removes `blocked`.
+            (true, true) => Vec::new(),
+            // The label went on but the comment did not (a crash between them).
+            (true, false) => vec![comment],
+            (false, false) => vec![block, comment],
+            // The comment is there and the label is gone: a collaborator asked
+            // for a retry. No live card holds the key, since the newest ended.
+            // (Plan and verify retries come with their own slices.)
+            (false, true) if stage == "spec" => vec![Action::StartCard {
+                issue,
+                stage: "spec",
+                fetch: "main",
+                base: "origin/main",
+            }],
+            (false, true) => Vec::new(),
+        };
     }
     Vec::new()
 }
@@ -252,6 +366,7 @@ mod tests {
     }
     fn card(stage: &str, status: &str, pr: Option<&str>) -> Card {
         Card {
+            id: "c1".into(),
             issue: 7,
             stage: stage.into(),
             status: status.into(),
@@ -298,15 +413,25 @@ mod tests {
     }
 
     #[test]
-    fn f2_1_a_request_on_an_issue_already_in_a_stage_does_nothing() {
-        for other in ["spec", "plan", "building", "verifying", "blocked"] {
+    fn f2_1_a_request_on_an_issue_already_in_a_stage_starts_nothing() {
+        for other in ["spec", "plan", "building", "verifying"] {
             let f = Facts {
                 roles: roles(&["request", other]),
                 request_by_writer: true,
                 ..Default::default()
             };
-            assert_eq!(decide(7, &f), [], "{other}");
+            let got = decide(7, &f);
+            assert!(
+                matches!(got.as_slice(), [Action::Comment { marker, .. }] if marker == "conflict"),
+                "{other}: only R1's comment: {got:?}"
+            );
         }
+        let f = Facts {
+            roles: roles(&["request", "blocked"]),
+            request_by_writer: true,
+            ..Default::default()
+        };
+        assert_eq!(decide(7, &f), []);
     }
 
     // F2.4: a card that holds the key is never started twice.
@@ -385,11 +510,7 @@ mod tests {
             pr_head: Some("abc123".into()),
             ..Default::default()
         };
-        for cards in [
-            vec![card("spec", "in_progress", Some(PR))],
-            vec![card("spec", "completed", None)],
-            vec![],
-        ] {
+        for cards in [vec![card("spec", "in_progress", Some(PR))], vec![]] {
             let f = Facts {
                 cards,
                 ..base.clone()
@@ -414,7 +535,18 @@ mod tests {
             pr_head: Some("abc123".into()),
             ..Default::default()
         };
-        assert_eq!(decide(7, &f), []);
+        let got = decide(7, &f);
+        assert!(
+            !got.iter().any(
+                |a| matches!(a, Action::Labels { add, .. } if add.contains(&"awaiting-approval"))
+            ),
+            "{got:?}"
+        );
+        assert_eq!(
+            got.first(),
+            Some(&blocked_labels()),
+            "F5.2: it is blocked instead"
+        );
     }
 
     #[test]
@@ -496,5 +628,246 @@ Phase: spec: write the spec for the issue and stop at its gate, \
         assert_eq!(latest_labeler(&serde_json::json!({}), "x"), None);
         assert!(can_write("write") && can_write("admin"));
         assert!(!can_write("read") && !can_write("triage") && !can_write(""));
+    }
+
+    fn dead_spec(status: &str, archived: bool, pr: Option<&str>) -> Card {
+        let mut c = card("spec", status, pr);
+        c.archived = archived;
+        c
+    }
+    fn block_marker(stage: &str, n: usize) -> String {
+        format!("blocked-{stage} cards={n}")
+    }
+    fn blocked_labels() -> Action {
+        Action::Labels {
+            add: vec!["blocked"],
+            remove: vec![],
+        }
+    }
+
+    // F5.2 / R4 (and F2.5: a run that ends BLOCKED completes with no PR): one comment, then `blocked`.
+    #[test]
+    fn f5_2_r4_a_finished_spec_card_with_no_pr_blocks_the_issue_with_one_comment() {
+        let f = Facts {
+            roles: roles(&["spec"]),
+            cards: vec![card("spec", "completed", None)],
+            ..Default::default()
+        };
+        let got = decide(7, &f);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0], blocked_labels());
+        match &got[1] {
+            Action::Comment { marker, body } => {
+                assert_eq!(marker, &block_marker("spec", 1));
+                assert!(body.contains("c1"), "links the card: {body}");
+                assert!(
+                    body.contains("tabsh:factory:blocked"),
+                    "says how to retry: {body}"
+                );
+            }
+            other => panic!("second write is the comment, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn f2_5_a_plan_card_that_ends_blocked_blocks_the_issue_the_same_way() {
+        let mut plan = card("plan", "completed", None);
+        plan.id = "p1".into();
+        let f = Facts {
+            roles: roles(&["plan"]),
+            cards: vec![plan],
+            ..Default::default()
+        };
+        let got = decide(7, &f);
+        assert_eq!(got[0], blocked_labels());
+        assert!(
+            matches!(&got[1], Action::Comment { marker, .. } if marker == &block_marker("plan", 1))
+        );
+    }
+
+    #[test]
+    fn f5_2_an_archived_card_blocks_the_issue_too() {
+        for status in ["completed", "in_progress", "needs_input", "backlog"] {
+            let f = Facts {
+                roles: roles(&["spec"]),
+                cards: vec![dead_spec(status, true, None)],
+                ..Default::default()
+            };
+            assert_eq!(decide(7, &f).first(), Some(&blocked_labels()), "{status}");
+        }
+    }
+
+    // F5.2: a card that is working, waiting on the developer, or done with its PR never blocks.
+    #[test]
+    fn f5_1_a_live_card_never_blocks_the_issue() {
+        for status in ["in_progress", "needs_input", "backlog"] {
+            let f = Facts {
+                roles: roles(&["spec"]),
+                cards: vec![card("spec", status, None)],
+                ..Default::default()
+            };
+            assert_eq!(decide(7, &f), [], "{status}");
+        }
+    }
+
+    // F5.2: blocked once means blocked until a collaborator removes the label.
+    #[test]
+    fn f5_2_a_blocked_issue_gets_nothing_new_started_or_posted_again() {
+        let f = Facts {
+            roles: roles(&["spec", "blocked"]),
+            cards: vec![card("spec", "completed", None)],
+            markers: vec![block_marker("spec", 1)],
+            ..Default::default()
+        };
+        assert_eq!(decide(7, &f), []);
+        let req = Facts {
+            roles: roles(&["request", "blocked"]),
+            request_by_writer: true,
+            ..Default::default()
+        };
+        assert_eq!(decide(7, &req), []);
+    }
+
+    // F5.2: a crash between the label and the comment leaves the comment to post, once.
+    #[test]
+    fn f5_2_a_blocked_issue_missing_its_comment_gets_just_the_comment() {
+        let f = Facts {
+            roles: roles(&["spec", "blocked"]),
+            cards: vec![card("spec", "completed", None)],
+            ..Default::default()
+        };
+        let got = decide(7, &f);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(
+            matches!(&got[0], Action::Comment { marker, .. } if marker == &block_marker("spec", 1))
+        );
+    }
+
+    // F5.2: once `blocked` is removed, a new card starts, since no live card holds the key.
+    #[test]
+    fn f5_2_after_blocked_is_removed_a_new_spec_card_starts_from_origin_main() {
+        let f = Facts {
+            roles: roles(&["spec"]),
+            cards: vec![card("spec", "completed", None)],
+            markers: vec![block_marker("spec", 1)],
+            ..Default::default()
+        };
+        assert_eq!(decide(7, &f), [start()]);
+    }
+
+    // F5.2: the retry's card, ended without a result, blocks again, with a comment of its own.
+    #[test]
+    fn f5_2_a_retry_that_also_ends_without_a_result_blocks_again() {
+        let f = Facts {
+            roles: roles(&["spec"]),
+            cards: vec![
+                dead_spec("completed", true, None),
+                card("spec", "completed", None),
+            ],
+            markers: vec![block_marker("spec", 1)],
+            ..Default::default()
+        };
+        let got = decide(7, &f);
+        assert_eq!(got[0], blocked_labels());
+        assert!(
+            matches!(&got[1], Action::Comment { marker, .. } if marker == &block_marker("spec", 2))
+        );
+    }
+
+    // R11: a finished verify card with no report comment blocks, as R4 does.
+    #[test]
+    fn r11_a_finished_verify_card_with_no_report_blocks_the_issue() {
+        let mut verify = card("verify", "completed", None);
+        verify.id = "v1".into();
+        let f = Facts {
+            roles: roles(&["verifying"]),
+            cards: vec![verify.clone()],
+            ..Default::default()
+        };
+        let got = decide(7, &f);
+        assert_eq!(got[0], blocked_labels());
+        assert!(
+            matches!(&got[1], Action::Comment { marker, .. } if marker == &block_marker("verify", 1))
+        );
+        let reported = Facts {
+            markers: vec!["verify-report abc round=1".into()],
+            ..f.clone()
+        };
+        assert_eq!(decide(7, &reported), [], "a report is R10's, not a block");
+        let gated = Facts {
+            roles: roles(&["verifying", "awaiting-approval"]),
+            ..f
+        };
+        assert_eq!(decide(7, &gated), []);
+    }
+
+    // R1: two stage labels, or a request on an issue already in a stage, is a conflict: one comment, no writes else.
+    #[test]
+    fn r1_two_stage_labels_do_nothing_but_comment_once() {
+        for pair in [
+            ["spec", "plan"],
+            ["plan", "building"],
+            ["spec", "verifying"],
+        ] {
+            let f = Facts {
+                roles: roles(&pair),
+                cards: vec![card("spec", "completed", None)],
+                ..Default::default()
+            };
+            let got = decide(7, &f);
+            assert_eq!(got.len(), 1, "{pair:?}: {got:?}");
+            assert!(
+                matches!(&got[0], Action::Comment { marker, .. } if marker == "conflict"),
+                "{got:?}"
+            );
+            let again = Facts {
+                markers: vec!["conflict".into()],
+                ..f
+            };
+            assert_eq!(decide(7, &again), [], "{pair:?}: once");
+        }
+    }
+
+    #[test]
+    fn r1_a_request_on_an_issue_with_a_stage_label_is_a_conflict_not_a_restart() {
+        let f = Facts {
+            roles: roles(&["request", "spec"]),
+            request_by_writer: true,
+            ..Default::default()
+        };
+        let got = decide(7, &f);
+        assert!(
+            matches!(got.as_slice(), [Action::Comment { marker, .. }] if marker == "conflict"),
+            "{got:?}"
+        );
+    }
+
+    // The loop reads comments only when one of these rules could act on them.
+    #[test]
+    fn the_loop_reads_comments_only_where_a_marker_decides_something() {
+        let r = |x: &[&str]| roles(x);
+        assert!(wants_comments(&r(&["spec", "plan"]), &[]), "R1");
+        assert!(wants_comments(&r(&["request", "spec"]), &[]), "R1");
+        assert!(
+            wants_comments(&r(&["spec"]), &[card("spec", "completed", None)]),
+            "R4"
+        );
+        assert!(
+            wants_comments(
+                &r(&["spec", "blocked"]),
+                &[dead_spec("in_progress", true, None)]
+            ),
+            "F5.2"
+        );
+        assert!(
+            wants_comments(&r(&["verifying"]), &[card("verify", "completed", None)]),
+            "R11"
+        );
+        assert!(!wants_comments(
+            &r(&["spec"]),
+            &[card("spec", "in_progress", None)]
+        ));
+        assert!(!wants_comments(&r(&["request"]), &[]));
+        assert!(!wants_comments(&r(&["spec"]), &[]));
     }
 }

@@ -9,9 +9,11 @@ use super::{
     daemon::{Env, request},
 };
 use crate::factory::{
+    lock::Lock,
     poll::{Board, Gh, IssueRef, poll_once},
     rules::{self, Card},
     valid_repo,
+    wait::{next_wait, run_with_timeout},
 };
 use std::{
     path::{Path, PathBuf},
@@ -137,14 +139,34 @@ fn require_labels(l: &dyn Labels) -> Result<(), String> {
 
 // ---- the real thing ----
 
-/// A `gh` call: fixed argv, never a shell string.
+/// Seconds a `gh` call may take. `TABSH_FACTORY_GH_TIMEOUT_SECS` replaces it, for tests.
+const GH_TIMEOUT_SECS: u64 = 30;
+
+/// The folder of the daemon's token file, where the lock lives: `TABSH_DB`'s
+/// folder, else `~/.tabsh` (as `Env::from_process` finds the token).
+fn lock_dir(db: Option<&str>, home: Option<&str>) -> PathBuf {
+    match db {
+        Some(db) => Path::new(db)
+            .parent()
+            .unwrap_or(Path::new("."))
+            .to_path_buf(),
+        None => Path::new(home.unwrap_or(".")).join(".tabsh"),
+    }
+}
+
+/// A `gh` call: fixed argv, never a shell string, and a time limit (F1.5).
 fn gh(args: &[&str]) -> Result<String, String> {
-    let out = Command::new(crate::git::ops::gh_path())
-        .args(args)
+    let limit = std::env::var("TABSH_FACTORY_GH_TIMEOUT_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|s| *s > 0)
+        .unwrap_or(GH_TIMEOUT_SECS);
+    let mut cmd = Command::new(crate::git::ops::gh_path());
+    cmd.args(args)
         .env("GH_PROMPT_DISABLED", "1")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("can't run gh: {e}"))?;
+        .stdin(std::process::Stdio::null());
+    let out = run_with_timeout(cmd, Duration::from_secs(limit))
+        .map_err(|e| format!("gh {}: {e}", args.first().unwrap_or(&"")))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -240,6 +262,11 @@ fn own_bodies(pages: Vec<serde_json::Value>, login: &str) -> Vec<String> {
         .collect()
 }
 
+/// The bodies of `login`'s comments, from the whole `gh api --paginate --slurp` answer.
+fn own_slurped(pages: serde_json::Value, login: &str) -> Vec<String> {
+    own_bodies(pages.as_array().cloned().unwrap_or_default(), login)
+}
+
 /// A GitHub login as `gh` reports it: letters, digits, hyphens, and a bot's `[bot]`.
 fn plain_login(login: &str) -> bool {
     let name = login.strip_suffix("[bot]").unwrap_or(login);
@@ -303,7 +330,7 @@ impl Gh for RealGh<'_> {
         let pages = json(&gh(&["api", &path, "--paginate", "--slurp"])?)?;
         // Only the loop's own comments are its markers: anyone can comment.
         let me = gh(&["api", "user", "--jq", ".login"])?;
-        Ok(own_bodies(vec![pages], me.trim()))
+        Ok(own_slurped(pages, me.trim()))
     }
     fn pr_head(&self, url: &str) -> Result<String, String> {
         let out = gh(&[
@@ -355,6 +382,7 @@ impl Board for RealBoard<'_> {
             .filter(|c| c["parent"].is_null() && c["factory_repo"] == self.repo)
             .filter_map(|c| {
                 Some(Card {
+                    id: c["id"].as_str()?.to_owned(),
                     issue: c["factory_issue"].as_i64()?,
                     stage: c["factory_stage"].as_str()?.to_owned(),
                     status: c["status"].as_str()?.to_owned(),
@@ -468,18 +496,38 @@ pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
         .and_then(|s| s.parse().ok())
         .filter(|s| *s > 0)
         .unwrap_or(POLL_SECS);
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let dir = lock_dir(var("TABSH_DB").as_deref(), var("HOME").as_deref());
+    let _ = std::fs::create_dir_all(&dir);
+    // Held until the process ends: a second factory for this repo is refused (F1.4).
+    let _lock = match Lock::take(&dir, &repo) {
+        Ok(lock) => lock,
+        Err(e) => {
+            eprintln!("tabsh factory: {e}");
+            return 1;
+        }
+    };
     println!("{}", banner(&repo, secs));
     let board = RealBoard {
         repo: &repo,
         env,
         here,
     };
+    // A failed poll changes nothing and says so in one line; the wait doubles
+    // for each one in a row and resets after a good poll (F1.5).
+    let mut failures = 0;
     loop {
         match poll_once(&api, &board) {
-            Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
-            Err(e) => println!("poll failed: {e}"),
+            Ok(lines) => {
+                lines.iter().for_each(|l| println!("{l}"));
+                failures = 0;
+            }
+            Err(e) => {
+                println!("poll failed: {e}");
+                failures += 1;
+            }
         }
-        std::thread::sleep(Duration::from_secs(secs));
+        std::thread::sleep(Duration::from_secs(next_wait(secs, failures)));
     }
 }
 
@@ -588,6 +636,16 @@ mod tests {
         );
     }
 
+    // F1.4: the lock sits beside the token file.
+    #[test]
+    fn f1_4_the_lock_folder_is_the_token_folder() {
+        assert_eq!(
+            lock_dir(Some("/x/y/state.db"), Some("/h")),
+            Path::new("/x/y")
+        );
+        assert_eq!(lock_dir(None, Some("/h")), Path::new("/h/.tabsh"));
+    }
+
     #[test]
     fn the_repo_is_the_last_two_segments_of_the_origin_url() {
         for (url, want) in [
@@ -665,6 +723,19 @@ mod tests {
         assert_eq!(
             own_bodies(vec![comments], "me"),
             ["<!-- tabsh-factory:awaiting sha=y -->", "plain"]
+        );
+    }
+
+    // What `gh api --paginate --slurp` really answers is a list of pages, each a list of comments.
+    #[test]
+    fn markers_are_found_in_the_pages_gh_slurps() {
+        let pages = serde_json::json!([
+            [{"body": "<!-- tabsh-factory:a -->", "user": {"login": "me"}}],
+            [{"body": "<!-- tabsh-factory:b -->", "user": {"login": "me"}}, {"body": "x", "user": {"login": "you"}}],
+        ]);
+        assert_eq!(
+            own_slurped(pages, "me"),
+            ["<!-- tabsh-factory:a -->", "<!-- tabsh-factory:b -->"]
         );
     }
 

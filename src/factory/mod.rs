@@ -3,8 +3,10 @@
 //! (its keys) and which cards a page may see (its scope). The loop itself is
 //! `cli/factory.rs`; its pure rules are in `rules.rs`.
 
+pub(crate) mod lock;
 pub(crate) mod poll;
 pub(crate) mod rules;
+pub(crate) mod wait;
 
 /// The stages a factory card can serve, in order.
 pub(crate) const STAGES: [&str; 5] = ["spec", "plan", "track", "build", "verify"];
