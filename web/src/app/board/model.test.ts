@@ -12,7 +12,6 @@ import {
   folderName,
   foldersOf,
   group,
-  inManualScope,
   inScope,
   prMark,
   projectInitials,
@@ -336,15 +335,15 @@ test('F1.7: a folded group hides its cards: any heading in the list, only Focus 
   assert.deepEqual([...foldedStatuses('list', [])], []);
 });
 
-test('F10.5: the board ignores an event of the factory scope, whatever it is about', () => {
-  assert.equal(inManualScope({ scope: 'factory' }), false);
-  assert.equal(inManualScope({ scope: 'manual' }), true);
+test('F10.5: the board page ignores an event of the factory scope, whatever it is about', () => {
+  assert.equal(inScope({ scope: 'factory' }, 'manual'), false);
+  assert.equal(inScope({ scope: 'manual' }, 'manual'), true);
   // A resync is for every page; an older daemon sends no scope at all.
-  assert.equal(inManualScope({ scope: 'all' }), true);
-  assert.equal(inManualScope({}), true);
+  assert.equal(inScope({ scope: 'all' }, 'manual'), true);
+  assert.equal(inScope({}, 'manual'), true);
 });
 
-test('F10.4: in manual mode a factory event is ignored, in factory mode a manual one is', () => {
+test('F10.4, F14.3: the board page ignores a factory event, the Factory page a manual one', () => {
   assert.equal(inScope({ scope: 'factory' }, 'manual'), false);
   assert.equal(inScope({ scope: 'manual' }, 'factory'), false);
   assert.equal(inScope({ scope: 'factory' }, 'factory'), true);

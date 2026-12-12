@@ -1,8 +1,8 @@
 # Factory: a local AI-SDLC loop on the board
 
-- Status: approved (2026-12-12) by Blaise Tiong; F11 (agent providers) added after approval at their request, 2026-12-12, and applies to F1.1 as F11.5. F12 (New request) and F13 (the sidebar) added 2026-12-12 at the developer's request, design approved by them, no separate spec gate; F6.4 now names New request as the view's second write. Original approval: with open questions 1 to 3 answered as recommended (second fresh-eyes review: 12 findings, resolved; the gates, verify, Approve, multi-repo and scope sections have had one review each)
+- Status: approved (2026-12-12) by Blaise Tiong; F11 (agent providers) added after approval at their request, 2026-12-12, and applies to F1.1 as F11.5. F12 (New request) and F13 (the sidebar) added 2026-12-12 at the developer's request, design approved by them, no separate spec gate; F6.4 now names New request as the view's second write. F14 (the Factory as a page of its own, at `/app/factory/`) added 2026-12-12 at the developer's request, design approved by them, no separate spec gate; it rewords F6.1, F10, F10.3 and F10.4 and Approach item 3, which spoke of a Factory mode and a toggle. Original approval: with open questions 1 to 3 answered as recommended (second fresh-eyes review: 12 findings, resolved; the gates, verify, Approve, multi-repo and scope sections have had one review each)
 - Tracker: #425
-- Areas: `src/cli/` (new `factory.rs`; `cards.rs` gains `--worktree` and the factory flags), `src/sessions/` (two nullable columns, `NewSession`, `SessionInfo`), `src/factory/` (NEW: snapshot, approve and request routes), `src/state.rs` (merge the routes), `web/src/app/factory/` (NEW: the view; opens a card's file pane through `files/` and `panel/`, adding no renderer), `docs/architecture.md`
+- Areas: `src/cli/` (new `factory.rs`; `cards.rs` gains `--worktree` and the factory flags), `src/sessions/` (two nullable columns, `NewSession`, `SessionInfo`), `src/factory/` (NEW: snapshot, approve and request routes), `src/state.rs` (merge the routes), `web/src/app/factory/` (NEW: the view; opens a card's file pane through `files/` and `panel/`, adding no renderer), `web/src/pages/app/factory.astro` and `src/web/` (the Factory page, F14), `docs/architecture.md`
 - Cost: unknown · model Sonnet 5.5 · review 1 fresh-eyes pass (12 findings, resolved below) · generated 2026-12-12
 
 ## Problem
@@ -133,9 +133,9 @@ A card is **live** when it is not archived and not Completed. A card for key (is
 - F5.2: Given a stage card is Completed with no PR (R4), or is archived or its shell exited while live, then the issue gets `blocked` and one comment (marker `blocked-<stage>`) linking the card. Nothing new starts for it until a collaborator removes `blocked`; then a new card starts only if no live card holds the key.
 
 ### F6: The factory view
-`developer opens Factory → sees every feature at its stage`
+`developer opens the Factory page → sees every feature at its stage`
 
-- F6.1: Given a snapshot, when the developer opens the Factory view (palette, or the toggle beside the board), then each open feature issue is one lane of the canvas, its stages as nodes and a rail on the left lists what needs the developer first. The lane carries: title, stage (`request`, `spec`, `spec gate`, `plan`, `plan gate`; the later stages are F6.5 and F6.6; the gates are stops of their own, shown as such), what it waits on (`you` for `awaiting-approval` or a Needs input card, `a card`, `a slice`, `blocked`), and its cards (those whose `factory_issue` is the feature or one of its slices), each opening its card.
+- F6.1: Given a snapshot, when the developer opens the Factory page (`/app/factory/`, F14: the board's Factory link, or the palette), then each open feature issue is one lane of the canvas, its stages as nodes and a rail on the left lists what needs the developer first. The lane carries: title, stage (`request`, `spec`, `spec gate`, `plan`, `plan gate`; the later stages are F6.5 and F6.6; the gates are stops of their own, shown as such), what it waits on (`you` for `awaiting-approval` or a Needs input card, `a card`, `a slice`, `blocked`), and its cards (those whose `factory_issue` is the feature or one of its slices), each opening its card.
 - F6.2: A `building` row shows slice counts (`merged / in review / building / ready / waiting / blocked`) and links each PR that matches `https://<host>/<owner>/<repo>/pull/<digits>`.
 - F6.3: The view shows `last polled <time>`; with no snapshot it says no factory has run; a snapshot older than 3 intervals is marked stale.
 - F6.4: The view starts and stops nothing; its writes are Approve (F8) and New request (F12, from slice 11). Factory cards do not appear on the ordinary board (F10).
@@ -151,15 +151,15 @@ A card is **live** when it is not archived and not Completed. A card for key (is
 - F9.4: Read, Approve and the card chips act on (repo, issue). An issue number is never used alone.
 - F9.5: One factory watching a repo that another already locks exits as F1.4 says; two factories on two repos never block each other.
 
-### F10: Factory sessions stay out of manual mode
-`developer works on the board → sees none of the factory's cards, sounds or counts; opens Factory → sees only the factory's`
+### F10: Factory sessions stay off the board page
+`developer works on the board → sees none of the factory's cards, sounds or counts; opens the Factory page → sees only the factory's`
 
-A card is a **factory card** when `factory_repo` is set. Manual mode is the board in any layout (columns, list, Focus), the palette, tabs, notifications and the CLI's default list.
+A card is a **factory card** when `factory_repo` is set. The board page (`/app/`) is the board in any layout (columns, list, Focus), its palette, tabs and notifications; with the CLI's default list, it is manual scope. The Factory page (`/app/factory/`, F14) is factory scope.
 
 - F10.1: Given factory cards exist, when the developer uses the board in any layout, Focus or the card tabs, then no factory card is shown, counted in a column or group header, or reachable by next/previous card keys; manual cards keep their positions.
 - F10.2: The Factory view shows only factory cards. A manual card never appears in it.
-- F10.3: The palette's Sessions group and search, in manual mode, omit factory cards; in Factory mode they list only factory cards.
-- F10.4: A factory card's status changes, bells, unread marks and chimes do not notify, sound or badge in manual mode, and do not change its tab title or the window title. The one allowed crossing is a count: the toggle beside the board shows `Factory (n)`, n being the gates and cards waiting on the developer, so a gate is not missed. It lists no card.
+- F10.3: The palette's Sessions group and search, on the board page, omit factory cards; on the Factory page they list only factory cards.
+- F10.4: A factory card's status changes, bells, unread marks and chimes do not notify, sound or badge on the board page, and do not change its tab title or the window title. The one allowed crossing is a count: the board page's Factory link (F14.2) shows `Factory (n)`, n being the gates and cards waiting on the developer, so a gate is not missed. It lists no card.
 - F10.5: The scope is a visibility filter, not a security boundary: any token holder can ask for any scope. `GET /api/sessions` answers manual cards by default; `?scope=factory` answers factory cards (with `prs`, status, the `factory_*` fields and cwd) and `?scope=all` both. `/api/board/events` carries a `scope` on every event and a page ignores events of the other scope, including `{"created": card}` (so the exact-shape assertion at `src/sessions/mod.rs:1307` changes). `tabsh list` lists manual cards by default and takes `--factory` or `--all`. Routes that name a card by id (its terminal, status, files, PRs) work for any card, so the Factory view can use them. The loop reads `?scope=factory`.
 - F10.6: A factory card never moves the order of manual cards: it is left out of `PUT /api/sessions/order` and of the "end of its new column" move a hook's status change makes.
 - F10.7: `tabsh new` sends its caller's card id (`TABSH_SESSION_ID`) as `origin`; when that card is a factory card, the new card is a factory card too, with that card's `factory_repo` and no issue or stage. It shows in the inspector under "other cards", is not counted against the build limit and is not a key for any rule. The caller's id is not authenticated, which is acceptable because it only decides where a card is shown.
@@ -214,13 +214,24 @@ A card is a **factory card** when `factory_repo` is set. Manual mode is the boar
 - F13.5: Given a window under 800 px wide, the sidebar folds away behind a Sidebar toggle in the view's header; the toggle shows and hides it. At 800 px and wider the sidebar is always shown and the toggle is not.
 - F13.6: Nothing in the sidebar or the form starts or moves a card or puts one on the manual board (F6.4, F10.1): New request writes one issue on GitHub, and the loop decides the rest.
 
+### F14: The Factory is a page of its own
+`developer clicks Factory in the board's header → sees the Factory page at /app/factory/; clicks Board → back on the board`
+
+The Factory was a mode of the board page (a toggle switched the page's list between manual and factory cards). It is now its own page, so there is one way in and the board page never holds a factory card.
+
+- F14.1: Given the daemon is running, when the developer loads `/app/factory/` with the pairing link's token (or a token the browser already holds for that daemon), then the daemon serves the Factory page: a second embedded page with its own HTML, sharing the board page's bundle, behind the same guard, CSP, `no-referrer` header and token flow as `/app/`. `/app/factory` redirects to `/app/factory/`. Without a token it shows the board's pairing gate. The installed app's offline copy keeps each page's own shell.
+- F14.2: The board page's header has a `Factory` link to `/app/factory/` (with F10.4's count), and the Factory page's header a `Board` link to `/app/`, each opening in the same tab. Neither link carries the token, except that a page which keeps it in its address (another device) keeps it in the link's fragment; a `?daemon=` override is kept.
+- F14.3: The board page has no Factory mode: no toggle, and it never lists, shows or counts a factory card (it asks `GET /api/sessions` for manual cards only and ignores factory events). The Factory page lists only factory cards (`?scope=factory`) and ignores manual events.
+- F14.4: On the board page the palette has an `Open Factory` row that goes to `/app/factory/`; on the Factory page a `Back to the board` row that goes to `/app/`.
+- F14.5: The Factory page keeps everything the view had (the sidebar with New request and the factories list, lanes, gates with Read and Approve, slices, the countdown, cards opening in the drawer with their terminal and file pane), from the same code, and a hard reload keeps the developer on it.
+
 ## Approach
 
 **Chosen.** Four parts in the one binary.
 
 1. **Cards know their feature.** `sessions` gets `factory_repo TEXT` (`owner/name`), `factory_issue INTEGER` and `factory_stage TEXT` (`spec|plan|track|build|verify`). An issue number alone is ambiguous across repos, so a card is matched to its feature by (`factory_repo`, `factory_issue`), added by the `pragma_table_info` migration style used before; both in `SessionInfo`, `NewSession`, `tabsh list --json`. `tabsh new` gains `--worktree`, `--factory-repo <owner/name>`, `--factory-issue <n>`, `--factory-stage <s>`. Hooks, archiving, the board are untouched.
 2. **The loop, `tabsh factory`.** A long-running subcommand next to `status/new/list/pr`, its own process, applying the rule tables above. It runs `gh` itself (fixed argv, never a shell string; `gh_path()` becomes callable from `cli/`) and starts agents only through `POST /api/sessions` plus the status move `tabsh new` already makes. It decides nothing about what to build.
-3. **A view of its own.** Factory mode is a top-level view of the web app, reached from the palette and a toggle beside the board, with its own layout: a rail of what needs you, a canvas with one lane per feature (its stages as nodes, its slices fanned out), and an inspector for the selected node (the document, the card's terminal, changes, timeline, Approve). It is not a board layout and shares none of the board's rows or columns. It reuses tabsh's mechanisms underneath: the daemon and its guard, cards and worktrees, the card drawer and terminal, the file pane's Markdown view, the palette. Its code is the `web/src/app/factory/` folder and may import `sessions`, `panel`, `files` and `palette` helpers, as `board` does; `docs/architecture.md`'s import order gets that line. Mockup: `2026-12-12-factory-mockup-v2.html`.
+3. **A page of its own.** The Factory is a second page of the web app, `/app/factory/` (F14), reached from the board page's header link and the palette, with its own layout: a rail of what needs you, a canvas with one lane per feature (its stages as nodes, its slices fanned out), and an inspector for the selected node (the document, the card's terminal, changes, timeline, Approve). It is not a board layout and shares none of the board's rows or columns. It reuses tabsh's mechanisms underneath: the daemon and its guard, cards and worktrees, the card drawer and terminal, the file pane's Markdown view, the palette. Its code is the `web/src/app/factory/` folder and may import `sessions`, `panel`, `files` and `palette` helpers, as `board` does; `docs/architecture.md`'s import order gets that line. Mockup: `2026-12-12-factory-mockup-v2.html`.
 4. **A snapshot for the view.** After each poll the loop `PUT`s the snapshot to `/api/factory/snapshot` (behind the guard, in `AppState`, in memory); `GET /api/factory` returns it. The daemon runs no `gh` for it.
 
 ```rust
@@ -287,4 +298,4 @@ Not decided, so not in v1: a `tabsh factory request` helper command (the view's 
 
 ## Release notes
 
-`tabsh factory` watches a GitHub repo for issues labelled as feature requests and runs each stage of the work (spec, plan and build) as a tabsh card in its own worktree. A new Factory view shows every feature and what it is waiting on, with a sidebar of the running factories and a New request button that files the request issue for you. You approve each gate in tabsh, beside the document, or on GitHub; nothing merges by itself.
+`tabsh factory` watches a GitHub repo for issues labelled as feature requests and runs each stage of the work (spec, plan and build) as a tabsh card in its own worktree. A new Factory page (`/app/factory/`, linked from the board's header) shows every feature and what it is waiting on, with a sidebar of the running factories and a New request button that files the request issue for you. You approve each gate in tabsh, beside the document, or on GitHub; nothing merges by itself.

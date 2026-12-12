@@ -10,7 +10,7 @@
 import { boardEventsUrl } from '../daemon/client.ts';
 import { type ActivityKind, activityEffect } from '../sessions/activity.ts';
 import { ring } from '../sessions/bell.ts';
-import { type CardPr, findTerm, isOnScreen, mode, type SessionInfo, store, sync } from '../sessions/store.ts';
+import { type CardPr, findTerm, isOnScreen, SCOPE, type SessionInfo, store, sync } from '../sessions/store.ts';
 import { orderTabs, setName } from '../sessions/tabs.ts';
 import { openSession, parkedMs } from '../sessions/terminal.tsx';
 import { asStatus, dropOrder, inScope, prsOf } from './model.ts';
@@ -48,9 +48,9 @@ interface BoardEvent {
   resync?: boolean;
 }
 
-// Every event carries a `scope`: the factory's cards are not the board's, so
-// this page, which shows the board, ignores their events. An older daemon
-// sends none.
+// Every event carries a `scope`: this page ignores the events of the cards it
+// does not list (the board page the factory's, the Factory page the manual
+// ones, F14.3). An older daemon sends none.
 interface Scoped {
   scope?: 'manual' | 'factory' | 'all';
 }
@@ -60,7 +60,7 @@ export function initBoardEvents(): void {
   ws.onopen = () => void sync().catch(() => {});
   ws.onmessage = (e) => {
     const ev = JSON.parse(e.data) as (BoardEvent | ActivityEvent | CreatedEvent | PrEvent) & Scoped;
-    if (!inScope(ev, mode())) return;
+    if (!inScope(ev, SCOPE)) return;
     if ('activity' in ev) return onActivity(ev);
     // Added, not re-read: a sync would undo the order a page just gave a
     // card it made itself. openSession keeps one per id, so the page that

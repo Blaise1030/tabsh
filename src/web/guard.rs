@@ -138,12 +138,15 @@ fn admits_without_origin(method: &Method, path: &str, credential: Option<&Creden
     is_page(method, path) || credential.is_some()
 }
 
-/// The page and its assets, which another device loads before it has a
-/// token: read-only, and `/` and `/open` never carry the token.
+/// The pages (the board's and the Factory's, F14) and their assets, which
+/// another device loads before it has a token: read-only, and `/` and `/open`
+/// never carry the token.
 fn is_page(method: &Method, path: &str) -> bool {
     (method == Method::GET || method == Method::HEAD)
-        && (matches!(path, "/" | "/open" | "/app" | "/app/")
-            || path.starts_with("/sounds/")
+        && (matches!(
+            path,
+            "/" | "/open" | "/app" | "/app/" | "/app/factory" | "/app/factory/"
+        ) || path.starts_with("/sounds/")
             || is_public_asset(method, path))
 }
 
@@ -567,8 +570,16 @@ mod tests {
                 "{path}"
             );
         }
-        // Only the page and its assets pass before pairing.
-        for path in ["/", "/open", "/app", "/app/", "/_astro/a.js"] {
+        // Only the pages and their assets pass before pairing.
+        for path in [
+            "/",
+            "/open",
+            "/app",
+            "/app/",
+            "/app/factory",
+            "/app/factory/",
+            "/_astro/a.js",
+        ] {
             assert!(admits_without_origin(&Method::GET, path, None), "{path}");
             assert!(!admits_without_origin(&Method::POST, path, None), "{path}");
         }
@@ -597,11 +608,14 @@ mod tests {
                 "{m} {p} with token"
             );
         }
-        // The page itself still loads before pairing.
-        assert_eq!(
-            send(&st, Method::GET, "/app/", LOOPBACK, None, None).await,
-            StatusCode::OK
-        );
+        // The pages themselves still load before pairing: the board's and the Factory's (F14.1).
+        for page in ["/app/", "/app/factory/"] {
+            assert_eq!(
+                send(&st, Method::GET, page, LOOPBACK, None, None).await,
+                StatusCode::OK,
+                "{page}"
+            );
+        }
     }
 
     #[test]
@@ -611,6 +625,8 @@ mod tests {
             "/open",
             "/app",
             "/app/",
+            "/app/factory",
+            "/app/factory/",
             "/_astro/a.js",
             "/sounds/a/b.mp3",
         ] {
@@ -620,6 +636,8 @@ mod tests {
         }
         for path in [
             "/app/x",
+            "/app/factory/x",
+            "/app/factoryx",
             "/apps",
             "/open/x",
             "/_astro/x/y",

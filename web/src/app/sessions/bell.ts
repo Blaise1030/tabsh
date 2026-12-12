@@ -57,10 +57,14 @@ export function clearBell(s: Session | null): void {
   updateBadge();
 }
 
+// The page's own title (`tabsh` on the board, `Factory · tabsh` on the Factory
+// page), shown while no card is open.
+const PAGE_TITLE = document.title || 'tabsh';
+
 export function updateBadge(): void {
   const ringing = store.sessions.filter((x) => x.bell()).length;
   favicon().href = ringing ? FAVICON_BELL : FAVICON;
-  const name = store.active?.name() ?? 'tabsh';
+  const name = store.active?.name() ?? PAGE_TITLE;
   document.title = ringing ? `🔔 ${name}` : name;
 }
 

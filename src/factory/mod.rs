@@ -52,8 +52,8 @@ pub(crate) fn check_keys(
     Ok(())
 }
 
-/// Which cards a list or an event stream is about. Manual mode is the
-/// board; factory mode is the Factory view. A visibility filter, not a
+/// Which cards a list or an event stream is about. Manual is the board
+/// page's; factory is the Factory page's (F14). A visibility filter, not a
 /// security boundary: any token holder may ask for any scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scope {

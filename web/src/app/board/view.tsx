@@ -8,6 +8,7 @@ import { createEffect, createMemo, For, flush, onCleanup, Show, untrack } from '
 import { DOCS_URL } from '../../site.ts';
 import { focusAgentSurface } from '../chat/deliver.ts';
 import { api } from '../daemon/client.ts';
+import { PAGE } from '../daemon/page.ts';
 import { Button } from '../kit/button.tsx';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../kit/collapsible.tsx';
 import { HoverCardTrigger } from '../kit/hover-card.tsx';
@@ -1197,9 +1198,10 @@ const PHONE_FIX = { view: 'board', drawer: true } as const;
 
 // Once the router has started, and on a turn into phone size, open the active
 // terminal's drawer. A board the person closed by hand is left alone after
-// startup.
+// startup. The Factory page (F14) opens on its lanes: a factory card opens
+// only when the developer picks one.
 export function openTerminalOnPhone(): void {
-  if (!phone.matches) return;
+  if (PAGE !== 'board' || !phone.matches) return;
   if (here().view === 'terms' || (!here().drawer && store.active)) go(PHONE_FIX, 'replace');
 }
 
@@ -1242,7 +1244,7 @@ export function initBoard(): void {
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!matchesKey(e, current.saved.keyToggleBoard) || modalOpen()) return;
+      if (PAGE !== 'board' || !matchesKey(e, current.saved.keyToggleBoard) || modalOpen()) return;
       e.preventDefault();
       e.stopPropagation(); // capture phase: keep it away from the terminal
       cycleBoard();
@@ -1252,7 +1254,7 @@ export function initBoard(): void {
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!matchesKey(e, current.saved.keyNewCard) || modalOpen()) return;
+      if (PAGE !== 'board' || !matchesKey(e, current.saved.keyNewCard) || modalOpen()) return;
       e.preventDefault();
       e.stopPropagation(); // capture phase: keep it away from the terminal
       newCard('backlog');

@@ -105,12 +105,9 @@ export function projectInitials(name: string): string {
   return two.toUpperCase();
 }
 
-/** Whether an event is about the cards this page lists in `mode` (an older daemon sends no scope). */
-export const inScope = (ev: { scope?: string }, mode: 'manual' | 'factory'): boolean =>
-  ev.scope === undefined || ev.scope === 'all' || ev.scope === mode;
-
-/** Whether a board event is for this page: the board is manual mode, so an event of the factory's scope is not. */
-export const inManualScope = (ev: { scope?: string }): boolean => ev.scope !== 'factory';
+/** Whether an event is about the cards this page lists, `scope` being the page's (an older daemon sends no scope). */
+export const inScope = (ev: { scope?: string }, scope: 'manual' | 'factory'): boolean =>
+  ev.scope === undefined || ev.scope === 'all' || ev.scope === scope;
 
 export const asStatus = (v: unknown): Status => (STATUSES.includes(v as Status) ? (v as Status) : 'backlog');
 

@@ -4,12 +4,14 @@
 import type { JSX } from '@solidjs/web';
 import { gateMode, pairWith } from '../daemon/client.ts';
 import { DAEMON } from '../daemon/config.ts';
+import { PAGE } from '../daemon/page.ts';
 import { localAppUrl } from '../daemon/parse.ts';
 import { getToken } from '../daemon/token.ts';
 import { Button, buttonVariants } from '../kit/button.tsx';
 import { Input } from '../kit/input.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { cn } from '../kit/utils.ts';
+import { PAGE_PATHS } from '../nav/page.ts';
 
 // The message over the terminals when there are none, and the gate's box.
 export const EMPTY = 'absolute inset-0 grid place-content-center gap-3 text-center text-muted-foreground';
@@ -63,7 +65,7 @@ export function Gate(): JSX.Element {
         </p>
         <Command />
         <p>
-          <a class={buttonVariants()} id="open-local" href={localAppUrl(DAEMON, getToken())}>
+          <a class={buttonVariants()} id="open-local" href={localAppUrl(DAEMON, getToken(), PAGE_PATHS[PAGE])}>
             Open tabsh
           </a>
         </p>
