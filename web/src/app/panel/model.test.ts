@@ -5,6 +5,7 @@ import {
   allOpen,
   BACK_LABEL,
   BRANCH_LIST,
+  canMerge,
   changeFile,
   changeNote,
   createRegistry,
@@ -23,6 +24,9 @@ import {
   isWorktree,
   itemKey,
   menuEntries,
+  mergeNotice,
+  mergePath,
+  mergeStep,
   NO_PRS_HINT,
   openLabel,
   panelItems,
@@ -582,4 +586,37 @@ test('the list is all open only when every file is; the button then collapses, e
   assert.equal(allOpen([]), false);
   assert.equal(toggleAllLabel(true), 'Collapse all files');
   assert.equal(toggleAllLabel(false), 'Expand all files');
+});
+
+test('#446: only an open PR can be merged, and the button and path are named for it', () => {
+  assert.equal(canMerge({ state: 'open' }), true);
+  assert.equal(canMerge({ state: 'merged' }), false);
+  assert.equal(canMerge({ state: 'closed' }), false);
+  assert.equal(
+    mergePath('c1', 'https://github.com/o/r/pull/7'),
+    '/c1/prs/merge?url=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F7',
+  );
+});
+
+test('#446: a merge that leaves the PR open says so; a merged or detached one says nothing', () => {
+  const pr = (n: number, state: 'open' | 'merged' | 'closed') =>
+    ({ url: `https://github.com/o/r/pull/${n}`, number: n, title: '', head: '', state }) as const;
+  const url = 'https://github.com/o/r/pull/7';
+  assert.equal(mergeNotice([pr(7, 'merged')], url), null);
+  assert.equal(mergeNotice([pr(8, 'open')], url), null, 'detached meanwhile');
+  assert.match(mergeNotice([pr(7, 'open')], url) ?? '', /^#7: /);
+  assert.match(mergeNotice([pr(7, 'open')], url) ?? '', /GitHub hasn't reported it merged/);
+});
+
+test('#446: Merge asks first: the first click arms it as "Confirm ?", the second merges', () => {
+  assert.deepEqual(mergeStep(false, { number: 7 }), {
+    text: 'Merge',
+    label: 'Merge pull request #7',
+    click: 'arm',
+  });
+  assert.deepEqual(mergeStep(true, { number: 7 }), {
+    text: 'Confirm ?',
+    label: 'Confirm merging pull request #7',
+    click: 'merge',
+  });
 });

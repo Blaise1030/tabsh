@@ -22,7 +22,8 @@ const card = (page: Page, name: string) => page.locator('#board .board-card').fi
 
 // A `gh` logged in to github.com only, that views PR_URL (typed with or without
 // a trailing `/`) as a PR titled "Fix it" from `fix/it`, open until a test writes
-// another state (`MERGED`, `CLOSED`) to `<dir>/state`; PR_URL_2 as a merged PR
+// another state (`MERGED`, `CLOSED`) to `<dir>/state` (`pr merge` writes `MERGED`, or
+// fails "not mergeable" while `<dir>/refuse` exists); PR_URL_2 as a merged PR
 // with no title, PR_URL_3 as a closed one; and fails like gh for anything else.
 function fakeGh(dir: string): string {
   const gh = path.join(dir, 'fake-gh');
@@ -35,6 +36,11 @@ if [ "$1" = auth ] && [ "$2" = status ]; then
   [ "$last" = github.com ] && exit 0
   echo "not logged in to $last" >&2
   exit 1
+fi
+if [ "$1" = pr ] && [ "$2" = merge ] && [ "$last" = '${PR_URL}' ]; then
+  if [ -f '${path.join(dir, 'refuse')}' ]; then echo 'Pull request is not mergeable' >&2; exit 1; fi
+  echo MERGED > '${stateFile}'
+  exit 0
 fi
 if [ "$1" = pr ] && [ "$2" = view ] && { [ "$last" = '${PR_URL}' ] || [ "$last" = '${PR_URL}/' ]; }; then
   state=OPEN
@@ -511,6 +517,69 @@ const LIGHT_TEXT: Record<PrState, Rgb> = {
 // #381 F1, F2: in the built-in dark themes and Nord, every badge's text reads at
 // 4.5:1 or more on the background it is drawn on; in a light theme too, and in
 // the colour it had before.
+test("an open PR's Merge button asks to confirm, then merges it, shows gh's refusal, and is gone once merged (#446)", async ({ page }) => {
+  test.setTimeout(60_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-plain-')));
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGh(ghDir) } });
+  try {
+    await setOnboarded(page, daemon, true);
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+      data: { name: 'Card that merges a PR', cwd: folder },
+    });
+    expect(made.status()).toBe(200);
+    const { id } = (await made.json()) as { id: string };
+    const added = await runCli(daemon, ['pr', 'add', PR_URL], id);
+    expect(added.code, added.stderr).toBe(0);
+    await openApp(page, daemon);
+    await boardAlone(page);
+    const target = card(page, 'Card that merges a PR');
+    await target.click();
+    await openInPanel(page, 'Pull requests');
+    const body = page.locator('#pr');
+    const merge = body.locator('.pr-merge');
+    await expect(merge).toHaveText('Merge');
+    // It sits on the title's row, as a text button.
+    const title = await boxOf(body.locator('.pr-title'));
+    const button = await boxOf(merge);
+    expect(button.y, 'Merge on the title row').toBeLessThan(bottom(title));
+    expect(bottom(button), 'Merge on the title row').toBeGreaterThan(title.y);
+
+    // The first click only asks: the button reads "Confirm ?" and gh is not asked to merge.
+    writeFileSync(path.join(ghDir, 'refuse'), '');
+    await merge.click();
+    await expect(merge).toHaveText('Confirm ?');
+    await expect(body.locator('.pr-merge-error')).toHaveCount(0);
+
+    // Leaving the button disarms it: a later click asks again rather than merging.
+    await body.locator('.pr-branch, .pr-title').first().click();
+    await expect(merge).toHaveText('Merge');
+    await expect(body.locator('.pr-merge-error')).toHaveCount(0);
+
+    // Confirmed while gh refuses: its message shows and the PR stays open, Merge still there.
+    await merge.click();
+    await merge.click();
+    await expect(body.locator('.pr-merge-error')).toContainText('#7: Pull request is not mergeable');
+    await expect(merge).toHaveText('Merge');
+    await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'open');
+
+    // Confirmed once gh agrees: the row and the board badge turn merged, and Merge goes.
+    rmSync(path.join(ghDir, 'refuse'));
+    await merge.click();
+    await merge.click();
+    await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'merged');
+    await expect(merge).toHaveCount(0);
+    await expect(body.locator('.pr-merge-error')).toHaveCount(0);
+    // The fake gh writes MERGED only when `pr merge -- <url>` ran for the held URL.
+    expect(readFileSync(path.join(ghDir, 'state'), 'utf8').trim()).toBe('MERGED');
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test('PR badges read at 4.5:1 in dark and light themes, on the card and in the Pull requests tab', async ({ page }) => {
   test.setTimeout(180_000);
   const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
@@ -1249,8 +1318,14 @@ async function expectTwoLines(
     expect(bottom(link), `${where}: GitHub on the title's first line`).toBeGreaterThan(first.y);
   }
   const chevron = row.locator('.pr-chevron');
-  // The row draws no icon but GitHub's, the trash's and, when it has one, the chevron.
+  // The row draws no icon but GitHub's, the trash's and, when it has one, the chevron. An open
+  // PR's Merge (#446) is a text button on the title's line, before the link.
   await expect(row.locator('svg'), `${where}: icons`).toHaveCount(opts.chevron ? 3 : 2);
+  for (const merge of await row.locator('.pr-merge').all()) {
+    const m = await boxOf(merge);
+    expect(m.x + m.width, `${where}: Merge before GitHub`).toBeLessThanOrEqual(link.x);
+    expect(Math.abs(mid(m) - mid(link)), `${where}: Merge on the buttons' line`).toBeLessThan(2);
+  }
   if (opts.chevron) {
     const c = await boxOf(chevron);
     expect(c.x, `${where}: chevron after Detach`).toBeGreaterThanOrEqual(right(trash));
@@ -1346,7 +1421,7 @@ test('a PR row: state and number on line 1, the title with GitHub and Detach bes
     }
     // C4: #8's line 2 holds only the two buttons (and the chevron): no text but line 1's.
     await expect(row(8).locator('.pr-title')).toHaveCount(0);
-    await expect(row(8)).toHaveText(/^\s*Open\s*#8\s*$/);
+    await expect(row(8)).toHaveText(/^\s*Open\s*#8\s*(Merge)?\s*$/);
     // C2: every row's link and trash are outside its button.
     for (const n of [7, 8, 9, 10, 11]) await expect(item(n).locator('a, button')).toHaveCount(0);
     // C5: #9's title wraps, and stays left of the buttons.
