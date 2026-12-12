@@ -31,7 +31,7 @@ in the advisory and we'll find one.
 
 - Someone who already has a shell as your user, or can read `~/.tabsh/token`.
 - A daemon deliberately exposed on `0.0.0.0` or a LAN address. It is designed
-  for loopback; use Tailscale or an SSH tunnel if you need another device.
+  for loopback; use Tailscale sharing if you need another device.
 - An agent or MCP server you chose to run. It runs with your permissions by
   design.
 - Denial of service from your own shells or a local process.
