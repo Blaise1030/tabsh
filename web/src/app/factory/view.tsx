@@ -14,6 +14,9 @@ import { go } from '../nav/router.ts';
 import { mode, sessionList } from '../sessions/store.ts';
 import { icons } from '../ui/icons.tsx';
 import {
+  approveOffer,
+  approveQuestion,
+  approveVersion,
   buildLanes,
   changedSince,
   factoryCards,
@@ -29,7 +32,7 @@ import {
   type SliceState,
   waitingCount,
 } from './model.ts';
-import { envelope, gateKey, readDocument, receivedAt, shownVersions } from './state.ts';
+import { approveGate, approveNotes, envelope, gateKey, readDocument, receivedAt, shownVersions } from './state.ts';
 
 const lanes = createMemo((): Lane[] => {
   const snapshot = envelope()?.snapshot;
@@ -337,6 +340,32 @@ function GateRead(props: { lane: Lane }): JSX.Element {
           </Show>
           <Show when={read()?.kind === 'behind'}>
             <span class={cn(note, 'factory-read-note')}>worktree is behind the PR</span>
+          </Show>
+          <Show when={approveOffer(g()) === 'ready'}>
+            <Button
+              type="button"
+              size="xs"
+              class="factory-approve cursor-pointer"
+              onClick={(e: MouseEvent) => {
+                e.stopPropagation();
+                if (!confirm(approveQuestion(g(), props.lane.issue))) return;
+                void approveGate(key(), props.lane.repo, props.lane.issue, approveVersion(shownVersions()[key()], g()));
+              }}
+            >
+              Approve {noun()}
+            </Button>
+          </Show>
+          <Show when={approveOffer(g()) === 'approved'}>
+            <span class={cn(note, 'factory-approved')} role="status">
+              approved: next stage starts within a minute
+            </span>
+          </Show>
+          <Show when={approveOffer(g()) === 'ready' && approveNotes()[key()]}>
+            {(msg) => (
+              <span class={cn(note, 'factory-approve-note')} role="status">
+                {msg()}
+              </span>
+            )}
           </Show>
           <Show when={changed()}>
             <span class={cn(note, 'factory-changed text-destructive')} role="status">

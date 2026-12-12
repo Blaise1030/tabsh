@@ -45,6 +45,8 @@ export interface Gate {
   /** The card whose worktree holds it. */
   card: string | null;
   worktree: 'ok' | 'missing' | 'behind';
+  /** The `approved` label is on the issue: Approve is spent. */
+  approved: boolean;
 }
 /** What the gate row offers for the document (F7.2, F7.3, F7.6). */
 export type Read =
@@ -278,3 +280,19 @@ export const otherCards = (
   cards
     .filter((c) => c.factoryRepo !== null && c.factoryIssue === null)
     .map(({ id, name, status, statusAt }) => ({ id, name, status, statusAt }));
+
+/** What the gate row offers for Approve (F8.2): the button on a gate not yet approved. */
+export const approveOffer = (g: Gate): 'ready' | 'approved' => (g.approved ? 'approved' : 'ready');
+
+/** The confirm question (F8.1). */
+export const approveQuestion = (g: Gate, issue: number): string =>
+  `Approve the ${g.stage === 'verify' ? 'verify report' : g.stage} for #${issue}?`;
+
+/** What the row says after the daemon answered (F8.1, F8.3, F8.4): the daemon's or gh's own words on a refusal. */
+export const approveNote = (status: number, text: string): string => {
+  if (status >= 200 && status < 300) return 'approved: next stage starts within a minute';
+  return text.trim() || `approve failed (${status})`;
+};
+
+/** The version Approve sends (F8.3): the one the page showed when it opened the document, else the gate's own. */
+export const approveVersion = (shown: string | undefined, g: Gate): string => shown ?? g.version;

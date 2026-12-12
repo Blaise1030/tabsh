@@ -4,6 +4,7 @@
 //! `cli/factory.rs`; its pure rules are in `rules.rs`.
 
 pub(crate) mod cleanup;
+pub(crate) mod approve;
 pub(crate) mod poll;
 pub(crate) mod rules;
 pub(crate) mod snapshot;
