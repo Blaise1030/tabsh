@@ -18,6 +18,14 @@ GitHub, as `gh` would, and records every call in `log`:
   pr view [--json F] [--jq .X] -- URL   a PR (or by branch name)
   pr list                               PRs
   pr create --head B ...                prints a new PR's URL
+  api user/repos --paginate --slurp     the account's repos (set-user-repos), as one page
+  repo clone OWNER/NAME DIR             a `git clone` of FAKE_GH_REMOTES/OWNER/NAME.git
+
+One world (labels, issues, PRs) per repo. With FAKE_GH_REPO set, every call is
+that one repo's, as the specs that run one loop per state file expect. Without
+it (a daemon whose supervised loops share one environment), a call's repo is its
+`-R`, its `repos/OWNER/NAME/...` path, its PR URL, its clone argument, or else
+the cwd's `origin`; `__admin__ --repo OWNER/NAME <op>` picks the world an op changes.
 
 A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   add-issue N [title]          label N LABEL [ACTOR]      unlabel N LABEL [ACTOR]
@@ -26,16 +34,27 @@ A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   set-permission LOGIN LEVEL   fail-next N                (the next N calls fail)
   hang-next N                  (the next N calls hang for a minute, then fail)
   fail-create N                (the next N `issue create` calls fail; other calls run)
+  set-user-repos JSON          (what `api user/repos` lists: [{full_name, private, permissions}])
+  set-labels NAME...           (the repo's labels)
+  fail-clone N                 (the repo's next N clones fail)
+  slow-clone SECS              (the repo's clones wait SECS first)
 """
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 
 STATE = os.environ["FAKE_GH_STATE"]
-REPO = os.environ.get("FAKE_GH_REPO", "acme/app")
+# Set: one repo's world, at the top of the state (the specs that run one loop per state file).
+PINNED = os.environ.get("FAKE_GH_REPO")
+REPO = PINNED or "acme/app"
+
+
+def fresh_world():
+    return {"labels": ["bug"], "issues": {}, "prs": {}, "next_pr": 1, "next_comment": 1}
 
 
 def load(f):
@@ -62,6 +81,37 @@ def save(f, st):
     f.truncate()
     json.dump(st, f, indent=1)
     f.flush()
+
+
+def world(st, repo):
+    """The repo's labels, issues and PRs: the state itself when pinned, else its own entry."""
+    if PINNED:
+        return st
+    return st.setdefault("repos", {}).setdefault(repo, fresh_world())
+
+
+def origin_repo():
+    """`owner/name` of the cwd's `origin`: its last two path segments, without `.git`."""
+    url = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+    parts = re.split(r"[/:]", url.rstrip("/").removesuffix(".git"))
+    return "/".join(parts[-2:]) if len(parts) >= 2 and all(parts[-2:]) else None
+
+
+def repo_of(args):
+    """The repo a call is about (see the module's note)."""
+    if PINNED:
+        return PINNED
+    if flag_values(args, "-R"):
+        return flag_values(args, "-R")[0]
+    if args[:1] == ["api"] and len(args) > 1 and args[1].startswith("repos/"):
+        return "/".join(args[1].split("/")[1:3])
+    if args[:2] == ["repo", "clone"]:
+        return args[2]
+    for a in args:
+        m = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/", a)
+        if m:
+            return m.group(1)
+    return origin_repo() or REPO
 
 
 def label_event(st, issue, kind, label, actor):
@@ -107,25 +157,29 @@ def pr_object(url, pr):
 
 
 def admin(st, args):
+    repo = REPO
+    if args[:1] == ["--repo"]:
+        repo, args = args[1], args[2:]
+    w = world(st, repo)
     op, rest = args[0], args[1:]
     if op == "add-issue":
-        new_issue(st, int(rest[0]), rest[1] if len(rest) > 1 else "A feature")
+        new_issue(w, int(rest[0]), rest[1] if len(rest) > 1 else "A feature")
     elif op == "label":
-        issue = st["issues"][rest[0]]
+        issue = w["issues"][rest[0]]
         if rest[1] not in issue["labels"]:
             issue["labels"].append(rest[1])
         label_event(st, issue, "labeled", rest[1], rest[2] if len(rest) > 2 else None)
     elif op == "unlabel":
-        issue = st["issues"][rest[0]]
+        issue = w["issues"][rest[0]]
         issue["labels"] = [l for l in issue["labels"] if l != rest[1]]
         label_event(st, issue, "unlabeled", rest[1], rest[2] if len(rest) > 2 else None)
     elif op == "add-sub-issue":
         parent, n, title, body = rest[0], int(rest[1]), rest[2], rest[3]
-        slice_issue = new_issue(st, n, title)
+        slice_issue = new_issue(w, n, title)
         slice_issue["body"] = body + "\n<!-- tabsh-factory:slice -->"
-        st["issues"][parent]["sub_issues"].append(n)
+        w["issues"][parent]["sub_issues"].append(n)
     elif op == "set-pr":
-        pr = st["prs"][rest[0]]
+        pr = w["prs"][rest[0]]
         for kv in rest[1:]:
             k, v = kv.split("=", 1)
             pr[k] = [f for f in v.split(",") if f] if k == "files" else v
@@ -134,11 +188,20 @@ def admin(st, args):
     elif op == "fail-next":
         st["fail_next"] = int(rest[0])
     elif op == "fail-create":
-        st["fail_create"] = int(rest[0])
+        w["fail_create"] = int(rest[0])
     elif op == "hang-next":
         st["hang_next"] = int(rest[0])
+    elif op == "set-user-repos":
+        st["user_repos"] = json.loads(rest[0])
+    elif op == "set-labels":
+        w["labels"] = list(rest)
+    elif op == "fail-clone":
+        w["fail_clone"] = int(rest[0])
+    elif op == "slow-clone":
+        w["clone_delay"] = float(rest[0])
     elif op == "dump":
-        print(json.dumps({k: v for k, v in st.items() if k != "log"}))
+        shown = {k: v for k, v in st.items() if k not in ("log", "repos")}
+        print(json.dumps(shown if PINNED else {**shown, **w}))
     elif op == "calls":
         print(json.dumps(st["log"]))
     else:
@@ -149,6 +212,7 @@ def admin(st, args):
 def main():
     args = sys.argv[1:]
     hang = False
+    code = None
     with open(STATE, "a+") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         st = load(f)
@@ -169,7 +233,15 @@ def main():
         else:
             code = run(st, args)
             save(f, st)
-            return code
+            if not isinstance(code, tuple):
+                return code
+    if isinstance(code, tuple):
+        # A clone runs outside the lock, so a slow one holds up no other call.
+        _, delay, src, dest = code
+        time.sleep(delay)
+        done = subprocess.run(["git", "clone", "-q", src, dest], capture_output=True, text=True)
+        sys.stderr.write(done.stderr)
+        return done.returncode
     # Hung outside the lock, so the spec and the daemon can still use the state.
     if hang:
         time.sleep(60)
@@ -178,6 +250,8 @@ def main():
 
 
 def run(st, args):
+    repo = repo_of(args)
+    w = world(st, repo)
     cmd = args[:2]
     last = args[-1] if args else ""
     if cmd == ["auth", "status"]:
@@ -187,23 +261,23 @@ def run(st, args):
         print("not logged in to " + host, file=sys.stderr)
         return 1
     if cmd == ["label", "list"]:
-        print(json.dumps([{"name": n} for n in st["labels"]]))
+        print(json.dumps([{"name": n} for n in w["labels"]]))
         return 0
     if cmd == ["label", "create"]:
-        if args[2] in st["labels"]:
+        if args[2] in w["labels"]:
             print("label already exists", file=sys.stderr)
             return 1
-        st["labels"].append(args[2])
+        w["labels"].append(args[2])
         print(args[2])
         return 0
     if cmd == ["issue", "list"]:
         state = (flag_values(args, "--state") or ["open"])[0]
-        rows = [i for i in st["issues"].values() if state == "all" or i["state"] == state]
+        rows = [i for i in w["issues"].values() if state == "all" or i["state"] == state]
         print(json.dumps([{"number": i["number"], "title": i["title"], "state": i["state"].upper(),
                            "labels": [{"name": l} for l in i["labels"]]} for i in rows]))
         return 0
     if cmd == ["issue", "edit"]:
-        issue = st["issues"].get(args[2])
+        issue = w["issues"].get(args[2])
         if not issue:
             print("issue not found", file=sys.stderr)
             return 1
@@ -216,8 +290,8 @@ def run(st, args):
             label_event(st, issue, "unlabeled", l, None)
         return 0
     if cmd == ["issue", "create"]:
-        if st.get("fail_create", 0) > 0:
-            st["fail_create"] -= 1
+        if w.get("fail_create", 0) > 0:
+            w["fail_create"] -= 1
             print("HTTP 403: Resource not accessible by integration", file=sys.stderr)
             return 1
         # Only the `--flag=value` spelling the daemon uses: a value is never a flag of its own.
@@ -227,38 +301,37 @@ def run(st, args):
             print("gh: --title and --body are required when not running interactively", file=sys.stderr)
             return 1
         labels = flag_values(args, "--label")
-        missing = [l for l in labels if l not in st["labels"]]
+        missing = [l for l in labels if l not in w["labels"]]
         if missing:
             print("could not add label: '%s' not found" % missing[0], file=sys.stderr)
             return 1
-        n = max([int(k) for k in st["issues"]] + [st.get("next_issue", 100) - 1]) + 1
-        st["next_issue"] = n + 1
-        issue = new_issue(st, n, title[0])
+        n = max([int(k) for k in w["issues"]] + [w.get("next_issue", 100) - 1]) + 1
+        w["next_issue"] = n + 1
+        issue = new_issue(w, n, title[0])
         issue["body"] = body[0]
         for l in labels:
             issue["labels"].append(l)
             label_event(st, issue, "labeled", l, None)
-        repo = (flag_values(args, "-R") or [REPO])[0]
         print(f"https://github.com/{repo}/issues/{n}")
         return 0
     if cmd == ["issue", "close"]:
-        issue = st["issues"].get(args[2])
+        issue = w["issues"].get(args[2])
         if not issue:
             print("issue not found", file=sys.stderr)
             return 1
         issue["state"] = "closed"
         return 0
     if cmd == ["issue", "comment"]:
-        issue = st["issues"][args[2]]
-        cid = st["next_comment"]
+        issue = w["issues"][args[2]]
+        cid = w["next_comment"]
         issue["comments"].append({"id": cid, "body": flag_values(args, "--body")[0],
                                   "user": {"login": st["login"]},
-                                  "html_url": f"https://github.com/{REPO}/issues/{args[2]}#issuecomment-{cid}",
+                                  "html_url": f"https://github.com/{repo}/issues/{args[2]}#issuecomment-{cid}",
                                   "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
-        st["next_comment"] += 1
+        w["next_comment"] += 1
         return 0
     if cmd == ["issue", "view"]:
-        issue = st["issues"].get(args[2])
+        issue = w["issues"].get(args[2])
         if not issue:
             return 1
         out({"number": issue["number"], "state": issue["state"].upper(), "title": issue["title"],
@@ -274,14 +347,17 @@ def run(st, args):
         if path == "user":
             out({"login": st["login"]}, args)
             return 0
+        if path.split("?")[0] == "user/repos":
+            print(json.dumps(wrap(st.get("user_repos", []))))
+            return 0
         if rest[0] == "issues" and rest[2:] == ["events"]:
-            print(json.dumps(wrap(st["issues"][rest[1]]["events"])))
+            print(json.dumps(wrap(w["issues"][rest[1]]["events"])))
             return 0
         if rest[0] == "issues" and rest[2:] == ["comments"]:
-            print(json.dumps(wrap(st["issues"][rest[1]]["comments"])))
+            print(json.dumps(wrap(w["issues"][rest[1]]["comments"])))
             return 0
         if rest[0] == "issues" and rest[2:] == ["sub_issues"]:
-            subs = [st["issues"][str(n)] for n in st["issues"][rest[1]]["sub_issues"]]
+            subs = [w["issues"][str(n)] for n in w["issues"][rest[1]]["sub_issues"]]
             print(json.dumps(wrap([{"number": s["number"], "state": s["state"], "body": s["body"],
                                     "title": s["title"], "labels": [{"name": l} for l in s["labels"]],
                                     "user": {"login": st["login"]}} for s in subs])))
@@ -295,33 +371,40 @@ def run(st, args):
             return 0
         print("gh: no such route " + path, file=sys.stderr)
         return 1
+    if cmd == ["repo", "clone"]:
+        if w.get("fail_clone", 0) > 0:
+            w["fail_clone"] -= 1
+            print(f"GraphQL: Could not resolve to a Repository with the name '{repo}'. (repository)", file=sys.stderr)
+            return 1
+        src = os.path.join(os.environ["FAKE_GH_REMOTES"], repo + ".git")
+        return ("clone", w.get("clone_delay", 0), src, args[3])
     if cmd == ["pr", "view"]:
         pr_url = None
         if "--" in args:
             target = args[args.index("--") + 1]
         else:
             target = last
-        for url, pr in st["prs"].items():
+        for url, pr in w["prs"].items():
             if target in (url, url + "/", pr["headRefName"]):
                 pr_url = url
         if pr_url is None:
             print("GraphQL: Could not resolve to a PullRequest", file=sys.stderr)
             return 1
-        out(pr_object(pr_url, st["prs"][pr_url]), args)
+        out(pr_object(pr_url, w["prs"][pr_url]), args)
         return 0
     if cmd == ["pr", "list"]:
-        print(json.dumps([pr_object(u, p) for u, p in st["prs"].items()]))
+        print(json.dumps([pr_object(u, p) for u, p in w["prs"].items()]))
         return 0
     if cmd == ["pr", "create"]:
         head = flag_values(args, "--head")[0]
         base = (flag_values(args, "--base") or ["main"])[0]
-        number = st["next_pr"]
-        st["next_pr"] += 1
-        url = f"https://github.com/{REPO}/pull/{number}"
+        number = w["next_pr"]
+        w["next_pr"] += 1
+        url = f"https://github.com/{repo}/pull/{number}"
         sha = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         files = subprocess.run(["git", "diff", "--name-only", f"origin/{base}...HEAD"],
                                capture_output=True, text=True).stdout.split()
-        st["prs"][url] = {"number": number, "state": "OPEN", "title": (flag_values(args, "--title") or [""])[0],
+        w["prs"][url] = {"number": number, "state": "OPEN", "title": (flag_values(args, "--title") or [""])[0],
                           "headRefName": head, "baseRefName": base, "headRefOid": sha, "files": files}
         print(url)
         return 0
