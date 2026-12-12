@@ -259,6 +259,7 @@ test('a chat draft survives opening and switching panel tabs', async ({ page, da
   await dialog.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();
   await dialog.locator('button[aria-label="Agent"]').click();
   await dialog.getByRole('switch', { name: 'UI mode' }).check();
+  await page.keyboard.press('Escape'); // the open Agent menu would cover the toolbar
   await dialog.locator('button[type="submit"]').click();
   await page.locator('#board .board-card').filter({ hasText: 'Draft card' }).click();
 

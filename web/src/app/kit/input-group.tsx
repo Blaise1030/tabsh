@@ -41,11 +41,16 @@ const inputGroupAddonVariants = cva(
 
 type InputGroupAddonProps = ComponentProps<'div'> & VariantProps<typeof inputGroupAddonVariants>;
 
+// A press on the addon's own empty space focuses the group's field. Not one on a
+// control in it, nor one that bubbles up from a popup the addon opened (a
+// portaled menu or panel is outside the addon's DOM, though events reach it).
 const handleInputGroupAddonClick: JSX.EventHandler<HTMLDivElement, MouseEvent> = (event) => {
-  if ((event.target as HTMLElement).closest('button')) {
-    return;
-  }
-  event.currentTarget.parentElement?.querySelector('input')?.focus();
+  const target = event.target as HTMLElement;
+  if (!event.currentTarget.contains(target)) return;
+  const hit = target.closest('button, input, textarea, label, a, [role=menu], [role=dialog], [role=listbox]');
+  if (hit && event.currentTarget.contains(hit)) return;
+  const group = event.currentTarget.parentElement;
+  (group?.querySelector<HTMLElement>('[data-ui=input-group-control]') ?? group?.querySelector('input'))?.focus();
 };
 
 const InputGroupAddon = (props: InputGroupAddonProps) => {
