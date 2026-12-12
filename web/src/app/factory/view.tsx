@@ -388,7 +388,7 @@ export function FactoryView(): JSX.Element {
       </header>
       <div
         id="factory-canvas"
-        class="mx-2 mb-2 flex min-h-0 flex-1 gap-3 overflow-auto rounded-lg bg-[color-mix(in_srgb,var(--foreground)_3%,transparent)] p-3 [background-attachment:local] [background-image:radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] [background-size:18px_18px]"
+        class="mx-2 mb-2 flex min-h-0 flex-1 gap-3 overflow-auto rounded-lg bg-white p-3 dark:bg-black [background-attachment:local] [background-image:radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] [background-size:18px_18px]"
       >
         <Rail />
         <div id="factory-lanes" class="flex min-w-max flex-1 flex-col gap-6 py-1">

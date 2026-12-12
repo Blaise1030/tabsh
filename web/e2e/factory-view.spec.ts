@@ -375,6 +375,14 @@ test('Factory counts down to the next poll, reads overdue (not negative, not fro
     await page.keyboard.press('Enter');
     await expect(page.locator('#factory')).toBeVisible();
 
+    // The canvas is white in light mode and black in dark mode, for contrast with the nodes on it.
+    const ground = () => page.locator('#factory-canvas').evaluate((el) => getComputedStyle(el).backgroundColor);
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect.poll(ground).toBe('rgb(255, 255, 255)');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect.poll(ground).toBe('rgb(0, 0, 0)');
+    await page.emulateMedia({ colorScheme: 'light' });
+
     const countdown = page.locator('#factory-countdown');
     await expect(countdown).toHaveAttribute('data-state', 'counting');
     const secs = async () => Number((await countdown.innerText()).match(/\d+/)?.[0]);
