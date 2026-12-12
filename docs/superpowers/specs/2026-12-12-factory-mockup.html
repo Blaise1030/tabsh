@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>tabsh Factory view: mockup</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--background:oklch(1 0 0);--foreground:oklch(.145 0 0);--muted:oklch(.97 0 0);--muted-fg:oklch(.556 0 0);--border:oklch(.922 0 0);--primary:oklch(.205 0 0);--primary-fg:oklch(.985 0 0);
+--amber:#f59e0b;--green:#16a34a;--blue:#2563eb;--red:#dc2626;--radius:.5rem;--shadow:0 1px 2px rgba(0,0,0,.06)}
+:root.dark{--background:oklch(.145 0 0);--foreground:oklch(.985 0 0);--muted:oklch(.205 0 0);--muted-fg:oklch(.708 0 0);--border:oklch(1 0 0/10%);--primary:oklch(.922 0 0);--primary-fg:oklch(.205 0 0);--green:#4ade80;--blue:#60a5fa;--red:#f87171;--shadow:none}
+*{box-sizing:border-box}
+body{margin:0;background:var(--background);color:var(--foreground);font:14px/1.45 Geist,ui-sans-serif,system-ui,sans-serif}
+.note{max-width:1100px;margin:0 auto;padding:14px 24px;color:var(--muted-fg);font-size:12px;display:flex;justify-content:space-between;gap:16px;align-items:center}
+button.t{font:inherit;border:1px solid var(--border);background:var(--muted);color:var(--foreground);border-radius:6px;padding:3px 10px;cursor:pointer}
+.frame{max-width:1100px;margin:0 auto 40px;border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+.cap{padding:8px 16px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-fg);background:var(--muted);border-bottom:1px solid var(--border)}
+.top{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--border)}
+.top h1{font-size:15px;margin:0;font-weight:600}
+.repo{color:var(--muted-fg);font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.sp{flex:1}
+.live{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted-fg)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--muted-fg)}
+.dot.g{background:var(--green);animation:p 1.6s ease-in-out infinite}.dot.a{background:var(--amber)}.dot.b{background:var(--blue)}.dot.r{background:var(--red)}
+@keyframes p{50%{opacity:.35}}
+.banner{display:flex;gap:10px;align-items:center;padding:10px 18px;background:color-mix(in srgb,var(--amber) 12%,var(--background));border-bottom:1px solid var(--border);font-size:13px}
+.banner b{font-weight:600}
+.cols{display:grid;grid-template-columns:minmax(260px,1.6fr) 2.4fr 1.1fr 1fr;gap:12px;padding:8px 18px;font-size:11px;color:var(--muted-fg);text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid var(--border)}
+.row{display:grid;grid-template-columns:minmax(260px,1.6fr) 2.4fr 1.1fr 1fr;gap:12px;align-items:center;padding:12px 18px;border-bottom:1px solid var(--border)}
+.row:last-child{border-bottom:0}.row:hover{background:var(--muted)}
+.title{font-weight:500}.sub{color:var(--muted-fg);font-size:12px;margin-top:2px}
+.num{font-family:ui-monospace,Menlo,monospace;color:var(--muted-fg)}
+.pipe{display:flex;align-items:center;gap:0}
+.st{flex:1;text-align:center;font-size:11px;padding:5px 0;color:var(--muted-fg);border:1px solid var(--border);margin-left:-1px;background:var(--background)}
+.st:first-child{border-radius:6px 0 0 6px;margin-left:0}.st:last-child{border-radius:0 6px 6px 0}
+.st.done{background:var(--muted);color:var(--foreground)}
+.st.cur{background:var(--primary);color:var(--primary-fg);border-color:var(--primary);font-weight:600;position:relative;z-index:1}
+.st.cur.gate{background:var(--amber);border-color:var(--amber);color:#1a1200}
+.st.cur.blk{background:var(--red);border-color:var(--red);color:#fff}
+.chip{display:inline-flex;gap:6px;align-items:center;padding:2px 9px;border-radius:99px;font-size:12px;border:1px solid var(--border);background:var(--background);white-space:nowrap}
+.chip.you{border-color:var(--amber);background:color-mix(in srgb,var(--amber) 14%,var(--background))}
+.chip.blk{border-color:var(--red);color:var(--red)}
+.bar{display:flex;height:6px;border-radius:99px;overflow:hidden;background:var(--muted);margin-bottom:5px}
+.bar i{display:block}.m{background:var(--green)}.r{background:var(--blue)}.b{background:var(--primary)}.w{background:var(--border)}
+.cards{display:flex;gap:6px;flex-wrap:wrap}
+.card{font-size:12px;border:1px solid var(--border);border-radius:6px;padding:2px 8px;background:var(--background);cursor:pointer}
+.card:hover{background:var(--muted)}
+.detail{padding:16px 18px;background:var(--muted)}
+.detail h2{margin:0 0 4px;font-size:16px}
+.grid{display:grid;grid-template-columns:2fr 1fr;gap:16px;margin-top:14px}
+.panel{background:var(--background);border:1px solid var(--border);border-radius:var(--radius)}
+.panel h3{margin:0;padding:9px 12px;font-size:12px;color:var(--muted-fg);text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid var(--border)}
+.sl{display:grid;grid-template-columns:62px 1fr 112px 78px;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--border);font-size:13px}
+.sl:last-child{border-bottom:0}
+a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
+.tl{padding:10px 12px;font-size:12px;color:var(--muted-fg)}.tl div{padding:3px 0}.tl b{color:var(--foreground);font-weight:500}
+.empty{padding:44px 18px;text-align:center;color:var(--muted-fg)}
+.empty code{background:var(--muted);padding:2px 6px;border-radius:5px;color:var(--foreground)}
+.stale{display:flex;gap:8px;align-items:center;padding:8px 18px;font-size:12px;color:var(--muted-fg);border-bottom:1px solid var(--border);background:var(--muted)}
+.read{border-color:var(--amber);font-weight:500}
+.drawer{display:grid;grid-template-columns:240px 1fr}
+.side{border-right:1px solid var(--border);padding:12px 14px;background:var(--muted);font-size:12px}
+.side h4{margin:0 0 8px;font-size:13px}.side .sub{margin:4px 0 10px}
+.tabs{display:flex;gap:2px;padding:6px 10px 0;border-bottom:1px solid var(--border);font-size:12px}
+.tab{padding:6px 12px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0;color:var(--muted-fg)}
+.tab.on{background:var(--background);border-color:var(--border);color:var(--foreground);margin-bottom:-1px}
+.doc{padding:18px 28px 24px;max-width:760px}
+.doc h1{font-size:20px;margin:0 0 6px}.doc h2{font-size:15px;margin:18px 0 6px}.doc p,.doc li{font-size:13.5px}
+.doc code{background:var(--muted);padding:1px 5px;border-radius:4px;font-size:12px}
+.doc blockquote{margin:8px 0;padding:6px 12px;border-left:3px solid var(--border);color:var(--muted-fg)}
+.doc mark{background:color-mix(in srgb,var(--amber) 35%,transparent)}
+.pop{display:inline-block;margin-left:6px;font-size:11px;border:1px solid var(--border);background:var(--background);border-radius:6px;padding:1px 7px;box-shadow:0 2px 6px rgba(0,0,0,.15)}
+.how{margin-top:10px;padding:8px 10px;border:1px solid var(--amber);border-radius:var(--radius);background:color-mix(in srgb,var(--amber) 12%,var(--background));font-size:12px}
+.legend{max-width:1100px;margin:0 auto 24px;padding:0 24px;font-size:12px;color:var(--muted-fg)}
+</style>
+</head>
+<body>
+<div class="note"><span>Mockup for <code>docs/superpowers/specs/2026-12-12-factory-design.md</code>. Static HTML, fake data, not the real app. Colours follow the app's tokens (neutral palette, Geist, amber for "needs you").</span><button class="t" onclick="document.documentElement.classList.toggle('dark')">Toggle dark</button></div>
+
+<!-- 1. overview -->
+<div class="frame">
+<div class="cap">1 · Factory view (opened from the palette: “Factory”)</div>
+<div class="top"><h1>Factory</h1><span class="repo">Blaise1030/tabsh</span><span class="sp"></span>
+<span class="live"><span class="dot g"></span> factory running · polled 12 s ago · 3 of 3 slots busy</span></div>
+<div class="banner"><span class="dot a"></span><span><b>3 features wait on you.</b> Approve on GitHub by adding <span class="num">tabsh:factory:approved</span>; the next stage starts within a minute.</span></div>
+<div class="cols"><div>Feature</div><div>Stage</div><div>Waiting on</div><div>Cards</div></div>
+
+<div class="row"><div><div class="title">Factory loop on the board <span class="num">#431</span></div><div class="sub">spec PR #433 · draft · opened 2 h ago</div></div>
+<div class="pipe"><span class="st done">Request</span><span class="st done">Spec</span><span class="st cur gate">◆ Spec gate</span><span class="st ">Plan</span><span class="st ">◆ Gate</span><span class="st ">Build</span><span class="st">Verify</span><span class="st">◆ Accept</span></div>
+<div><span class="chip you"><span class="dot a"></span>you: approve spec</span></div>
+<div class="cards"><span class="card">▸ spec · done</span><span class="card read" onclick="document.getElementById('md').scrollIntoView({behavior:'smooth'})">📄 Read spec</span></div></div>
+
+<div class="row"><div><div class="title">Per-card token budget <span class="num">#427</span></div><div class="sub">plan PR #430 · draft · opened 40 min ago</div></div>
+<div class="pipe"><span class="st done">Request</span><span class="st done">Spec</span><span class="st done">◆ Gate</span><span class="st done">Plan</span><span class="st cur gate">◆ Plan gate</span><span class="st ">Build</span><span class="st">Verify</span><span class="st">◆ Accept</span></div>
+<div><span class="chip you"><span class="dot a"></span>you: approve plan</span></div>
+<div class="cards"><span class="card">▸ plan · done</span><span class="card read">📄 Read plan</span></div></div>
+
+<div class="row"><div><div class="title">Session export to markdown <span class="num">#436</span></div><div class="sub">all 3 slices merged · verify report posted · e2e green, 1 known-flaky seen (#399)</div></div>
+<div class="pipe"><span class="st done">Request</span><span class="st done">Spec</span><span class="st done">◆ Gate</span><span class="st done">Plan</span><span class="st done">◆ Gate</span><span class="st done">Build</span><span class="st done">Verify</span><span class="st cur gate">◆ Accept</span></div>
+<div><span class="chip you"><span class="dot a"></span>you: accept verify</span></div>
+<div class="cards"><span class="card">▸ verify · done</span><span class="card read">📄 Read report</span></div></div>
+<div class="row"><div><div class="title">Voice input push-to-talk <span class="num">#418</span></div><div class="sub">4 slices · 2 merged · 1 in review · 1 building</div></div>
+<div><div class="bar"><i class="m" style="width:50%"></i><i class="r" style="width:25%"></i><i class="b" style="width:25%"></i></div>
+<div class="pipe"><span class="st done">Request</span><span class="st done">Spec</span><span class="st done">◆ Gate</span><span class="st done">Plan</span><span class="st done">◆ Gate</span><span class="st cur">Build</span><span class="st">Verify</span><span class="st">◆ Accept</span></div></div>
+<div><span class="chip"><span class="dot b"></span>a card</span></div>
+<div class="cards"><span class="card">▸ #421 build</span></div></div>
+
+<div class="row"><div><div class="title">Archive board columns <span class="num">#409</span></div><div class="sub">3 slices · 0 merged · 2 building · 1 waiting on #411</div></div>
+<div><div class="bar"><i class="b" style="width:66%"></i><i class="w" style="width:34%"></i></div>
+<div class="pipe"><span class="st done">Request</span><span class="st done">Spec</span><span class="st done">◆ Gate</span><span class="st done">Plan</span><span class="st done">◆ Gate</span><span class="st cur">Build</span><span class="st">Verify</span><span class="st">◆ Accept</span></div></div>
+<div><span class="chip"><span class="dot b"></span>2 cards</span></div>
+<div class="cards"><span class="card">▸ #411 build</span><span class="card">▸ #412 build</span></div></div>
+
+<div class="row"><div><div class="title">Remote pairing QR <span class="num">#402</span></div><div class="sub">spec card ended with no PR · see comment on #402</div></div>
+<div class="pipe"><span class="st done">Request</span><span class="st cur blk">Spec ✕ blocked</span><span class="st ">◆ Gate</span><span class="st ">Plan</span><span class="st ">◆ Gate</span><span class="st ">Build</span><span class="st">Verify</span><span class="st">◆ Accept</span></div>
+<div><span class="chip blk"><span class="dot r"></span>blocked</span></div>
+<div class="cards"><span class="card">▸ spec · ended</span></div></div>
+
+<div class="row"><div><div class="title">Session search filters <span class="num">#440</span></div><div class="sub">spec card writing · started 6 min ago</div></div>
+<div class="pipe"><span class="st done">Request</span><span class="st cur">Spec …</span><span class="st ">◆ Gate</span><span class="st ">Plan</span><span class="st ">◆ Gate</span><span class="st ">Build</span><span class="st">Verify</span><span class="st">◆ Accept</span></div>
+<div><span class="chip"><span class="dot g"></span>a card</span></div>
+<div class="cards"><span class="card">▸ spec · working</span></div></div>
+</div>
+
+<!-- 2. detail -->
+<div class="frame">
+<div class="cap">2 · A feature expanded (click a row)</div>
+<div class="detail">
+<h2>Voice input push-to-talk <span class="num">#418</span></h2>
+<div class="sub">Stage <b>Building</b> · spec and plan approved by Blaise1030 · <a href="#">spec PR</a> · <a href="#">plan PR</a></div>
+<div class="grid">
+<div class="panel"><h3>Slices</h3>
+<div class="sl"><span class="num">#419</span><span>Hold-to-talk on the prompt line</span><span><span class="dot g"></span> merged</span><a href="#">PR #424</a></div>
+<div class="sl"><span class="num">#420</span><span>Mic permission error state</span><span><span class="dot g"></span> merged</span><a href="#">PR #426</a></div>
+<div class="sl"><span class="num">#421</span><span>Dictate into a UI-mode card</span><span><span class="dot b"></span> in review</span><a href="#">PR #432</a></div>
+<div class="sl"><span class="num">#422</span><span>Shortcut setting</span><span><span class="dot g"></span> building</span><span class="card">open card ↗</span></div>
+</div>
+<div class="panel"><h3>Timeline</h3><div class="tl">
+<div><b>10:02</b> request labelled by Blaise1030</div><div><b>10:03</b> spec card started</div>
+<div><b>10:31</b> spec PR #423 · awaiting approval</div><div><b>10:40</b> approved · plan card</div>
+<div><b>11:05</b> plan approved · 4 slices tracked</div><div><b>11:06</b> 3 build cards started</div></div></div>
+</div></div></div>
+
+<!-- 3. states -->
+<div class="frame">
+<div class="cap">3 · No factory running, and a stale snapshot</div>
+<div class="top"><h1>Factory</h1><span class="repo">Blaise1030/tabsh</span><span class="sp"></span><span class="live"><span class="dot"></span> not running</span></div>
+<div class="empty">No factory has run yet.<br>In a clone of your repo, run <code>tabsh factory labels</code> once, then <code>tabsh factory</code>.</div>
+<div class="stale"><span class="dot a"></span> Last polled 9 min ago: the factory may have stopped. Showing the last snapshot.</div>
+<div class="row"><div><div class="title">Voice input push-to-talk <span class="num">#418</span></div><div class="sub">last known: 1 building</div></div>
+<div class="pipe"><span class="st done">Request</span><span class="st done">Spec</span><span class="st done">◆ Gate</span><span class="st done">Plan</span><span class="st done">◆ Gate</span><span class="st cur">Build</span><span class="st">Verify</span><span class="st">◆ Accept</span></div><div><span class="chip">unknown</span></div><div></div></div>
+</div>
+
+<div class="frame" id="md">
+<div class="cap">4 · “Read spec” opens the card's file pane, using the existing Markdown view</div>
+<div class="drawer">
+<div class="side"><h4>spec · Factory loop</h4><div class="sub">card on the board · worktree <span class="num">feat/factory-loop</span></div>
+<div><span class="chip you"><span class="dot a"></span>◆ Spec gate</span></div>
+<div class="sub" style="margin-top:10px">Spec PR <a href="#">#433</a> · draft</div>
+<div class="how"><b>Ready to decide?</b><br>Reading never approves. Plan starts only after you do.
+<div style="display:flex;gap:6px;margin-top:8px"><button class="t" style="background:var(--primary);color:var(--primary-fg);border-color:var(--primary);font-weight:600">Approve spec</button><button class="t">Open #431 ↗</button></div>
+<div class="sub" style="margin-top:8px">Approves PR head <span class="num">a1f3c9e</span>. If the PR changes, you'll be asked to re-read.</div></div></div>
+<div><div class="tabs"><span class="tab">Terminal</span><span class="tab on">📄 2026-12-12-factory-design.md</span><span class="tab">Changes</span><span class="tab">Pull requests</span></div>
+<div class="doc"><h1>Factory: a local AI-SDLC loop on the board</h1>
+<p><span class="num">Status: draft · Areas: src/cli, src/sessions, src/factory, web/src/app/factory</span></p>
+<h2>Problem</h2><p>Taking a feature from idea to merged PR with agents means a person starts each stage by hand…</p>
+<h2>Flows</h2><p><b>F3a: Spec and plan are separate stops.</b> <mark>Approving the spec never approves the plan.</mark><span class="pop">💬 Comment</span></p>
+<ul><li><code>F3a.1</code> Given a feature whose spec is approved, then no slice card exists until the plan has its own approval.</li><li><code>F3a.2</code> The two gates are two stops in the view…</li></ul>
+<blockquote>Rendered in a sandboxed iframe: scripts off, so the document cannot read the token. Selecting text offers Comment, as for any file.</blockquote></div></div>
+</div></div>
+
+<div class="legend">Amber ◆ stop = a gate that waits on you (spec, plan and verify each have their own) · red = blocked, with why in a GitHub comment · bar = slices (green merged, blue in review, dark building, grey waiting) · card chips open the card in the drawer, as a board row does. The view is read-only: it starts, stops and approves nothing.</div>
+</body>
+</html>
