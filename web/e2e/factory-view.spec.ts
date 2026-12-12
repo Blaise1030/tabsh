@@ -104,13 +104,11 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
   try {
     await setOnboarded(page, daemon, true);
     admin('add-issue', '7', TITLE);
+    admin('add-issue', '3', 'Older and idle');
     execFileSync(BIN, ['factory', 'labels'], {
       cwd: clone,
       env: { ...process.env, ...env, HOME: home, TABSH_URL: daemon.baseUrl, TABSH_DB: path.join(daemon.dir, 'state.db') },
     });
-    startLoop();
-    admin('label', '7', 'tabsh:factory:request', 'owner');
-    await expect.poll(() => dump().issues['7'].labels, { timeout: 90_000 }).toContain('tabsh:factory:awaiting-approval');
 
     // The page's own bell, chime and notification seams, to prove manual mode stays silent (F10.4).
     await page.addInitScript(() => {
@@ -133,75 +131,117 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
       };
     });
     await openApp(page, daemon);
+    const palette = page.getByRole('dialog', { name: 'Command menu' });
+    const openFactory = async () => {
+      await page.locator('#settings-btn').click();
+      await page.locator('#palette-input').fill('Open Factory');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#factory')).toBeVisible();
+    };
+
+    // F6.3: with no loop yet, the view says no factory has run.
+    await openFactory();
+    await expect(page.locator('#factory-polled')).toHaveText('No factory has run yet.');
+    await page.locator('#factory-btn').click();
+    await expect(page.locator('#factory')).toBeHidden();
+
+    // A manual card, which must never show in the Factory view (F10.2).
+    const manual = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers: auth,
+      data: { name: 'Manual one', cwd: root },
+    });
+    expect(manual.ok()).toBe(true);
+    const manualId = ((await manual.json()) as { id: string }).id;
+
+    startLoop();
+    admin('label', '3', 'tabsh:factory:spec', 'owner');
+    admin('label', '7', 'tabsh:factory:request', 'owner');
+    await expect.poll(() => dump().issues['7'].labels, { timeout: 90_000 }).toContain('tabsh:factory:awaiting-approval');
     const quiet = () =>
       page.evaluate(() => {
         const w = window as unknown as { oscillators: number; notes: string[][] };
         return { sound: w.oscillators, notes: w.notes.length, title: document.title, icon: document.querySelector<HTMLLinkElement>('link[rel~="icon"]')?.href };
       });
     const before = await quiet();
+    const gh = () => (JSON.parse(admin('calls')) as string[][]).filter((c) => ['edit', 'comment', 'create'].some((w) => c.includes(w)));
+    const ghWrites = JSON.stringify(gh());
 
     // F6.1: open Factory from the palette: the lane up to the spec gate, as stops of their own.
-    await page.locator('#settings-btn').click();
-    await page.locator('#palette-input').fill('Open Factory');
-    await page.keyboard.press('Enter');
-    await expect(page.locator('#factory')).toBeVisible();
+    await openFactory();
     await expect(lane(page)).toHaveAttribute('data-stage', 'spec_gate');
     await expect(lane(page)).toContainText(TITLE);
     await expect(lane(page).locator('.factory-node[data-state="current"]')).toHaveText('spec gate');
     await expect(lane(page).locator('.factory-node[data-gate]')).toHaveText(['spec gate', 'plan gate']);
     await expect(lane(page).locator('.factory-node')).toHaveText(['request', 'spec', 'spec gate', 'plan', 'plan gate']);
     await expect(lane(page)).toHaveAttribute('data-waiting', 'you');
-    // The rail lists it, waiting on me; its card is the lane's, and opens.
-    await expect(page.locator('#factory-rail .factory-rail-row[data-issue="7"]')).toContainText('Waits on you');
-    // F10.2: only factory cards: the spec card is here, no manual card is.
+    // The rail, on the left, lists what waits on me first even though #3 is the lower number.
+    const rows = page.locator('#factory-rail .factory-rail-row');
+    await expect(rows).toHaveText([/#7 Add dark mode\s*Waits on you/, /#3 Older and idle\s*Waits on a card/]);
+    expect(((await page.locator('#factory-rail').boundingBox())?.x ?? 1) < ((await page.locator('#factory-lanes').boundingBox())?.x ?? 0)).toBe(true);
+    // F10.2: only factory cards: the spec card is here, the manual card is not.
     await expect(lane(page).locator('.factory-card')).toHaveText(['acme/app#7 spec']);
+    await expect(page.locator('#factory')).not.toContainText('Manual one');
     // F6.3: when the loop last polled.
-    await expect(page.locator('#factory-polled')).toHaveText(/^last polled /);
+    await expect(page.locator('#factory-polled')).toHaveText(/^last polled \d/);
     await expect(page.locator('#factory-polled')).toHaveAttribute('data-state', 'fresh');
     // F10.3: in Factory mode the palette lists only factory cards.
     await page.locator('#settings-btn').click();
     await page.locator('#palette-input').fill('>');
-    await expect(page.getByRole('dialog', { name: 'Command menu' }).locator('[data-slot="command-item"]')).toHaveText([/acme\/app#7 spec/]);
+    await expect(palette.locator('[data-slot="command-item"]')).toHaveText([/acme\/app#7 spec/]);
     await page.keyboard.press('Escape');
+    // F6.1: a lane's card opens it.
+    await lane(page).locator('.factory-card').click();
+    await expect(page.locator('#frame')).toBeVisible();
+    await expect(page.locator('#drawer-close')).toBeVisible();
+    await page.locator('#drawer-close').click();
+    await expect(page.locator('#frame')).toBeHidden();
 
     // F6.3: stop the loop: the snapshot goes stale after 3 intervals.
     await stopLoop();
     await expect(page.locator('#factory-polled')).toHaveAttribute('data-state', 'stale', { timeout: 30_000 });
     await expect(page.locator('#factory-polled')).toContainText('stale');
 
-    // F5.1: with no gate, a card asking a question is the feature waiting on me, not blocked.
-    admin('unlabel', '7', 'tabsh:factory:awaiting-approval', 'owner');
-    const cards = (await (await page.request.get(`${daemon.baseUrl}/api/sessions?scope=factory`, { headers: auth })).json()) as Array<{ id: string }>;
-    // Back on the board first: manual mode must stay silent for what follows.
+    // Back on the board: the one crossing is a count, so a gate is not missed (F10.4). It lists no card.
     await page.locator('#factory-btn').click();
     await expect(page.locator('#factory')).toBeHidden();
-    // (the PATCH is a hook's, which would chime and notify on a manual card)
+    await expect(page.locator('#factory-btn')).toHaveText('Factory (1)');
+    await expect(page.locator('body')).not.toContainText('acme/app#7');
+    // F10.3: in manual mode the palette lists my card and not the factory's.
+    await page.locator('#settings-btn').click();
+    await page.locator('#palette-input').fill('>');
+    await expect(palette).toContainText('Manual one');
+    await expect(palette).not.toContainText('acme/app#7');
+    await page.keyboard.press('Escape');
+
+    // F5.1: with no gate, a card asking a question is the feature waiting on me.
+    admin('unlabel', '7', 'tabsh:factory:awaiting-approval', 'owner');
+    const cards = (await (await page.request.get(`${daemon.baseUrl}/api/sessions?scope=factory`, { headers: auth })).json()) as Array<{ id: string }>;
+    // A hook's status change would chime and notify on a manual card; here it must not.
     const patch = await page.request.patch(`${daemon.baseUrl}/api/sessions/${cards[0].id}/status`, {
       headers: auth,
       data: { status: 'needs_input', note: 'Which colour?', source: 'hook' },
     });
     expect(patch.ok()).toBe(true);
     startLoop();
-    // The one crossing: a count on the toggle, listing no card.
-    await expect(page.locator('#factory-btn')).toHaveText('Factory (1)');
-    await expect(page.locator('body')).not.toContainText('acme/app#7');
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(3000); // a few polls
     expect(await quiet()).toEqual(before);
 
-    // The row says it waits on me, and the card is not blocked.
+    // The row says it waits on me.
     await page.locator('#factory-btn').click();
     await expect(lane(page)).toHaveAttribute('data-stage', 'spec');
     await expect(lane(page)).toHaveAttribute('data-waiting', 'you');
     await expect(lane(page).locator('.factory-waiting')).toHaveText('Waits on you');
-    // F6.4: the view wrote nothing to GitHub.
-    const writes = (JSON.parse(admin('calls')) as string[][]).filter((c) => ['edit', 'comment', 'create'].some((w) => c.includes(w)));
-    expect(writes.filter((c) => c.includes('comment'))).toHaveLength(1); // the gate's marker, nothing from the view
-
-    // Back to the board and its cards: the factory ones are gone from the palette.
+    // F6.4: the view wrote nothing to GitHub (the loop's own writes are the same as before it opened).
+    expect(JSON.stringify(gh())).toBe(ghWrites);
     await page.locator('#factory-btn').click();
-    await page.locator('#settings-btn').click();
-    await page.locator('#palette-input').fill('>');
-    await expect(page.getByRole('dialog', { name: 'Command menu' })).not.toContainText('acme/app#7');
+
+    // The control: the same hook on a manual card does chime and notify, so the silence above means something.
+    const control = await page.request.patch(`${daemon.baseUrl}/api/sessions/${manualId}/status`, {
+      headers: auth,
+      data: { status: 'needs_input', note: 'Manual question', source: 'hook' },
+    });
+    expect(control.ok()).toBe(true);
+    await expect.poll(async () => (await quiet()).notes, { timeout: 10_000 }).toBeGreaterThan(before.notes);
   } finally {
     await stopLoop().catch(() => {});
     await daemon.cleanup();

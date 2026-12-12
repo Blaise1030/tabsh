@@ -212,8 +212,8 @@ export const [noTab, setNoTab] = syncSignal(false);
 export function switchMode(next: Mode): void {
   if (next === mode()) return;
   held[mode()] = sessionList();
-  setActive(null);
-  setPanelTerm(null);
+  // Through the tab step's own way, so the old terminal is parked and the empty state follows.
+  activate(null);
   setSessionList(held[next]);
   setModeSignal(next);
   go({ tab: null, drawer: false }, 'replace');

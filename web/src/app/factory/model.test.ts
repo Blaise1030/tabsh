@@ -4,6 +4,7 @@ import {
   buildLanes,
   type CardRef,
   type Feature,
+  factoryCards,
   pollState,
   railOrder,
   type Snapshot,
@@ -109,13 +110,37 @@ test('F10.4: the count is the features waiting on you, so a gate is not missed',
   assert.equal(waitingCount([]), 0);
 });
 
-test('F5.1: a feature whose card asks a question waits on you, not blocked', () => {
-  const [lane] = buildLanes(snap([feature({ waiting_on: 'you' })]), [card('q', 7, 'needs_input')]);
-  assert.equal(lane.waitingOn, 'you');
-  assert.notEqual(lane.waitingOn, 'blocked');
-});
-
 test('F10.2: a lane is built only from the cards it is given, none of another feature', () => {
   const [lane] = buildLanes(snap([feature()]), [card('x', 8)]);
   assert.deepEqual(lane.cards, []);
+});
+
+test('F10.2: a manual card, which serves no issue, is never a factory card', () => {
+  const cards = factoryCards([
+    { id: 'm', name: 'my own card', status: 'in_progress', factoryIssue: null },
+    { id: 'f', name: 'acme/app#7 spec', status: 'completed', factoryIssue: 7 },
+  ]);
+  assert.deepEqual(cards, [{ id: 'f', name: 'acme/app#7 spec', status: 'completed', issue: 7 }]);
+});
+
+test('F10.4: only features waiting on you count: not blocked ones, not those waiting on a card', () => {
+  const lanes = buildLanes(
+    snap([
+      feature({ issue: 1, waiting_on: 'blocked' }),
+      feature({ issue: 2, waiting_on: 'a slice' }),
+      feature({ issue: 3, waiting_on: 'you' }),
+      feature({ issue: 4, waiting_on: 'you' }),
+    ]),
+    [],
+  );
+  assert.equal(waitingCount(lanes), 2);
+});
+
+test('the rail leaves the lanes it is given in their order', () => {
+  const lanes = buildLanes(snap([feature({ issue: 1 }), feature({ issue: 2, waiting_on: 'you' })]), []);
+  railOrder(lanes);
+  assert.deepEqual(
+    lanes.map((l) => l.issue),
+    [1, 2],
+  );
 });

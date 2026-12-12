@@ -420,7 +420,6 @@ impl Board for RealBoard<'_> {
     }
 }
 
-/// Runs `tabsh factory [labels]` from `here` and gives the exit code.
 /// Looks up the features once more and `PUT`s the snapshot the Factory view reads.
 fn publish(gh: &dyn Gh, board: &dyn Board, env: &Env, secs: u64) -> Result<(), String> {
     let polled_at = std::time::SystemTime::now()
@@ -436,6 +435,7 @@ fn publish(gh: &dyn Gh, board: &dyn Board, env: &Env, secs: u64) -> Result<(), S
     }
 }
 
+/// Runs `tabsh factory [labels]` from `here` and gives the exit code.
 pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
     let labels_only = match args {
         [] => false,

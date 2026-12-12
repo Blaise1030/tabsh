@@ -96,3 +96,11 @@ export const pollState = (s: Snapshot | null, now: number): PollState =>
 
 /** The count on the board's toggle: the features waiting on the developer. */
 export const waitingCount = (lanes: Lane[]): number => lanes.filter((l) => l.waitingOn === 'you').length;
+
+/** The factory's cards among a page's cards: those that serve an issue. A manual card serves none. */
+export const factoryCards = (
+  cards: { id: string; name: string; status: string; factoryIssue: number | null }[],
+): CardRef[] =>
+  cards.flatMap((c) =>
+    c.factoryIssue === null ? [] : [{ id: c.id, name: c.name, status: c.status, issue: c.factoryIssue }],
+  );

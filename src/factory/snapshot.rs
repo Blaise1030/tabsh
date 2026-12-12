@@ -85,6 +85,15 @@ fn newest<'a>(cards: &'a [Card], stage: &str) -> Option<&'a Card> {
     cards.iter().rev().find(|c| c.stage == stage)
 }
 
+/// `s` cut to at most `max` bytes, on a character boundary.
+fn clamp(s: &str, max: usize) -> String {
+    let mut end = s.len().min(max);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_owned()
+}
+
 /// A feature's stage, what it waits on and its gate, from its labels and cards.
 fn feature_of(issue: &IssueRef, cards: &[Card]) -> Feature {
     let mine: Vec<Card> = cards
@@ -111,9 +120,11 @@ fn feature_of(issue: &IssueRef, cards: &[Card]) -> Feature {
     let asks = mine
         .iter()
         .any(|c| c.status == "needs_input" && !c.archived);
-    let waiting_on = if has(roles, "blocked") {
+    let waiting_on = if asks {
+        "you"
+    } else if has(roles, "blocked") {
         "blocked"
-    } else if awaiting || asks {
+    } else if awaiting {
         "you"
     } else if matches!(stage, "build" | "verify") {
         "a slice"
@@ -122,11 +133,12 @@ fn feature_of(issue: &IssueRef, cards: &[Card]) -> Feature {
     };
     let gate = stage.strip_suffix("_gate").map(|which| Gate {
         stage: which.to_owned(),
-        pr: card.and_then(|c| c.pr.clone()),
+        // A PR the daemon would refuse is left out, so one odd card can't cost every feature.
+        pr: card.and_then(|c| c.pr.clone()).filter(|p| pr_url_ok(p)),
     });
     Feature {
         issue: issue.number,
-        title: issue.title.clone(),
+        title: clamp(&issue.title, MAX_TITLE),
         stage: stage.to_owned(),
         waiting_on: waiting_on.to_owned(),
         gate,
@@ -144,6 +156,8 @@ pub(crate) fn build(
 ) -> Snapshot {
     let mut features: Vec<Feature> = issues.iter().map(|i| feature_of(i, cards)).collect();
     features.sort_by_key(|f| f.issue);
+    // The most the daemon takes; the lowest issue numbers stay.
+    features.truncate(MAX_FEATURES);
     Snapshot {
         repo: repo.to_owned(),
         polled_at,
@@ -352,6 +366,53 @@ mod tests {
     fn f5_1_a_needs_input_card_of_another_issue_asks_nothing_here() {
         let f = one(issue(7, &["spec"]), &[card(8, "spec", "needs_input", None)]);
         assert_eq!(f.waiting_on, "a card");
+    }
+
+    // F5.1: a question for the developer is never hidden by a blocked label.
+    #[test]
+    fn f5_1_a_needs_input_card_on_a_blocked_issue_still_waits_on_you() {
+        let f = one(
+            issue(7, &["spec", "blocked"]),
+            &[card(7, "spec", "needs_input", None)],
+        );
+        assert_eq!(f.waiting_on, "you");
+    }
+
+    #[test]
+    fn f5_1_an_archived_needs_input_card_asks_nothing() {
+        let f = one(issue(7, &["spec"]), &[card(7, "spec", "archived", None)]);
+        let mut archived = card(7, "spec", "needs_input", None);
+        archived.archived = true;
+        let g = one(issue(7, &["spec"]), &[archived]);
+        assert_eq!(
+            (f.waiting_on.as_str(), g.waiting_on.as_str()),
+            ("a card", "a card")
+        );
+    }
+
+    // What the loop builds must be what the daemon accepts: one odd issue must
+    // not make the daemon refuse every feature.
+    #[test]
+    fn a_built_snapshot_always_passes_validation() {
+        let mut long = issue(1, &["spec", "awaiting-approval"]);
+        long.title = "題".repeat(MAX_TITLE); // 3 bytes each: far past the byte limit
+        let many: Vec<IssueRef> = (2..(MAX_FEATURES as i64 + 50))
+            .map(|n| issue(n, &["request"]))
+            .collect();
+        let mut issues = vec![long];
+        issues.extend(many);
+        let cards = [card(
+            1,
+            "spec",
+            "completed",
+            Some("https://ghe.example/acme/app/pull/9"),
+        )];
+        let s = build("acme/app", 1, 60, &issues, &cards);
+        assert_eq!(validate(&s), Ok(()));
+        assert_eq!(s.features.len(), MAX_FEATURES);
+        // The odd PR is dropped, the feature stays.
+        assert_eq!(s.features[0].gate.as_ref().unwrap().pr, None);
+        assert!(s.features[0].title.starts_with('題'));
     }
 
     fn snapshot() -> Snapshot {

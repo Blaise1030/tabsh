@@ -7,16 +7,20 @@ import { shown as boardShown } from '../board/view.tsx';
 import { cn } from '../kit/utils.ts';
 import { go } from '../nav/router.ts';
 import { mode, sessionList } from '../sessions/store.ts';
-import { buildLanes, type CardRef, type Lane, pollState, railOrder, waitingCount } from './model.ts';
+import { buildLanes, factoryCards, type Lane, pollState, railOrder, waitingCount } from './model.ts';
 import { envelope } from './state.ts';
 
 const lanes = createMemo((): Lane[] => {
   const snapshot = envelope()?.snapshot;
   if (!snapshot) return [];
-  const cards: CardRef[] = sessionList().flatMap((s) => {
-    const issue = s.card().factoryIssue;
-    return issue === null ? [] : [{ id: s.id, name: s.name(), status: s.card().status, issue }];
-  });
+  const cards = factoryCards(
+    sessionList().map((s) => ({
+      id: s.id,
+      name: s.name(),
+      status: s.card().status,
+      factoryIssue: s.card().factoryIssue,
+    })),
+  );
   return buildLanes(snapshot, cards);
 });
 
