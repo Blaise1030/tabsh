@@ -277,6 +277,8 @@ test('F7.4 the lane carries its gate, so the row shows the PR link beside Read',
   const lane = buildLanes(snap([feature({ stage: 'spec_gate', gate: g })]), [])[0];
   assert.deepEqual(lane.gate, g);
   assert.equal(lane.pr, g.pr);
+});
+
 const slice = (issue: number, state: FeatureSlice['state'], pr: string | null = null): FeatureSlice => ({
   issue,
   title: `Slice ${issue}`,
