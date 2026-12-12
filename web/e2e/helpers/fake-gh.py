@@ -22,12 +22,14 @@ A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   add-sub-issue PARENT N TITLE BODY   (a slice: BODY, then the slice marker)
   set-pr URL KEY=VALUE...      dump                       calls
   set-permission LOGIN LEVEL   fail-next N                (the next N calls fail)
+  hang-next N                  (the next N calls hang for a minute, then fail)
 """
 import fcntl
 import json
 import os
 import subprocess
 import sys
+import time
 
 STATE = os.environ["FAKE_GH_STATE"]
 REPO = os.environ.get("FAKE_GH_REPO", "acme/app")
@@ -47,6 +49,7 @@ def load(f):
         "next_pr": 1,
         "next_comment": 1,
         "fail_next": 0,
+        "hang_next": 0,
         "log": [],
     }
 
@@ -125,6 +128,8 @@ def admin(st, args):
         st["collaborators"][rest[0]] = rest[1]
     elif op == "fail-next":
         st["fail_next"] = int(rest[0])
+    elif op == "hang-next":
+        st["hang_next"] = int(rest[0])
     elif op == "dump":
         print(json.dumps({k: v for k, v in st.items() if k != "log"}))
     elif op == "calls":
@@ -136,6 +141,7 @@ def admin(st, args):
 
 def main():
     args = sys.argv[1:]
+    hang = False
     with open(STATE, "a+") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         st = load(f)
@@ -144,14 +150,24 @@ def main():
             save(f, st)
             return 0
         st["log"].append(args)
-        if st["fail_next"] > 0:
+        if st.get("hang_next", 0) > 0:
+            st["hang_next"] -= 1
+            hang = True
+            save(f, st)
+        elif st["fail_next"] > 0:
             st["fail_next"] -= 1
             save(f, st)
             print("gh: simulated failure", file=sys.stderr)
             return 1
-        code = run(st, args)
-        save(f, st)
-        return code
+        else:
+            code = run(st, args)
+            save(f, st)
+            return code
+    # Hung outside the lock, so the spec and the daemon can still use the state.
+    if hang:
+        time.sleep(60)
+        print("gh: simulated hang", file=sys.stderr)
+        return 1
 
 
 def run(st, args):

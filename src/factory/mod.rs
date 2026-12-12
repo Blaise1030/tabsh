@@ -5,9 +5,11 @@
 
 pub(crate) mod approve;
 pub(crate) mod cleanup;
+pub(crate) mod lock;
 pub(crate) mod poll;
 pub(crate) mod rules;
 pub(crate) mod snapshot;
+pub(crate) mod wait;
 
 /// The stages a factory card can serve, in order.
 pub(crate) const STAGES: [&str; 5] = ["spec", "plan", "track", "build", "verify"];

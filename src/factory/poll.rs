@@ -321,8 +321,7 @@ fn poll_issue(
             facts.pr_branch = Some(branch);
         }
     }
-    if rules::wants_pr_head(&facts.roles, &facts.cards) || rules::wants_approval_check(&facts.roles)
-    {
+    if rules::wants_comments(&facts.roles, &facts.cards) {
         let comments = gh.comments(n)?;
         facts.markers = rules::markers_in(comments.iter().map(String::as_str));
     }
@@ -572,6 +571,7 @@ mod tests {
                 .borrow_mut()
                 .push((issue, stage.into(), base.into(), prompt.into()));
             self.cards.borrow_mut().push(Card {
+                id: "card-1".into(),
                 issue,
                 stage: stage.into(),
                 status: "in_progress".into(),
@@ -752,6 +752,41 @@ mod tests {
         assert_eq!(gh.roles(), ["request"]);
     }
 
+    // F5.2 / F2.5: a stage that ends with no PR blocks the issue once; nothing
+    // starts until `blocked` is removed, then one new card starts.
+    #[test]
+    fn f5_2_a_stage_that_ends_with_no_pr_blocks_once_and_retries_when_unblocked() {
+        let gh = FakeGh::new(&["spec"]);
+        let board = FakeBoard::default();
+        board.cards.borrow_mut().push(Card {
+            id: "c1".into(),
+            issue: 7,
+            stage: "spec".into(),
+            status: "completed".into(),
+            archived: false,
+            pr: None,
+            ..Default::default()
+        });
+        for _ in 0..3 {
+            poll_once(&gh, &board).unwrap();
+        }
+        assert_eq!(gh.roles(), ["spec", "blocked"]);
+        let comments = gh.comments.borrow().clone();
+        assert_eq!(comments.len(), 1, "{comments:?}");
+        assert!(comments[0].starts_with("<!-- tabsh-factory:blocked-spec cards=1 -->"));
+        assert!(
+            board.started.borrow().is_empty(),
+            "nothing starts while blocked"
+        );
+
+        gh.roles.borrow_mut().retain(|r| r != "blocked");
+        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board).unwrap();
+        assert_eq!(board.started.borrow().len(), 1, "one new card, not two");
+        assert_eq!(gh.comments.borrow().len(), 1);
+        assert_eq!(gh.roles(), ["spec"]);
+    }
+
     // F2.4: polling or restarting again starts no second card.
     #[test]
     fn f2_4_polling_again_starts_no_second_card() {
@@ -784,6 +819,7 @@ mod tests {
         let gh = FakeGh::new(&["spec"]);
         let board = FakeBoard::default();
         board.cards.borrow_mut().push(Card {
+            id: "c".into(),
             issue: 7,
             stage: "spec".into(),
             status: "completed".into(),
@@ -805,6 +841,7 @@ mod tests {
         let gh = FakeGh::new(&["spec"]);
         let board = FakeBoard::default();
         board.cards.borrow_mut().push(Card {
+            id: "c".into(),
             issue: 7,
             stage: "spec".into(),
             status: "completed".into(),
@@ -826,6 +863,7 @@ mod tests {
         let gh = FakeGh::new(&["request"]);
         let board = FakeBoard::default();
         let other = |issue, stage: &str| Card {
+            id: "c".into(),
             issue,
             stage: stage.into(),
             status: "in_progress".into(),
@@ -849,6 +887,7 @@ mod tests {
         let gh = FakeGh::new(&["spec"]);
         let board = FakeBoard::default();
         board.cards.borrow_mut().push(Card {
+            id: "c".into(),
             issue: 7,
             stage: "spec".into(),
             status: "completed".into(),
