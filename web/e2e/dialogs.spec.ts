@@ -239,7 +239,7 @@ test('New card with Create more stays open and empty after Create', async ({ pag
     await dialog.locator('input[type="file"]').setInputFiles([
       { name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
     ]);
-    await expect(dialog.getByRole('img', { name: 'shot.png' })).toBeVisible();
+    await expect(dialog.getByText('shot.png')).toBeVisible();
     await dialog.getByRole('switch', { name: 'Create more' }).check();
     await dialog.getByRole('button', { name: 'Create card' }).click();
     await expect(page.locator('#board .board-card').filter({ hasText: 'First of many' })).toBeVisible();
@@ -248,7 +248,7 @@ test('New card with Create more stays open and empty after Create', async ({ pag
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('textarea[name="prompt"]')).toHaveValue('');
     await expect(dialog.locator('textarea[name="prompt"]')).toBeFocused();
-    await expect(dialog.getByRole('img', { name: 'shot.png' })).toHaveCount(0);
+    await expect(dialog.getByText('shot.png')).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: 'Folder' })).toHaveText(project);
     await expect(dialog.getByRole('combobox', { name: 'Column' })).toHaveText('Backlog');
     await expect(dialog.getByRole('switch', { name: 'Create more' })).toBeChecked();
@@ -256,6 +256,72 @@ test('New card with Create more stays open and empty after Create', async ({ pag
     await dialog.getByRole('button', { name: 'Create card' }).click();
     await expect(page.locator('#board .board-card').filter({ hasText: 'Second of many' })).toBeVisible();
     await expect(dialog).toBeVisible();
+  } finally {
+    await dropSessions(page, daemon);
+  }
+});
+
+// The prompt is the chat Composer: one bordered group holding the field, its
+// attachments and the paperclip, with no Send (Create card is the submit).
+test("New card's prompt is the chat Composer: field, attachments and paperclip in one group", async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await setOnboarded(page, daemon, true);
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  await openCompose(page, project, 'Backlog');
+  const dialog = page.getByRole('dialog', { name: 'New card' });
+  const composer = dialog.locator('[data-slot="input-group"]').filter({ has: page.locator('textarea[name="prompt"]') });
+  const paperclip = composer.getByRole('button', { name: 'Attach images' });
+  await expect(paperclip).toBeVisible();
+  // In the toolbar along the bottom, under the field.
+  const [field, clip] = [await composer.locator('textarea').boundingBox(), await paperclip.boundingBox()];
+  expect(clip!.y).toBeGreaterThanOrEqual(field!.y + field!.height - 1);
+  await composer.locator('input[type="file"]').setInputFiles([
+    { name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
+  ]);
+  await expect(composer.getByText('shot.png')).toBeVisible();
+  await expect(composer.locator('img')).toHaveAttribute('src', /^blob:/);
+  await composer.getByRole('button', { name: 'Remove shot.png' }).click();
+  await expect(composer.getByText('shot.png')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Send' })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+});
+
+// Enter is a newline here (the chat's Enter sends); ⌘/Ctrl+Enter creates.
+test('New card: Enter adds a line, Ctrl or ⌘ + Enter creates the card', async ({ page, daemon, project }) => {
+  await setOnboarded(page, daemon, true);
+  try {
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('#drawer-close').click();
+    await openCompose(page, project, 'Backlog');
+    const dialog = page.getByRole('dialog', { name: 'New card' });
+    const prompt = dialog.locator('textarea[name="prompt"]');
+    await prompt.fill('first line');
+    await prompt.press('Enter');
+    await prompt.pressSequentially('second line');
+    await expect(prompt).toHaveValue('first line\nsecond line');
+    await expect(dialog).toBeVisible();
+    await expect(page.locator('#board .board-card').filter({ hasText: 'first line' })).toHaveCount(0);
+    await dialog.locator('input[type="file"]').setInputFiles([
+      { name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
+    ]);
+    await prompt.press('ControlOrMeta+Enter');
+    await expect(page.locator('#board .board-card').filter({ hasText: 'first line' })).toBeVisible();
+    await expect(dialog).toBeHidden();
+    // The card keeps the whole prompt, then the uploaded image's path.
+    const headers = { Authorization: `Bearer ${daemon.token}` };
+    await expect
+      .poll(async () => {
+        const list: { pending_prompt?: string | null }[] = await (
+          await page.request.get(`${daemon.baseUrl}/api/sessions`, { headers })
+        ).json();
+        return list.map((x) => x.pending_prompt ?? '').find((x) => x.startsWith('first line'));
+      })
+      .toMatch(/^first line\nsecond line\n\n.*shot\.png$/);
   } finally {
     await dropSessions(page, daemon);
   }

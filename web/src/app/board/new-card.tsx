@@ -18,6 +18,7 @@
 // biome-ignore-all lint/a11y/noNoninteractiveElementToInteractiveRole: the folder field's listbox, filled by folder-picker.ts
 import type { JSX } from '@solidjs/web';
 import { createEffect, For, flush, Show } from 'solid-js';
+import { PromptBox } from '../chat/composer.tsx';
 import { ApiError, api, daemonFetch, uploadFile } from '../daemon/client.ts';
 import { Button } from '../kit/button.tsx';
 import { Dialog, DialogContent, DialogTitle } from '../kit/dialog.tsx';
@@ -358,24 +359,6 @@ const CHIP =
 
 const named = (icon: () => SVGSVGElement, text: string): JSX.Element => [icon(), <span class="truncate">{text}</span>];
 
-function Thumb(props: { image: Image }): JSX.Element {
-  const x = props.image;
-  return (
-    <span class="group relative size-18 overflow-hidden rounded-lg border border-border bg-muted">
-      <img class="block size-full object-cover" src={x.url} alt={x.file.name} title={x.file.name} />
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        class="absolute top-1 right-1 rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 hover:bg-black/60 hover:text-white focus-visible:opacity-100"
-        aria-label={`Remove ${x.file.name}`}
-        ref={listen('click', () => removeImage(x))}
-      >
-        {icons.close()}
-      </Button>
-    </span>
-  );
-}
-
 // Compose's first chip: a saved project (badge + name) or a one-off folder.
 // Clicking it goes back to the picker (F1.5, F2.4).
 function ProjectOrFolderChip(): JSX.Element {
@@ -527,7 +510,6 @@ export function NewCard(): JSX.Element {
     (next) => setPickedTags(next),
     () => setTagsOpen(false),
   );
-  let files!: HTMLInputElement;
   const dialog = (
     <Dialog open={open()} onOpenChange={(next) => (next ? setOpen(true) : close())}>
       <DialogContent
@@ -687,40 +669,35 @@ export function NewCard(): JSX.Element {
               </Button>
             </div>
           </header>
-          <section class="flex flex-col gap-3">
-            <textarea
-              ref={[
-                (el) => {
-                  promptEl = el;
-                },
-                listen('keydown', (e) => {
-                  if (e.key === 'Enter' && (isMac ? e.metaKey : e.ctrlKey)) {
-                    e.preventDefault();
-                    formEl.requestSubmit();
-                  }
-                }),
-              ]}
-              class={cn(
-                'max-h-[50vh] min-h-[calc(2lh+.5rem)] w-full resize-none border-0 bg-transparent py-1 text-[1.0625rem] leading-normal text-inherit outline-none [field-sizing:content] placeholder:text-muted-foreground',
-                big() && 'min-h-64 max-h-[65vh] max-[799px]:min-h-[calc(2lh+.5rem)] max-[799px]:max-h-[50vh]',
-              )}
-              name="prompt"
-              rows={2}
-              required
-              aria-label="First prompt"
-              placeholder="What should the agent do?"
-              onPaste={(e) => {
-                const pasted = [...(e.clipboardData?.files ?? [])].filter(isImage);
-                if (!pasted.length) return;
-                e.preventDefault(); // the image, not its file name as text
-                addImages(pasted);
+          <section>
+            <PromptBox
+              class="h-auto rounded-xl bg-background dark:bg-background"
+              images={images()}
+              onAddImages={addImages}
+              onRemoveImage={removeImage}
+              field={{
+                ref: [
+                  (el: HTMLTextAreaElement) => {
+                    promptEl = el;
+                  },
+                  listen('keydown', (e) => {
+                    if (e.key === 'Enter' && (isMac ? e.metaKey : e.ctrlKey)) {
+                      e.preventDefault();
+                      formEl.requestSubmit();
+                    }
+                  }),
+                ],
+                class: cn(
+                  'max-h-[50vh] min-h-[calc(2lh+.5rem)] px-3 text-[1.0625rem] leading-normal [field-sizing:content]',
+                  big() && 'min-h-64 max-h-[65vh] max-[799px]:min-h-[calc(2lh+.5rem)] max-[799px]:max-h-[50vh]',
+                ),
+                name: 'prompt',
+                rows: 2,
+                required: true,
+                'aria-label': 'First prompt',
+                placeholder: 'What should the agent do?',
               }}
             />
-            <Show when={images().length}>
-              <div class="flex flex-wrap gap-2">
-                <For each={images()}>{(x) => <Thumb image={x} />}</For>
-              </div>
-            </Show>
           </section>
           <div class="flex flex-wrap items-center gap-1.5">
             {/* An edited card stays in Backlog. */}
@@ -748,26 +725,6 @@ export function NewCard(): JSX.Element {
             {error() ?? ''}
           </p>
           <footer class="flex items-center gap-3">
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Attach images"
-              title="Attach images (or drop them here)"
-              ref={listen('click', () => files.click())}
-            >
-              {icons.paperclip()}
-            </Button>
-            <input
-              ref={files}
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              onChange={() => {
-                addImages(files.files ?? []);
-                files.value = '';
-              }}
-            />
             <Show when={!editing()}>
               <label class="ml-auto inline-flex cursor-pointer items-center gap-2 text-[.8125rem] text-muted-foreground">
                 <Switch size="sm" name="more" />
