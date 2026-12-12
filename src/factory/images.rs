@@ -201,16 +201,16 @@ fn folder_time(secs: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::factory) mod tests {
     use super::*;
     use crate::factory::gh::tests::{Answer, FakeGh};
 
     pub(in crate::factory) const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
     /// 2026-12-13 09:05:07 UTC.
     const NOW: u64 = 1_797_152_707;
-    const TIP: &str = "1111111111111111111111111111111111111111";
+    pub(in crate::factory) const TIP: &str = "1111111111111111111111111111111111111111";
     const TIP_TREE: &str = "2222222222222222222222222222222222222222";
-    const COMMIT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    pub(in crate::factory) const COMMIT: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
     fn image(name: &str, bytes: &[u8]) -> Image {
         Image {
@@ -341,7 +341,7 @@ mod tests {
     }
 
     /// The answers of a full run, on a branch that does not exist yet.
-    fn new_branch(blobs: usize) -> Vec<Answer> {
+    pub(in crate::factory) fn new_branch(blobs: usize) -> Vec<Answer> {
         let mut a = vec![Answer::fail("gh: Not Found (HTTP 404)")];
         for i in 0..blobs {
             a.push(Answer::ok(&format!(r#"{{"sha":"b{i:039}"}}"#)));
@@ -420,7 +420,7 @@ mod tests {
     }
 
     /// The answers of a full run on a branch whose tip is [`TIP`].
-    fn existing_branch(blobs: usize) -> Vec<Answer> {
+    pub(in crate::factory) fn existing_branch(blobs: usize) -> Vec<Answer> {
         let mut a = vec![
             Answer::ok(&format!(
                 r#"{{"ref":"refs/heads/tabsh-factory-attachments","object":{{"sha":"{TIP}","type":"commit"}}}}"#

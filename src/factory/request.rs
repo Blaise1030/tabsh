@@ -5,12 +5,13 @@
 //! Approve's own page check ([`super::approve::page_only`]).
 
 use super::gh::{Refusal, gh_write, page_only, refuse};
+use super::images::{self, Image};
 use super::rules;
 use crate::AppState;
 use crate::auth::Credential;
 use axum::{
     Extension, Json, Router,
-    extract::State,
+    extract::{DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode},
     routing::post,
 };
@@ -21,8 +22,14 @@ pub(crate) const TITLE_LIMIT: usize = 256;
 /// A body's limit, in bytes (F12.3).
 pub(crate) const BODY_LIMIT: usize = 16 * 1024;
 
+/// The route's body limit: 10 MB of images in base64, plus the text (F3.3).
+const REQUEST_LIMIT_BYTES: usize = 14 * 1024 * 1024;
+
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route("/api/factory/request", post(request))
+    Router::new().route(
+        "/api/factory/request",
+        post(request).layer(DefaultBodyLimit::max(REQUEST_LIMIT_BYTES)),
+    )
 }
 
 #[derive(Deserialize)]
@@ -30,6 +37,9 @@ struct Request {
     repo: String,
     title: String,
     body: String,
+    /// Images to store and link under the description (F2.1, F3.1).
+    #[serde(default)]
+    images: Vec<Image>,
 }
 
 #[derive(Serialize)]
@@ -50,15 +60,35 @@ async fn request(
     let repo = polled_repo(&st, &req.repo)?;
     check_text(&req.title, &req.body)?;
     let _claim = InFlight::claim(&repo, &req.title)?;
-    let out = gh_write(create_args(&repo, &req.title, &req.body))
+    // F3.1: every image is checked before any `gh` call.
+    let images = images::check(req.images)?;
+    let gh_failed = |msg| (StatusCode::BAD_GATEWAY, msg);
+    // F2.1, F2.2: the images first, in one commit; then the issue, linking each by that commit.
+    let body = if images.is_empty() {
+        req.body
+    } else {
+        let lines = images::commit(&repo, images, now_secs())
+            .await
+            .map_err(gh_failed)?;
+        format!("{}\n\n{}", req.body, lines.join("\n"))
+    };
+    let out = gh_write(create_args(&repo, &req.title, &body))
         .await
-        .map_err(|msg| (StatusCode::BAD_GATEWAY, msg))?;
+        .map_err(gh_failed)?;
     Ok((
         StatusCode::CREATED,
         Json(Created {
             url: out.trim().to_owned(),
         }),
     ))
+}
+
+/// The daemon's clock, in seconds since the epoch: names the images' folder (F2.1).
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 /// The requests `gh` is filing now, by (repo, title): the same one sent again
@@ -355,5 +385,231 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
             .unwrap();
         assert_eq!(cards, 0);
+    }
+
+    // --- Images (factory request images, slice 1) ---
+
+    use crate::factory::gh::tests::Answer;
+    use crate::factory::images::tests::{COMMIT, PNG, TIP, existing_branch, new_branch};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    fn with_images(title: &str, text: &str, images: &[(&str, &[u8])]) -> serde_json::Value {
+        let images: Vec<_> = images
+            .iter()
+            .map(|(name, bytes)| serde_json::json!({"name": name, "data": STANDARD.encode(bytes)}))
+            .collect();
+        serde_json::json!({"repo": "acme/app", "title": title, "body": text, "images": images})
+    }
+
+    fn created() -> Answer {
+        Answer::ok(URL)
+    }
+
+    /// The tree call's paths, from its JSON on standard input.
+    fn tree_paths(gh: &FakeGh) -> Vec<String> {
+        let (n, _) = gh
+            .argv()
+            .iter()
+            .enumerate()
+            .rfind(|(_, c)| c.iter().any(|a| a.ends_with("/git/trees")))
+            .unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&gh.stdin()[n]).unwrap();
+        tree["tree"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["path"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    // F2.2, F3.4: the images are committed, then `issue create` gets the description, a blank
+    // line and one line per image, linked by the commit; every call stays in the snapshot's repo.
+    #[tokio::test]
+    async fn f2_2_the_issue_body_is_the_description_then_one_line_per_image() {
+        let gh = FakeGh::scripted(&[new_branch(2), vec![created()]].concat());
+        let st = polling();
+        let title = "refs/heads/main";
+        let (code, answer) = ok_post(
+            &st,
+            with_images(
+                title,
+                "See below",
+                &[("shot.png", PNG), ("refs/heads/main", PNG)],
+            ),
+        )
+        .await;
+        assert_eq!(code, StatusCode::CREATED, "{answer}");
+        let paths = tree_paths(&gh);
+        let dir = paths[0].strip_suffix("/1-shot.png").unwrap();
+        assert!(
+            dir.len() == "requests/2026-12-13-090507".len() && dir.starts_with("requests/20"),
+            "{dir}"
+        );
+        assert_eq!(paths[1], format!("{dir}/2-main.png"));
+        let calls = gh.argv();
+        assert_eq!(calls.len(), 7);
+        assert_eq!(
+            calls[6],
+            [
+                "issue".to_owned(),
+                "create".to_owned(),
+                "-R".to_owned(),
+                "acme/app".to_owned(),
+                format!("--title={title}"),
+                format!(
+                    "--body=See below\n\n\
+                     ![shot.png](https://github.com/acme/app/blob/{COMMIT}/{dir}/1-shot.png?raw=true)\n\
+                     ![main.png](https://github.com/acme/app/blob/{COMMIT}/{dir}/2-main.png?raw=true)"
+                ),
+                "--label".to_owned(),
+                "tabsh:factory:request".to_owned(),
+            ]
+        );
+        for call in &calls[..6] {
+            let path = call.iter().find(|a| a.starts_with("repos/")).unwrap();
+            assert!(path.starts_with("repos/acme/app/git/"), "{call:?}");
+        }
+    }
+
+    // F2.3: no images (or an empty list) makes no call besides `issue create`.
+    #[tokio::test]
+    async fn f2_3_an_empty_image_list_makes_only_the_issue_create_call() {
+        let gh = FakeGh::scripted(&[created()]);
+        let st = polling();
+        let (code, msg) = ok_post(&st, with_images("Dark mode", "Please", &[])).await;
+        assert_eq!(code, StatusCode::CREATED, "{msg}");
+        assert_eq!(gh.argv().len(), 1);
+        assert_eq!(gh.argv()[0][..2], ["issue", "create"]);
+    }
+
+    // F2.4: an images call that fails answers 502 with gh's message, and files no issue.
+    #[tokio::test]
+    async fn f2_4_a_failed_images_call_files_no_issue() {
+        let mut script = existing_branch(1);
+        let last = script.len() - 1;
+        script[last] = Answer::fail("gh: Update is not a fast forward (HTTP 422)");
+        let gh = FakeGh::scripted(&[script, vec![created()]].concat());
+        let st = polling();
+        let (code, msg) = ok_post(&st, with_images("Dark mode", "Please", &[("a.png", PNG)])).await;
+        assert_eq!(code, StatusCode::BAD_GATEWAY);
+        assert_eq!(msg, "gh: Update is not a fast forward (HTTP 422)");
+        assert_eq!(gh.argv().len(), 6, "no retry, no issue create");
+        assert!(!gh.argv().iter().any(|c| c[0] == "issue"));
+    }
+
+    // F2.5: committed, then `issue create` fails: 502 with gh's message; a retry commits again.
+    #[tokio::test]
+    async fn f2_5_a_failed_issue_create_after_the_commit_is_502_and_a_retry_commits_again() {
+        let script = [
+            new_branch(1),
+            vec![Answer::fail("HTTP 403: Resource not accessible")],
+            existing_branch(1),
+            vec![created()],
+        ]
+        .concat();
+        let gh = FakeGh::scripted(&script);
+        let st = polling();
+        let req = || with_images("Dark mode", "Please", &[("a.png", PNG)]);
+        let (code, msg) = ok_post(&st, req()).await;
+        assert_eq!(code, StatusCode::BAD_GATEWAY);
+        assert_eq!(msg, "HTTP 403: Resource not accessible");
+        assert_eq!(gh.argv().len(), 6);
+        let (code, msg) = ok_post(&st, req()).await;
+        assert_eq!(code, StatusCode::CREATED, "{msg}");
+        let calls = gh.argv();
+        assert_eq!(calls.len(), 13);
+        // The retry's commit is a new one, on the branch's tip.
+        assert_eq!(calls[10][3], "repos/acme/app/git/commits");
+        let commit: serde_json::Value = serde_json::from_str(&gh.stdin()[10]).unwrap();
+        assert_eq!(commit["parents"], serde_json::json!([TIP]));
+    }
+
+    // F3.1: each refusal is 400 before any gh call.
+    #[tokio::test]
+    async fn f3_1_bad_images_are_400_and_never_reach_gh() {
+        let gh = FakeGh::scripted(&[]);
+        let st = polling();
+        let mb = 1024 * 1024;
+        let over_five = [PNG, &vec![0u8; 5 * mb + 1 - PNG.len()]].concat();
+        let four = [PNG, &vec![0u8; 4 * mb - PNG.len()]].concat();
+        // 10 MB and one byte in all: still under the route's body limit in base64.
+        let two = [PNG, &vec![0u8; 2 * mb + 1 - PNG.len()]].concat();
+        let six: Vec<(&str, &[u8])> = vec![("a.png", PNG); 6];
+        for (req, want) in [
+            (with_images("t", "b", &six), "at most 5 images"),
+            (
+                with_images("t", "b", &[("big.png", &over_five)]),
+                "big.png is over 5 MB",
+            ),
+            (
+                with_images(
+                    "t",
+                    "b",
+                    &[("a.png", &four), ("b.png", &four), ("c.png", &two)],
+                ),
+                "the images are over 10 MB in total",
+            ),
+            (
+                serde_json::json!({"repo": "acme/app", "title": "t", "body": "b",
+                    "images": [{"name": "x.png", "data": "%%%"}]}),
+                "x.png is not valid base64",
+            ),
+            (
+                with_images("t", "b", &[("x.svg", b"<svg/>")]),
+                "x.svg is not a PNG, JPEG, GIF or WebP image",
+            ),
+        ] {
+            let (code, msg) = ok_post(&st, req).await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{msg}");
+            assert_eq!(msg, want);
+        }
+        assert!(gh.argv().is_empty());
+    }
+
+    // F3.3: 10 MB of images (base64, plus the text) fits the route's 14 MB body limit; a body
+    // just under it reaches the checks, and one over it is refused unread, before gh runs.
+    #[tokio::test]
+    async fn f3_3_the_body_limit_is_14_mb() {
+        let gh = FakeGh::scripted(&[new_branch(2), vec![created()]].concat());
+        let st = polling();
+        let five_mb = [PNG, &vec![0u8; 5 * 1024 * 1024 - PNG.len()]].concat();
+        let (code, msg) = ok_post(
+            &st,
+            with_images("t", "b", &[("a.png", &five_mb), ("b.png", &five_mb)]),
+        )
+        .await;
+        assert_eq!(code, StatusCode::CREATED, "{msg}");
+        let calls = gh.argv().len();
+        let pad = |n: usize| {
+            serde_json::json!({"repo": "acme/app", "title": "t", "body": "b",
+                "images": [{"name": "a.png", "data": "%".repeat(n)}]})
+        };
+        let limit = 14 * 1024 * 1024;
+        let overhead = pad(0).to_string().len();
+        let (code, msg) = ok_post(&st, pad(limit - overhead)).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "reached the checks: {msg}");
+        let (code, _) = ok_post(&st, pad(limit - overhead + 1)).await;
+        assert_eq!(code, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(gh.argv().len(), calls);
+    }
+
+    // F3.5: the 16 KB limit counts the typed text only, not the image lines.
+    #[tokio::test]
+    async fn f3_5_a_16_kb_description_with_images_is_accepted() {
+        let gh = FakeGh::scripted(&[new_branch(1), vec![created()]].concat());
+        let st = polling();
+        let text = "b".repeat(16 * 1024);
+        let (code, msg) = ok_post(&st, with_images("Dark mode", &text, &[("a.png", PNG)])).await;
+        assert_eq!(code, StatusCode::CREATED, "{msg}");
+        let body = gh.argv()[5]
+            .iter()
+            .find_map(|a| a.strip_prefix("--body="))
+            .map(str::to_owned)
+            .unwrap();
+        assert!(
+            body.starts_with(&format!("{text}\n\n![a.png](")),
+            "{}",
+            &body[16 * 1024..]
+        );
     }
 }
