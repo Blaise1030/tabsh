@@ -40,6 +40,7 @@ const card = (status: Card['status'], cwd: string | null = null, statusAt = 0): 
   prError: null,
   cleanupNote: null,
   repo: null,
+  factoryRepo: null,
   factoryIssue: null,
   factoryStage: null,
 });

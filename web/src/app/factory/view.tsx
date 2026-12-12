@@ -19,6 +19,7 @@ import {
   factoryCards,
   type Lane,
   nextPoll,
+  otherCards,
   pollState,
   railOrder,
   readState,
@@ -45,6 +46,20 @@ const lanes = createMemo((): Lane[] => {
   );
   return buildLanes(snapshot, cards);
 });
+
+/** The cards the factory's cards made with `tabsh new`: they serve no issue, so no lane holds them. */
+const others = createMemo(() =>
+  otherCards(
+    sessionList().map((s) => ({
+      id: s.id,
+      name: s.name(),
+      status: s.card().status,
+      statusAt: s.card().statusAt,
+      factoryRepo: s.card().factoryRepo,
+      factoryIssue: s.card().factoryIssue,
+    })),
+  ),
+);
 
 /** What the toggle beside the board counts: the gates and cards waiting on you. */
 export const factoryWaiting = createMemo(() => {
@@ -544,6 +559,30 @@ export function FactoryView(): JSX.Element {
             fallback={<p class="text-sm text-muted-foreground">No feature issues are open.</p>}
           >
             <For each={lanes()}>{(lane) => <LaneView lane={lane} />}</For>
+          </Show>
+          <Show when={others().length}>
+            <section aria-label="Other cards" class="flex flex-col gap-1.5">
+              <h2 class="text-[.6875rem] font-medium text-muted-foreground">Other cards</h2>
+              <ul class="flex flex-wrap gap-1">
+                <For each={others()}>
+                  {(c) => (
+                    <li>
+                      <button
+                        type="button"
+                        class={cn(
+                          'factory-card rounded-sm bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-1.5 py-0.5 text-[.6875rem] text-muted-foreground hover:bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)] hover:text-foreground',
+                          FOCUS,
+                        )}
+                        data-status={c.status}
+                        onClick={() => open(c.id)}
+                      >
+                        {c.name}
+                      </button>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </section>
           </Show>
         </div>
       </div>
