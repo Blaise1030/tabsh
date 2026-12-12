@@ -10,6 +10,7 @@ const ORIGIN = 'http://127.0.0.1:7681';
 
 interface Res {
   page: string;
+  ok: boolean;
   clone(): Res;
 }
 type Handler = (event: { request: unknown; respondWith(p: Promise<unknown>): void }) => void;
@@ -27,6 +28,8 @@ function worker() {
     },
   };
   let online = true;
+  // Paths the daemon refuses (a 401 for a path that isn't a page or an asset).
+  const refused = new Set<string>();
   const sandbox = {
     self: {
       addEventListener: (t: string, f: Handler) => {
@@ -37,7 +40,8 @@ function worker() {
     caches: { open: async () => cache, match: cache.match, keys: async () => [], delete: async () => true },
     fetch: async (req: { url: string }): Promise<Res> => {
       if (!online) throw new TypeError('offline');
-      const res: Res = { page: new URL(req.url).pathname, clone: () => res };
+      const page = new URL(req.url).pathname;
+      const res: Res = { page, ok: !refused.has(page), clone: () => res };
       return res;
     },
     URL,
@@ -59,7 +63,8 @@ function worker() {
   const offline = () => {
     online = false;
   };
-  return { navigate, stored, offline };
+  const refuse = (path: string) => void refused.add(path);
+  return { navigate, stored, offline, refuse };
 }
 
 test("F14.1: each page's shell is stored under its own path, so one never replaces the other", async () => {
@@ -77,4 +82,21 @@ test('F14.1: offline, each page comes back as its own shell', async () => {
   sw.offline();
   assert.equal((await sw.navigate('/app/factory/?tab=y'))?.page, '/app/factory/');
   assert.equal((await sw.navigate('/app/'))?.page, '/app/');
+});
+
+test('F14.1: only the two pages are stored as shells, and a refused answer never replaces one', async () => {
+  const sw = worker();
+  await sw.navigate('/app/');
+  await sw.navigate('/app/factory/');
+  const before = new Set(sw.stored.keys());
+  sw.refuse('/app/nope');
+  sw.refuse('/app/factory/');
+  await sw.navigate('/app/nope');
+  await sw.navigate('/app/sw.js');
+  await sw.navigate('/app/factory/');
+  assert.deepEqual(new Set(sw.stored.keys()), before);
+  assert.equal((sw.stored.get(`${ORIGIN}/app/factory/`) as Res).page, '/app/factory/');
+  assert.equal((sw.stored.get(`${ORIGIN}/app/factory/`) as Res).ok, true);
+  sw.offline();
+  assert.equal((await sw.navigate('/app/nope'))?.page, '/app/');
 });

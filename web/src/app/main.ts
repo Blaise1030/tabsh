@@ -170,7 +170,8 @@ createRoot(() => {
     await loadSettings().catch(() => applySettings(current.saved));
     // The tour waits for the settings, so it only opens for someone the app
     // hasn't met (welcomeSeen false on the daemon).
-    initWelcome();
+    // The tour makes cards on the board, so it opens there only (F14.3).
+    if (PAGE === 'board') initWelcome();
     // A failed sync mustn't keep the router from starting (go() queues until it
     // has); the next window focus syncs again.
     await sync().catch(console.error);

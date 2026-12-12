@@ -6,6 +6,14 @@ import { startDaemon } from './daemon.ts';
 import { expect, setOnboarded, test } from './fixture.ts';
 
 const TITLE = 'Dark mode for the board';
+const NEW_CARD_KEY = process.platform === 'darwin' ? 'Meta+Shift+KeyC' : 'Alt+Shift+KeyN';
+const BOARD_KEY = process.platform === 'darwin' ? 'Meta+KeyB' : 'Control+Shift+KeyB';
+// The board's own palette rows: what's typed, and the row (not the "Toggle board…" shortcut setting).
+const BOARD_ROWS: [string, RegExp][] = [
+  ['Toggle board', /^Toggle board(?!…)/],
+  ['Board layout', /^Board layout: /],
+  ['View:', /^View: /],
+];
 
 test('the Factory is a page of its own: direct load, links both ways, palette row, hard reload, no factory card on the board', async ({
   page,
@@ -95,8 +103,18 @@ test('the Factory is a page of its own: direct load, links both ways, palette ro
     await expect(page.locator('#frame')).toBeVisible();
     await expect(page.locator('.drawer-title')).toHaveText('Spec for seven');
     await expect(page.locator('#frame.in-drawer #terms .term.active .xterm-screen')).toBeVisible();
+    // F14.3: the page makes no card of its own: no New terminal beside its tabs, and the board's
+    // New card and layout shortcuts do nothing here.
+    await expect(page.locator('[data-new-session]')).toHaveCount(0);
     await page.locator('#drawer-close').click();
     await expect(page.locator('#frame')).toBeHidden();
+    const boardClass = await page.locator('#board').getAttribute('class');
+    await page.keyboard.press(NEW_CARD_KEY);
+    await page.keyboard.press(BOARD_KEY);
+    await page.waitForTimeout(500); // a shortcut that did act has opened its dialog by now
+    await expect(page.locator('#new-card')).toBeHidden();
+    expect(await page.locator('#board').getAttribute('class')).toBe(boardClass);
+    await expect(factory).toBeVisible();
 
     // F14.5: a hard reload keeps the developer on the Factory page.
     await page.reload();
@@ -143,11 +161,27 @@ test('the Factory is a page of its own: direct load, links both ways, palette ro
     // F14.4: the palette's row goes from the Factory page to the board, and from the board back.
     const palette = page.getByRole('dialog', { name: 'Command menu' });
     await page.locator('#settings-btn').click();
+    // The board's own rows (its layout, views, toggle) act on the board page, so they're not here.
+    for (const [typed, row] of BOARD_ROWS) {
+      await page.locator('#palette-input').fill(typed);
+      await expect(palette.getByRole('option', { name: row })).toHaveCount(0);
+    }
+    await page.keyboard.press('Escape');
+    await expect(palette).toBeHidden();
+    await page.locator('#settings-btn').click();
     await page.locator('#palette-input').fill('Back to the board');
     await expect(palette.getByRole('option', { name: 'Back to the board' })).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(`${daemon.baseUrl}/app/`);
     await expect(page.locator('#board')).toBeVisible();
+    await page.locator('#settings-btn').click();
+    // On the board they are there (a view row only once a view is saved).
+    for (const [typed, row] of BOARD_ROWS.slice(0, 2)) {
+      await page.locator('#palette-input').fill(typed);
+      await expect(palette.getByRole('option', { name: row }).first()).toBeVisible();
+    }
+    await page.keyboard.press('Escape');
+    await expect(palette).toBeHidden();
     await page.locator('#settings-btn').click();
     await page.locator('#palette-input').fill('Open Factory');
     await expect(palette.getByRole('option', { name: 'Open Factory' })).toBeVisible();
@@ -164,6 +198,39 @@ test('the Factory is a page of its own: direct load, links both ways, palette ro
     // F14.3: only the manual cards this spec made: neither page made another.
     expect(await sessions()).toHaveLength(3);
   } finally {
+    await daemon.cleanup();
+  }
+});
+
+test('on a phone, the Factory page opens on its lanes, not on a factory card in the drawer (F14.5)', async ({
+  browser,
+}) => {
+  test.setTimeout(60_000);
+  const daemon = await startDaemon({});
+  const auth = { Authorization: `Bearer ${daemon.token}` };
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await phone.newPage();
+  try {
+    await setOnboarded(page, daemon, true);
+    const settings = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers: auth })).json();
+    await page.request.put(`${daemon.baseUrl}/api/settings`, { headers: auth, data: { ...settings, welcomeSeen: true } });
+    const res = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers: auth,
+      data: { name: 'Spec for seven', factory_repo: 'acme/app', factory_issue: 7, factory_stage: 'spec' },
+    });
+    expect(res.ok()).toBe(true);
+
+    for (const load of ['token', 'reload']) {
+      if (load === 'token') await page.goto(`${daemon.baseUrl}/app/factory/#token=${daemon.token}`);
+      else await page.reload();
+      await expect(page.locator('#factory')).toBeVisible();
+      await page.waitForTimeout(1000); // the page's startup is done
+      await expect(page.locator('#frame')).toBeHidden();
+      await expect(page.locator('#factory')).toBeVisible();
+      expect(new URL(page.url()).searchParams.get('drawer')).toBeNull();
+    }
+  } finally {
+    await phone.close();
     await daemon.cleanup();
   }
 });

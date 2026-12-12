@@ -197,13 +197,18 @@ export function pages(ctx: {
                   },
                 ]
               : []),
-            {
-              label: 'Toggle board',
-              icon: icons.boardPage,
-              hint: keyLabel(saved.keyToggleBoard, isMac),
-              keywords: 'kanban cards tasks status overview',
-              run: ctx.toggleBoard,
-            },
+            // The board's own rows act on the board page only (F14.3).
+            ...(ctx.page === 'board'
+              ? [
+                  {
+                    label: 'Toggle board',
+                    icon: icons.boardPage,
+                    hint: keyLabel(saved.keyToggleBoard, isMac),
+                    keywords: 'kanban cards tasks status overview',
+                    run: ctx.toggleBoard,
+                  },
+                ]
+              : []),
             {
               // The other page, in this tab (F14.4).
               label: pageRow(ctx.page).label,
@@ -211,28 +216,32 @@ export function pages(ctx: {
               keywords: 'factory board page features specs plans gates approve ai sdlc',
               run: () => ctx.goToPage(pageRow(ctx.page).to),
             },
-            ...BOARD_LAYOUT_ROWS.map(([layout, name]) => ({
-              label: `Board layout: ${name}`,
-              icon: icons.boardPage,
-              hint: saved.boardLayout === layout ? 'Active' : undefined,
-              keywords: 'kanban list rows columns vertical view focus needs input',
-              run: () => ctx.setBoardLayout(layout),
-            })),
-            ...ctx.views.map((v) => ({
-              label: `View: ${v.name}`,
-              icon: icons.listFilter,
-              hint: v.id === ctx.activeView ? 'Active' : undefined,
-              keywords: 'board filter saved query view',
-              run: () => ctx.applyView(v.id),
-            })),
-            ...(ctx.activeView
+            ...(ctx.page === 'board'
               ? [
-                  {
-                    label: 'Clear view',
+                  ...BOARD_LAYOUT_ROWS.map(([layout, name]) => ({
+                    label: `Board layout: ${name}`,
+                    icon: icons.boardPage,
+                    hint: saved.boardLayout === layout ? 'Active' : undefined,
+                    keywords: 'kanban list rows columns vertical view focus needs input',
+                    run: () => ctx.setBoardLayout(layout),
+                  })),
+                  ...ctx.views.map((v) => ({
+                    label: `View: ${v.name}`,
                     icon: icons.listFilter,
-                    keywords: 'board filter saved query view reset all cards',
-                    run: () => ctx.applyView(null),
-                  },
+                    hint: v.id === ctx.activeView ? 'Active' : undefined,
+                    keywords: 'board filter saved query view',
+                    run: () => ctx.applyView(v.id),
+                  })),
+                  ...(ctx.activeView
+                    ? [
+                        {
+                          label: 'Clear view',
+                          icon: icons.listFilter,
+                          keywords: 'board filter saved query view reset all cards',
+                          run: () => ctx.applyView(null),
+                        },
+                      ]
+                    : []),
                 ]
               : []),
             {
@@ -304,12 +313,17 @@ export function pages(ctx: {
         {
           heading: 'Help',
           items: [
-            {
-              label: 'Show welcome',
-              icon: icons.preview,
-              keywords: 'onboarding tour intro',
-              run: ctx.showWelcome,
-            },
+            // The tour makes cards on the board, so it opens there only (F14.3).
+            ...(ctx.page === 'board'
+              ? [
+                  {
+                    label: 'Show welcome',
+                    icon: icons.preview,
+                    keywords: 'onboarding tour intro',
+                    run: ctx.showWelcome,
+                  },
+                ]
+              : []),
             {
               label: 'Open on another device…',
               icon: icons.info,

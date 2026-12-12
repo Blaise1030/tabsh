@@ -134,7 +134,8 @@ function TabBar(): JSX.Element {
       </Button>
       <PageLink />
       <TabStrip />
-      <BarButton icon={icons.plus} label="New terminal" title="New terminal" newSession />
+      {/* Only the board page makes cards: the Factory page's are the factory's (F14.3). */}
+      {PAGE === 'board' && <BarButton icon={icons.plus} label="New terminal" title="New terminal" newSession />}
       <BarButton
         icon={icons.group}
         label="Group tabs by repo or tag"
@@ -229,7 +230,7 @@ function Workspace(): JSX.Element {
           <div id="terms" class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
             <div class={EMPTY} id="empty" hidden={!empty()}>
               <p>No terminals open.</p>
-              <Button data-new-session="">New terminal</Button>
+              {PAGE === 'board' && <Button data-new-session="">New terminal</Button>}
             </div>
             <Gate />
             <For each={terms()}>{(s) => (isChatCard(s) || s.parent ? null : <TermHost session={s} />)}</For>
