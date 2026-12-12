@@ -10,7 +10,8 @@ GitHub, as `gh` would, and records every call in `log`:
   issue list|edit|comment|view          issues, their labels and comments
   api repos/R/issues/N/events           labeled/unlabeled events, with actors
   api repos/R/issues/N/comments         comments
-  api repos/R/issues/N/sub_issues       the issue's sub-issues
+  issue close N                         closes the issue
+  api repos/R/issues/N/sub_issues       the issue's sub-issues, with title, labels, state
   api repos/R/collaborators/L/permission   admin | write | read
   pr view [--json F] [--jq .X] -- URL   a PR (or by branch name)
   pr list                               PRs
@@ -18,6 +19,7 @@ GitHub, as `gh` would, and records every call in `log`:
 
 A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   add-issue N [title]          label N LABEL [ACTOR]      unlabel N LABEL [ACTOR]
+  add-sub-issue PARENT N TITLE BODY   (a slice: BODY, then the slice marker)
   set-pr URL KEY=VALUE...      dump                       calls
   set-permission LOGIN LEVEL   fail-next N                (the next N calls fail)
 """
@@ -107,6 +109,11 @@ def admin(st, args):
         issue = st["issues"][rest[0]]
         issue["labels"] = [l for l in issue["labels"] if l != rest[1]]
         label_event(st, issue, "unlabeled", rest[1], rest[2] if len(rest) > 2 else None)
+    elif op == "add-sub-issue":
+        parent, n, title, body = rest[0], int(rest[1]), rest[2], rest[3]
+        slice_issue = new_issue(st, n, title)
+        slice_issue["body"] = body + "\n<!-- tabsh-factory:slice -->"
+        st["issues"][parent]["sub_issues"].append(n)
     elif op == "set-pr":
         pr = st["prs"][rest[0]]
         for kv in rest[1:]:
@@ -183,6 +190,13 @@ def run(st, args):
             issue["labels"] = [x for x in issue["labels"] if x != l]
             label_event(st, issue, "unlabeled", l, None)
         return 0
+    if cmd == ["issue", "close"]:
+        issue = st["issues"].get(args[2])
+        if not issue:
+            print("issue not found", file=sys.stderr)
+            return 1
+        issue["state"] = "closed"
+        return 0
     if cmd == ["issue", "comment"]:
         issue = st["issues"][args[2]]
         issue["comments"].append({"id": st["next_comment"], "body": flag_values(args, "--body")[0],
@@ -193,9 +207,9 @@ def run(st, args):
         issue = st["issues"].get(args[2])
         if not issue:
             return 1
-        print(json.dumps({"number": issue["number"], "state": issue["state"].upper(), "title": issue["title"],
-                          "labels": [{"name": l} for l in issue["labels"]],
-                          "closedByPullRequestsReferences": issue["closedBy"]}))
+        out({"number": issue["number"], "state": issue["state"].upper(), "title": issue["title"],
+             "labels": [{"name": l} for l in issue["labels"]],
+             "closedByPullRequestsReferences": issue["closedBy"]}, args)
         return 0
     if cmd[0] == "api":
         path = args[1]
@@ -215,6 +229,7 @@ def run(st, args):
         if rest[0] == "issues" and rest[2:] == ["sub_issues"]:
             subs = [st["issues"][str(n)] for n in st["issues"][rest[1]]["sub_issues"]]
             print(json.dumps(wrap([{"number": s["number"], "state": s["state"], "body": s["body"],
+                                    "title": s["title"], "labels": [{"name": l} for l in s["labels"]],
                                     "user": {"login": st["login"]}} for s in subs])))
             return 0
         if rest[0] == "collaborators" and rest[2:] == ["permission"]:

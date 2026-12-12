@@ -7,7 +7,33 @@ export interface Feature {
   stage: string;
   waiting_on: string;
   gate: { stage: string; pr: string | null } | null;
-  slices: { issue: number; title: string }[];
+  slices: FeatureSlice[];
+}
+/** A slice's states, in the order the counts name them. */
+export const SLICE_STATES = ['merged', 'in_review', 'building', 'ready', 'waiting', 'blocked'] as const;
+export type SliceState = (typeof SLICE_STATES)[number];
+/** A slice state as the view names it. */
+export const SLICE_NAMES: Record<SliceState, string> = {
+  merged: 'merged',
+  in_review: 'in review',
+  building: 'building',
+  ready: 'ready',
+  waiting: 'waiting',
+  blocked: 'blocked',
+};
+/** A slice issue of a feature, as the loop saw it. */
+export interface FeatureSlice {
+  issue: number;
+  title: string;
+  state: SliceState;
+  /** The PR of its build card, a github.com pull request URL. */
+  pr: string | null;
+}
+/** A slice as its lane draws it. */
+export interface SliceRow extends FeatureSlice {
+  prNumber: number | null;
+  /** The slice's build card, if one has started. */
+  cardId: string | null;
 }
 export interface Snapshot {
   repo: string;
@@ -55,6 +81,12 @@ export interface Lane {
   prNumber: number | null;
   /** The card the feature opens: its current stage's, else its newest. */
   openId: string | null;
+  /** The slices fanned out, by issue number (none before the plan is approved). */
+  slices: SliceRow[];
+  /** How many slices are in each state. */
+  counts: Record<SliceState, number>;
+  /** `in review` once every open slice is in review, else `build`; null before the build. */
+  buildStage: string | null;
 }
 export type PollState = { kind: 'none' } | { kind: 'fresh' | 'stale'; polledAt: number };
 
@@ -91,6 +123,28 @@ const cardStage = (stage: string): string | null => (stage === 'request' ? null 
 const newest = (cards: CardRef[]): CardRef | undefined =>
   cards.reduce<CardRef | undefined>((a, c) => (!a || c.statusAt >= a.statusAt ? c : a), undefined);
 
+const sliceRows = (f: Feature, cards: CardRef[]): SliceRow[] =>
+  [...f.slices]
+    .sort((a, b) => a.issue - b.issue)
+    .map((x) => ({
+      ...x,
+      prNumber: prNumber(x.pr),
+      cardId: newest(cards.filter((c) => c.issue === x.issue && c.stage === 'build'))?.id ?? null,
+    }));
+
+const sliceCounts = (rows: SliceRow[]): Record<SliceState, number> =>
+  Object.fromEntries(SLICE_STATES.map((s) => [s, rows.filter((r) => r.state === s).length])) as Record<
+    SliceState,
+    number
+  >;
+
+/** The build's stage: `in review` when every open slice is in review (and one is open), else `build`. */
+const buildStage = (f: Feature, rows: SliceRow[]): string | null => {
+  if (f.stage !== 'build') return null;
+  const open = rows.filter((r) => r.state !== 'merged');
+  return open.length > 0 && open.every((r) => r.state === 'in_review') ? 'in review' : 'build';
+};
+
 /** One lane for each feature: its cards are those of the feature or of one of its slices. */
 export const buildLanes = (s: Snapshot, cards: CardRef[]): Lane[] =>
   s.features.map((f) => {
@@ -101,7 +155,11 @@ export const buildLanes = (s: Snapshot, cards: CardRef[]): Lane[] =>
       const c = want ? newest(mine.filter((x) => x.stage === want)) : undefined;
       return { ...n, cardId: c?.id ?? null, cardName: c?.name ?? null, cardAt: c?.statusAt ?? null };
     });
+    const slices = sliceRows(f, mine);
     return {
+      slices,
+      counts: sliceCounts(slices),
+      buildStage: buildStage(f, slices),
       issue: f.issue,
       title: f.title,
       stage: f.stage,

@@ -22,15 +22,46 @@ gh = os.environ["TABSH_GH"]
 
 
 plan = "Phase: plan" in prompt
+track = "Phase: track" in prompt
+build = prompt.startswith("/buildit")
 
 # A spec reads the prompt the card was given from here (the card forgets it once the agent starts).
 if os.environ.get("FAKE_AGENT_PROMPT_DIR"):
-    with open(os.path.join(os.environ["FAKE_AGENT_PROMPT_DIR"], f"{issue}{'-plan' if plan else ''}.txt"), "w") as f:
+    with open(os.path.join(os.environ["FAKE_AGENT_PROMPT_DIR"], f"{issue}{'-plan' if plan else '-track' if track else '-build' if build else ''}.txt"), "w") as f:
         f.write(prompt)
 
 
 def run(*cmd):
     return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+# A track card writes the plan's slices as sub-issues (FAKE_AGENT_SLICES="8:First;9:Second;11:Fourth:8" is
+# number:title[:blocked-by]); a build card waits for FAKE_AGENT_HOLD_DIR/<issue>.go, then opens its PR.
+if track:
+    for spec in os.environ.get("FAKE_AGENT_SLICES", "").split(";"):
+        if not spec:
+            continue
+        number, title, *blocker = spec.split(":")
+        body = f"Build {title}." + (f"\nBlocked by: #{blocker[0]}" if blocker else "")
+        run(gh, "__admin__", "add-sub-issue", issue, number, title, body)
+    run(tabsh, "status", "completed", "--note", f"fake track agent done with #{issue}")
+    sys.exit(0)
+if build:
+    import time
+
+    hold = os.environ.get("FAKE_AGENT_HOLD_DIR")
+    while hold and not os.path.exists(os.path.join(hold, f"{issue}.go")):
+        time.sleep(0.2)
+    branch = f"feat/slice-{issue}"
+    with open(f"slice-{issue}.txt", "w") as f:
+        f.write(f"slice {issue}\n")
+    run("git", "add", ".")
+    run("git", "-c", "user.name=Fake", "-c", "user.email=fake@example.com", "commit", "-qm", f"feat: slice {issue}")
+    run("git", "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+    url = run(gh, "pr", "create", "--title", f"Slice {issue}", "--head", branch, "--base", "main")
+    run(tabsh, "pr", "add", url)
+    run(tabsh, "status", "completed", "--note", f"fake build agent done with #{issue}")
+    sys.exit(0)
 
 
 if plan:
