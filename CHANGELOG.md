@@ -1,5 +1,67 @@
 # Changelog
 
+## v1.17.0
+
+[compare changes](https://github.com/Blaise1030/tabsh/compare/v1.15.3...v1.17.0)
+
+### Features
+
+- **factory:** A request becomes a spec card and a PR awaiting approval ([1b7f8f7a](https://github.com/Blaise1030/tabsh/commit/1b7f8f7a))
+- **factory:** The loop publishes a snapshot and the daemon serves it ([d9fac8cc](https://github.com/Blaise1030/tabsh/commit/d9fac8cc))
+- **factory:** The view's pure model: lanes, rail order, stale rule ([d35debc0](https://github.com/Blaise1030/tabsh/commit/d35debc0))
+- **factory:** Approving the spec on GitHub starts only the plan ([42145d09](https://github.com/Blaise1030/tabsh/commit/42145d09))
+- **factory:** The Factory view, its toggle with a count, and the palette entry ([74bf5dcc](https://github.com/Blaise1030/tabsh/commit/74bf5dcc))
+- **factory:** A second or stuck factory is handled ([4d5fa27c](https://github.com/Blaise1030/tabsh/commit/4d5fa27c))
+- **factory:** Demo daemon answers the factory routes; docs; embedded app rebuilt ([4b4f4f79](https://github.com/Blaise1030/tabsh/commit/4b4f4f79))
+- **panel:** Merge button on an open PR in the Pull request tab ([c9f2a684](https://github.com/Blaise1030/tabsh/commit/c9f2a684))
+- **factory:** Cards run on the chosen agent provider ([d2909a3f](https://github.com/Blaise1030/tabsh/commit/d2909a3f))
+- **panel:** Icon-only Merge button so a PR row keeps its layout ([1211f110](https://github.com/Blaise1030/tabsh/commit/1211f110))
+- **factory:** The Factory view looks like tabsh: board-style cards, no borders, a poll countdown ([869682a7](https://github.com/Blaise1030/tabsh/commit/869682a7))
+- **board:** The New card prompt is the chat Composer's frame ([6dad6de5](https://github.com/Blaise1030/tabsh/commit/6dad6de5))
+- **factory:** Each stage is a card joined by arrows, and clicking a card opens it ([b9a1b5c4](https://github.com/Blaise1030/tabsh/commit/b9a1b5c4))
+- **factory:** The view is one canvas of nodes joined by arrows ([c6b4cb75](https://github.com/Blaise1030/tabsh/commit/c6b4cb75))
+- **panel:** Primary Merge button on the title row that asks to confirm first ([d6759ef3](https://github.com/Blaise1030/tabsh/commit/d6759ef3))
+- **factory:** Nodes are board-style cards with a minimum size; the rail folds, on its own tone ([6066a20c](https://github.com/Blaise1030/tabsh/commit/6066a20c))
+- **factory:** The canvas is white in light mode and black in dark mode ([a8232d41](https://github.com/Blaise1030/tabsh/commit/a8232d41))
+- **board:** The composer takes a header and a toolbar; New card's controls live in them ([251f4b9e](https://github.com/Blaise1030/tabsh/commit/251f4b9e))
+- **factory:** Read the spec or plan at its gate, in the card's file pane ([51ea4c5f](https://github.com/Blaise1030/tabsh/commit/51ea4c5f))
+- **board:** The composer is the card; the agent chip moves into its toolbar ([eb72e715](https://github.com/Blaise1030/tabsh/commit/eb72e715))
+- **factory:** Approving the plan starts the track card; ready slices build, up to three at once ([8a9a9caa](https://github.com/Blaise1030/tabsh/commit/8a9a9caa))
+- **factory:** A building lane fans its slices out with a count for each state ([80a6cdf2](https://github.com/Blaise1030/tabsh/commit/80a6cdf2))
+- **board:** The New card status and tags chips move to the composer's header ([c345875a](https://github.com/Blaise1030/tabsh/commit/c345875a))
+- **factory:** POST /api/factory/approve adds the approved label from the view ([d2a4b87a](https://github.com/Blaise1030/tabsh/commit/d2a4b87a))
+- **factory:** POST /api/factory/approve adds the approved label from the view ([bf55c684](https://github.com/Blaise1030/tabsh/commit/bf55c684))
+- **factory:** A card made from a factory card's terminal stays off the board; done stages lose their worktree ([7f96f8a2](https://github.com/Blaise1030/tabsh/commit/7f96f8a2))
+- **factory:** Approve on the gate row, with a confirm and the daemon's own answer ([50329133](https://github.com/Blaise1030/tabsh/commit/50329133))
+- **factory:** The Factory view lists a factory card's subtask cards under Other cards ([917fe228](https://github.com/Blaise1030/tabsh/commit/917fe228))
+- **factory:** Several repos in one Factory view ([1067b733](https://github.com/Blaise1030/tabsh/commit/1067b733))
+- **factory:** Verify merged slices and close the feature on an accepted report ([c06c98ee](https://github.com/Blaise1030/tabsh/commit/c06c98ee))
+- **factory:** The verify stop in the Factory view; Read report and Approve report ([8764bc0b](https://github.com/Blaise1030/tabsh/commit/8764bc0b))
+- **factory:** POST /api/factory/request files a request issue ([645dc08e](https://github.com/Blaise1030/tabsh/commit/645dc08e))
+- **factory:** The Factory view's sidebar, with New request ([1251d477](https://github.com/Blaise1030/tabsh/commit/1251d477))
+
+### Fixes
+
+- **factory:** Review fixes: own-repo PRs, own markers, stricter repo and login names ([5b3a39fb](https://github.com/Blaise1030/tabsh/commit/5b3a39fb))
+- **factory:** A head back at an older marked sha gets a fresh marker; odd branch names are an error ([fdc82c41](https://github.com/Blaise1030/tabsh/commit/fdc82c41))
+- **factory:** Kill the whole process group when a gh call times out ([096dbec7](https://github.com/Blaise1030/tabsh/commit/096dbec7))
+- **factory:** Review fixes: a question outranks blocked, the snapshot always validates, stronger view tests ([c2d88ae0](https://github.com/Blaise1030/tabsh/commit/c2d88ae0))
+- **factory:** Unreadable settings block nothing; refuse an empty --provider ([f4b40fce](https://github.com/Blaise1030/tabsh/commit/f4b40fce))
+- **panel:** Per-PR merge errors, say when a merge is not yet reported, cap gh output ([b752d2d0](https://github.com/Blaise1030/tabsh/commit/b752d2d0))
+- **board:** Keep the New card prompt's type size; build its key listener once ([87204b3c](https://github.com/Blaise1030/tabsh/commit/87204b3c))
+- **factory:** Node height fits its content; the minimum is on width only ([4f58ac38](https://github.com/Blaise1030/tabsh/commit/4f58ac38))
+- **factory:** Review fixes for the slice loop ([10390b69](https://github.com/Blaise1030/tabsh/commit/10390b69))
+- **factory:** A gate document must be a real file inside the worktree ([92e7f994](https://github.com/Blaise1030/tabsh/commit/92e7f994))
+- **factory:** Approve sends the version the page showed; a failed gh reopens only its own gate; a device token cannot publish a snapshot ([1cc9b775](https://github.com/Blaise1030/tabsh/commit/1cc9b775))
+- **factory:** The loop keeps the worktree of a card that is still running, and says a failed removal once ([98fbe423](https://github.com/Blaise1030/tabsh/commit/98fbe423))
+- **factory:** Review fixes: the 256 KB limit is tested by size, the rail breaks ties by repo ([18ae130e](https://github.com/Blaise1030/tabsh/commit/18ae130e))
+- **factory:** Fakes for the merged traits, and rebuild the embedded app ([31a6fc77](https://github.com/Blaise1030/tabsh/commit/31a6fc77))
+- **factory:** Approve test for two repos with the same issue, unambiguous lane anchors; rebuild bundle ([65adfabd](https://github.com/Blaise1030/tabsh/commit/65adfabd))
+- **factory:** Review pass 1 on the verify stage ([6e40838a](https://github.com/Blaise1030/tabsh/commit/6e40838a))
+- **factory:** A verify retry marks its round before the card starts ([d08445a0](https://github.com/Blaise1030/tabsh/commit/d08445a0))
+- **factory:** Stop a hung gh, refuse a duplicate request and line-breaking titles ([78796243](https://github.com/Blaise1030/tabsh/commit/78796243))
+- **factory:** Keep focus across refreshes, clear stale notes, name stopped factories ([bd36bcb2](https://github.com/Blaise1030/tabsh/commit/bd36bcb2))
+
 ## v1.16.0
 
 [compare changes](https://github.com/Blaise1030/tabsh/compare/v1.15.3...v1.16.0)
