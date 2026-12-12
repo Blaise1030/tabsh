@@ -277,7 +277,7 @@ test("New card's prompt is the chat Composer: field, attachments and paperclip i
   const paperclip = composer.getByRole('button', { name: 'Attach images' });
   await expect(paperclip).toBeVisible();
   // In the toolbar along the bottom, under the field.
-  const [field, clip] = [await composer.locator('textarea').boundingBox(), await paperclip.boundingBox()];
+  const [field, clip] = [await composer.locator('textarea[name="prompt"]').boundingBox(), await paperclip.boundingBox()];
   expect(clip!.y).toBeGreaterThanOrEqual(field!.y + field!.height - 1);
   await composer.locator('input[type="file"]').setInputFiles([
     { name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
@@ -287,9 +287,73 @@ test("New card's prompt is the chat Composer: field, attachments and paperclip i
   await composer.getByRole('button', { name: 'Remove shot.png' }).click();
   await expect(composer.getByText('shot.png')).toHaveCount(0);
   // The prompt keeps its larger type on a desktop-wide window (the field's own md: size would shrink it).
-  await expect(composer.locator('textarea')).toHaveCSS('font-size', '17px');
+  await expect(composer.locator('textarea[name="prompt"]')).toHaveCSS('font-size', '17px');
   await expect(dialog.getByRole('button', { name: 'Send' })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+});
+
+// The composer is composable: the project and agent chips (and Expand, Close)
+// fill its header slot, and every other control sits in its toolbar, all
+// inside the one bordered box.
+test("New card's controls sit in the composer: project, status and tags above the field, the rest in its toolbar", async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await setOnboarded(page, daemon, true);
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  await openCompose(page, project, 'Backlog');
+  const dialog = page.getByRole('dialog', { name: 'New card' });
+  const box = dialog.locator('[data-slot="input-group"]').filter({ has: page.locator('textarea[name="prompt"]') });
+  // Measure once the dialog has finished opening (it scales in).
+  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const fieldBox = (await box.locator('textarea[name="prompt"]').boundingBox())!;
+  // The composer is the card: no padding (at most the dialog's own 1px ring) between its edge and the box.
+  const edge = (await dialog.boundingBox())!;
+  const inner = (await box.boundingBox())!;
+  expect(inner.x - edge.x).toBeLessThanOrEqual(2);
+  expect(inner.y - edge.y).toBeLessThanOrEqual(2);
+  expect(edge.x + edge.width - (inner.x + inner.width)).toBeLessThanOrEqual(2);
+  for (const header of [
+    box.getByRole('button', { name: 'Folder' }),
+    box.getByRole('combobox', { name: 'Column' }),
+    box.getByRole('button', { name: 'Tags' }),
+    box.getByRole('button', { name: 'Close' }),
+  ]) {
+    await expect(header).toBeVisible();
+    expect((await header.boundingBox())!.y + (await header.boundingBox())!.height).toBeLessThanOrEqual(fieldBox.y + 1);
+  }
+  const toolbar = [
+    box.getByRole('button', { name: 'Attach images' }),
+    box.getByRole('button', { name: 'Agent' }),
+    box.getByRole('switch', { name: 'Worktree' }),
+    box.getByRole('switch', { name: 'Create more' }),
+    box.getByRole('button', { name: 'Create card' }),
+  ];
+  for (const control of toolbar) {
+    await expect(control).toBeVisible();
+    expect((await control.boundingBox())!.y).toBeGreaterThanOrEqual(fieldBox.y + fieldBox.height - 1);
+  }
+  // A disabled control in the toolbar (Worktree, outside a repo) must not dim the whole box.
+  await expect(box.getByRole('switch', { name: 'Worktree' })).toBeDisabled();
+  await expect(box).toHaveCSS('opacity', '1');
+  // The paperclip leads the toolbar.
+  expect((await toolbar[0].boundingBox())!.x).toBeLessThan((await toolbar[1].boundingBox())!.x);
+});
+
+// A press on the box's empty toolbar space puts the cursor in the field.
+test("New card: a press on the toolbar's empty edge focuses the prompt", async ({ page, daemon, project }) => {
+  await setOnboarded(page, daemon, true);
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  await openCompose(page, project, 'Backlog');
+  const dialog = page.getByRole('dialog', { name: 'New card' });
+  const box = dialog.locator('[data-slot="input-group"]').filter({ has: page.locator('textarea[name="prompt"]') });
+  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  await box.getByRole('button', { name: 'Create card' }).focus();
+  await box.locator('[data-align="block-end"]').click({ position: { x: 2, y: 2 } });
+  await expect(box.locator('textarea[name="prompt"]')).toBeFocused();
 });
 
 // Enter is a newline here (the chat's Enter sends); ⌘/Ctrl+Enter creates.
