@@ -448,8 +448,17 @@ mod tests {
     // F1.5: the clone lands in .cloning, then moves to <repos>/<owner>/<name>; nothing is left in .cloning.
     #[test]
     fn f1_5_a_clone_moves_from_cloning_to_owner_name() {
-        let gh = FakeGh::with(false, "", CLONES);
         let dir = scratch();
+        // The clone that runs records its prompt setting and whether stdin held anything.
+        let env = dir.join("clone-env");
+        let gh = FakeGh::with(
+            false,
+            "",
+            &format!(
+                "{CLONES}; {{ echo \"prompt=$GH_PROMPT_DISABLED\"; if read -r _; then echo stdin=data; else echo stdin=none; fi; }} > '{}'",
+                env.display()
+            ),
+        );
         let (sup, _) = supervisor(&dir);
         let repos = dir.join("data/repos");
         assert_eq!(clone_now(&sup, "acme/app"), RepoState::Running);
@@ -463,6 +472,10 @@ mod tests {
             ]]
         );
         assert!(repos.join("acme/app/README.md").is_file());
+        assert_eq!(
+            std::fs::read_to_string(&env).unwrap(),
+            "prompt=1\nstdin=none\n"
+        );
         assert!(!repos.join(".cloning").exists());
         assert_eq!(sup.path_of("acme/app"), repos.join("acme/app"));
     }
@@ -479,7 +492,8 @@ mod tests {
                 .any(|(k, v)| k == "GH_PROMPT_DISABLED" && v.is_some_and(|v| v == "1"))
         );
         assert_eq!(CLONE_LIMIT, Duration::from_secs(900));
-        assert_eq!(Supervisor::inert().clone_limit, CLONE_LIMIT);
+        let sup = Supervisor::new(Path::new("/d"), PathBuf::from("/t"), "u", "d");
+        assert_eq!(sup.clone_limit, Duration::from_secs(900));
     }
 
     // F1.8: a failed clone reads clone failed with gh's message, and only its own .cloning folder goes.

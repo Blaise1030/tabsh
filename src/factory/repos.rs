@@ -408,6 +408,20 @@ mod tests {
         );
     }
 
+    // F1.1: past 1000 the route says the list was cut.
+    #[tokio::test]
+    async fn f1_1_the_route_says_when_the_list_was_cut() {
+        let page: Vec<serde_json::Value> = (0..1001)
+            .map(|i| entry(&format!("acme/r{i:04}"), false, true))
+            .collect();
+        let _gh = FakeGh::printing(false, &serde_json::json!([page]).to_string());
+        let st = test_state();
+        let (code, body) = read(&st, "/api/factory/github-repos", "t0k3n", Some(OWN), "").await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body["cut"], true);
+        assert_eq!(body["repos"].as_array().unwrap().len(), 1000);
+    }
+
     // F1.3: the route answers the labels the repo lacks, from one fixed-argv `gh label list`.
     #[tokio::test]
     async fn f1_3_the_route_answers_the_missing_labels() {
@@ -532,21 +546,38 @@ mod tests {
         }
         insert(&st, "acme/run", Some(RepoState::Running));
         insert(&st, "acme/old", None);
-        for added in ["acme/run", "acme/old"] {
+        insert(&st, "acme/cln", Some(RepoState::Cloning));
+        insert(&st, "acme/stp", Some(RepoState::Stopped("gone".into())));
+        for added in ["acme/run", "acme/old", "acme/cln", "acme/stp"] {
             let (code, msg) = add_one(&st, added).await;
             assert_eq!(code, StatusCode::CONFLICT, "{added}");
             assert_eq!(msg, format!("{added} is already added"));
         }
-        // 2 added and 8 snapshots: ten repos; an eleventh is refused.
-        snapshots(&st, 8);
+        // 4 added and 6 snapshots: ten repos; an eleventh is refused.
+        snapshots(&st, 6);
         let (code, msg) = add_one(&st, "acme/eleventh").await;
         assert_eq!(code, StatusCode::CONFLICT);
         assert_eq!(msg, "the factory watches at most 10 repos");
         assert!(gh.calls().is_empty());
-        assert_eq!(rows(&st), ["acme/old", "acme/run"]);
+        assert_eq!(rows(&st), ["acme/cln", "acme/old", "acme/run", "acme/stp"]);
         assert_eq!(st.repos.state("acme/eleventh"), None);
         // A repo that already has a snapshot is one of the ten: it may be added.
         assert_eq!(add_one(&st, "acme/s0").await.0, StatusCode::ACCEPTED);
+    }
+
+    // F1.9: a repo both added and with a snapshot counts once toward the ten.
+    #[tokio::test]
+    async fn f1_9_a_repo_added_and_with_a_snapshot_counts_once() {
+        let _gh = FakeGh::printing(false, &all_labels());
+        let st = test_state();
+        snapshots(&st, 9);
+        insert(&st, "acme/s0", Some(RepoState::Running));
+        let (code, msg) = add_one(&st, "acme/tenth").await;
+        assert_eq!(
+            code,
+            StatusCode::ACCEPTED,
+            "nine repos watched, not ten: {msg}"
+        );
     }
 
     // F1.9: the same repo twice at once is added once.
@@ -592,7 +623,13 @@ mod tests {
             Some(RepoState::CloneFailed("gh: boom".into())),
         );
         let (_, body) = get_from(&st, "/api/factory", "t0k3n", None).await;
-        let path = |r: &str| st.repos.path_of(r).display().to_string();
+        let path = |r: &str| {
+            std::env::temp_dir()
+                .join("tabsh-test-inert/repos")
+                .join(r)
+                .display()
+                .to_string()
+        };
         assert_eq!(
             body["repos"],
             serde_json::json!([
@@ -642,6 +679,19 @@ mod tests {
                     .collect(),
             )
         };
+        // As `gh --paginate --slurp` answers: pages of 100.
+        let pages: Vec<serde_json::Value> = (0..11)
+            .map(|p| {
+                serde_json::Value::Array(
+                    (0..100)
+                        .map(|i| entry(&format!("acme/p{p:02}r{i:03}"), false, true))
+                        .collect(),
+                )
+            })
+            .collect();
+        let (repos, cut) = pushable(serde_json::Value::Array(pages));
+        assert_eq!(repos.len(), MAX_LISTED);
+        assert!(cut);
         let (repos, cut) = pushable(serde_json::json!([page(1001)]));
         assert_eq!(repos.len(), MAX_LISTED);
         assert!(cut);

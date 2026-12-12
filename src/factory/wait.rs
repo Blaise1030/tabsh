@@ -83,6 +83,33 @@ mod tests {
         );
     }
 
+    // Autostart F1.5: a timeout kills the whole process group, not only the child (a `git` that `gh` started).
+    #[test]
+    fn f1_5_a_timeout_kills_what_the_child_started_too() {
+        let dir = crate::test_support::scratch();
+        let pidfile = dir.join("pid");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(format!(
+            "sleep 20 & echo $! > '{}'; wait",
+            pidfile.display()
+        ));
+        assert!(run_with_timeout(cmd, Duration::from_millis(500)).is_err());
+        let pid: i32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let start = Instant::now();
+        // SAFETY: kill(2) with signal 0 only asks whether the process exists.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "the grandchild outlived the limit"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     // Autostart F1.5: the caller gets the process group, and killing it ends the call early.
     #[test]
     fn f1_5_the_caller_gets_the_process_group_and_can_stop_it() {
