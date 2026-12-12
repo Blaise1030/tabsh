@@ -12,6 +12,7 @@ import {
   CommandList,
   CommandSeparator,
 } from '../kit/command.tsx';
+import { Kbd, KbdGroup } from '../kit/kbd.tsx';
 import { listen } from '../kit/listen.ts';
 import { tagColor } from '../sessions/labels.ts';
 import type { Project } from '../settings/schema.ts';
@@ -61,8 +62,15 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
       <Command
         class="min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent p-0"
         filter={false}
+        autoHighlight={false}
         query={props.query}
-        onQueryChange={props.onQueryChange}
+        onQueryChange={(q) => {
+          props.onQueryChange(q);
+          // The actions sit first, so the list's own "first item" would be one
+          // of them: keep Enter on the first matching project.
+          const first = filterProjects(props.projects, q)[0];
+          props.onHighlightChange(first ? `project:${first.path}` : 'action:use');
+        }}
         value={props.highlight}
         onValueChange={(value) => {
           if (value != null) props.onHighlightChange(value);
@@ -78,7 +86,18 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
         />
         <CommandEmpty class="py-2.5 text-sm text-muted-foreground">No matching projects</CommandEmpty>
         <CommandList class="max-h-[min(20rem,50vh)]">
+          <CommandGroup class="p-0.5">
+            <CommandItem value="action:use" label="Use a folder…" class="h-8 gap-2 py-1">
+              {icons.folder()}
+              <span>Use a folder…</span>
+            </CommandItem>
+            <CommandItem value="action:add" label="Add project…" class="h-8 gap-2 py-1">
+              {icons.plus()}
+              <span>Add project…</span>
+            </CommandItem>
+          </CommandGroup>
           <Show when={filtered().length}>
+            <CommandSeparator class="my-0.5" />
             <CommandGroup class="p-0.5 **:data-[slot=command-group-label]:px-1.5 **:data-[slot=command-group-label]:py-1">
               <CommandGroupLabel>Projects</CommandGroupLabel>
               <For each={filtered()}>
@@ -86,7 +105,7 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
                   <CommandItem
                     value={`project:${project.path}`}
                     label={project.name}
-                    class="group min-w-0 gap-2 overflow-hidden py-1"
+                    class="group h-8 min-w-0 gap-2 overflow-hidden py-1"
                   >
                     <ProjectBadge name={project.name} />
                     <span class="min-w-0 flex-1 truncate">{project.name}</span>
@@ -113,21 +132,24 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
                 )}
               </For>
             </CommandGroup>
-            <CommandSeparator class="my-0.5" />
           </Show>
-          <CommandGroup class="p-0.5">
-            <CommandItem value="action:use" label="Use a folder…" class="gap-2 py-1">
-              {icons.folder()}
-              <span>Use a folder…</span>
-            </CommandItem>
-            <CommandItem value="action:add" label="Add project…" class="gap-2 py-1">
-              {icons.plus()}
-              <span>Add project…</span>
-            </CommandItem>
-          </CommandGroup>
         </CommandList>
       </Command>
-      <p class="m-0 px-0.5 text-[.75rem] text-muted-foreground">↑↓ Navigate · Enter Select · Esc Close</p>
+      <p class="m-0 flex items-center gap-3 px-0.5 text-[.75rem] text-muted-foreground">
+        <span class="inline-flex items-center gap-1">
+          <KbdGroup>
+            <Kbd>↑</Kbd>
+            <Kbd>↓</Kbd>
+          </KbdGroup>
+          Navigate
+        </span>
+        <span class="inline-flex items-center gap-1">
+          <Kbd>Enter</Kbd>Select
+        </span>
+        <span class="inline-flex items-center gap-1">
+          <Kbd>Esc</Kbd>Close
+        </span>
+      </p>
     </div>
   );
 }
