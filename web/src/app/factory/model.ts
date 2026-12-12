@@ -24,6 +24,8 @@ export interface CardRef {
   id: string;
   name: string;
   status: string;
+  /** Unix seconds the card entered its status. */
+  statusAt: number;
   issue: number;
 }
 export interface Node {
@@ -40,6 +42,10 @@ export interface Lane {
   nodes: Node[];
   cards: CardRef[];
   pr: string | null;
+  repo: string;
+  status: 'needs_input' | 'in_progress' | 'backlog';
+  updatedAt: number;
+  prNumber: number | null;
 }
 export type PollState = { kind: 'none' } | { kind: 'fresh' | 'stale'; polledAt: number };
 
@@ -72,14 +78,20 @@ const nodesFor = (stage: string): Node[] => {
 export const buildLanes = (s: Snapshot, cards: CardRef[]): Lane[] =>
   s.features.map((f) => {
     const issues = new Set([f.issue, ...f.slices.map((x) => x.issue)]);
+    const mine = cards.filter((c) => issues.has(c.issue));
     return {
       issue: f.issue,
       title: f.title,
       stage: f.stage,
       waitingOn: f.waiting_on,
       nodes: nodesFor(f.stage),
-      cards: cards.filter((c) => issues.has(c.issue)),
+      cards: mine,
       pr: f.gate?.pr ?? null,
+      repo: s.repo,
+      // The board's glyphs: a question or a gate is Needs input; blocked is parked.
+      status: f.waiting_on === 'you' ? 'needs_input' : f.waiting_on === 'blocked' ? 'backlog' : 'in_progress',
+      updatedAt: mine.reduce((t, c) => Math.max(t, c.statusAt), 0) || Math.floor(s.polled_at / 1000),
+      prNumber: prNumber(f.gate?.pr ?? null),
     };
   });
 
@@ -99,8 +111,26 @@ export const waitingCount = (lanes: Lane[]): number => lanes.filter((l) => l.wai
 
 /** The factory's cards among a page's cards: those that serve an issue. A manual card serves none. */
 export const factoryCards = (
-  cards: { id: string; name: string; status: string; factoryIssue: number | null }[],
+  cards: { id: string; name: string; status: string; statusAt: number; factoryIssue: number | null }[],
 ): CardRef[] =>
   cards.flatMap((c) =>
-    c.factoryIssue === null ? [] : [{ id: c.id, name: c.name, status: c.status, issue: c.factoryIssue }],
+    c.factoryIssue === null
+      ? []
+      : [{ id: c.id, name: c.name, status: c.status, statusAt: c.statusAt, issue: c.factoryIssue }],
   );
+
+export type NextPoll = { kind: 'counting' | 'overdue'; secs: number };
+/** Seconds until the loop's next poll; once past, how long it is overdue (never negative). */
+export const nextPoll = (s: Snapshot | null, nowMs: number): NextPoll | null => {
+  if (!s) return null;
+  const left = s.polled_at + s.interval_secs * 1000 - nowMs;
+  return left >= 0
+    ? { kind: 'counting', secs: Math.ceil(left / 1000) }
+    : { kind: 'overdue', secs: Math.floor(-left / 1000) };
+};
+
+/** The number of a PR URL (`.../pull/<n>`), or null. */
+export const prNumber = (url: string | null): number | null => {
+  const m = url?.match(/\/pull\/(\d+)$/);
+  return m ? Number(m[1]) : null;
+};

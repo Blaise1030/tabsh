@@ -5,6 +5,7 @@ import {
   type CardRef,
   type Feature,
   factoryCards,
+  nextPoll,
   pollState,
   railOrder,
   type Snapshot,
@@ -28,7 +29,13 @@ const snap = (features: Feature[], over: Partial<Snapshot> = {}): Snapshot => ({
   features,
   ...over,
 });
-const card = (id: string, issue: number, status = 'in_progress'): CardRef => ({ id, name: id, status, issue });
+const card = (id: string, issue: number, status = 'in_progress'): CardRef => ({
+  id,
+  name: id,
+  status,
+  issue,
+  statusAt: 0,
+});
 
 test('F6.1: each feature is one lane with its title, stage, what it waits on and its cards', () => {
   const lanes = buildLanes(snap([feature(), feature({ issue: 9, title: 'Other' })]), [card('a', 7), card('b', 9)]);
@@ -117,10 +124,10 @@ test('F10.2: a lane is built only from the cards it is given, none of another fe
 
 test('F10.2: a manual card, which serves no issue, is never a factory card', () => {
   const cards = factoryCards([
-    { id: 'm', name: 'my own card', status: 'in_progress', factoryIssue: null },
-    { id: 'f', name: 'acme/app#7 spec', status: 'completed', factoryIssue: 7 },
+    { id: 'm', name: 'my own card', status: 'in_progress', statusAt: 5, factoryIssue: null },
+    { id: 'f', name: 'acme/app#7 spec', status: 'completed', statusAt: 8, factoryIssue: 7 },
   ]);
-  assert.deepEqual(cards, [{ id: 'f', name: 'acme/app#7 spec', status: 'completed', issue: 7 }]);
+  assert.deepEqual(cards, [{ id: 'f', name: 'acme/app#7 spec', status: 'completed', statusAt: 8, issue: 7 }]);
 });
 
 test('F10.4: only features waiting on you count: not blocked ones, not those waiting on a card', () => {
@@ -143,4 +150,34 @@ test('the rail leaves the lanes it is given in their order', () => {
     lanes.map((l) => l.issue),
     [1, 2],
   );
+});
+
+test('F6.3: the countdown runs down to the next poll, then reads overdue and keeps growing, never negative', () => {
+  const s = snap([], { polled_at: 100_000, interval_secs: 60 });
+  assert.deepEqual(nextPoll(s, 100_000), { kind: 'counting', secs: 60 });
+  assert.deepEqual(nextPoll(s, 130_500), { kind: 'counting', secs: 30 });
+  assert.deepEqual(nextPoll(s, 159_999), { kind: 'counting', secs: 1 });
+  assert.deepEqual(nextPoll(s, 160_000), { kind: 'counting', secs: 0 });
+  assert.deepEqual(nextPoll(s, 161_000), { kind: 'overdue', secs: 1 });
+  assert.deepEqual(nextPoll(s, 190_000), { kind: 'overdue', secs: 30 });
+  assert.equal(nextPoll(null, 1), null);
+});
+
+test('F6.1: a lane reads as a board card: status, repo, newest card time, and its gate PR number', () => {
+  const f = feature({
+    waiting_on: 'you',
+    stage: 'spec_gate',
+    gate: { stage: 'spec', pr: 'https://github.com/acme/app/pull/123' },
+  });
+  const [lane] = buildLanes(snap([f]), [
+    { ...card('a', 7), statusAt: 500 },
+    { ...card('b', 7), statusAt: 900 },
+  ]);
+  assert.equal(lane.status, 'needs_input');
+  assert.equal(lane.repo, 'acme/app');
+  assert.equal(lane.updatedAt, 900);
+  assert.equal(lane.prNumber, 123);
+  const [idle] = buildLanes(snap([feature()]), []);
+  assert.deepEqual([idle.status, idle.updatedAt, idle.prNumber], ['in_progress', 100, null]);
+  assert.equal(buildLanes(snap([feature({ waiting_on: 'blocked' })]), [])[0].status, 'backlog');
 });

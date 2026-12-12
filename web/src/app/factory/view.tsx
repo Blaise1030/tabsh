@@ -2,13 +2,16 @@
 // needs you first, and when the loop last polled. It shows the factory's cards
 // only (the page is in factory mode while it is open) and writes nothing.
 import type { JSX } from '@solidjs/web';
-import { createMemo, For, Show } from 'solid-js';
-import { shown as boardShown } from '../board/view.tsx';
+import { createMemo, For, onCleanup, Show } from 'solid-js';
+import { since } from '../board/model.ts';
+import { shown as boardShown, now, PR_MARK, ProjectBadge, STATUS_TEXT, StatusGlyph } from '../board/view.tsx';
+import { syncSignal } from '../kit/sync-signal.ts';
 import { cn } from '../kit/utils.ts';
 import { go } from '../nav/router.ts';
 import { mode, sessionList } from '../sessions/store.ts';
-import { buildLanes, factoryCards, type Lane, pollState, railOrder, waitingCount } from './model.ts';
-import { envelope } from './state.ts';
+import { icons } from '../ui/icons.tsx';
+import { buildLanes, factoryCards, type Lane, nextPoll, pollState, railOrder, waitingCount } from './model.ts';
+import { envelope, receivedAt } from './state.ts';
 
 const lanes = createMemo((): Lane[] => {
   const snapshot = envelope()?.snapshot;
@@ -18,6 +21,7 @@ const lanes = createMemo((): Lane[] => {
       id: s.id,
       name: s.name(),
       status: s.card().status,
+      statusAt: s.card().statusAt,
       factoryIssue: s.card().factoryIssue,
     })),
   );
@@ -42,8 +46,12 @@ const WAITING: Record<string, string> = {
   blocked: 'Blocked',
 };
 
+const HOVER = 'hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)]';
+const FOCUS =
+  'outline-none focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:inset-ring-1 focus-visible:inset-ring-ring';
+// A stage of a lane's progress line: done and to-come muted, the current one plain and medium.
 const NODE =
-  'rounded-md border border-border px-2 py-1 text-xs data-[state=done]:text-muted-foreground data-[state=current]:border-foreground data-[state=current]:font-medium';
+  'factory-node text-[.75rem] text-muted-foreground not-first:ml-1.5 not-first:before:mr-1.5 not-first:before:content-["›"] not-first:before:text-muted-foreground/50 data-[state=todo]:text-muted-foreground/70 data-[state=current]:font-medium data-[state=current]:text-foreground';
 
 function Rail(): JSX.Element {
   const ordered = createMemo(() => railOrder(lanes()));
@@ -51,25 +59,31 @@ function Rail(): JSX.Element {
     <nav
       id="factory-rail"
       aria-label="Needs you first"
-      class="w-64 shrink-0 overflow-y-auto border-r border-border p-3"
+      class="w-64 shrink-0 self-start overflow-y-auto rounded-md bg-[color-mix(in_srgb,var(--foreground)_3%,transparent)] p-2"
     >
-      <h2 class="mb-2 text-xs font-medium text-muted-foreground">Needs you first</h2>
-      <Show when={ordered().length} fallback={<p class="text-xs text-muted-foreground">Nothing here.</p>}>
-        <ul class="flex flex-col gap-1">
+      <h2 class="mb-1 px-2 text-[.75rem] font-medium text-muted-foreground">Needs you first</h2>
+      <Show when={ordered().length} fallback={<p class="px-2 text-[.75rem] text-muted-foreground">Nothing here.</p>}>
+        <ul class="flex flex-col gap-0.5">
           <For each={ordered()}>
             {(lane) => (
               <li>
                 <button
                   type="button"
-                  class="factory-rail-row w-full rounded-md px-2 py-1 text-left text-sm hover:bg-muted"
+                  class={cn(
+                    'factory-rail-row w-full rounded-md px-2 py-1 text-left text-[.8125rem] leading-5',
+                    HOVER,
+                    FOCUS,
+                  )}
                   data-issue={lane.issue}
                   data-waiting={lane.waitingOn}
                   onClick={() => document.getElementById(`factory-lane-${lane.issue}`)?.scrollIntoView()}
                 >
-                  <span class="block truncate">
+                  <span class="block truncate font-medium">
                     #{lane.issue} {lane.title}
                   </span>
-                  <span class="block text-xs text-muted-foreground">{WAITING[lane.waitingOn] ?? lane.waitingOn}</span>
+                  <span class="block text-[.75rem] leading-4 text-muted-foreground">
+                    {WAITING[lane.waitingOn] ?? lane.waitingOn}
+                  </span>
                 </button>
               </li>
             )}
@@ -80,41 +94,71 @@ function Rail(): JSX.Element {
   );
 }
 
+// A feature, drawn as the board's row: status glyph, repo badge, title and age, then
+// what it waits on and its gate's PR. Its stages are one line under that, its cards
+// small chips.
 function LaneView(props: { lane: Lane }): JSX.Element {
   const lane = () => props.lane;
   return (
     <article
       id={`factory-lane-${lane().issue}`}
-      class="factory-lane rounded-lg border border-border p-3"
+      class={cn('factory-lane flex flex-col rounded-md px-2 py-1.5 text-[.8125rem]', HOVER)}
       data-issue={lane().issue}
       data-stage={lane().stage}
       data-waiting={lane().waitingOn}
     >
-      <header class="mb-2 flex items-baseline justify-between gap-3">
-        <h3 class="truncate text-sm font-medium">
+      <div class="flex min-w-0 items-center gap-2 leading-5">
+        <StatusGlyph status={lane().status} />
+        <ProjectBadge name={lane().repo} />
+        <h3 class="card-title min-w-0 flex-1 truncate font-medium">
           #{lane().issue} {lane().title}
         </h3>
-        <span class="factory-waiting text-xs text-muted-foreground">
+        <span class="row-since flex-none text-[.75rem] text-muted-foreground tabular-nums">
+          {since(lane().updatedAt, now())}
+        </span>
+      </div>
+      <div class="flex min-w-0 items-center gap-2 pl-[1.375rem] text-[.75rem] leading-4">
+        <span
+          class={cn('row-line2-text factory-waiting min-w-0 flex-1 truncate', STATUS_TEXT)}
+          data-kind="status"
+          data-status={lane().status}
+        >
           {WAITING[lane().waitingOn] ?? lane().waitingOn}
         </span>
-      </header>
-      <ol class="mb-2 flex flex-wrap gap-2" aria-label="Stages">
+        <Show when={lane().pr && lane().prNumber}>
+          {(n) => (
+            <a
+              class={cn(PR_MARK, 'hover:underline')}
+              data-state="open"
+              href={lane().pr ?? undefined}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {icons.gitPullRequest()}#{n()}
+            </a>
+          )}
+        </Show>
+      </div>
+      <ol class="factory-stages mt-0.5 flex flex-wrap items-center pl-[1.375rem]" aria-label="Stages">
         <For each={lane().nodes}>
           {(n) => (
-            <li class={cn(NODE, 'factory-node')} data-state={n.state} data-gate={n.gate ? '' : undefined}>
+            <li class={NODE} data-state={n.state} data-gate={n.gate ? '' : undefined}>
               {n.label}
             </li>
           )}
         </For>
       </ol>
       <Show when={lane().cards.length}>
-        <ul class="flex flex-wrap gap-2" aria-label="Cards">
+        <ul class="mt-1 flex flex-wrap gap-1 pl-[1.375rem]" aria-label="Cards">
           <For each={lane().cards}>
             {(c) => (
               <li>
                 <button
                   type="button"
-                  class="factory-card rounded-md bg-muted px-2 py-1 text-xs hover:bg-secondary"
+                  class={cn(
+                    'factory-card rounded-sm bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-1.5 py-0.5 text-[.6875rem] text-muted-foreground hover:bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)] hover:text-foreground',
+                    FOCUS,
+                  )}
                   data-status={c.status}
                   onClick={() => go({ tab: c.id, drawer: true })}
                 >
@@ -126,6 +170,32 @@ function LaneView(props: { lane: Lane }): JSX.Element {
         </ul>
       </Show>
     </article>
+  );
+}
+
+// Seconds to the loop's next poll, top right; past zero it says overdue and counts the
+// lateness up, so it is never negative and never a frozen number.
+const [tick, setTick] = syncSignal(Date.now());
+function Countdown(): JSX.Element {
+  const timer = setInterval(() => setTick(Date.now()), 1000);
+  onCleanup(() => clearInterval(timer));
+  const next = createMemo(() => {
+    const env = envelope();
+    // The daemon's clock, carried on by this page's own since the envelope arrived.
+    return nextPoll(env?.snapshot ?? null, (env?.now ?? 0) + Math.max(0, tick() - receivedAt()));
+  });
+  return (
+    <Show when={next()}>
+      {(n) => (
+        <p
+          id="factory-countdown"
+          class="ml-auto text-[.75rem] text-muted-foreground tabular-nums data-[state=overdue]:text-destructive"
+          data-state={n().kind}
+        >
+          {n().kind === 'counting' ? `Next poll in ${n().secs}s` : `Poll overdue ${n().secs}s`}
+        </p>
+      )}
+    </Show>
   );
 }
 
@@ -150,16 +220,17 @@ export function FactoryView(): JSX.Element {
       hidden={mode() !== 'factory' || !boardShown()}
       class="flex min-h-0 min-w-0 flex-1 flex-col drawer-full:hidden drawer-expanded:hidden split:col-start-1 split:row-start-2"
     >
-      <header class="flex items-baseline gap-3 border-b border-border px-4 py-2">
+      <header class="flex items-baseline gap-3 px-4 py-2">
         <h1 class="text-sm font-medium">Factory</h1>
         <PolledLine />
+        <Countdown />
       </header>
-      <div class="flex min-h-0 flex-1">
+      <div class="flex min-h-0 flex-1 gap-2 px-2 pb-2">
         <Rail />
-        <div id="factory-lanes" class="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+        <div id="factory-lanes" class="flex min-w-0 flex-1 flex-col gap-1 overflow-y-auto">
           <Show
             when={lanes().length}
-            fallback={<p class="text-sm text-muted-foreground">No feature issues are open.</p>}
+            fallback={<p class="px-2 text-sm text-muted-foreground">No feature issues are open.</p>}
           >
             <For each={lanes()}>{(lane) => <LaneView lane={lane} />}</For>
           </Show>

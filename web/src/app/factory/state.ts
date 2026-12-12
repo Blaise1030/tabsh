@@ -8,13 +8,18 @@ import { switchMode } from '../sessions/store.ts';
 import type { Envelope } from './model.ts';
 
 export const [envelope, setEnvelope] = syncSignal<Envelope | null>(null);
+/** When this page (its own clock) received the envelope: the countdown runs on from the daemon's `now`. */
+export const [receivedAt, setReceivedAt] = syncSignal(0);
 
 /** Reads the snapshot. A daemon that doesn't know the route, or can't be reached, leaves the last one. */
 export async function refreshFactory(): Promise<void> {
   const res = await daemonFetch('/api/factory').catch(() => null);
   if (!res?.ok) return;
   const body = (await res.json().catch(() => null)) as Envelope | null;
-  if (body && typeof body.now === 'number') setEnvelope(body);
+  if (body && typeof body.now === 'number') {
+    setReceivedAt(Date.now());
+    setEnvelope(body);
+  }
 }
 
 /** Shows the Factory view: the board's place, with the factory's cards. */

@@ -7,7 +7,7 @@
 // the loop is its own `tabsh factory` process in a clone whose `origin` is a local
 // bare repo named like `acme/app`, and HOME holds fake /shipit and /buildit skills.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -174,6 +174,25 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
     await expect(lane(page).locator('.factory-node[data-gate]')).toHaveText(['spec gate', 'plan gate']);
     await expect(lane(page).locator('.factory-node')).toHaveText(['request', 'spec', 'spec gate', 'plan', 'plan gate']);
     await expect(lane(page)).toHaveAttribute('data-waiting', 'you');
+    // F6.1: the lane is drawn as a board card: status glyph, repo badge, title, time, a status line.
+    await expect(lane(page).locator('.status-glyph[data-status="needs_input"]')).toBeVisible();
+    await expect(lane(page).locator('.card-project-badge')).toHaveText('AA');
+    await expect(lane(page).locator('.card-title')).toHaveText(`#7 ${TITLE}`);
+    await expect(lane(page).locator('.row-since')).toHaveText(/^(now|\d+[mhd])$/);
+    await expect(lane(page).locator('.row-line2-text')).toHaveText('Waits on you');
+    await expect(lane(page).locator('.row-line2-text')).toHaveAttribute('data-status', 'needs_input');
+    // The stages stay, as one compact line, the current one readable (bold, not just a colour).
+    const stages = lane(page).locator('.factory-stages');
+    await expect(stages).toBeVisible();
+    await expect(stages.locator('.factory-node[data-state="current"]')).toHaveCSS('font-weight', '500');
+    // No borders between the header, the rail, the canvas and the lanes: spacing and tones do it.
+    for (const sel of ['#factory > header', '#factory-rail', '#factory-lanes', '#factory .factory-lane', '#factory .factory-node']) {
+      const widths = await page.locator(sel).first().evaluate((el) => {
+        const c = getComputedStyle(el);
+        return [c.borderTopWidth, c.borderRightWidth, c.borderBottomWidth, c.borderLeftWidth];
+      });
+      expect(widths, sel).toEqual(['0px', '0px', '0px', '0px']);
+    }
     // The rail, on the left, lists what waits on me first even though #3 is the lower number.
     const rows = page.locator('#factory-rail .factory-rail-row');
     await expect(rows).toHaveText([/#7 Add dark mode\s*Waits on you/, /#3 Older and idle\s*Waits on a card/]);
@@ -246,5 +265,73 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
     await stopLoop().catch(() => {});
     await daemon.cleanup();
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+});
+
+// F6.3: the countdown to the loop's next poll, at the top right. The page reads the snapshot
+// from the route below, so the poll time is under the test's control.
+test('Factory counts down to the next poll, reads overdue (not negative, not frozen) past zero, and shows the gate PR chip', async ({ page }) => {
+  test.setTimeout(90_000);
+  const daemon = await startDaemon({});
+  let polledAt = Date.now() - 5_000;
+  try {
+    await setOnboarded(page, daemon, true);
+    await page.route('**/api/factory', (route) =>
+      route.fulfill({
+        json: {
+          now: Date.now(),
+          snapshot: {
+            repo: 'acme/app',
+            polled_at: polledAt,
+            interval_secs: 60,
+            features: [
+              {
+                issue: 7,
+                title: TITLE,
+                stage: 'spec_gate',
+                waiting_on: 'you',
+                gate: { stage: 'spec', pr: 'https://github.com/acme/app/pull/123' },
+                slices: [],
+              },
+            ],
+          },
+        },
+      }),
+    );
+    await openApp(page, daemon);
+    await page.locator('#settings-btn').click();
+    await page.locator('#palette-input').fill('Open Factory');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#factory')).toBeVisible();
+
+    const countdown = page.locator('#factory-countdown');
+    await expect(countdown).toHaveAttribute('data-state', 'counting');
+    const secs = async () => Number((await countdown.innerText()).match(/\d+/)?.[0]);
+    // Top right of the view, beside the unchanged "last polled".
+    const box = (await countdown.boundingBox())!;
+    const view = (await page.locator('#factory').boundingBox())!;
+    expect(box.x + box.width).toBeGreaterThan(view.x + view.width - 48);
+    expect(box.y).toBeLessThan(view.y + 48);
+    await expect(page.locator('#factory-polled')).toHaveText(/^last polled \d/);
+    // It counts down.
+    await expect(countdown).toHaveText(/Next poll in \d+s/);
+    const first = await secs();
+    expect(first).toBeLessThanOrEqual(55);
+    await expect.poll(secs, { timeout: 10_000 }).toBeLessThan(first);
+
+    // The gate's PR is the chip at the bottom right, linking to it.
+    const chip = page.locator('#factory .factory-lane[data-issue="7"] .row-pr-mark');
+    await expect(chip).toHaveText('#123');
+    await expect(chip).toHaveAttribute('href', 'https://github.com/acme/app/pull/123');
+
+    // Past zero with no new poll: overdue, counting up, never negative.
+    polledAt = Date.now() - 70_000;
+    await expect(countdown).toHaveAttribute('data-state', 'overdue', { timeout: 10_000 });
+    await expect(countdown).toHaveText(/Poll overdue \d+s/);
+    await expect(countdown).not.toContainText('-');
+    const late = await secs();
+    await expect.poll(secs, { timeout: 10_000 }).toBeGreaterThan(late);
+  } finally {
+    await daemon.cleanup();
   }
 });
