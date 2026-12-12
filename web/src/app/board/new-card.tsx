@@ -546,7 +546,7 @@ export function NewCard(): JSX.Element {
           step() === 'pick' && !editing() ? 'overflow-hidden' : 'overflow-visible',
           // Picker/folder: tighter inset so the list isn't floating in empty space.
           // Compose keeps the roomier Linear-style padding.
-          step() === 'compose' || editing() ? 'gap-3 px-4 pt-3.5 pb-4' : 'gap-1.5 px-3 pt-2.5 pb-2.5',
+          step() === 'compose' || editing() ? 'gap-3 px-4 pt-3.5 pb-4' : 'gap-1 p-1.5',
           big() && step() === 'compose' && 'w-[min(64rem,100%-2rem)]',
           // On a phone it rises from the bottom as a sheet, in thumb reach,
           // with a grab bar on top, clear of the home indicator unless the
@@ -584,11 +584,6 @@ export function NewCard(): JSX.Element {
           {editing() ? 'compose' : step()}
         </span>
         <div class={cn('flex min-w-0 flex-col gap-1.5', (step() !== 'pick' || editing()) && 'hidden')}>
-          <header class="flex items-center justify-end">
-            <Button variant="ghost" size="icon-sm" value="cancel" aria-label="Close" ref={listen('click', close)}>
-              {icons.close()}
-            </Button>
-          </header>
           <ProjectPicker
             projects={projects()}
             query={projectQuery()}

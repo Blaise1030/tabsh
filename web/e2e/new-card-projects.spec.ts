@@ -199,3 +199,44 @@ test('a path typed and entered before its search answers is the one used', async
     rmSync(recent, { recursive: true, force: true });
   }
 });
+
+test('project picker: no X, actions above the projects, tight edge padding', async ({ page, daemon }) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const a = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-layout-a-')));
+  try {
+    const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+      headers,
+      data: { ...now, boardOnboarded: true, projects: [{ name: path.basename(a), path: a }], lastProject: a },
+    });
+    expect(put.status()).toBe(204);
+
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    const dialog = page.locator('#new-card');
+    await expect(dialog.getByRole('combobox', { name: 'Search projects' })).toBeVisible();
+
+    // No X on the picker; Esc still closes it.
+    await expect(dialog.getByRole('button', { name: 'Close' }).filter({ visible: true })).toHaveCount(0);
+
+    // "Use a folder…" and "Add project…" sit above the project rows.
+    const use = await dialog.getByRole('option', { name: 'Use a folder…' }).boundingBox();
+    const add = await dialog.getByRole('option', { name: 'Add project…' }).boundingBox();
+    const row = await dialog.getByRole('option', { name: path.basename(a) }).boundingBox();
+    expect(use && add && row).toBeTruthy();
+    expect(use!.y).toBeLessThan(add!.y);
+    expect(add!.y).toBeLessThan(row!.y);
+
+    // Tight inset: the search field sits within 8px of the dialog's edges.
+    const box = await dialog.boundingBox();
+    const search = await dialog.locator('[data-ui="command-input-wrapper"]').boundingBox();
+    expect(search!.x - box!.x).toBeLessThanOrEqual(8);
+    expect(search!.y - box!.y).toBeLessThanOrEqual(8);
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  } finally {
+    rmSync(a, { recursive: true, force: true });
+  }
+});

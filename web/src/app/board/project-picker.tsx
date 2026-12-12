@@ -12,6 +12,7 @@ import {
   CommandList,
   CommandSeparator,
 } from '../kit/command.tsx';
+import { Kbd, KbdGroup } from '../kit/kbd.tsx';
 import { listen } from '../kit/listen.ts';
 import { tagColor } from '../sessions/labels.ts';
 import type { Project } from '../settings/schema.ts';
@@ -78,7 +79,18 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
         />
         <CommandEmpty class="py-2.5 text-sm text-muted-foreground">No matching projects</CommandEmpty>
         <CommandList class="max-h-[min(20rem,50vh)]">
+          <CommandGroup class="p-0.5">
+            <CommandItem value="action:use" label="Use a folder…" class="gap-2 py-1">
+              {icons.folder()}
+              <span>Use a folder…</span>
+            </CommandItem>
+            <CommandItem value="action:add" label="Add project…" class="gap-2 py-1">
+              {icons.plus()}
+              <span>Add project…</span>
+            </CommandItem>
+          </CommandGroup>
           <Show when={filtered().length}>
+            <CommandSeparator class="my-0.5" />
             <CommandGroup class="p-0.5 **:data-[slot=command-group-label]:px-1.5 **:data-[slot=command-group-label]:py-1">
               <CommandGroupLabel>Projects</CommandGroupLabel>
               <For each={filtered()}>
@@ -113,21 +125,24 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
                 )}
               </For>
             </CommandGroup>
-            <CommandSeparator class="my-0.5" />
           </Show>
-          <CommandGroup class="p-0.5">
-            <CommandItem value="action:use" label="Use a folder…" class="gap-2 py-1">
-              {icons.folder()}
-              <span>Use a folder…</span>
-            </CommandItem>
-            <CommandItem value="action:add" label="Add project…" class="gap-2 py-1">
-              {icons.plus()}
-              <span>Add project…</span>
-            </CommandItem>
-          </CommandGroup>
         </CommandList>
       </Command>
-      <p class="m-0 px-0.5 text-[.75rem] text-muted-foreground">↑↓ Navigate · Enter Select · Esc Close</p>
+      <p class="m-0 flex items-center gap-3 px-0.5 text-[.75rem] text-muted-foreground">
+        <span class="inline-flex items-center gap-1">
+          <KbdGroup>
+            <Kbd>↑</Kbd>
+            <Kbd>↓</Kbd>
+          </KbdGroup>
+          Navigate
+        </span>
+        <span class="inline-flex items-center gap-1">
+          <Kbd>Enter</Kbd>Select
+        </span>
+        <span class="inline-flex items-center gap-1">
+          <Kbd>Esc</Kbd>Close
+        </span>
+      </p>
     </div>
   );
 }
