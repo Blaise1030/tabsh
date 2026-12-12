@@ -5,7 +5,7 @@
 //! and stops nothing: the snapshot is the whole of what it learns from GitHub.
 
 use super::poll::IssueRef;
-use super::rules::Card;
+use super::rules::{self, Card, SliceFact};
 use crate::AppState;
 use axum::{
     Json, Router,
@@ -14,6 +14,7 @@ use axum::{
     routing::{get, put},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// The stages a feature can be shown in, in order. The gates are stops of
 /// their own, not the stage before them.
@@ -25,6 +26,16 @@ pub(crate) const FEATURE_STAGES: [&str; 7] = [
     "plan_gate",
     "build",
     "verify",
+];
+
+/// A slice's states, as the view counts them.
+pub(crate) const SLICE_STATES: [&str; 6] = [
+    "merged",
+    "in_review",
+    "building",
+    "ready",
+    "waiting",
+    "blocked",
 ];
 
 /// What a feature waits on.
@@ -144,6 +155,10 @@ pub(crate) fn worktree_state(
 pub(crate) struct Slice {
     pub(crate) issue: i64,
     pub(crate) title: String,
+    /// One of [`SLICE_STATES`].
+    pub(crate) state: String,
+    /// The PR of its build card, a URL of `github.com/<owner>/<name>/pull/<n>`.
+    pub(crate) pr: Option<String>,
 }
 
 fn has(roles: &[String], role: &str) -> bool {
@@ -224,15 +239,38 @@ fn feature_of(issue: &IssueRef, cards: &[Card]) -> Feature {
     }
 }
 
-/// The snapshot of one poll: every open issue with a factory label, by number.
+/// A slice as the view shows it: its state, and the PR of its build card if it is a good link.
+fn slice_of(s: &SliceFact) -> Slice {
+    Slice {
+        issue: s.number,
+        title: clamp(&s.title, MAX_TITLE),
+        state: rules::slice_state(s).to_owned(),
+        pr: rules::slice_pr(s).filter(|p| pr_url_ok(p)),
+    }
+}
+
+/// The snapshot of one poll: every open issue with a factory label, by number,
+/// and the slices of those that are building.
 pub(crate) fn build(
     repo: &str,
     polled_at: i64,
     interval_secs: u64,
     issues: &[IssueRef],
     cards: &[Card],
+    slices: &HashMap<i64, Vec<SliceFact>>,
 ) -> Snapshot {
-    let mut features: Vec<Feature> = issues.iter().map(|i| feature_of(i, cards)).collect();
+    let mut features: Vec<Feature> = issues
+        .iter()
+        .map(|i| {
+            let mut f = feature_of(i, cards);
+            if let Some(found) = slices.get(&i.number) {
+                let mut found: Vec<&SliceFact> = found.iter().collect();
+                found.sort_by_key(|s| s.number);
+                f.slices = found.into_iter().take(MAX_SLICES).map(slice_of).collect();
+            }
+            f
+        })
+        .collect();
     features.sort_by_key(|f| f.issue);
     // The most the daemon takes; the lowest issue numbers stay.
     features.truncate(MAX_FEATURES);
@@ -285,6 +323,10 @@ pub(crate) fn validate(s: &Snapshot) -> Result<(), &'static str> {
             || f.slices
                 .iter()
                 .any(|x| x.issue < 1 || x.title.len() > MAX_TITLE)
+            || f.slices.iter().any(|x| {
+                !SLICE_STATES.contains(&x.state.as_str())
+                    || x.pr.as_deref().is_some_and(|p| !pr_url_ok(p))
+            })
         {
             return Err("odd slices");
         }
@@ -369,7 +411,9 @@ mod tests {
     }
 
     fn one(i: IssueRef, cards: &[Card]) -> Feature {
-        build("acme/app", 1, 60, &[i], cards).features.remove(0)
+        build("acme/app", 1, 60, &[i], cards, &HashMap::new())
+            .features
+            .remove(0)
     }
 
     // F6.1: the stage vocabulary, each stage and what it waits on.
@@ -437,6 +481,7 @@ mod tests {
             60,
             &[issue(9, &["spec"]), issue(3, &["request"])],
             &[],
+            &HashMap::new(),
         );
         let order: Vec<i64> = s.features.iter().map(|f| f.issue).collect();
         assert_eq!(order, [3, 9]);
@@ -580,6 +625,7 @@ mod tests {
             60,
             &[issue(7, &["spec", "awaiting-approval"])],
             &[card(7, "spec", "completed", Some(PR))],
+            &HashMap::new(),
         );
         s.features[0].gate.as_mut().unwrap().doc_path = Some("../x.md".into());
         assert!(validate(&s).is_err());
@@ -602,7 +648,7 @@ mod tests {
             "completed",
             Some("https://ghe.example/acme/app/pull/9"),
         )];
-        let s = build("acme/app", 1, 60, &issues, &cards);
+        let s = build("acme/app", 1, 60, &issues, &cards, &HashMap::new());
         assert_eq!(validate(&s), Ok(()));
         assert_eq!(s.features.len(), MAX_FEATURES);
         // The odd PR is dropped, the feature stays.
@@ -617,6 +663,7 @@ mod tests {
             60,
             &[issue(7, &["spec", "awaiting-approval"])],
             &[card(7, "spec", "completed", Some(PR))],
+            &HashMap::new(),
         )
     }
 
@@ -742,5 +789,25 @@ mod tests {
         assert_eq!(code, StatusCode::PAYLOAD_TOO_LARGE);
         let (_, body) = call(&st, Method::GET, "/api/factory", vec![]).await;
         assert!(body["snapshot"].is_null());
+    }
+
+    // F6.2: the page links a slice's PR and counts its state, so the daemon takes only known ones.
+    #[test]
+    fn f6_2_a_snapshot_with_an_unknown_slice_state_or_an_odd_pr_is_refused() {
+        let slice = |state: &str, pr: Option<&str>| Slice {
+            issue: 8,
+            title: "A slice".into(),
+            state: state.into(),
+            pr: pr.map(String::from),
+        };
+        let with = |x: Slice| {
+            let mut s = snapshot();
+            s.features[0].slices = vec![x];
+            validate(&s)
+        };
+        assert_eq!(with(slice("in_review", Some(PR))), Ok(()));
+        assert!(with(slice("done", None)).is_err());
+        assert!(with(slice("building", Some("https://evil.example/x/y/pull/1"))).is_err());
+        assert!(with(slice("building", Some("javascript:alert(1)"))).is_err());
     }
 }

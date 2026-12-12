@@ -22,6 +22,10 @@ import {
   pollState,
   railOrder,
   readState,
+  SLICE_NAMES,
+  SLICE_STATES,
+  type SliceRow,
+  type SliceState,
   waitingCount,
 } from './model.ts';
 import { envelope, gateKey, readDocument, receivedAt, shownVersions } from './state.ts';
@@ -155,6 +159,65 @@ function NodeBody(props: {
     <div class={props.class} data-state={n.state} data-gate={n.gate ? '' : undefined}>
       {body}
     </div>
+  );
+}
+
+// The board's glyph for a slice: the one its card would wear.
+const SLICE_GLYPH: Record<SliceState, 'completed' | 'in_progress' | 'backlog'> = {
+  merged: 'completed',
+  in_review: 'in_progress',
+  building: 'in_progress',
+  ready: 'backlog',
+  waiting: 'backlog',
+  blocked: 'backlog',
+};
+
+// A slice fanned out of the build: the board's card with its issue, its state and its PR.
+// With a build card behind it, it is a button that opens that card.
+function SliceNode(props: { slice: SliceRow }): JSX.Element {
+  const x = () => props.slice;
+  const body = (
+    <>
+      <div class="card-head flex min-w-0 items-center gap-2 text-[.75rem] text-muted-foreground">
+        <span class="card-status flex min-w-0 flex-1 items-center gap-1.5">
+          <StatusGlyph status={SLICE_GLYPH[x().state]} />
+          <span class="factory-slice-state card-status-name">{SLICE_NAMES[x().state]}</span>
+        </span>
+      </div>
+      <span class="card-title line-clamp-2 wrap-anywhere" title={`#${x().issue} ${x().title}`}>
+        #{x().issue} {x().title}
+      </span>
+      <Show when={x().pr && x().prNumber}>
+        {(num) => (
+          <span class="mt-auto flex justify-end text-[.75rem]">
+            <a
+              class={cn(PR_MARK, 'hover:underline')}
+              data-state="open"
+              href={x().pr ?? undefined}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {icons.gitPullRequest()}#{num()}
+            </a>
+          </span>
+        )}
+      </Show>
+    </>
+  );
+  return (
+    <li class="factory-slice" data-state={x().state} data-issue={x().issue}>
+      <Show when={x().cardId} fallback={<div class={cn(NODE, 'factory-slice-node')}>{body}</div>}>
+        {(id) => (
+          // The PR link inside is a sibling-level link, so the card opens through its own surface.
+          // biome-ignore lint/a11y/useKeyWithClickEvents: the keyboard reaches the same card through the card chips
+          // biome-ignore lint/a11y/noStaticElementInteractions: the keyboard reaches the same card through the card chips
+          <div class={cn(NODE, 'factory-slice-node', HOVER_NODE)} onClick={() => open(id())}>
+            {body}
+          </div>
+        )}
+      </Show>
+    </li>
   );
 }
 
@@ -316,6 +379,17 @@ function LaneView(props: { lane: Lane }): JSX.Element {
           {WAITING[lane().waitingOn] ?? lane().waitingOn}
         </span>
         <GateRead lane={lane()} />
+        <Show when={lane().buildStage}>
+          <ul class="factory-counts flex flex-wrap gap-x-2 text-[.75rem] text-muted-foreground" aria-label="Slices">
+            <For each={SLICE_STATES}>
+              {(s) => (
+                <li data-state={s}>
+                  <span class="tabular-nums">{lane().counts[s]}</span> {SLICE_NAMES[s]}
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
         <div class="mt-auto flex min-w-0 items-end gap-2">
           <Show when={lane().cards.length}>
             <ul class="flex min-w-0 flex-1 flex-wrap gap-1" aria-label="Cards">
@@ -390,6 +464,19 @@ function LaneView(props: { lane: Lane }): JSX.Element {
           )}
         </For>
       </ol>
+      <Show when={lane().buildStage}>
+        {(stage) => (
+          <>
+            <Edge class="factory-link" state="current" />
+            <section class="factory-build flex flex-col gap-2" aria-label="Build" data-stage={stage()}>
+              <h4 class="factory-build-stage text-[.75rem] font-medium text-muted-foreground">{stage()}</h4>
+              <ul class="flex flex-col gap-2" aria-label="Slices fanned out">
+                <For each={lane().slices}>{(x) => <SliceNode slice={x} />}</For>
+              </ul>
+            </section>
+          </>
+        )}
+      </Show>
     </article>
   );
 }

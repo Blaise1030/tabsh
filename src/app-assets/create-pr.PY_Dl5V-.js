@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 <<<<<<< HEAD:src/app-assets/create-pr.BlHNqZkd.js
 <<<<<<< HEAD:src/app-assets/create-pr.DG61D0xH.js
 <<<<<<<< HEAD:src/app-assets/create-pr.BLHV3A4p.js
@@ -11,3 +12,6 @@ import{n as e,t}from"./client.CIzuLhCz.js";import{t as n}from"./sync-signal.B1Yn
 =======
 import{n as e,t}from"./client.CIzuLhCz.js";import{t as n}from"./sync-signal.B1YnTfey.js";import{Ut as r,Wt as i}from"./card-menu.ChsWXXJa.js";import{G as a}from"./mic-button.DGy4PtcM.js";var[o,s]=n(new Set),c=e=>o().has(e);function l(e,t){let n=new Set(o());t?n.add(e):n.delete(e),s(n)}function u(n,s){if(o().has(n.id))return;l(n.id,!0);let c=window.open(`about:blank`,`_blank`);c&&(c.opener=null),(async()=>{try{let t=await e(`POST`,`/${n.id}/pr`,{draft:s});if(!t){c?.close();return}let o=i(t);r(n,{...o,prError:null});let l=a(o)?.url;l&&c?c.location.href=l:c?.close()}catch(e){c?.close();let i=e instanceof t?e.message:`Couldn't create the pull request`;r(n,{...n.card(),prError:i})}finally{l(n.id,!1)}})()}export{c as n,u as t};
 >>>>>>> origin/feat/factory-read-spec:src/app-assets/create-pr.PY_Dl5V-.js
+=======
+import{n as e,t}from"./client.CIzuLhCz.js";import{t as n}from"./sync-signal.B1YnTfey.js";import{Ut as r,Wt as i}from"./card-menu.ChsWXXJa.js";import{G as a}from"./mic-button.DGy4PtcM.js";var[o,s]=n(new Set),c=e=>o().has(e);function l(e,t){let n=new Set(o());t?n.add(e):n.delete(e),s(n)}function u(n,s){if(o().has(n.id))return;l(n.id,!0);let c=window.open(`about:blank`,`_blank`);c&&(c.opener=null),(async()=>{try{let t=await e(`POST`,`/${n.id}/pr`,{draft:s});if(!t){c?.close();return}let o=i(t);r(n,{...o,prError:null});let l=a(o)?.url;l&&c?c.location.href=l:c?.close()}catch(e){c?.close();let i=e instanceof t?e.message:`Couldn't create the pull request`;r(n,{...n.card(),prError:i})}finally{l(n.id,!1)}})()}export{c as n,u as t};
+>>>>>>> origin/feat/factory-slices-build
