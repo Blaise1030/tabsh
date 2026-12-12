@@ -56,7 +56,7 @@ const FOCUS =
 // A stage of a feature, as a node on the canvas: it lifts off the ground with the board
 // card's surface and a soft shadow; the current one takes the board's current-card ring.
 const NODE =
-  'factory-node flex min-h-28 w-56 shrink-0 flex-col gap-1.5 rounded-lg bg-card px-3 py-2.5 text-card-foreground shadow-sm data-[state=current]:inset-ring-1 data-[state=current]:inset-ring-ring data-[state=todo]:text-muted-foreground';
+  'factory-node flex w-56 shrink-0 flex-col gap-1.5 rounded-lg bg-card px-3 py-2.5 text-card-foreground shadow-sm data-[state=current]:inset-ring-1 data-[state=current]:inset-ring-ring data-[state=todo]:text-muted-foreground';
 const NODE_GLYPH = { done: 'completed', todo: 'backlog' } as const;
 
 const HOVER_NODE = 'cursor-pointer hover:bg-accent';
@@ -220,7 +220,7 @@ function LaneView(props: { lane: Lane }): JSX.Element {
   return (
     <article
       id={`factory-lane-${lane().issue}`}
-      class="factory-lane flex items-stretch"
+      class="factory-lane flex items-center"
       data-issue={lane().issue}
       data-stage={lane().stage}
       data-waiting={lane().waitingOn}
@@ -229,7 +229,7 @@ function LaneView(props: { lane: Lane }): JSX.Element {
       {/* biome-ignore lint/a11y/noStaticElementInteractions: a pointer shortcut; the keyboard opens the same cards through the stage buttons and card chips */}
       <div
         class={cn(
-          'factory-feature flex min-h-28 w-72 shrink-0 flex-col gap-1.5 rounded-lg bg-card px-3 py-2.5 text-card-foreground shadow-sm',
+          'factory-feature flex w-72 shrink-0 flex-col gap-1.5 rounded-lg bg-card px-3 py-2.5 text-card-foreground shadow-sm',
           lane().openId && HOVER_NODE,
         )}
         onClick={() => {

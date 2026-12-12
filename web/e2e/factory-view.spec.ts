@@ -198,13 +198,16 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
     await expect(nodes.nth(0).locator('.card-since')).toHaveCount(0);
     await expect(nodes.nth(1).locator('.card-since')).toHaveText(/^(now|\d+[mhd])$/);
     await expect(nodes.nth(1)).toContainText('acme/app#7 spec');
-    // A minimum size, so every node is as roomy as a board card; the canvas pans instead of squeezing them.
+    // A minimum width, so every node is as roomy as a board card; the canvas pans instead of squeezing them.
     for (let i = 0; i < 5; i++) {
       const b = (await nodes.nth(i).boundingBox())!;
       expect(b.width, `node ${i} width`).toBeGreaterThanOrEqual(220);
-      expect(b.height, `node ${i} height`).toBeGreaterThanOrEqual(100);
     }
     expect(((await lane(page).locator('.factory-feature').boundingBox())!).width).toBeGreaterThanOrEqual(280);
+    // The height fits the content: a bare stage is shorter than the feature (which has more to say), not stretched to it.
+    const [bare, tall] = await Promise.all([nodes.nth(0), lane(page).locator('.factory-feature')].map((l) => l.boundingBox()));
+    expect(bare!.height).toBeLessThan(tall!.height - 8);
+    expect(bare!.height).toBeLessThan(90);
     await expect(nodes.nth(0)).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const arrows = stages.locator('.factory-arrow');
     await expect(arrows).toHaveCount(4);
