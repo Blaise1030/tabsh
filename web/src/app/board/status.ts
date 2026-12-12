@@ -21,6 +21,7 @@ export const cardOf = (info: SessionInfo): Card => ({
   cleanupNote: info.cleanup_note ?? null,
   repo: info.repo_root ? repoName(info.repo_root) : null,
   factoryIssue: info.factory_issue ?? null,
+  factoryStage: info.factory_stage ?? null,
 });
 
 // Draws a status change. The board registers it (motion-layer.tsx); it calls

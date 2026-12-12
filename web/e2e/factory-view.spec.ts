@@ -7,7 +7,7 @@
 // the loop is its own `tabsh factory` process in a clone whose `origin` is a local
 // bare repo named like `acme/app`, and HOME holds fake /shipit and /buildit skills.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -170,12 +170,13 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
     await openFactory();
     await expect(lane(page)).toHaveAttribute('data-stage', 'spec_gate');
     await expect(lane(page)).toContainText(TITLE);
-    await expect(lane(page).locator('.factory-node[data-state="current"]')).toHaveText('spec gate');
-    await expect(lane(page).locator('.factory-node[data-gate]')).toHaveText(['spec gate', 'plan gate']);
-    await expect(lane(page).locator('.factory-node')).toHaveText(['request', 'spec', 'spec gate', 'plan', 'plan gate']);
+    const label = '.factory-node-label';
+    await expect(lane(page).locator(`.factory-node[data-state="current"] ${label}`)).toHaveText('spec gate');
+    await expect(lane(page).locator(`.factory-node[data-gate] ${label}`)).toHaveText(['spec gate', 'plan gate']);
+    await expect(lane(page).locator(`.factory-node ${label}`)).toHaveText(['request', 'spec', 'spec gate', 'plan', 'plan gate']);
     await expect(lane(page)).toHaveAttribute('data-waiting', 'you');
     // F6.1: the lane is drawn as a board card: status glyph, repo badge, title, time, a status line.
-    await expect(lane(page).locator('.status-glyph[data-status="needs_input"]')).toBeVisible();
+    await expect(lane(page).locator('.row-line1 .status-glyph[data-status="needs_input"]')).toBeVisible();
     await expect(lane(page).locator('.card-project-badge')).toHaveText('AA');
     await expect(lane(page).locator('.card-title')).toHaveText(`#7 ${TITLE}`);
     await expect(lane(page).locator('.row-since')).toHaveText(/^(now|\d+[mhd])$/);
@@ -184,7 +185,21 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
     // The stages stay, as one compact line, the current one readable (bold, not just a colour).
     const stages = lane(page).locator('.factory-stages');
     await expect(stages).toBeVisible();
-    await expect(stages.locator('.factory-node[data-state="current"]')).toHaveCSS('font-weight', '500');
+    await expect(stages.locator(`.factory-node[data-state="current"] ${label}`)).toHaveCSS('font-weight', '500');
+    // Each stage is a card of its own (glyph, name, state, a tone behind it), joined to the next by an arrow.
+    const nodes = stages.locator('.factory-node');
+    await expect(nodes.locator('.status-glyph')).toHaveCount(5);
+    await expect(nodes.nth(0)).toContainText('Done');
+    await expect(nodes.nth(2)).toContainText('Current');
+    await expect(nodes.nth(4)).toContainText('To come');
+    await expect(nodes.nth(0)).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const arrows = stages.locator('.factory-arrow');
+    await expect(arrows).toHaveCount(4);
+    for (let i = 0; i < 4; i++) {
+      const [a, arrow, b] = await Promise.all([nodes.nth(i), arrows.nth(i), nodes.nth(i + 1)].map((l) => l.boundingBox()));
+      expect(arrow!.x, `arrow ${i} is right of card ${i}`).toBeGreaterThanOrEqual(a!.x + a!.width - 1);
+      expect(arrow!.x + arrow!.width, `arrow ${i} is left of card ${i + 1}`).toBeLessThanOrEqual(b!.x + 1);
+    }
     // No borders between the header, the rail, the canvas and the lanes: spacing and tones do it.
     for (const sel of ['#factory > header', '#factory-rail', '#factory-lanes', '#factory .factory-lane', '#factory .factory-node']) {
       const widths = await page.locator(sel).first().evaluate((el) => {
@@ -214,6 +229,18 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
     await expect(page.locator('#drawer-close')).toBeVisible();
     await page.locator('#drawer-close').click();
     await expect(page.locator('#frame')).toBeHidden();
+    // Click-through: the stages that have a card (spec and its gate) open it; request has none; so does the feature card.
+    await expect(lane(page).locator('button.factory-node .factory-node-label')).toHaveText(['spec', 'spec gate']);
+    for (const open of [
+      lane(page).locator('button.factory-node').nth(1),
+      lane(page).locator('.card-title'),
+      lane(page).locator('.row-since'),
+    ]) {
+      await open.click();
+      await expect(page.locator('#frame')).toBeVisible();
+      await page.locator('#drawer-close').click();
+      await expect(page.locator('#frame')).toBeHidden();
+    }
 
     // F6.3: stop the loop: the snapshot goes stale after 3 intervals.
     await stopLoop();

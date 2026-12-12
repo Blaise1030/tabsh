@@ -27,12 +27,16 @@ export interface CardRef {
   /** Unix seconds the card entered its status. */
   statusAt: number;
   issue: number;
+  /** The stage the card serves (`spec`, `plan`, …), when it names one. */
+  stage: string | null;
 }
 export interface Node {
   stage: string;
   label: string;
   gate: boolean;
   state: 'done' | 'current' | 'todo';
+  /** The card this stage opens, if it has one. */
+  cardId: string | null;
 }
 export interface Lane {
   issue: number;
@@ -46,6 +50,8 @@ export interface Lane {
   status: 'needs_input' | 'in_progress' | 'backlog';
   updatedAt: number;
   prNumber: number | null;
+  /** The card the feature opens: its current stage's, else its newest. */
+  openId: string | null;
 }
 export type PollState = { kind: 'none' } | { kind: 'fresh' | 'stale'; polledAt: number };
 
@@ -71,20 +77,31 @@ const nodesFor = (stage: string): Node[] => {
     gate: s.endsWith('_gate'),
     // Past the plan gate (not shown) every shown node is done.
     state: at < 0 || i < at ? 'done' : i === at ? 'current' : 'todo',
+    cardId: null,
   }));
 };
+
+/** The card stage a lane stage opens: a gate stands on its stage's PR, so it opens that stage's card. */
+const cardStage = (stage: string): string | null => (stage === 'request' ? null : stage.replace(/_gate$/, ''));
+const newest = (cards: CardRef[]): CardRef | undefined =>
+  cards.reduce<CardRef | undefined>((a, c) => (!a || c.statusAt >= a.statusAt ? c : a), undefined);
 
 /** One lane for each feature: its cards are those of the feature or of one of its slices. */
 export const buildLanes = (s: Snapshot, cards: CardRef[]): Lane[] =>
   s.features.map((f) => {
     const issues = new Set([f.issue, ...f.slices.map((x) => x.issue)]);
     const mine = cards.filter((c) => issues.has(c.issue));
+    const nodes = nodesFor(f.stage).map((n) => {
+      const want = cardStage(n.stage);
+      return { ...n, cardId: want ? (newest(mine.filter((c) => c.stage === want))?.id ?? null) : null };
+    });
     return {
       issue: f.issue,
       title: f.title,
       stage: f.stage,
       waitingOn: f.waiting_on,
-      nodes: nodesFor(f.stage),
+      nodes,
+      openId: (nodes.find((n) => n.state === 'current')?.cardId ?? newest(mine)?.id) || null,
       cards: mine,
       pr: f.gate?.pr ?? null,
       repo: s.repo,
@@ -111,12 +128,28 @@ export const waitingCount = (lanes: Lane[]): number => lanes.filter((l) => l.wai
 
 /** The factory's cards among a page's cards: those that serve an issue. A manual card serves none. */
 export const factoryCards = (
-  cards: { id: string; name: string; status: string; statusAt: number; factoryIssue: number | null }[],
+  cards: {
+    id: string;
+    name: string;
+    status: string;
+    statusAt: number;
+    factoryIssue: number | null;
+    factoryStage: string | null;
+  }[],
 ): CardRef[] =>
   cards.flatMap((c) =>
     c.factoryIssue === null
       ? []
-      : [{ id: c.id, name: c.name, status: c.status, statusAt: c.statusAt, issue: c.factoryIssue }],
+      : [
+          {
+            id: c.id,
+            name: c.name,
+            status: c.status,
+            statusAt: c.statusAt,
+            issue: c.factoryIssue,
+            stage: c.factoryStage,
+          },
+        ],
   );
 
 export type NextPoll = { kind: 'counting' | 'overdue'; secs: number };

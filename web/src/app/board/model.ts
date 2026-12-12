@@ -39,6 +39,7 @@ export interface Card {
   repo: string | null;
   // The issue a factory card serves; null on a manual card.
   factoryIssue: number | null;
+  factoryStage: string | null;
 }
 
 export type { CardPr };
