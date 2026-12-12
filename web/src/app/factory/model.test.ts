@@ -7,6 +7,7 @@ import {
   type FeatureSlice,
   factoryCards,
   nextPoll,
+  otherCards,
   pollState,
   railOrder,
   type Snapshot,
@@ -290,4 +291,24 @@ test('F6.2: only a pull request URL gets a number, so the lane links nothing els
     lane.slices.map((s) => s.prNumber),
     [null, 20],
   );
+});
+
+test('F10.7: a card a factory card made is an other card: it has the factory repo and serves no issue', () => {
+  const raw = (id: string, factoryRepo: string | null, factoryIssue: number | null) => ({
+    id,
+    name: id,
+    status: 'in_progress',
+    statusAt: 3,
+    factoryRepo,
+    factoryIssue,
+    factoryStage: factoryIssue === null ? null : 'build',
+  });
+  const cards = [raw('sub', 'acme/app', null), raw('stage', 'acme/app', 7), raw('manual', null, null)];
+  assert.deepEqual(
+    otherCards(cards).map((c) => c.id),
+    ['sub'],
+  );
+  // It is in no lane: lanes hold the cards of an issue.
+  const inLanes = buildLanes(snap([feature()]), factoryCards(cards)).flatMap((l) => l.cards.map((c) => c.id));
+  assert.deepEqual(inLanes, ['stage']);
 });
