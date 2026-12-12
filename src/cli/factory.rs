@@ -337,6 +337,19 @@ impl Gh for RealGh<'_> {
         ])?;
         Ok(out.trim().to_owned())
     }
+    fn pr_files(&self, url: &str) -> Result<Vec<String>, String> {
+        let out = gh(&[
+            "pr",
+            "view",
+            "--json",
+            "files",
+            "--jq",
+            ".files[].path",
+            "--",
+            url,
+        ])?;
+        Ok(out.lines().map(str::to_owned).collect())
+    }
     fn edit_labels(&self, issue: i64, add: &[String], remove: &[String]) -> Result<(), String> {
         let n = issue.to_string();
         let mut args = vec!["issue", "edit", n.as_str(), "-R", self.repo];
@@ -374,6 +387,11 @@ impl Board for RealBoard<'_> {
             .filter(|c| c["parent"].is_null() && c["factory_repo"] == self.repo)
             .filter_map(|c| {
                 Some(Card {
+                    id: c["id"].as_str().unwrap_or_default().to_owned(),
+                    worktree: c["worktree_path"]
+                        .as_str()
+                        .filter(|p| Path::new(p).is_dir())
+                        .map(str::to_owned),
                     issue: c["factory_issue"].as_i64()?,
                     stage: c["factory_stage"].as_str()?.to_owned(),
                     status: c["status"].as_str()?.to_owned(),
@@ -382,6 +400,18 @@ impl Board for RealBoard<'_> {
                 })
             })
             .collect())
+    }
+
+    fn head_of(&self, worktree: &str) -> Option<String> {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(worktree)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
     }
 
     fn fetch(&self, branch: &str) -> Result<(), String> {

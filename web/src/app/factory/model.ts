@@ -6,9 +6,26 @@ export interface Feature {
   title: string;
   stage: string;
   waiting_on: string;
-  gate: { stage: string; pr: string | null } | null;
+  gate: Gate | null;
   slices: { issue: number; title: string }[];
 }
+export interface Gate {
+  stage: string;
+  pr: string | null;
+  /** The PR's head commit: the page compares it to the one it showed when it opened the document. */
+  version: string;
+  /** Repo-relative path of the gate's one document, when the PR has exactly one. */
+  doc_path: string | null;
+  /** The card whose worktree holds it. */
+  card: string | null;
+  worktree: 'ok' | 'missing' | 'behind';
+}
+/** What the gate row offers for the document (F7.2, F7.3, F7.6). */
+export type Read =
+  | { kind: 'read'; card: string; path: string }
+  | { kind: 'none' }
+  | { kind: 'missing' }
+  | { kind: 'behind' };
 export interface Snapshot {
   repo: string;
   polled_at: number;
@@ -49,6 +66,8 @@ export interface Lane {
   nodes: Node[];
   cards: CardRef[];
   pr: string | null;
+  /** The gate the feature stands at, with what Read needs. */
+  gate: Gate | null;
   repo: string;
   status: 'needs_input' | 'in_progress' | 'backlog';
   updatedAt: number;
@@ -56,6 +75,18 @@ export interface Lane {
   /** The card the feature opens: its current stage's, else its newest. */
   openId: string | null;
 }
+/** Whether the row offers Read, and why not when it does not. */
+export const readState = (g: Gate): Read => {
+  if (!g.doc_path) return { kind: 'none' };
+  if (g.worktree === 'behind') return { kind: 'behind' };
+  if (g.worktree === 'missing' || !g.card) return { kind: 'missing' };
+  return { kind: 'read', card: g.card, path: g.doc_path };
+};
+
+/** The document changed after the page opened it (F7.5): the snapshot's version is not the one shown. */
+export const changedSince = (shown: string | undefined, g: Gate | null): boolean =>
+  shown !== undefined && g !== null && g.version !== '' && g.version !== shown;
+
 export type PollState = { kind: 'none' } | { kind: 'fresh' | 'stale'; polledAt: number };
 
 /** The stages a lane draws as nodes: the ones up to the plan gate. */
@@ -110,6 +141,7 @@ export const buildLanes = (s: Snapshot, cards: CardRef[]): Lane[] =>
       openId: (nodes.find((n) => n.state === 'current')?.cardId ?? newest(mine)?.id) || null,
       cards: mine,
       pr: f.gate?.pr ?? null,
+      gate: f.gate,
       repo: s.repo,
       // The board's glyphs: a question or a gate is Needs input; blocked is parked.
       status: f.waiting_on === 'you' ? 'needs_input' : f.waiting_on === 'blocked' ? 'backlog' : 'in_progress',

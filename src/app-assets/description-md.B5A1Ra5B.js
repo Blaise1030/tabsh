@@ -1,3 +1,4 @@
+<<<<<<< HEAD:src/app-assets/description-md.KCvAWeaT.js
 <<<<<<< HEAD:src/app-assets/description-md.SzapMhHX.js
 <<<<<<<< HEAD:src/app-assets/description-md.DEFj1BVn.js
 import{o as e}from"./solid.CJHqR8nM.js";import{n as t,r as n,t as r}from"./markdown.CkW3jmuZ.js";var i=/^https?:\/\//i,a=`Image`;function o(e){let r=t(e);return n(r,(e,t,n)=>{if(t!=null&&n){if(e.type===`link`&&!i.test(e.url))return n.children.splice(t,1,...e.children),t;if(e.type===`image`){let r={type:`text`,value:e.alt||a},o={type:`link`,url:e.url,title:e.title??null,children:[r]},s=i.test(e.url)&&n.type!==`link`;n.children[t]=s?o:r}}}),r}function s(t){return e(r,{get text(){return t.text},parse:o,class:`pr-description-body wrap-anywhere [&_ol]:list-decimal [&_ul]:list-disc`})}export{s as DescriptionMarkdown};
@@ -7,3 +8,6 @@ import{o as e}from"./solid.CJHqR8nM.js";import{n as t,r as n,t as r}from"./markd
 =======
 import{o as e}from"./solid.CJHqR8nM.js";import{n as t,r as n,t as r}from"./markdown.CDk53iMc.js";var i=/^https?:\/\//i,a=`Image`;function o(e){let r=t(e);return n(r,(e,t,n)=>{if(t!=null&&n){if(e.type===`link`&&!i.test(e.url))return n.children.splice(t,1,...e.children),t;if(e.type===`image`){let r={type:`text`,value:e.alt||a},o={type:`link`,url:e.url,title:e.title??null,children:[r]},s=i.test(e.url)&&n.type!==`link`;n.children[t]=s?o:r}}}),r}function s(t){return e(r,{get text(){return t.text},parse:o,class:`pr-description-body wrap-anywhere [&_ol]:list-decimal [&_ul]:list-disc`})}export{s as DescriptionMarkdown};
 >>>>>>> origin/feat/factory-view:src/app-assets/description-md.KCvAWeaT.js
+=======
+import{o as e}from"./solid.CJHqR8nM.js";import{n as t,r as n,t as r}from"./markdown.OSi-QfRo.js";var i=/^https?:\/\//i,a=`Image`;function o(e){let r=t(e);return n(r,(e,t,n)=>{if(t!=null&&n){if(e.type===`link`&&!i.test(e.url))return n.children.splice(t,1,...e.children),t;if(e.type===`image`){let r={type:`text`,value:e.alt||a},o={type:`link`,url:e.url,title:e.title??null,children:[r]},s=i.test(e.url)&&n.type!==`link`;n.children[t]=s?o:r}}}),r}function s(t){return e(r,{get text(){return t.text},parse:o,class:`pr-description-body wrap-anywhere [&_ol]:list-decimal [&_ul]:list-disc`})}export{s as DescriptionMarkdown};
+>>>>>>> origin/feat/factory-read-spec:src/app-assets/description-md.B5A1Ra5B.js

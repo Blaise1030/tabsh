@@ -30,6 +30,8 @@ pub(crate) trait Gh {
     fn pr_head(&self, url: &str) -> Result<String, String>;
     /// The head branch of the PR at `url`.
     fn pr_branch(&self, url: &str) -> Result<String, String>;
+    /// The paths of the files of the PR at `url` (`gh pr view --json files`).
+    fn pr_files(&self, url: &str) -> Result<Vec<String>, String>;
     fn edit_labels(&self, issue: i64, add: &[String], remove: &[String]) -> Result<(), String>;
     fn comment(&self, issue: i64, body: &str) -> Result<(), String>;
 }
@@ -40,6 +42,8 @@ pub(crate) trait Board {
     fn cards(&self) -> Result<Vec<Card>, String>;
     /// `git fetch origin <branch>` in the clone.
     fn fetch(&self, branch: &str) -> Result<(), String>;
+    /// The commit a card's worktree is at, if it can be read.
+    fn head_of(&self, worktree: &str) -> Option<String>;
     /// Starts a worktree card cut from `base`, In progress, and returns its id.
     fn start_card(
         &self,
@@ -72,13 +76,47 @@ pub(crate) fn snapshot_of(
     polled_at: i64,
     interval_secs: u64,
 ) -> Result<super::snapshot::Snapshot, String> {
-    Ok(super::snapshot::build(
-        gh.repo(),
-        polled_at,
-        interval_secs,
-        &gh.issues()?,
-        &board.cards()?,
-    ))
+    let cards = board.cards()?;
+    let mut snapshot =
+        super::snapshot::build(gh.repo(), polled_at, interval_secs, &gh.issues()?, &cards);
+    for feature in &mut snapshot.features {
+        if let Some(gate) = &mut feature.gate {
+            fill_gate(gate, gh, board, &cards, feature.issue);
+        }
+    }
+    Ok(snapshot)
+}
+
+/// What Read needs at a gate: the PR head, the one document, and where the
+/// card's worktree stands. A PR `gh` cannot read leaves the gate without a
+/// document; it never fails the snapshot.
+fn fill_gate(
+    gate: &mut super::snapshot::Gate,
+    gh: &dyn Gh,
+    board: &dyn Board,
+    cards: &[Card],
+    issue: i64,
+) {
+    let Some(pr) = gate.pr.clone() else { return };
+    let Ok(head) = gh.pr_head(&pr) else { return };
+    let worktree = cards
+        .iter()
+        .rev()
+        .find(|c| c.issue == issue && c.stage == gate.stage)
+        .and_then(|c| c.worktree.as_deref());
+    // The document must be a real file inside the worktree (never a symlink out of it, never a deleted file).
+    gate.doc_path = gh
+        .pr_files(&pr)
+        .ok()
+        .and_then(|files| super::snapshot::pick_doc(&gate.stage, &files))
+        .filter(|doc| worktree.is_none_or(|w| super::snapshot::doc_in_worktree(w, doc)));
+    gate.worktree = super::snapshot::worktree_state(
+        worktree.is_some(),
+        worktree.and_then(|w| board.head_of(w)).as_deref(),
+        &head,
+    )
+    .to_owned();
+    gate.version = head;
 }
 
 fn poll_issue(
@@ -180,6 +218,7 @@ mod tests {
         /// Fail the next label edit.
         fail_edit: RefCell<bool>,
         asked_events: RefCell<u32>,
+        files: RefCell<Vec<String>>,
     }
     impl FakeGh {
         fn new(roles: &[&str]) -> FakeGh {
@@ -192,6 +231,7 @@ mod tests {
                 head: RefCell::new("abc123"),
                 fail_edit: RefCell::new(false),
                 asked_events: RefCell::new(0),
+                files: RefCell::new(Vec::new()),
             }
         }
         fn roles(&self) -> Vec<String> {
@@ -234,6 +274,12 @@ mod tests {
         fn pr_branch(&self, _: &str) -> Result<String, String> {
             Ok("docs/issue-7-spec".into())
         }
+        fn pr_files(&self, _: &str) -> Result<Vec<String>, String> {
+            if self.head.is_empty() {
+                return Err("gh cannot read the PR".into());
+            }
+            Ok(self.files.borrow().clone())
+        }
         fn edit_labels(&self, _: i64, add: &[String], remove: &[String]) -> Result<(), String> {
             if self.fail_edit.replace(false) {
                 return Err("gh failed".into());
@@ -255,10 +301,15 @@ mod tests {
         cards: RefCell<Vec<Card>>,
         started: RefCell<Vec<(i64, String, String, String)>>,
         fetched: RefCell<Vec<String>>,
+        /// What every worktree is at.
+        at: RefCell<Option<String>>,
     }
     impl Board for FakeBoard {
         fn cards(&self) -> Result<Vec<Card>, String> {
             Ok(self.cards.borrow().clone())
+        }
+        fn head_of(&self, _: &str) -> Option<String> {
+            self.at.borrow().clone()
         }
         fn fetch(&self, branch: &str) -> Result<(), String> {
             self.fetched.borrow_mut().push(branch.to_owned());
@@ -280,6 +331,7 @@ mod tests {
                 status: "in_progress".into(),
                 archived: false,
                 pr: None,
+                ..Default::default()
             });
             Ok("card-1".into())
         }
@@ -297,6 +349,7 @@ mod tests {
             status: "needs_input".into(),
             archived: false,
             pr: None,
+            ..Default::default()
         });
         let s = snapshot_of(&gh, &board, 5_000, 60).unwrap();
         assert_eq!(
@@ -314,6 +367,116 @@ mod tests {
             ),
             (7, "A feature", "spec", "you")
         );
+    }
+
+    // F7.2, F7.3, F7.6: the gate in the snapshot carries what Read needs, from live GitHub and the worktree.
+    /// A worktree folder holding the spec document the fake PR lists.
+    fn worktree_dir(tag: &str) -> String {
+        let d = std::env::temp_dir().join(format!("tabsh-poll-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("docs/specs")).unwrap();
+        std::fs::write(d.join("docs/specs/d.md"), "# spec").unwrap();
+        d.to_str().unwrap().to_owned()
+    }
+
+    fn at_the_spec_gate(gh: &FakeGh, board: &FakeBoard, worktree: Option<&str>) {
+        *gh.files.borrow_mut() = vec!["docs/specs/d.md".into(), "src/x.rs".into()];
+        board.cards.borrow_mut().push(Card {
+            id: "c1".into(),
+            worktree: worktree.map(str::to_owned),
+            issue: 7,
+            stage: "spec".into(),
+            status: "completed".into(),
+            archived: false,
+            pr: Some(PR.into()),
+        });
+    }
+
+    #[test]
+    fn f7_2_the_gate_carries_the_pr_head_and_the_one_document() {
+        let gh = FakeGh::new(&["spec", "awaiting-approval"]);
+        let board = FakeBoard::default();
+        let wt = worktree_dir(&line!().to_string());
+        at_the_spec_gate(&gh, &board, Some(&wt));
+        *board.at.borrow_mut() = Some("abc123".into());
+        let g = snapshot_of(&gh, &board, 1, 60)
+            .unwrap()
+            .features
+            .remove(0)
+            .gate
+            .unwrap();
+        assert_eq!(
+            (
+                g.version.as_str(),
+                g.doc_path.as_deref(),
+                g.card.as_deref(),
+                g.worktree.as_str()
+            ),
+            ("abc123", Some("docs/specs/d.md"), Some("c1"), "ok")
+        );
+    }
+
+    #[test]
+    fn f7_3_a_card_without_its_worktree_is_missing() {
+        let gh = FakeGh::new(&["spec", "awaiting-approval"]);
+        let board = FakeBoard::default();
+        at_the_spec_gate(&gh, &board, None);
+        let g = snapshot_of(&gh, &board, 1, 60)
+            .unwrap()
+            .features
+            .remove(0)
+            .gate
+            .unwrap();
+        assert_eq!(g.worktree, "missing");
+    }
+
+    #[test]
+    fn f7_6_a_worktree_off_the_pr_head_is_behind() {
+        let gh = FakeGh::new(&["spec", "awaiting-approval"]);
+        let board = FakeBoard::default();
+        let wt = worktree_dir(&line!().to_string());
+        at_the_spec_gate(&gh, &board, Some(&wt));
+        *board.at.borrow_mut() = Some("older".into());
+        let g = snapshot_of(&gh, &board, 1, 60)
+            .unwrap()
+            .features
+            .remove(0)
+            .gate
+            .unwrap();
+        assert_eq!(g.worktree, "behind");
+    }
+
+    #[test]
+    fn f7_2_a_document_the_worktree_does_not_hold_is_not_offered() {
+        let gh = FakeGh::new(&["spec", "awaiting-approval"]);
+        let board = FakeBoard::default();
+        let wt = worktree_dir("gone");
+        std::fs::remove_file(format!("{wt}/docs/specs/d.md")).unwrap();
+        at_the_spec_gate(&gh, &board, Some(&wt));
+        *board.at.borrow_mut() = Some("abc123".into());
+        let g = snapshot_of(&gh, &board, 1, 60)
+            .unwrap()
+            .features
+            .remove(0)
+            .gate
+            .unwrap();
+        assert_eq!(g.doc_path, None);
+    }
+
+    // A gh failure on one gate must not cost the whole snapshot.
+    #[test]
+    fn f7_2_a_pr_gh_cannot_read_leaves_the_gate_without_a_document() {
+        let mut gh = FakeGh::new(&["spec", "awaiting-approval"]);
+        gh.head = "";
+        let board = FakeBoard::default();
+        let wt = worktree_dir(&line!().to_string());
+        at_the_spec_gate(&gh, &board, Some(&wt));
+        let g = snapshot_of(&gh, &board, 1, 60)
+            .unwrap()
+            .features
+            .remove(0)
+            .gate
+            .unwrap();
+        assert_eq!(g.doc_path, None);
     }
 
     // F2.1: a writer's request starts one spec card from a fetched origin/main,
@@ -380,6 +543,7 @@ mod tests {
             status: "completed".into(),
             archived: false,
             pr: Some(PR.into()),
+            ..Default::default()
         });
         poll_once(&gh, &board).unwrap();
         poll_once(&gh, &board).unwrap();
@@ -400,6 +564,7 @@ mod tests {
             status: "completed".into(),
             archived: false,
             pr: Some(PR.into()),
+            ..Default::default()
         });
         *gh.fail_edit.borrow_mut() = true;
         poll_once(&gh, &board).unwrap();
@@ -420,6 +585,7 @@ mod tests {
             status: "in_progress".into(),
             archived: false,
             pr: None,
+            ..Default::default()
         };
         board.cards.borrow_mut().push(other(8, "spec"));
         board.cards.borrow_mut().push(other(7, "build"));
@@ -442,6 +608,7 @@ mod tests {
             status: "completed".into(),
             archived: false,
             pr: Some("https://github.com/other/repo/pull/9".into()),
+            ..Default::default()
         });
         let log = poll_once(&gh, &board).unwrap();
         assert!(
