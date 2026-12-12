@@ -13,8 +13,21 @@ import { cn } from '../kit/utils.ts';
 import { go } from '../nav/router.ts';
 import { mode, sessionList } from '../sessions/store.ts';
 import { icons } from '../ui/icons.tsx';
-import { buildLanes, factoryCards, type Lane, nextPoll, pollState, railOrder, waitingCount } from './model.ts';
-import { envelope, receivedAt } from './state.ts';
+import {
+  approveOffer,
+  approveQuestion,
+  approveVersion,
+  buildLanes,
+  changedSince,
+  factoryCards,
+  type Lane,
+  nextPoll,
+  pollState,
+  railOrder,
+  readState,
+  waitingCount,
+} from './model.ts';
+import { approveGate, approveNotes, envelope, gateKey, readDocument, receivedAt, shownVersions } from './state.ts';
 
 const lanes = createMemo((): Lane[] => {
   const snapshot = envelope()?.snapshot;
@@ -212,6 +225,81 @@ function Rail(): JSX.Element {
 
 // A feature on the canvas: its own node first (the board's card: glyph, repo badge, title,
 // age, what it waits on, its gate's PR, its cards as chips), then an arrow to each stage.
+// What the gate row offers for the document: Read, or why not. Read only opens the file in
+// its card; it never approves, comments or labels (F7.4). The PR link is always the card's.
+function GateRead(props: { lane: Lane }): JSX.Element {
+  const gate = () => props.lane.gate;
+  const read = createMemo(() => {
+    const g = gate();
+    return g ? readState(g) : null;
+  });
+  const key = () => gateKey(props.lane.repo, props.lane.issue, gate()?.stage ?? '');
+  const changed = () => changedSince(shownVersions()[key()], gate());
+  const noun = () => gate()?.stage ?? 'document';
+  const note = 'min-w-0 text-[.75rem] text-muted-foreground';
+  return (
+    <Show when={gate()}>
+      {(g) => (
+        <div class="factory-gate flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" data-read={read()?.kind}>
+          <Show when={read()?.kind === 'read' || read()?.kind === 'missing'}>
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              class="factory-read cursor-pointer"
+              disabled={read()?.kind !== 'read'}
+              onClick={(e: MouseEvent) => {
+                e.stopPropagation();
+                const r = read();
+                if (r?.kind === 'read') readDocument(key(), g().version, r);
+              }}
+            >
+              Read {noun()}
+            </Button>
+          </Show>
+          <Show when={read()?.kind === 'missing'}>
+            <span class={cn(note, 'factory-read-note')}>document not on this machine</span>
+          </Show>
+          <Show when={read()?.kind === 'behind'}>
+            <span class={cn(note, 'factory-read-note')}>worktree is behind the PR</span>
+          </Show>
+          <Show when={approveOffer(g()) === 'ready'}>
+            <Button
+              type="button"
+              size="xs"
+              class="factory-approve cursor-pointer"
+              onClick={(e: MouseEvent) => {
+                e.stopPropagation();
+                if (!confirm(approveQuestion(g(), props.lane.issue))) return;
+                void approveGate(key(), props.lane.repo, props.lane.issue, approveVersion(shownVersions()[key()], g()));
+              }}
+            >
+              Approve {noun()}
+            </Button>
+          </Show>
+          <Show when={approveOffer(g()) === 'approved'}>
+            <span class={cn(note, 'factory-approved')} role="status">
+              approved: next stage starts within a minute
+            </span>
+          </Show>
+          <Show when={approveOffer(g()) === 'ready' && approveNotes()[key()]}>
+            {(msg) => (
+              <span class={cn(note, 'factory-approve-note')} role="status">
+                {msg()}
+              </span>
+            )}
+          </Show>
+          <Show when={changed()}>
+            <span class={cn(note, 'factory-changed text-destructive')} role="status">
+              changed since the gate opened: re-read before approving
+            </span>
+          </Show>
+        </div>
+      )}
+    </Show>
+  );
+}
+
 function LaneView(props: { lane: Lane }): JSX.Element {
   const lane = () => props.lane;
   const first = () => lane().nodes[0]?.state ?? 'todo';
@@ -256,6 +344,7 @@ function LaneView(props: { lane: Lane }): JSX.Element {
         >
           {WAITING[lane().waitingOn] ?? lane().waitingOn}
         </span>
+        <GateRead lane={lane()} />
         <div class="mt-auto flex min-w-0 items-end gap-2">
           <Show when={lane().cards.length}>
             <ul class="flex min-w-0 flex-1 flex-wrap gap-1" aria-label="Cards">

@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  approveNote,
+  approveOffer,
+  approveQuestion,
+  approveVersion,
   buildLanes,
   type CardRef,
+  changedSince,
   type Feature,
   factoryCards,
+  type Gate,
   nextPoll,
   pollState,
   railOrder,
+  readState,
   type Snapshot,
   stageLabel,
   waitingCount,
@@ -170,7 +177,15 @@ test('F6.1: a lane reads as a board card: status, repo, newest card time, and it
   const f = feature({
     waiting_on: 'you',
     stage: 'spec_gate',
-    gate: { stage: 'spec', pr: 'https://github.com/acme/app/pull/123' },
+    gate: {
+      stage: 'spec',
+      pr: 'https://github.com/acme/app/pull/123',
+      version: '',
+      doc_path: null,
+      card: null,
+      worktree: 'ok',
+      approved: false,
+    },
   });
   const [lane] = buildLanes(snap([f]), [
     { ...card('a', 7), statusAt: 500 },
@@ -220,4 +235,82 @@ test('click-through: a stage card opens the newest card of its stage; a gate ope
   assert.equal(gate.openId, 's');
   assert.equal(buildLanes(snap([feature({ stage: 'request' })]), [{ ...card('s', 7), stage: 'spec' }])[0].openId, 's');
   assert.equal(buildLanes(snap([feature()]), [])[0].openId, null);
+});
+
+const gate = (over: Partial<Gate> = {}): Gate => ({
+  stage: 'spec',
+  pr: 'https://github.com/acme/app/pull/9',
+  version: 'abc',
+  doc_path: 'docs/specs/d.md',
+  card: 'c1',
+  worktree: 'ok',
+  approved: false,
+  ...over,
+});
+
+// F7.1: a known document in a worktree that is here opens in the card's file pane.
+test('F7.1 Read opens the gate document in its card', () => {
+  assert.deepEqual(readState(gate()), { kind: 'read', card: 'c1', path: 'docs/specs/d.md' });
+});
+
+// F7.2: no single document, no Read: the row keeps the PR link.
+test('F7.2 a gate with no single document offers no Read', () => {
+  assert.deepEqual(readState(gate({ doc_path: null })), { kind: 'none' });
+});
+
+// F7.3: the worktree is gone: Read is disabled, the PR link stays.
+test('F7.3 a card whose worktree is gone cannot be read here', () => {
+  assert.deepEqual(readState(gate({ worktree: 'missing' })), { kind: 'missing' });
+  assert.deepEqual(readState(gate({ card: null })), { kind: 'missing' });
+});
+
+// F7.6: a worktree behind the PR offers the PR link instead of Read.
+test('F7.6 a worktree behind the PR offers no Read', () => {
+  assert.deepEqual(readState(gate({ worktree: 'behind' })), { kind: 'behind' });
+});
+
+// F7.5: a new head after the page opened the document warns, until it opens it again.
+test('F7.5 a version other than the one shown is a change; nothing shown is not', () => {
+  assert.equal(changedSince('abc', gate({ version: 'def' })), true);
+  assert.equal(changedSince('abc', gate({ version: 'abc' })), false);
+  assert.equal(changedSince(undefined, gate({ version: 'def' })), false);
+  assert.equal(changedSince('abc', null), false);
+});
+
+test('F7.4 the lane carries its gate, so the row shows the PR link beside Read', () => {
+  const g = gate();
+  const lane = buildLanes(snap([feature({ stage: 'spec_gate', gate: g })]), [])[0];
+  assert.deepEqual(lane.gate, g);
+  assert.equal(lane.pr, g.pr);
+});
+
+// F8.2: the button appears only on a gate not yet approved.
+test('F8.2 a gate offers Approve until the approved label is on the issue', () => {
+  assert.equal(approveOffer(gate({ approved: false })), 'ready');
+  assert.equal(approveOffer(gate({ approved: true })), 'approved');
+});
+
+// F8.1: the question names the document and the issue.
+test('F8.1 the confirm question names the document and the issue', () => {
+  assert.equal(approveQuestion(gate({ stage: 'spec' }), 7), 'Approve the spec for #7?');
+  assert.equal(approveQuestion(gate({ stage: 'plan' }), 12), 'Approve the plan for #12?');
+  assert.equal(approveQuestion(gate({ stage: 'verify' }), 3), 'Approve the verify report for #3?');
+});
+
+// F8.1, F8.3, F8.4: the row says what happened, with the daemon's or gh's own words.
+test('F8.1 success says the next stage starts within a minute', () => {
+  assert.equal(approveNote(204, ''), 'approved: next stage starts within a minute');
+});
+test('F8.3 a changed version says to reload, in the daemon words', () => {
+  assert.equal(approveNote(409, 'changed since you opened it: reload'), 'changed since you opened it: reload');
+});
+test("F8.4 a gh failure is shown with gh's own message", () => {
+  assert.equal(approveNote(502, 'HTTP 403: Resource not accessible'), 'HTTP 403: Resource not accessible');
+  assert.equal(approveNote(502, ''), 'approve failed (502)');
+});
+
+// F8.3: the version sent is the one the page showed, so a spec that changed after it was read is refused.
+test('F8.3 Approve sends the version the page showed, else the gate version', () => {
+  assert.equal(approveVersion('abc', gate({ version: 'def' })), 'abc');
+  assert.equal(approveVersion(undefined, gate({ version: 'def' })), 'def');
 });

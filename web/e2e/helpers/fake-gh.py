@@ -79,7 +79,9 @@ def has(args, flag):
 def out(value, args):
     """`--jq .field` prints that field raw; otherwise the JSON."""
     jq = flag_values(args, "--jq")
-    if jq and jq[0].startswith(".") and isinstance(value, dict):
+    if jq and jq[0] == ".files[].path" and isinstance(value, dict):
+        print("\n".join(f["path"] for f in value.get("files", [])))
+    elif jq and jq[0].startswith(".") and isinstance(value, dict):
         v = value.get(jq[0][1:])
         print(v if isinstance(v, str) else json.dumps(v))
     else:
@@ -111,7 +113,7 @@ def admin(st, args):
         pr = st["prs"][rest[0]]
         for kv in rest[1:]:
             k, v = kv.split("=", 1)
-            pr[k] = v
+            pr[k] = [f for f in v.split(",") if f] if k == "files" else v
     elif op == "set-permission":
         st["collaborators"][rest[0]] = rest[1]
     elif op == "fail-next":
