@@ -13,6 +13,7 @@ use std::sync::Mutex;
 pub(crate) struct Worktree {
     pub(crate) card: String,
     pub(crate) issue: i64,
+    pub(crate) status: String,
     /// The first PR the card holds.
     pub(crate) pr: Option<String>,
     pub(crate) repo_root: String,
@@ -50,7 +51,9 @@ pub(crate) fn clean_worktrees(gh: &dyn Gh, board: &dyn Board, log: &mut Vec<Stri
     let Ok(all) = board.worktrees() else {
         return;
     };
-    for w in all.iter().filter(|w| is_done(gh, w)) {
+    // A card still running (or waiting on the developer) is never pulled out from under its agent.
+    let idle = |w: &&Worktree| matches!(w.status.as_str(), "completed" | "archived");
+    for w in all.iter().filter(idle).filter(|w| is_done(gh, w)) {
         match board.remove_worktree(w) {
             Ok(Removal::Removed) => log.push(format!("card {}: removed its worktree", w.card)),
             Ok(Removal::Dirty) if first_time(&w.card) => log.push(format!(
@@ -58,7 +61,11 @@ pub(crate) fn clean_worktrees(gh: &dyn Gh, board: &dyn Board, log: &mut Vec<Stri
                 w.card, w.path
             )),
             Ok(Removal::Dirty) => {}
-            Err(e) => log.push(format!("card {}: worktree not removed: {e}", w.card)),
+            // A failure that repeats is said once too.
+            Err(e) if first_time(&format!("{}:err", w.card)) => {
+                log.push(format!("card {}: worktree not removed: {e}", w.card))
+            }
+            Err(_) => {}
         }
     }
 }
@@ -78,6 +85,7 @@ pub(crate) fn worktrees_from(cards: &serde_json::Value, repo: &str) -> Vec<Workt
             Some(Worktree {
                 card: c["id"].as_str()?.to_owned(),
                 issue: c["factory_issue"].as_i64()?,
+                status: c["status"].as_str()?.to_owned(),
                 pr: c["prs"][0]["url"].as_str().map(str::to_owned),
                 repo_root: c["repo_root"].as_str()?.to_owned(),
                 path: path.to_owned(),
@@ -204,6 +212,7 @@ mod tests {
         Worktree {
             card: card.into(),
             issue,
+            status: "completed".into(),
             pr: pr.map(String::from),
             repo_root: "/repo".into(),
             path: format!("/data/worktrees/{card}"),
@@ -338,6 +347,7 @@ mod tests {
         let w = Worktree {
             card: card.into(),
             issue: 1,
+            status: "completed".into(),
             pr: None,
             repo_root: repo.to_string_lossy().into(),
             path: path.to_string_lossy().into(),
@@ -372,7 +382,7 @@ mod tests {
         let dir = here.to_string_lossy();
         let card = |id: &str, repo: &str, issue: serde_json::Value, path: &str| {
             serde_json::json!({"id": id, "parent": null, "factory_repo": repo, "factory_issue": issue,
-                "repo_root": "/repo", "worktree_path": path,
+                "repo_root": "/repo", "worktree_path": path, "status": "completed",
                 "prs": [{"url": PR}]})
         };
         let cards = serde_json::json!([
@@ -388,5 +398,21 @@ mod tests {
         assert_eq!((got[0].card.as_str(), got[0].issue), ("mine", 3));
         assert_eq!(got[0].pr.as_deref(), Some(PR));
         assert_eq!(got[0].repo_root, "/repo");
+    }
+
+    #[test]
+    fn f10_8_a_card_that_is_still_running_keeps_its_worktree_even_when_its_stage_is_over() {
+        let mut running = tree("e-running", 9, None);
+        running.status = "in_progress".into();
+        let board = FakeBoard {
+            trees: vec![running],
+            ..Default::default()
+        };
+        let gh = FakeGh {
+            closed: vec![9],
+            ..Default::default()
+        };
+        run(&gh, &board);
+        assert!(board.removed.borrow().is_empty());
     }
 }
