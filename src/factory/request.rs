@@ -4,7 +4,7 @@
 //! as any writer's request. Everything is checked before `gh` runs, with
 //! Approve's own page check ([`super::approve::page_only`]).
 
-use super::approve::{Refusal, gh_write, page_only, refuse};
+use super::gh::{Refusal, gh_write, page_only, refuse};
 use super::rules;
 use crate::AppState;
 use crate::auth::Credential;
@@ -49,6 +49,7 @@ async fn request(
     // F12.3: everything is checked before `gh` runs; `gh` gets the snapshot's key.
     let repo = polled_repo(&st, &req.repo)?;
     check_text(&req.title, &req.body)?;
+    let _claim = InFlight::claim(&repo, &req.title)?;
     let out = gh_write(create_args(&repo, &req.title, &req.body))
         .await
         .map_err(|msg| (StatusCode::BAD_GATEWAY, msg))?;
@@ -58,6 +59,34 @@ async fn request(
             url: out.trim().to_owned(),
         }),
     ))
+}
+
+/// The requests `gh` is filing now, by (repo, title): the same one sent again
+/// before it is done (a double click, a second tab) is refused, so one issue is
+/// filed, not two (and the loop starts one spec card, not two).
+static IN_FLIGHT: std::sync::Mutex<std::collections::BTreeSet<(String, String)>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// A held claim on one request; dropping it lets the same text be sent again.
+struct InFlight((String, String));
+
+impl InFlight {
+    fn claim(repo: &str, title: &str) -> Result<Self, Refusal> {
+        let key = (repo.to_owned(), title.to_owned());
+        if !IN_FLIGHT.lock().unwrap().insert(key.clone()) {
+            return Err(refuse(
+                StatusCode::CONFLICT,
+                "this request is already being filed",
+            ));
+        }
+        Ok(InFlight(key))
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        IN_FLIGHT.lock().unwrap().remove(&self.0);
+    }
 }
 
 /// The snapshot's own key for `repo`: only a repo a factory polls takes a request.
@@ -84,7 +113,7 @@ fn check_text(title: &str, body: &str) -> Result<(), Refusal> {
     if title.chars().count() > TITLE_LIMIT {
         return bad("the title is over 256 characters");
     }
-    if title.chars().any(char::is_control) {
+    if title.chars().any(breaks_the_line) {
         return bad("the title must be one line of text");
     }
     if body.trim().is_empty() {
@@ -98,6 +127,16 @@ fn check_text(title: &str, body: &str) -> Result<(), Refusal> {
         return bad("the description holds a NUL character");
     }
     Ok(())
+}
+
+/// A character that would make a title not one line of plain text: a control
+/// character, a Unicode line or paragraph separator, or a bidi control that
+/// would show it in another order than it was typed.
+fn breaks_the_line(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}')
+        || ('\u{202a}'..='\u{202e}').contains(&c)
+        || ('\u{2066}'..='\u{2069}').contains(&c)
 }
 
 /// `gh issue create -R <repo> --title=<title> --body=<body> --label tabsh:factory:request`:
@@ -118,7 +157,8 @@ fn create_args(repo: &str, title: &str, body: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::factory::approve::tests::{FakeGh, OWN, post_to, snapshot, state_with};
+    use crate::factory::approve::tests::{snapshot, state_with};
+    use crate::factory::gh::tests::{FakeGh, OWN, post_to};
     use crate::test_support::test_state;
 
     const URL: &str = "https://github.com/acme/app/issues/12\n";
@@ -227,6 +267,11 @@ mod tests {
             ("Dark\u{7}mode", "Please"),
             ("Dark\u{7f}mode", "Please"),
             ("Dark\u{85}mode", "Please"),
+            ("Dark\u{2028}mode", "Please"),
+            ("Dark\u{2029}mode", "Please"),
+            ("Dark\u{202e}mode", "Please"),
+            ("Dark\u{2066}mode", "Please"),
+            ("Dark\u{200f}mode", "Please"),
             ("Dark mode", "Nul\0byte"),
         ] {
             let (code, msg) = ok_post(&st, body("acme/app", title, text)).await;
@@ -274,6 +319,23 @@ mod tests {
         // Approve's own check refused it, not the guard.
         assert_eq!(msg, "not allowed from a device");
         assert!(gh.calls().is_empty());
+    }
+
+    // F12.2: the same request twice at once (a double click, two tabs) files one issue;
+    // once the first is done, the same text may be sent again.
+    #[tokio::test]
+    async fn f12_2_the_same_request_in_flight_twice_files_one_issue() {
+        let gh = FakeGh::with(false, URL, "sleep 1");
+        let st = polling();
+        let same = || body("acme/app", "Dark mode", "Please");
+        let (a, b) = tokio::join!(ok_post(&st, same()), ok_post(&st, same()));
+        let mut codes = [a.0, b.0];
+        codes.sort();
+        assert_eq!(codes, [StatusCode::CREATED, StatusCode::CONFLICT]);
+        assert_eq!(gh.calls().len(), 1);
+        let (code, _) = ok_post(&st, same()).await;
+        assert_eq!(code, StatusCode::CREATED);
+        assert_eq!(gh.calls().len(), 2);
     }
 
     // F13.6: the route writes one issue and nothing else: no card, no snapshot change.
