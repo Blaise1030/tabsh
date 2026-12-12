@@ -46,7 +46,8 @@ export function Attachments(props: { images: PendingImage[]; onRemove: (image: P
   );
 }
 
-export function AttachButton(props: { onAdd: (files: FileList | File[]) => void }): JSX.Element {
+/** The paperclip and its hidden picker; `accept` is the picker's file types, any image by default. */
+export function AttachButton(props: { onAdd: (files: FileList | File[]) => void; accept?: string }): JSX.Element {
   let input: HTMLInputElement | undefined;
   return (
     <>
@@ -63,7 +64,7 @@ export function AttachButton(props: { onAdd: (files: FileList | File[]) => void 
       <input
         ref={input}
         type="file"
-        accept="image/*"
+        accept={props.accept ?? 'image/*'}
         multiple
         hidden
         onChange={() => {

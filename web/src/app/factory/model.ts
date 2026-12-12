@@ -394,6 +394,9 @@ export const requestRepo = (repos: string[], focus: string | null): string | nul
 export const REQUEST_TITLE_LIMIT = 256;
 export const REQUEST_BODY_LIMIT = 16 * 1024;
 
+/** The image types New request takes: the daemon refuses any other bytes (images F3.1). */
+export const REQUEST_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+
 /** Why Create is not offered yet, in the daemon's words (F12.1, F12.3); null when the form may be sent. */
 export const requestProblem = (title: string, body: string): string | null => {
   if (!title.trim()) return 'a title is required';

@@ -18,6 +18,15 @@ GitHub, as `gh` would, and records every call in `log`:
   pr view [--json F] [--jq .X] -- URL   a PR (or by branch name)
   pr list                               PRs
   pr create --head B ...                prints a new PR's URL
+  api repos/R/git/ref/heads/B           a branch's tip, or `HTTP 404` on stderr
+  api repos/R/git/commits/SHA           a commit (its tree and parents)
+  api -X POST repos/R/git/blobs|trees|commits --input -
+                                        stores the JSON read on stdin, prints a new SHA
+  api -X POST repos/R/git/refs --input -     creates a ref (refused if it exists)
+  api -X PATCH repos/R/git/refs/heads/B --input -
+                                        moves it: refused if `force` is set or the new
+                                        commit's parent is not the tip
+  The Git Data objects are kept in `git` (a blob as its decoded size only).
 
 A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   add-issue N [title]          label N LABEL [ACTOR]      unlabel N LABEL [ACTOR]
@@ -26,7 +35,10 @@ A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   set-permission LOGIN LEVEL   fail-next N                (the next N calls fail)
   hang-next N                  (the next N calls hang for a minute, then fail)
   fail-create N                (the next N `issue create` calls fail; other calls run)
+  fail-api N                   (the next N `api` POST or PATCH calls fail; reads run)
 """
+import base64
+import hashlib
 import fcntl
 import json
 import os
@@ -84,6 +96,89 @@ def has(args, flag):
     return flag in args
 
 
+# `gh api` flags that take a value: the path is the first argument that is neither a flag nor one of these values.
+VALUE_FLAGS = {"-X", "--method", "--input", "--jq", "-q", "-H", "--header", "-f", "-F", "--field",
+               "--raw-field", "--hostname", "-t", "--template", "--cache"}
+
+
+def api_path(args):
+    skip = False
+    for a in args[1:]:
+        if skip:
+            skip = False
+        elif a in VALUE_FLAGS:
+            skip = True
+        elif not a.startswith("-"):
+            return a
+    return ""
+
+
+def new_sha(st, obj):
+    st["next_sha"] = st.get("next_sha", 0) + 1
+    return hashlib.sha1((json.dumps(obj, sort_keys=True) + str(st["next_sha"])).encode()).hexdigest()
+
+
+def git_data(st, args, path, rest):
+    """The Git Data API, as the daemon's New request uses it."""
+    g = st.setdefault("git", {"blobs": {}, "trees": {}, "commits": {}, "refs": {}})
+    method = (flag_values(args, "-X") or ["GET"])[0]
+    body = json.loads(sys.stdin.read()) if flag_values(args, "--input") == ["-"] else None
+    if method in ("POST", "PATCH") and st.get("fail_api", 0) > 0:
+        st["fail_api"] -= 1
+        print("gh: simulated api failure (HTTP 502)", file=sys.stderr)
+        return 1
+    kind = rest[1:]
+    if method == "GET" and kind[:2] == ["ref", "heads"]:
+        name = "refs/heads/" + "/".join(kind[2:])
+        if name not in g["refs"]:
+            print("gh: Not Found (HTTP 404)", file=sys.stderr)
+            return 1
+        print(json.dumps({"ref": name, "object": {"sha": g["refs"][name], "type": "commit"}}))
+        return 0
+    if method == "GET" and kind[:1] == ["commits"] and len(kind) == 2:
+        c = g["commits"].get(kind[1])
+        if c is None:
+            print("gh: Not Found (HTTP 404)", file=sys.stderr)
+            return 1
+        print(json.dumps({"sha": kind[1], "message": c["message"], "tree": {"sha": c["tree"]},
+                          "parents": [{"sha": p} for p in c["parents"]]}))
+        return 0
+    if method == "POST" and kind == ["blobs"]:
+        sha = new_sha(st, body)
+        g["blobs"][sha] = {"size": len(base64.b64decode(body["content"], validate=True))}
+        print(json.dumps({"sha": sha}))
+        return 0
+    if method == "POST" and kind == ["trees"]:
+        sha = new_sha(st, body)
+        g["trees"][sha] = {"base_tree": body.get("base_tree"), "tree": body["tree"]}
+        print(json.dumps({"sha": sha}))
+        return 0
+    if method == "POST" and kind == ["commits"]:
+        sha = new_sha(st, body)
+        g["commits"][sha] = {"message": body["message"], "tree": body["tree"], "parents": body["parents"]}
+        print(json.dumps({"sha": sha}))
+        return 0
+    if method == "POST" and kind == ["refs"]:
+        if body["ref"] in g["refs"]:
+            print("gh: Reference already exists (HTTP 422)", file=sys.stderr)
+            return 1
+        g["refs"][body["ref"]] = body["sha"]
+        print(json.dumps({"ref": body["ref"], "object": {"sha": body["sha"]}}))
+        return 0
+    if method == "PATCH" and kind[:2] == ["refs", "heads"]:
+        name = "refs/heads/" + "/".join(kind[2:])
+        tip = g["refs"].get(name)
+        new = g["commits"].get(body["sha"], {})
+        if tip is None or body.get("force") or new.get("parents") != [tip]:
+            print("gh: Update is not a fast forward (HTTP 422)", file=sys.stderr)
+            return 1
+        g["refs"][name] = body["sha"]
+        print(json.dumps({"ref": name, "object": {"sha": body["sha"]}}))
+        return 0
+    print("gh: no such git route " + method + " " + path, file=sys.stderr)
+    return 1
+
+
 def out(value, args):
     """`--jq .field` prints that field raw; otherwise the JSON."""
     jq = flag_values(args, "--jq")
@@ -135,6 +230,8 @@ def admin(st, args):
         st["fail_next"] = int(rest[0])
     elif op == "fail-create":
         st["fail_create"] = int(rest[0])
+    elif op == "fail-api":
+        st["fail_api"] = int(rest[0])
     elif op == "hang-next":
         st["hang_next"] = int(rest[0])
     elif op == "dump":
@@ -266,9 +363,11 @@ def run(st, args):
              "closedByPullRequestsReferences": issue["closedBy"]}, args)
         return 0
     if cmd[0] == "api":
-        path = args[1]
+        path = api_path(args)
         parts = path.split("/")  # repos R_OWNER R_NAME ...
         rest = parts[3:] if parts[0] == "repos" else []
+        if rest[:1] == ["git"]:
+            return git_data(st, args, path, rest)
         paged = has(args, "--slurp")
         wrap = (lambda v: [v]) if paged else (lambda v: v)
         if path == "user":
