@@ -1,6 +1,6 @@
 # Factory: a local AI-SDLC loop on the board
 
-- Status: approved (2026-12-12) by Blaise Tiong, with open questions 1 to 3 answered as recommended (second fresh-eyes review: 12 findings, resolved; the gates, verify, Approve, multi-repo and scope sections have had one review each)
+- Status: approved (2026-12-12) by Blaise Tiong; F11 (agent providers) added after approval at their request, 2026-12-12, and applies to F1.1 as F11.5. Original approval: with open questions 1 to 3 answered as recommended (second fresh-eyes review: 12 findings, resolved; the gates, verify, Approve, multi-repo and scope sections have had one review each)
 - Tracker: #425
 - Areas: `src/cli/` (new `factory.rs`; `cards.rs` gains `--worktree` and the factory flags), `src/sessions/` (two nullable columns, `NewSession`, `SessionInfo`), `src/factory/` (NEW: snapshot and approve routes), `src/state.rs` (merge the routes), `web/src/app/factory/` (NEW: the view; opens a card's file pane through `files/` and `panel/`, adding no renderer), `docs/architecture.md`
 - Cost: unknown · model Sonnet 5.5 · review 1 fresh-eyes pass (12 findings, resolved below) · generated 2026-12-12
@@ -165,6 +165,16 @@ A card is a **factory card** when `factory_repo` is set. Manual mode is the boar
 - F10.7: `tabsh new` sends its caller's card id (`TABSH_SESSION_ID`) as `origin`; when that card is a factory card, the new card is a factory card too, with that card's `factory_repo` and no issue or stage. It shows in the inspector under "other cards", is not counted against the build limit and is not a key for any rule. The caller's id is not authenticated, which is acceptable because it only decides where a card is shown.
 - F10.8: The loop removes a factory card's worktree (`git worktree remove`, never `--force`) once its stage's PR is merged or its issue is closed, and never otherwise; a worktree with uncommitted changes is left in place and the loop prints it once. No board lists the card, so its card-menu actions are unreachable. This is not a guard against a by-id call from the CLI.
 
+### F11: Cards run on the chosen agent provider
+`developer picks a provider for the factory → sees every card start with that provider's launch and resume commands`
+
+- F11.1: Given `tabsh factory --provider <name>` (or `TABSH_FACTORY_PROVIDER`; default: the first provider in the daemon's settings, Claude Code in the stock list), when the loop starts any card, then it reads `GET /api/settings`, finds that provider case-insensitively, and passes its `command` as `--command` and its `resume` as `--resume`. A card never gets one without the other, so a restart resumes in the same agent that started it. The loop reads the settings at each start, so an edit applies to the next card.
+- F11.2: Given the named provider is not in the list, or has an empty `command` or `resume`, then `tabsh factory` refuses to start and names it (exit 1, like F1.2); if it goes missing while the loop runs, the issue gets `blocked` and one comment (marker `blocked-provider`) naming it. The loop never falls back to Claude Code.
+- F11.3: Given a provider whose `command` starts with `claude`, the card's prompt is the skill form (`/shipit` or `/buildit`, as in F2.2). Given any other provider, the prompt is the same facts in plain words (the issue number, the phase, the orchestrator sentence, the `Labels:` line, the `tabsh pr add` step) and the instruction to follow `docs/conventions/ai-sdlc.md`, and contains no slash command. Neither form contains issue text.
+- F11.4: Given a provider other than Claude Code, then the prompt ends with: when the work is done, run `tabsh status completed --note '<one line>'`, because no hook sets Completed for that agent. An agent that cannot run shell commands never completes; the loop has no timeout in v1, so that card waits for the developer.
+- F11.5: F1.1's check for the `/shipit` and `/buildit` skills applies only when the provider is Claude Code; for any other it checks that the command's first word is on `PATH`.
+- F11.6: `TABSH_FACTORY_AGENT` (the test seam) still overrides the provider's command and resume, so existing end-to-end tests are unchanged.
+
 ### F7: Read the document at a gate
 `developer clicks Read spec (or Read plan) on a gate row → sees the document rendered, beside the card that wrote it`
 
@@ -242,6 +252,7 @@ struct Slice    { issue: i64,
 - `changes-requested`, `Revise:` rounds, question sub-issues, release (the release PR) and retro stages. The per-feature verification pass is in scope (F4a).
 - Merging, tagging, deploying. The loop **does** edit labels, post comments and close issues whose PRs merged.
 - LLM triage, Linear, webhooks, a per-card timeout.
+- A provider per role (spec, build, review) and chat-mode (ACP) providers: v1 runs every card on one terminal provider (F11).
 - Running next to `shipit-factory` on the same repo: the label names differ, but both would act on the same issues. Run one per repo.
 
 ## Open questions
