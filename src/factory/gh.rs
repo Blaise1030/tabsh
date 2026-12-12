@@ -46,13 +46,27 @@ pub(super) async fn gh_write(args: Vec<String>) -> Result<String, String> {
     gh_write_within(args, GH_TIMEOUT).await
 }
 
-async fn gh_write_within(args: Vec<String>, limit: Duration) -> Result<String, String> {
+/// As [`gh_write`], with `stdin` on `gh`'s standard input: a JSON body for
+/// `gh api … --input -`, so it never goes through argv, a shell or a file (F3.4).
+pub(super) async fn gh_write_with_input(
+    args: Vec<String>,
+    stdin: Vec<u8>,
+) -> Result<String, String> {
+    gh_run(args, Some(stdin), GH_TIMEOUT).await
+}
+
+async fn gh_run(
+    args: Vec<String>,
+    stdin: Option<Vec<u8>>,
+    limit: Duration,
+) -> Result<String, String> {
     let out = tokio::task::spawn_blocking(move || {
         let mut cmd = std::process::Command::new(crate::git::ops::gh_path());
-        cmd.args(&args)
-            .env("GH_PROMPT_DISABLED", "1")
-            .stdin(std::process::Stdio::null());
-        super::wait::run_with_timeout(cmd, limit)
+        cmd.args(&args).env("GH_PROMPT_DISABLED", "1");
+        if stdin.is_none() {
+            cmd.stdin(std::process::Stdio::null());
+        }
+        super::wait::run_with_input(cmd, stdin, limit)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -66,6 +80,10 @@ async fn gh_write_within(args: Vec<String>, limit: Duration) -> Result<String, S
     } else {
         msg
     })
+}
+
+async fn gh_write_within(args: Vec<String>, limit: Duration) -> Result<String, String> {
+    gh_run(args, None, limit).await
 }
 
 #[cfg(test)]
@@ -85,7 +103,50 @@ pub(super) mod tests {
         _g: std::sync::MutexGuard<'static, ()>,
         log: std::path::PathBuf,
         argv: std::path::PathBuf,
+        dir: std::path::PathBuf,
     }
+
+    /// One scripted call's answer: what `gh` prints, on which stream, and its exit code.
+    #[derive(Clone)]
+    pub(in crate::factory) struct Answer {
+        out: String,
+        err: String,
+        code: i32,
+    }
+
+    impl Answer {
+        /// Prints `out` and succeeds.
+        pub(in crate::factory) fn ok(out: &str) -> Self {
+            Answer {
+                out: out.to_owned(),
+                err: String::new(),
+                code: 0,
+            }
+        }
+        /// Prints `err` on stderr (`gh: Not Found (HTTP 404)`, say) and fails.
+        pub(in crate::factory) fn fail(err: &str) -> Self {
+            Answer {
+                out: String::new(),
+                err: err.to_owned(),
+                code: 1,
+            }
+        }
+    }
+
+    /// The scripted `gh`: the `n`th call gets the `n`th answer's files.
+    const SCRIPTED: &str = r#"#!/bin/sh
+d="$(dirname "$0")"
+n=$(( $(cat "$d/count" 2>/dev/null || echo 0) + 1 ))
+echo $n > "$d/count"
+echo "$@" >> "$d/calls"
+for a in "$@"; do printf '%s\0' "$a" >> "$d/argv"; done
+printf '\1\0' >> "$d/argv"
+cat > "$d/stdin.$n"
+if [ ! -f "$d/code.$n" ]; then echo "unscripted call $n" >&2; exit 97; fi
+cat "$d/out.$n"
+cat "$d/err.$n" >&2
+exit $(cat "$d/code.$n")
+"#;
 
     impl FakeGh {
         pub(in crate::factory) fn new(fail: bool) -> Self {
@@ -121,7 +182,43 @@ pub(super) mod tests {
             std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
             // SAFETY: GH_ENV, held by `self`, serialises TABSH_GH.
             unsafe { std::env::set_var("TABSH_GH", &gh) };
-            FakeGh { _g: g, log, argv }
+            FakeGh {
+                _g: g,
+                log,
+                argv,
+                dir,
+            }
+        }
+        /// A `gh` that gives the `n`th call the `n`th answer, records each call's
+        /// argv and standard input, and fails any call past the script.
+        pub(in crate::factory) fn scripted(answers: &[Answer]) -> Self {
+            let g = GH_ENV.lock().unwrap_or_else(|e| e.into_inner());
+            let dir = scratch();
+            for (i, a) in answers.iter().enumerate() {
+                let n = i + 1;
+                std::fs::write(dir.join(format!("out.{n}")), &a.out).unwrap();
+                std::fs::write(dir.join(format!("err.{n}")), &a.err).unwrap();
+                std::fs::write(dir.join(format!("code.{n}")), a.code.to_string()).unwrap();
+            }
+            let gh = dir.join("gh");
+            std::fs::write(&gh, SCRIPTED).unwrap();
+            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // SAFETY: GH_ENV, held by `self`, serialises TABSH_GH.
+            unsafe { std::env::set_var("TABSH_GH", &gh) };
+            FakeGh {
+                _g: g,
+                log: dir.join("calls"),
+                argv: dir.join("argv"),
+                dir,
+            }
+        }
+        /// Each scripted call's standard input, in order.
+        pub(in crate::factory) fn stdin(&self) -> Vec<String> {
+            (1..=self.argv().len())
+                .map(|n| {
+                    std::fs::read_to_string(self.dir.join(format!("stdin.{n}"))).unwrap_or_default()
+                })
+                .collect()
         }
         pub(in crate::factory) fn calls(&self) -> Vec<String> {
             std::fs::read_to_string(&self.log)
@@ -182,6 +279,45 @@ pub(super) mod tests {
             .await
             .unwrap();
         (code, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    // F3.4: a JSON body goes to `gh` on its standard input, never in its argv.
+    #[tokio::test]
+    async fn f3_4_a_write_s_json_body_goes_on_standard_input() {
+        let gh = FakeGh::scripted(&[Answer::ok(r#"{"sha":"b1"}"#)]);
+        let args: Vec<String> = [
+            "api",
+            "-X",
+            "POST",
+            "repos/acme/app/git/blobs",
+            "--input",
+            "-",
+        ]
+        .map(String::from)
+        .to_vec();
+        let json = r#"{"content":"eA==","encoding":"base64"}"#;
+        let out = gh_write_with_input(args.clone(), json.as_bytes().to_vec())
+            .await
+            .unwrap();
+        assert_eq!(out, r#"{"sha":"b1"}"#);
+        assert_eq!(gh.argv(), [args]);
+        assert_eq!(gh.stdin(), [json]);
+    }
+
+    // F3.4: a `gh` that never reads its standard input is still stopped at the limit.
+    #[tokio::test]
+    async fn f3_4_a_gh_that_never_reads_its_stdin_is_still_stopped_at_the_limit() {
+        let _gh = FakeGh::with(false, "", "sleep 5");
+        let started = std::time::Instant::now();
+        let err = gh_run(
+            vec!["api".into()],
+            Some(vec![b'x'; 1 << 20]),
+            Duration::from_millis(300),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 
     // F12.2 (and F8.4): a `gh` that hangs is stopped, and its write fails with a message.
