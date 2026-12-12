@@ -45,7 +45,6 @@ Needs: the tabsh daemon, `gh` signed in, and for Claude Code the /shipit and
 /buildit skills under ~/.claude/skills (any other provider: its program on PATH).";
 
 /// Build cards live at once, across repos.
-const CONCURRENCY: u32 = rules::MAX_BUILDS;
 /// Seconds between polls. `TABSH_FACTORY_POLL_SECS` replaces it, for tests.
 const POLL_SECS: u64 = 60;
 
@@ -116,9 +115,17 @@ fn preflight(p: &dyn Probe, provider: &Result<Provider, String>) -> Result<Strin
 }
 
 /// What `tabsh factory` prints when it starts.
-fn banner(repo: &str, poll_secs: u64) -> String {
+/// Build cards allowed at once: `TABSH_FACTORY_CONCURRENCY` when it is a whole
+/// number above 0, else the default.
+fn max_builds(var: Option<&str>) -> u32 {
+    var.and_then(|s| s.trim().parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(rules::DEFAULT_MAX_BUILDS)
+}
+
+fn banner(repo: &str, poll_secs: u64, concurrency: u32) -> String {
     format!(
-        "tabsh factory: watching {repo}\nlabels: {}\nconcurrency limit: {CONCURRENCY}\npoll interval: {poll_secs} s",
+        "tabsh factory: watching {repo}\nlabels: {}\nconcurrency limit: {concurrency}\npoll interval: {poll_secs} s",
         rules::labels().join(", ")
     )
 }
@@ -737,7 +744,8 @@ pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
             return 1;
         }
     };
-    println!("{}", banner(&repo, secs));
+    let concurrency = max_builds(std::env::var("TABSH_FACTORY_CONCURRENCY").ok().as_deref());
+    println!("{}", banner(&repo, secs, concurrency));
     let board = RealBoard {
         repo: &repo,
         env,
@@ -749,7 +757,7 @@ pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
     let mut failures = 0;
     let mut refused = false;
     loop {
-        match poll_once(&api, &board) {
+        match poll_once(&api, &board, concurrency) {
             Ok(lines) => {
                 lines.iter().for_each(|l| println!("{l}"));
                 failures = 0;
@@ -825,13 +833,25 @@ mod tests {
     #[test]
     fn f1_1_with_everything_in_place_it_names_the_repo_and_prints_the_banner() {
         assert_eq!(preflight(&good(), &claude()).as_deref(), Ok("acme/app"));
-        let b = banner("acme/app", 60);
+        let b = banner("acme/app", 60, 3);
         assert!(b.contains("acme/app"));
         for l in rules::labels() {
             assert!(b.contains(&l), "{l}");
         }
         assert!(b.contains("concurrency limit: 3"));
         assert!(b.contains("poll interval: 60 s"));
+    }
+
+    // F1.1: the concurrency limit is 3 unless a whole number above 0 replaces it.
+    #[test]
+    fn f1_1_concurrency_is_three_unless_the_variable_sets_a_positive_number() {
+        assert_eq!(max_builds(None), 3);
+        assert_eq!(max_builds(Some("8")), 8);
+        assert_eq!(max_builds(Some(" 5 ")), 5);
+        for bad in ["0", "-2", "abc", "", "2.5"] {
+            assert_eq!(max_builds(Some(bad)), 3, "{bad}");
+        }
+        assert!(banner("acme/app", 60, 8).contains("concurrency limit: 8"));
     }
 
     // F1.2: each missing piece is named.
