@@ -16,7 +16,7 @@ use crate::factory::{
         snapshot_of,
     },
     provider::{self, Provider},
-    rules::{self, Card},
+    rules::{self, Card, Comment},
     valid_repo,
     wait::{next_wait, run_with_timeout},
 };
@@ -305,6 +305,22 @@ fn slurped_bodies(slurped: &serde_json::Value, login: &str) -> Vec<String> {
     own_bodies(slurped.as_array().cloned().unwrap_or_default(), login)
 }
 
+/// The comments `login` wrote, with their id, last edit and page, from `gh api --paginate --slurp`'s answer.
+fn slurped_comments(slurped: &serde_json::Value, login: &str) -> Vec<Comment> {
+    flatten(slurped.clone())
+        .iter()
+        .filter(|c| c["user"]["login"] == login)
+        .filter_map(|c| {
+            Some(Comment {
+                id: c["id"].as_i64().unwrap_or_default(),
+                updated_at: c["updated_at"].as_str().unwrap_or_default().to_owned(),
+                url: c["html_url"].as_str().unwrap_or_default().to_owned(),
+                body: c["body"].as_str()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
 /// A GitHub login as `gh` reports it: letters, digits, hyphens, and a bot's `[bot]`.
 fn plain_login(login: &str) -> bool {
     let name = login.strip_suffix("[bot]").unwrap_or(login);
@@ -348,12 +364,27 @@ impl Gh for RealGh<'_> {
             .trim()
             .to_owned())
     }
-    fn comments(&self, issue: i64) -> Result<Vec<String>, String> {
+    fn comments(&self, issue: i64) -> Result<Vec<Comment>, String> {
         let path = format!("repos/{}/issues/{issue}/comments", self.repo);
         let pages = json(&gh(&["api", &path, "--paginate", "--slurp"])?)?;
         // Only the loop's own comments are its markers: anyone can comment.
         let me = gh(&["api", "user", "--jq", ".login"])?;
-        Ok(slurped_bodies(&pages, me.trim()))
+        Ok(slurped_comments(&pages, me.trim()))
+    }
+    fn closing_prs(&self, issue: i64) -> Result<Vec<String>, String> {
+        let n = issue.to_string();
+        let out = gh(&[
+            "issue",
+            "view",
+            &n,
+            "-R",
+            self.repo,
+            "--json",
+            "closedByPullRequestsReferences",
+            "--jq",
+            ".closedByPullRequestsReferences[].url",
+        ])?;
+        Ok(out.lines().map(str::to_owned).collect())
     }
     fn pr_head(&self, url: &str) -> Result<String, String> {
         let out = gh(&[
@@ -1112,6 +1143,27 @@ mod tests {
         assert_eq!(
             slurped_bodies(&pages, "me"),
             ["<!-- tabsh-factory:a -->", "<!-- tabsh-factory:b -->"]
+        );
+    }
+
+    // F4a.3, F8.3: the verify gate's version is the report comment's id and last edit, and
+    // Read report opens its page; only the loop's own comments count.
+    #[test]
+    fn f4a_3_comments_carry_their_id_last_edit_and_page() {
+        let pages = serde_json::json!([[
+            {"id": 41, "updated_at": "2026-12-12T10:00:00Z",
+             "html_url": "https://github.com/acme/app/issues/7#issuecomment-41",
+             "body": "<!-- tabsh-factory:verify-report abc round=1 -->", "user": {"login": "me"}},
+            {"id": 42, "updated_at": "t", "html_url": "u", "body": "x", "user": {"login": "you"}},
+        ]]);
+        assert_eq!(
+            slurped_comments(&pages, "me"),
+            [Comment {
+                id: 41,
+                updated_at: "2026-12-12T10:00:00Z".into(),
+                url: "https://github.com/acme/app/issues/7#issuecomment-41".into(),
+                body: "<!-- tabsh-factory:verify-report abc round=1 -->".into(),
+            }]
         );
     }
 

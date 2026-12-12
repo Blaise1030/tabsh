@@ -18,7 +18,7 @@ use std::collections::HashMap;
 
 /// The stages a feature can be shown in, in order. The gates are stops of
 /// their own, not the stage before them.
-pub(crate) const FEATURE_STAGES: [&str; 7] = [
+pub(crate) const FEATURE_STAGES: [&str; 8] = [
     "request",
     "spec",
     "spec_gate",
@@ -26,6 +26,7 @@ pub(crate) const FEATURE_STAGES: [&str; 7] = [
     "plan_gate",
     "build",
     "verify",
+    "verify_gate",
 ];
 
 /// A slice's states, as the view counts them.
@@ -77,11 +78,12 @@ pub(crate) struct Feature {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Gate {
-    /// `spec` or `plan`.
+    /// `spec`, `plan` or `verify`.
     pub(crate) stage: String,
     /// The gate's pull request, a URL of `github.com/<owner>/<name>/pull/<n>`.
     pub(crate) pr: Option<String>,
     /// The PR's head commit: what the page compares to learn the document changed (F7.5).
+    /// At the verify gate, the report comment's id and last edit time (F8.3).
     #[serde(default)]
     pub(crate) version: String,
     /// Repo-relative path of the one `.md` the PR adds under `specs/` or `plans/` (F7.2).
@@ -96,6 +98,9 @@ pub(crate) struct Gate {
     /// The `approved` label is on the issue now: Approve is spent (F8.2).
     #[serde(default)]
     pub(crate) approved: bool,
+    /// At the verify gate: the report comment's page on GitHub, where Read report opens it (F4a.3).
+    #[serde(default)]
+    pub(crate) report: Option<String>,
 }
 
 fn ok() -> String {
@@ -194,7 +199,7 @@ fn feature_of(issue: &IssueRef, cards: &[Card]) -> Feature {
     let roles = &issue.roles;
     let awaiting = has(roles, "awaiting-approval");
     let (stage, card_stage) = if has(roles, "verifying") {
-        ("verify", "verify")
+        (if awaiting { "verify_gate" } else { "verify" }, "verify")
     } else if has(roles, "building") {
         ("build", "build")
     } else if has(roles, "plan") {
@@ -216,7 +221,7 @@ fn feature_of(issue: &IssueRef, cards: &[Card]) -> Feature {
         "blocked"
     } else if awaiting {
         "you"
-    } else if matches!(stage, "build" | "verify") {
+    } else if stage == "build" {
         "a slice"
     } else {
         "a card"
@@ -234,6 +239,7 @@ fn feature_of(issue: &IssueRef, cards: &[Card]) -> Feature {
             "missing".to_owned()
         },
         approved: has(roles, "approved"),
+        report: None,
     });
     Feature {
         issue: issue.number,
@@ -288,6 +294,15 @@ pub(crate) fn build(
     }
 }
 
+/// Whether `url` is the page of a comment on `issue` of `repo`:
+/// `https://github.com/<repo>/issues/<issue>#issuecomment-<digits>`.
+pub(crate) fn report_url_ok(url: &str, repo: &str, issue: i64) -> bool {
+    url.strip_prefix(&format!(
+        "https://github.com/{repo}/issues/{issue}#issuecomment-"
+    ))
+    .is_some_and(|id| !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Whether `url` is `https://github.com/<owner>/<name>/pull/<n>`.
 fn pr_url_ok(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://github.com/") else {
@@ -337,8 +352,14 @@ pub(crate) fn validate(s: &Snapshot) -> Result<(), &'static str> {
             return Err("odd slices");
         }
         if let Some(g) = &f.gate {
-            if !matches!(g.stage.as_str(), "spec" | "plan") {
+            if !matches!(g.stage.as_str(), "spec" | "plan" | "verify") {
                 return Err("unknown gate stage");
+            }
+            if g.report
+                .as_deref()
+                .is_some_and(|r| !report_url_ok(r, &s.repo, f.issue))
+            {
+                return Err("report must be a comment URL on the feature's issue");
             }
             if g.pr.as_deref().is_some_and(|p| !pr_url_ok(p)) {
                 return Err("pr must be a github.com pull request URL");
@@ -909,5 +930,54 @@ mod tests {
         assert!(with(slice("done", None)).is_err());
         assert!(with(slice("building", Some("https://evil.example/x/y/pull/1"))).is_err());
         assert!(with(slice("building", Some("javascript:alert(1)"))).is_err());
+    }
+
+    // F6.6: a verifying feature is at `verify` until its report, then at the verify gate.
+    #[test]
+    fn f6_6_a_verifying_feature_waits_on_its_card_then_stands_at_the_verify_gate() {
+        let f = one(
+            issue(7, &["verifying"]),
+            &[card(7, "verify", "in_progress", None)],
+        );
+        assert_eq!(
+            (f.stage.as_str(), f.waiting_on.as_str()),
+            ("verify", "a card")
+        );
+        assert!(f.gate.is_none());
+        let f = one(
+            issue(7, &["verifying", "awaiting-approval"]),
+            &[card(7, "verify", "completed", None)],
+        );
+        assert_eq!(
+            (f.stage.as_str(), f.waiting_on.as_str()),
+            ("verify_gate", "you")
+        );
+        let gate = f.gate.expect("the verify gate");
+        assert_eq!((gate.stage.as_str(), gate.pr), ("verify", None));
+    }
+
+    // F4a.3: the page links the report, so only a comment on the feature's own issue gets through.
+    #[test]
+    fn f4a_3_a_report_link_must_be_a_comment_on_the_features_issue() {
+        let mut s = build(
+            "acme/app",
+            1,
+            60,
+            &[issue(7, &["verifying", "awaiting-approval"])],
+            &[card(7, "verify", "completed", None)],
+            &HashMap::new(),
+        );
+        let ok = "https://github.com/acme/app/issues/7#issuecomment-41";
+        s.features[0].gate.as_mut().unwrap().report = Some(ok.into());
+        assert_eq!(validate(&s), Ok(()));
+        for bad in [
+            "https://github.com/acme/app/issues/8#issuecomment-41",
+            "https://github.com/evil/app/issues/7#issuecomment-41",
+            "javascript:alert(1)//https://github.com/acme/app/issues/7#issuecomment-41",
+            "https://github.com/acme/app/issues/7#issuecomment-41x",
+        ] {
+            s.features[0].gate.as_mut().unwrap().report = Some(bad.into());
+            assert!(validate(&s).is_err(), "{bad}");
+        }
     }
 }

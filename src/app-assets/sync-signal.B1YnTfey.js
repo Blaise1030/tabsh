@@ -1,1 +1,0 @@
-import{L as e,p as t}from"./solid.CJHqR8nM.js";function n(n,r){let[i,a]=t(n,r),o=n;return[()=>e()?i():o,(e=>{o=typeof e==`function`?e(o):e;let t=o;return a(()=>t),t})]}export{n as t};
