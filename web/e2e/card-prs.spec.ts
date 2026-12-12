@@ -543,7 +543,7 @@ test("an open PR's Merge button merges it, shows gh's refusal, and is gone once 
     // gh refuses: its message shows and the PR stays open, Merge still there.
     writeFileSync(path.join(ghDir, 'refuse'), '');
     await merge.click();
-    await expect(body.locator('.pr-detach-error')).toContainText('Pull request is not mergeable');
+    await expect(body.locator('.pr-merge-error')).toContainText('#7: Pull request is not mergeable');
     await expect(merge).toBeVisible();
     await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'open');
 
@@ -552,7 +552,7 @@ test("an open PR's Merge button merges it, shows gh's refusal, and is gone once 
     await merge.click();
     await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'merged');
     await expect(merge).toHaveCount(0);
-    await expect(body.locator('.pr-detach-error')).toHaveCount(0);
+    await expect(body.locator('.pr-merge-error')).toHaveCount(0);
     // The fake gh writes MERGED only when `pr merge -- <url>` ran for the held URL.
     expect(readFileSync(path.join(ghDir, 'state'), 'utf8').trim()).toBe('MERGED');
   } finally {

@@ -24,8 +24,9 @@ import { active, type CardPr, type Session } from '../sessions/store.ts';
 import type { DiffLayout } from '../settings/schema.ts';
 import { current, onSaved, saveSetting } from '../settings/settings.ts';
 import { icons } from '../ui/icons.tsx';
-import { detachError, detaching, detachPr, mergePr, mergingPr } from './detach-pr.ts';
+import { detachError, detaching, detachPr } from './detach-pr.ts';
 import type { Section } from './diffs.tsx';
+import { mergeError, mergePr, mergingPr } from './merge-pr.ts';
 import {
   allOpen,
   BACK_LABEL,
@@ -575,7 +576,7 @@ function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
           aria-label={mergeLabel(props.pr)}
           title={mergeLabel(props.pr)}
           disabled={mergingPr(props.session.id, props.pr.url)}
-          onClick={() => void mergePr(props.session, props.pr.url)}
+          onClick={() => void mergePr(props.session, props.pr.url, props.pr.number)}
         >
           {icons.gitMerge()}
         </Button>
@@ -767,6 +768,17 @@ function CardContent(props: { session: Session }): JSX.Element {
             </ul>
           </Show>
         </Show>
+        <For each={card().prs} keyed={byUrl}>
+          {(pr) => (
+            <Show when={mergeError(props.session.id, pr().url)}>
+              {(err) => (
+                <p role="alert" class="pr-merge-error m-0 wrap-anywhere text-destructive text-xs">
+                  {err()}
+                </p>
+              )}
+            </Show>
+          )}
+        </For>
         <Show when={detachError(props.session.id)}>
           {(err) => (
             <p role="alert" class="pr-detach-error m-0 wrap-anywhere text-destructive text-xs">

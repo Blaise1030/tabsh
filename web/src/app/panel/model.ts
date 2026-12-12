@@ -45,6 +45,18 @@ export const detachPath = (id: string, url: string): string => `/${id}/prs?url=$
 
 // Only an open PR can be merged: merged and closed rows show no Merge button.
 export const canMerge = (pr: { state: string }): boolean => pr.state === 'open';
+// What to tell the user when the daemon accepted a merge but the card's PR is still open (auto-merge,
+// a merge queue, or a view that failed after: the poll catches up). Null when it shows merged, or the
+// card no longer holds it.
+export function mergeNotice(
+  prs: readonly { url: string; number: number; state: string }[],
+  url: string,
+): string | null {
+  const pr = prs.find((p) => p.url === url);
+  if (!pr) return null;
+  if (pr.state !== 'open') return null;
+  return `#${pr.number}: merge requested, but GitHub hasn't reported it merged yet`;
+}
 export const mergeLabel = (pr: { number: number }): string => `Merge pull request #${pr.number}`;
 
 // The daemon path (under /api/sessions) that merges the PR card `id` holds at `url`.

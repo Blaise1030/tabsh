@@ -1284,18 +1284,10 @@ pub(crate) fn pr_merge(gh: &Path, url: &str) -> Result<(), GitError> {
     cmd.args(["pr", "merge", "--merge", "--", url])
         .current_dir("/")
         .env("GH_PROMPT_DISABLED", "1");
-    let out = cmd
-        .output()
-        .map_err(|e| GitError(format!("could not run gh: {e}")))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-    Err(GitError(if msg.is_empty() {
-        "gh pr merge failed".into()
-    } else {
-        msg
-    }))
+    // Read through `capped_output`: `gh` prints a line or two, and a failure's stderr is the error.
+    capped_output(&mut cmd, 64 * 1024)
+        .map(|_| ())
+        .map_err(|e| GitError(e.to_string()))
 }
 
 /// Where worktree cards' checkouts live: beside the database, as an
