@@ -173,6 +173,10 @@ test('the sidebar lists the factories, focuses one, files a New request the loop
     await row('acme/api').hover();
     await expect.poll(tone).not.toBe(rest);
     await shot('sidebar-factories');
+    // Keyboard focus on a row outlives the page's 5 s refresh of the snapshots.
+    await row('acme/api').focus();
+    await page.waitForTimeout(6_000);
+    await expect(row('acme/api')).toBeFocused();
 
     const manualIds = async () =>
       ((await (await page.request.get(`${daemon.baseUrl}/api/sessions`, { headers: auth })).json()) as { id: string }[])
@@ -253,6 +257,12 @@ test('the sidebar lists the factories, focuses one, files a New request the loop
     expect(creates('acme/web')).toEqual([argv('acme/api'), argv('acme/web')]);
     expect(creates('acme/api')).toEqual([]);
     expect(dump('acme/web').issues[n].body).toBe(BODY);
+    // Opening New request again starts without the last note.
+    await newRequest.click();
+    await expect(dialog).toBeVisible();
+    await expect(note).toHaveText('');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
 
     // F12.5: the loop takes it by R2; its spec card's prompt holds neither the title nor the body.
     await expect.poll(() => dump('acme/web').issues[n].labels, { timeout: 90_000 }).toContain(L('spec'));
@@ -295,6 +305,12 @@ test('the sidebar lists the factories, focuses one, files a New request the loop
     await expect(sidebar).toBeVisible();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await shot('sidebar-narrow-open');
+    // An item closes the sidebar to show its lane, and hands keyboard focus to the toggle.
+    await page.locator('#factory-rail .factory-rail-row').first().click();
+    await expect(sidebar).toBeHidden();
+    await expect(toggle).toBeFocused();
+    await toggle.click();
+    await expect(sidebar).toBeVisible();
     await toggle.click();
     await expect(sidebar).toBeHidden();
     await page.setViewportSize({ width: 1280, height: 800 });

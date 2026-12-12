@@ -10,8 +10,8 @@ import { Input } from '../kit/input.tsx';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '../kit/select.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { Textarea } from '../kit/textarea.tsx';
-import { requestProblem } from './model.ts';
-import { requestOpen, requestPick, sendRequest, setRequestOpen, setRequestPick, snapshots } from './state.ts';
+import { pollState, requestHint, requestProblem } from './model.ts';
+import { envelope, requestOpen, requestPick, sendRequest, setRequestOpen, setRequestPick, snapshots } from './state.ts';
 
 const [title, setTitle] = syncSignal('');
 const [body, setBody] = syncSignal('');
@@ -27,9 +27,19 @@ export function RequestDialog(): JSX.Element {
       .map((s) => s.repo)
       .sort((a, b) => a.localeCompare(b)),
   );
+  /** Repos whose factory has stopped polling: a request there waits until it runs again. */
+  const stale = createMemo(
+    () =>
+      new Set(
+        snapshots()
+          .filter((s) => pollState(s, envelope()?.now ?? 0).kind === 'stale')
+          .map((s) => s.repo),
+      ),
+  );
   const problem = createMemo(() => requestProblem(title(), body()));
-  // A blank field is plain from the disabled button; only a limit gets words.
-  const shownProblem = () => (title().trim() && body().trim() ? problem() : null);
+  // A blank field is plain from the disabled button; a limit gets words even while the other is blank.
+  const shownProblem = () => requestHint(title(), body());
+  const label = (r: string) => (stale().has(r) ? `${r} (not polling)` : r);
   let titleEl: HTMLInputElement | undefined;
 
   const close = () => {
@@ -45,7 +55,8 @@ export function RequestDialog(): JSX.Element {
     const refused = await sendRequest(repo, title(), body());
     setSending(false);
     if (refused) {
-      setFailure(refused);
+      // Cancelled while it was sending: the refusal is not kept for a later, unrelated open.
+      if (requestOpen()) setFailure(refused);
       return;
     }
     setTitle('');
@@ -69,13 +80,13 @@ export function RequestDialog(): JSX.Element {
                 aria-labelledby="factory-request-repo-label"
                 class="w-full justify-between font-normal"
               >
-                {requestPick() ?? 'No factory is running'}
+                {requestPick() ? label(requestPick() as string) : 'No factory is running'}
               </SelectTrigger>
               <SelectContent aria-label="Repo" align="start">
                 <For each={repos()}>
                   {(r) => (
                     <SelectItem value={r} label={r}>
-                      {r}
+                      {label(r)}
                     </SelectItem>
                   )}
                 </For>

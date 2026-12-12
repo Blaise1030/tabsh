@@ -9,6 +9,7 @@ import { switchMode } from '../sessions/store.ts';
 import {
   approveNote,
   type Envelope,
+  pollState,
   type Read,
   requestFailure,
   requestNote,
@@ -101,6 +102,7 @@ export function openRequest(): void {
       repoFilter(),
     ),
   );
+  setRequestDone(null);
   setRequestOpen(true);
 }
 
@@ -123,7 +125,9 @@ export async function sendRequest(repo: string, title: string, body: string): Pr
   } catch {
     // An answer that isn't JSON still means the issue was filed.
   }
-  setRequestDone(requestNote(url, repo));
+  const env = envelope();
+  const stale = pollState(snapshots().find((s) => s.repo === repo) ?? null, env?.now ?? 0).kind === 'stale';
+  setRequestDone(requestNote(url, repo, stale));
   void refreshFactory();
   return null;
 }

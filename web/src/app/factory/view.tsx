@@ -276,6 +276,7 @@ function Sidebar(): JSX.Element {
       aria-label="Factory sidebar"
       data-open={sidebarOpen() ? '' : undefined}
       class={cn(
+        // Its width (w-60) and the canvas padding make up a lane's scroll margin (scroll-ml-64).
         'sticky top-0 left-0 z-10 flex max-h-full w-60 shrink-0 flex-col gap-2 self-start overflow-y-auto rounded-lg bg-secondary p-1 text-secondary-foreground shadow-md',
         !sidebarOpen() && 'max-[800px]:hidden',
       )}
@@ -315,13 +316,10 @@ function NewRequest(): JSX.Element {
           New request needs a running factory.
         </p>
       </Show>
-      <Show when={requestDone()}>
-        {(msg) => (
-          <p class="factory-request-done px-1 text-[.75rem] text-muted-foreground" role="status">
-            {msg()}
-          </p>
-        )}
-      </Show>
+      {/* Always on the page, so a screen reader announces the text when it changes. */}
+      <p class="factory-request-done px-1 text-[.75rem] text-muted-foreground empty:hidden" role="status">
+        {requestDone() ?? ''}
+      </p>
     </div>
   );
 }
@@ -347,7 +345,7 @@ function Factories(): JSX.Element {
         }
       >
         <ul class="flex flex-col gap-0.5">
-          <For each={rows()}>
+          <For each={rows()} keyed={(r) => r.repo}>
             {(row) => (
               <li>
                 <button
@@ -357,28 +355,28 @@ function Factories(): JSX.Element {
                     HOVER,
                     FOCUS,
                   )}
-                  aria-pressed={focused(row.repo)}
-                  data-repo={row.repo}
-                  data-state={row.poll.kind}
-                  onClick={() => void setRepoFilter(toggleFocus(repoFilter(), row.repo))}
+                  aria-pressed={focused(row().repo)}
+                  data-repo={row().repo}
+                  data-state={row().poll.kind}
+                  onClick={() => void setRepoFilter(toggleFocus(repoFilter(), row().repo))}
                 >
                   <span class="flex min-w-0 items-center gap-2">
-                    <ProjectBadge name={row.repo} />
-                    <span class="factory-row-repo min-w-0 flex-1 truncate font-medium">{row.repo}</span>
+                    <ProjectBadge name={row().repo} />
+                    <span class="factory-row-repo min-w-0 flex-1 truncate font-medium">{row().repo}</span>
                     <span
                       class="factory-row-waiting flex shrink-0 items-center gap-1 text-[.75rem] text-muted-foreground"
                       title="Waiting on you"
                     >
-                      <StatusGlyph status={row.status} />
-                      <span class="tabular-nums">{row.waiting}</span>
+                      <StatusGlyph status={row().status} />
+                      <span class="tabular-nums">{row().waiting}</span>
                       <span class="sr-only"> waiting on you</span>
                     </span>
                   </span>
                   <span
                     class="factory-row-polled block truncate text-[.75rem] leading-4 text-muted-foreground data-[state=stale]:text-destructive"
-                    data-state={row.poll.kind}
+                    data-state={row().poll.kind}
                   >
-                    {polledText(row.poll)}
+                    {polledText(row().poll)}
                   </span>
                 </button>
               </li>
@@ -416,7 +414,7 @@ function Rail(): JSX.Element {
             fallback={<p class="px-2 py-1 text-[.75rem] text-muted-foreground">Nothing here.</p>}
           >
             <ul class="flex flex-col gap-0.5 pt-0.5">
-              <For each={ordered()}>
+              <For each={ordered()} keyed={(l) => `${l.repo}#${l.issue}`}>
                 {(lane) => (
                   <li>
                     <button
@@ -426,24 +424,28 @@ function Rail(): JSX.Element {
                         HOVER,
                         FOCUS,
                       )}
-                      data-issue={lane.issue}
-                      data-repo={lane.repo}
-                      data-waiting={lane.waitingOn}
+                      data-issue={lane().issue}
+                      data-repo={lane().repo}
+                      data-waiting={lane().waitingOn}
                       onClick={() => {
+                        // On a narrow window the sidebar folds away: focus goes to its toggle, not the page.
                         setSidebarOpen(false);
+                        if (window.matchMedia('(width < 800px)').matches) {
+                          document.getElementById('factory-sidebar-toggle')?.focus();
+                        }
                         // Its start, clear of this sidebar floating over the canvas (the lane's scroll margin).
                         document
-                          .getElementById(laneId(lane.repo, lane.issue))
+                          .getElementById(laneId(lane().repo, lane().issue))
                           ?.scrollIntoView({ block: 'nearest', inline: 'start' });
                       }}
                     >
                       <span class="block truncate font-medium">
-                        #{lane.issue} {lane.title}
+                        #{lane().issue} {lane().title}
                       </span>
                       <span class="block truncate text-[.75rem] leading-4 text-muted-foreground">
-                        {WAITING[lane.waitingOn] ?? lane.waitingOn}
+                        {WAITING[lane().waitingOn] ?? lane().waitingOn}
                         {' · '}
-                        <span class="factory-rail-repo">{lane.repo}</span>
+                        <span class="factory-rail-repo">{lane().repo}</span>
                       </span>
                     </button>{' '}
                   </li>
@@ -566,6 +568,7 @@ function LaneView(props: { lane: Lane }): JSX.Element {
   return (
     <article
       id={laneId(lane().repo, lane().issue)}
+      // scroll-ml-64: the sidebar (w-60) and the canvas padding, so the rail scrolls a lane clear of it.
       class="factory-lane flex scroll-ml-64 items-center"
       data-repo={lane().repo}
       data-issue={lane().issue}

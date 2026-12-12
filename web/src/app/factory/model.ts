@@ -398,17 +398,28 @@ export const REQUEST_BODY_LIMIT = 16 * 1024;
 export const requestProblem = (title: string, body: string): string | null => {
   if (!title.trim()) return 'a title is required';
   if ([...title].length > REQUEST_TITLE_LIMIT) return 'the title is over 256 characters';
+  // Control characters, Unicode line and paragraph separators, bidi controls: as the daemon.
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(title)) return 'the title must be one line of text';
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(title))
+    return 'the title must be one line of text';
   if (!body.trim()) return 'a description is required';
   if (new TextEncoder().encode(body).length > REQUEST_BODY_LIMIT) return 'the description is over 16 KB';
   return null;
 };
 
-/** What the sidebar says once the issue exists (F12.2). */
-export const requestNote = (url: string, repo: string): string => {
+/** What the form names under its fields: a passed limit, never a field still blank (Create says that). */
+export const requestHint = (title: string, body: string): string | null => {
+  // A blank field stands in as filled, so the other field's limit is still named.
+  return requestProblem(title.trim() ? title : 'x', body.trim() ? body : 'x');
+};
+
+/** What the sidebar says once the issue exists (F12.2); a stopped factory (a stale snapshot) takes it later. */
+export const requestNote = (url: string, repo: string, stale = false): string => {
   const n = url.match(/\/issues\/(\d+)$/)?.[1];
-  return `Requested ${n ? `#${n} ` : ''}in ${repo}: the factory starts it on its next poll`;
+  const what = `Requested ${n ? `#${n} ` : ''}in ${repo}`;
+  return stale
+    ? `${what}: its factory is not polling; it starts once \`tabsh factory\` runs there again`
+    : `${what}: the factory starts it on its next poll`;
 };
 
 /** What the form says on a refusal: the daemon's or `gh`'s own words (F12.2). */

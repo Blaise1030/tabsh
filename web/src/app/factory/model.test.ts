@@ -28,6 +28,7 @@ import {
   repoGroups,
   reportLink,
   requestFailure,
+  requestHint,
   requestNote,
   requestProblem,
   requestRepo,
@@ -682,7 +683,7 @@ test('F12.1, F12.3: Create waits for a title and a description, within the daemo
   assert.equal(requestProblem('x', 'b'.repeat(16385)), 'the description is over 16 KB');
   // 16 KB of bytes, not characters: a multi-byte description runs out sooner.
   assert.equal(requestProblem('x', 'é'.repeat(8193)), 'the description is over 16 KB');
-  for (const c of ['\t', '\r', '\u007f', '\u0085']) {
+  for (const c of ['\t', '\r', '\u007f', '\u0085', '\u2028', '\u2029', '\u202e', '\u2066', '\u200f']) {
     assert.equal(requestProblem(`Dark${c}mode`, 'x'), 'the title must be one line of text', JSON.stringify(c));
   }
 });
@@ -695,4 +696,19 @@ test('F12.2: the sidebar names the new issue; a refusal is the daemon’s or gh�
   assert.equal(requestNote('not a url', 'acme/app'), 'Requested in acme/app: the factory starts it on its next poll');
   assert.equal(requestFailure(502, 'HTTP 403: Resource not accessible\n'), 'HTTP 403: Resource not accessible');
   assert.equal(requestFailure(400, ''), 'request failed (400)');
+});
+
+test('F12.1: a limit is named as soon as it is passed, even while the other field is blank; a blank field is not', () => {
+  assert.equal(requestHint('t'.repeat(257), ''), 'the title is over 256 characters');
+  assert.equal(requestHint('', 'b'.repeat(16385)), 'the description is over 16 KB');
+  assert.equal(requestHint('', ''), null);
+  assert.equal(requestHint('Dark mode', ''), null);
+  assert.equal(requestHint('Dark mode', 'Please'), null);
+});
+
+test('F12.2: a request to a factory that has stopped polling says it waits for the loop', () => {
+  assert.equal(
+    requestNote('https://github.com/acme/app/issues/12', 'acme/app', true),
+    'Requested #12 in acme/app: its factory is not polling; it starts once `tabsh factory` runs there again',
+  );
 });
