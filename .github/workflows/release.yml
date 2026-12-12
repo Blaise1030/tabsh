@@ -75,15 +75,13 @@ jobs:
           path: tabsh-*.tar.gz*
 
   # The only CI e2e run: PRs run e2e locally instead. The full suite gates
-  # publishing — `publish` needs this job — so a failure stops the release.
-  e2e:
-    name: Full E2E before release
+  # publishing — `publish` needs the e2e jobs — so a failure stops the release.
+  # The daemon is built once here and shared by every shard.
+  e2e-build:
+    name: Build daemon for E2E
     needs: check
     if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -94,24 +92,77 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+        working-directory: web
       # The daemon embeds the app it serves. The specs drive a development
       # build of it, which prints Solid's dev diagnostics (the fixture fails a
       # spec on one); the committed embedded app stays the production build.
       - name: Build the app with Solid's development build
         run: npm run build:dev
-      # The spec drives the real daemon, so build it next — at the repo root,
-      # not the job's web/ default.
+        working-directory: web
       - name: Build the daemon
-        working-directory: .
         run: cargo build --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e2e-daemon
+          path: target/debug/tabsh
+          retention-days: 1
+
+  e2e:
+    name: E2E shard ${{ matrix.shard }}/4
+    needs: e2e-build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-daemon
+          path: ${{ runner.temp }}/daemon
+      - run: chmod +x "$RUNNER_TEMP/daemon/tabsh"
       - run: npx playwright install --with-deps chromium
-      # Timing specs (@timing) measure main-thread time, so they run after
-      # the rest, alone: a second worker on the same CPU skews the figures.
-      - run: |
-          npm run test:e2e -- --grep-invert @timing
-          npm run test:e2e -- --grep @timing --workers=1
+      - run: npm run test:e2e -- --grep-invert @timing --shard=${{ matrix.shard }}/4
         env:
-          TABSH_BIN: ../target/debug/tabsh
+          TABSH_BIN: ${{ runner.temp }}/daemon/tabsh
+
+  # Timing specs (@timing) measure main-thread time, so they run alone on
+  # their own runner with one worker: a second worker on the same CPU skews
+  # the figures.
+  e2e-timing:
+    name: E2E timing specs
+    needs: e2e-build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-daemon
+          path: ${{ runner.temp }}/daemon
+      - run: chmod +x "$RUNNER_TEMP/daemon/tabsh"
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -- --grep @timing --workers=1
+        env:
+          TABSH_BIN: ${{ runner.temp }}/daemon/tabsh
 
   site:
     name: Build site for release
@@ -151,7 +202,7 @@ jobs:
 
   publish:
     name: Publish v${{ needs.check.outputs.version }}
-    needs: [check, build, e2e, site]
+    needs: [check, build, e2e, e2e-timing, site]
     runs-on: ubuntu-latest
     permissions:
       contents: write
