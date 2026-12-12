@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.16.0
+
+[compare changes](https://github.com/Blaise1030/tabsh/compare/v1.15.3...v1.16.0)
+
+### Features
+
+- **panel:** Merge button on an open PR in the Pull request tab ([c9f2a684](https://github.com/Blaise1030/tabsh/commit/c9f2a684))
+- **panel:** Icon-only Merge button so a PR row keeps its layout ([1211f110](https://github.com/Blaise1030/tabsh/commit/1211f110))
+- **board:** The New card prompt is the chat Composer's frame ([6dad6de5](https://github.com/Blaise1030/tabsh/commit/6dad6de5))
+- **panel:** Primary Merge button on the title row that asks to confirm first ([d6759ef3](https://github.com/Blaise1030/tabsh/commit/d6759ef3))
+- **board:** The composer takes a header and a toolbar; New card's controls live in them ([251f4b9e](https://github.com/Blaise1030/tabsh/commit/251f4b9e))
+- **board:** The composer is the card; the agent chip moves into its toolbar ([eb72e715](https://github.com/Blaise1030/tabsh/commit/eb72e715))
+- **board:** The New card status and tags chips move to the composer's header ([c345875a](https://github.com/Blaise1030/tabsh/commit/c345875a))
+
+### Fixes
+
+- **panel:** Per-PR merge errors, say when a merge is not yet reported, cap gh output ([b752d2d0](https://github.com/Blaise1030/tabsh/commit/b752d2d0))
+- **board:** Keep the New card prompt's type size; build its key listener once ([87204b3c](https://github.com/Blaise1030/tabsh/commit/87204b3c))
+
 ## v1.15.3
 
 [compare changes](https://github.com/Blaise1030/tabsh/compare/v1.15.2...v1.15.3)
