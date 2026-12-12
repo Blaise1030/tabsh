@@ -672,6 +672,11 @@ export function NewCard(): JSX.Element {
                     >
                       <ProjectOrFolderChip />
                     </Show>
+                    {/* An edited card stays in Backlog. */}
+                    <Show when={!editing()}>
+                      <ColumnChip />
+                    </Show>
+                    <TagsChip />
                   </div>
                   <div class="-mt-1 -mr-1.5 flex gap-0.5">
                     {/* A phone's sheet is already full width: no room to grow into. */}
@@ -711,11 +716,6 @@ export function NewCard(): JSX.Element {
               }}
             >
               <AgentMenu />
-              {/* An edited card stays in Backlog. */}
-              <Show when={!editing()}>
-                <ColumnChip />
-              </Show>
-              <TagsChip />
               <Show when={!editing()}>
                 <label class={cn(CHIP, 'cursor-text')}>
                   <Switch

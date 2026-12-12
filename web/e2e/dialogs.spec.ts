@@ -295,7 +295,7 @@ test("New card's prompt is the chat Composer: field, attachments and paperclip i
 // The composer is composable: the project and agent chips (and Expand, Close)
 // fill its header slot, and every other control sits in its toolbar, all
 // inside the one bordered box.
-test("New card's controls sit in the composer: the project above the field, the rest in its toolbar", async ({
+test("New card's controls sit in the composer: project, status and tags above the field, the rest in its toolbar", async ({
   page,
   daemon,
   project,
@@ -317,6 +317,8 @@ test("New card's controls sit in the composer: the project above the field, the 
   expect(edge.x + edge.width - (inner.x + inner.width)).toBeLessThanOrEqual(2);
   for (const header of [
     box.getByRole('button', { name: 'Folder' }),
+    box.getByRole('combobox', { name: 'Column' }),
+    box.getByRole('button', { name: 'Tags' }),
     box.getByRole('button', { name: 'Close' }),
   ]) {
     await expect(header).toBeVisible();
@@ -325,8 +327,6 @@ test("New card's controls sit in the composer: the project above the field, the 
   const toolbar = [
     box.getByRole('button', { name: 'Attach images' }),
     box.getByRole('button', { name: 'Agent' }),
-    box.getByRole('combobox', { name: 'Column' }),
-    box.getByRole('button', { name: 'Tags' }),
     box.getByRole('switch', { name: 'Worktree' }),
     box.getByRole('switch', { name: 'Create more' }),
     box.getByRole('button', { name: 'Create card' }),
@@ -340,6 +340,20 @@ test("New card's controls sit in the composer: the project above the field, the 
   await expect(box).toHaveCSS('opacity', '1');
   // The paperclip leads the toolbar.
   expect((await toolbar[0].boundingBox())!.x).toBeLessThan((await toolbar[1].boundingBox())!.x);
+});
+
+// A press on the box's empty toolbar space puts the cursor in the field.
+test("New card: a press on the toolbar's empty edge focuses the prompt", async ({ page, daemon, project }) => {
+  await setOnboarded(page, daemon, true);
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  await openCompose(page, project, 'Backlog');
+  const dialog = page.getByRole('dialog', { name: 'New card' });
+  const box = dialog.locator('[data-slot="input-group"]').filter({ has: page.locator('textarea[name="prompt"]') });
+  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  await box.getByRole('button', { name: 'Create card' }).focus();
+  await box.locator('[data-align="block-end"]').click({ position: { x: 2, y: 2 } });
+  await expect(box.locator('textarea[name="prompt"]')).toBeFocused();
 });
 
 // Enter is a newline here (the chat's Enter sends); ⌘/Ctrl+Enter creates.
