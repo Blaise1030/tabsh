@@ -10,7 +10,7 @@ use crate::{AppState, error::internal_error};
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, patch, put},
 };
@@ -225,6 +225,11 @@ pub(crate) struct SessionInfo {
     pub(crate) cleanup_note: Option<String>,
     /// The pull requests the card holds, in the order they were added.
     pub(crate) prs: Vec<CardPr>,
+    /// The factory feature this card serves (`owner/name`); null on a manual card.
+    pub(crate) factory_repo: Option<String>,
+    pub(crate) factory_issue: Option<i64>,
+    /// `spec | plan | track | build | verify`.
+    pub(crate) factory_stage: Option<String>,
 }
 
 impl SessionInfo {
@@ -285,15 +290,32 @@ struct NewSession {
     acp_command: Option<String>,
     #[serde(default)]
     worktree: Option<bool>,
+    /// The ref a worktree card is cut from (default: the repo's default branch).
+    base: Option<String>,
+    factory_repo: Option<String>,
+    factory_issue: Option<i64>,
+    factory_stage: Option<String>,
 }
 
-async fn list_sessions(State(st): State<AppState>) -> Result<Json<Vec<SessionInfo>>, StatusCode> {
+#[derive(Deserialize)]
+struct ListQuery {
+    scope: Option<String>,
+}
+
+/// The cards of one scope (default: manual, the board's). `?scope=factory`
+/// answers the factory's, `?scope=all` both.
+async fn list_sessions(
+    State(st): State<AppState>,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<Vec<SessionInfo>>, StatusCode> {
+    let scope = crate::factory::Scope::parse(q.scope.as_deref()).ok_or(StatusCode::BAD_REQUEST)?;
     let rows = {
         let db = st.db.lock().unwrap();
         let mut stmt = db
             .prepare(&format!(
-                "SELECT {} FROM sessions ORDER BY position",
-                store::INFO_COLUMNS
+                "SELECT {} FROM sessions WHERE {} ORDER BY position",
+                store::INFO_COLUMNS,
+                scope.sql()
             ))
             .map_err(internal_error)?;
         let mut rows = stmt
@@ -371,6 +393,20 @@ fn create_card(st: &AppState, body: NewSession) -> Result<SessionInfo, ApiErr> {
         Some(mode @ ("tui" | "ui")) => mode,
         Some(_) => return Err(api_err(StatusCode::BAD_REQUEST, "unknown mode")),
     };
+    crate::factory::check_keys(
+        body.factory_repo.as_deref(),
+        body.factory_issue,
+        body.factory_stage.as_deref(),
+    )
+    .map_err(|e| api_err(StatusCode::BAD_REQUEST, e))?;
+    if let Some(base) = body.base.as_deref() {
+        if body.worktree != Some(true) {
+            return Err(api_err(StatusCode::BAD_REQUEST, "a base needs a worktree"));
+        }
+        if !crate::git::ops::valid_branch(base) {
+            return Err(api_err(StatusCode::BAD_REQUEST, "invalid base"));
+        }
+    }
     if body.worktree == Some(true) && body.parent.is_some() {
         return Err(api_err(
             StatusCode::BAD_REQUEST,
@@ -469,6 +505,9 @@ fn create_card(st: &AppState, body: NewSession) -> Result<SessionInfo, ApiErr> {
         parent: None,
         mode,
         acp_command,
+        factory_repo: body.factory_repo.as_deref(),
+        factory_issue: body.factory_issue,
+        factory_stage: body.factory_stage.as_deref(),
         ..Default::default()
     };
     let card = store::insert_card(&st.db.lock().unwrap(), &card)
@@ -485,7 +524,7 @@ fn create_card(st: &AppState, body: NewSession) -> Result<SessionInfo, ApiErr> {
             std::path::Path::new(&repo.root),
             &wt_path,
             &branch,
-            &repo.default_branch,
+            body.base.as_deref().unwrap_or(&repo.default_branch),
         );
         match created {
             Ok(()) => {
@@ -541,19 +580,20 @@ fn create_side(
     let saved = {
         let db = st.db.lock().unwrap();
         db.query_row(
-            "SELECT parent, cwd FROM sessions WHERE id = ?1",
+            "SELECT parent, cwd, factory_repo FROM sessions WHERE id = ?1",
             params![parent],
             |r| {
                 Ok((
                     r.get::<_, Option<String>>(0)?,
                     r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
                 ))
             },
         )
         .optional()
         .map_err(internal_error)?
     };
-    let Some((their_parent, saved_cwd)) = saved else {
+    let Some((their_parent, saved_cwd, factory_repo)) = saved else {
         return Err(StatusCode::BAD_REQUEST);
     };
     if their_parent.is_some() {
@@ -577,6 +617,8 @@ fn create_side(
         name: Some(&name),
         parent: Some(parent),
         pinned: false,
+        // A side terminal is in its card's scope.
+        factory_repo: factory_repo.as_deref(),
         ..Default::default()
     };
     store::insert_card(&db, &card)
@@ -611,7 +653,12 @@ async fn rename_session(
 /// ones given.
 async fn reorder_sessions(State(st): State<AppState>, Json(body): Json<Order>) -> StatusCode {
     let mut db = st.db.lock().unwrap();
-    match store::reorder(&mut db, &body.ids) {
+    // Factory cards are left out: they are no part of the board's order.
+    let manual: Vec<String> = match store::manual_ids(&db, &body.ids) {
+        Ok(ids) => ids,
+        Err(e) => return internal_error(e),
+    };
+    match store::reorder(&mut db, &manual) {
         Ok(()) => StatusCode::NO_CONTENT,
         Err(e) => internal_error(e),
     }
@@ -1071,6 +1118,64 @@ mod tests {
         assert!(shell["branch"].is_null() && shell["repo_root"].is_null());
     }
 
+    fn git_out(dir: &std::path::Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    }
+
+    // F2.1 / stage bases: a worktree card is cut from `base`, not from the
+    // local default branch, so what a fetch brought in is in it.
+    #[tokio::test]
+    async fn a_worktree_card_is_cut_from_its_base_ref() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo_e2e();
+        git_out(&repo, &["checkout", "-q", "-b", "up"]);
+        std::fs::write(repo.join("new.txt"), "from origin\n").unwrap();
+        git_out(&repo, &["add", "."]);
+        git_out(&repo, &["commit", "-qm", "upstream"]);
+        let tip = git_out(&repo, &["rev-parse", "HEAD"]);
+        git_out(&repo, &["checkout", "-q", "main"]);
+        git_out(&repo, &["update-ref", "refs/remotes/origin/main", &tip]);
+        let (code, body) = create(
+            &st,
+            serde_json::json!({"cwd": repo.to_string_lossy(), "prompt": "x",
+                "worktree": true, "base": "origin/main"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let wt = std::path::Path::new(body["cwd"].as_str().unwrap());
+        assert_eq!(git_out(wt, &["rev-parse", "HEAD"]), tip);
+        assert!(wt.join("new.txt").is_file());
+    }
+
+    #[tokio::test]
+    async fn an_odd_base_is_refused_and_leaves_no_row() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let repo = make_repo_e2e();
+        for base in ["--evil", "a..b", "x y"] {
+            let (code, body) = create(
+                &st,
+                serde_json::json!({"cwd": repo.to_string_lossy(), "worktree": true, "base": base}),
+            )
+            .await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{base}: {body}");
+        }
+        let (code, _) = create(
+            &st,
+            serde_json::json!({"cwd": repo.to_string_lossy(), "base": "main"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "a base needs a worktree");
+        assert_eq!(count_rows(&st), 0);
+    }
+
     #[tokio::test]
     async fn worktree_creation_failure_removes_the_row() {
         let dir = crate::test_support::scratch();
@@ -1307,6 +1412,124 @@ mod tests {
         assert_eq!(ev, serde_json::json!({ "created": card }));
     }
 
+    // F10.5 / columns: a card knows its feature; ordinary cards report null.
+    #[tokio::test]
+    async fn a_factory_card_reports_its_keys_and_an_ordinary_card_reports_null() {
+        let st = test_state();
+        let (code, card) = create(
+            &st,
+            serde_json::json!({"cwd": "/tmp", "factory_repo": "acme/app",
+                "factory_issue": 7, "factory_stage": "spec"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{card}");
+        assert_eq!(card["factory_repo"], "acme/app");
+        assert_eq!(card["factory_issue"], 7);
+        assert_eq!(card["factory_stage"], "spec");
+        let (_, plain) = create(&st, serde_json::json!({"cwd": "/tmp"})).await;
+        assert!(plain["factory_repo"].is_null());
+        assert!(plain["factory_issue"].is_null());
+        assert!(plain["factory_stage"].is_null());
+    }
+
+    #[tokio::test]
+    async fn factory_keys_that_are_odd_are_refused() {
+        let st = test_state();
+        for body in [
+            serde_json::json!({"factory_repo": "no slash"}),
+            serde_json::json!({"factory_repo": "a/b/c"}),
+            serde_json::json!({"factory_repo": "acme/app", "factory_stage": "ship"}),
+            serde_json::json!({"factory_repo": "acme/app", "factory_issue": 0}),
+            serde_json::json!({"factory_issue": 3}),
+            serde_json::json!({"factory_stage": "spec"}),
+        ] {
+            let (code, _) = create(&st, body.clone()).await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+        }
+        assert_eq!(list_ids(&st, "all").await.len(), 0, "no card left behind");
+    }
+
+    async fn list_ids(st: &AppState, scope: &str) -> Vec<String> {
+        let uri = if scope.is_empty() {
+            "/api/sessions".to_owned()
+        } else {
+            format!("/api/sessions?scope={scope}")
+        };
+        let (_, body) = req(st, Method::GET, &uri, serde_json::json!(null)).await;
+        body.as_array()
+            .unwrap_or(&Vec::new())
+            .iter()
+            .map(|c| c["name"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    // F10.5: the list answers manual cards by default, factory cards on ask.
+    #[tokio::test]
+    async fn the_list_answers_one_scope_at_a_time() {
+        let st = test_state();
+        create(&st, serde_json::json!({"name": "mine"})).await;
+        let (_, f) = create(
+            &st,
+            serde_json::json!({"name": "theirs", "factory_repo": "acme/app"}),
+        )
+        .await;
+        // A side terminal of a factory card is the factory's too.
+        create(
+            &st,
+            serde_json::json!({"parent": f["id"], "factory_repo": null}),
+        )
+        .await;
+        assert_eq!(list_ids(&st, "").await, ["mine"]);
+        assert_eq!(list_ids(&st, "manual").await, ["mine"]);
+        assert_eq!(list_ids(&st, "factory").await, ["theirs", "Terminal 1"]);
+        assert_eq!(list_ids(&st, "all").await.len(), 3);
+        let (code, _) = req(
+            &st,
+            Method::GET,
+            "/api/sessions?scope=bogus",
+            serde_json::json!(null),
+        )
+        .await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+    }
+
+    // F10.6: a factory card never moves the order of manual cards.
+    #[tokio::test]
+    async fn reordering_ignores_factory_cards() {
+        let st = test_state();
+        let (_, a) = create(&st, serde_json::json!({"name": "a"})).await;
+        let (_, f) = create(&st, serde_json::json!({"name": "f", "factory_repo": "o/r"})).await;
+        let (_, b) = create(&st, serde_json::json!({"name": "b"})).await;
+        let before = position(&st, &f["id"]);
+        let (code, _) = req(
+            &st,
+            Method::PUT,
+            "/api/sessions/order",
+            serde_json::json!({"ids": [b["id"], f["id"], a["id"]]}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        assert!(position(&st, &b["id"]) < position(&st, &a["id"]));
+        assert!(
+            position(&st, &f["id"]) > position(&st, &a["id"]),
+            "after the given ones (was {before})"
+        );
+        assert!(position(&st, &f["id"]) > position(&st, &b["id"]));
+        assert_eq!(position(&st, &b["id"]), 1, "the given ids lead");
+    }
+
+    fn position(st: &AppState, id: &serde_json::Value) -> i64 {
+        st.db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT position FROM sessions WHERE id = ?1",
+                [id.as_str().unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
     #[tokio::test]
     async fn create_session_accepts_mode_ui() {
         let st = test_state();
@@ -1375,7 +1598,10 @@ mod tests {
         let st = test_state();
         let (_, card) = create(&st, serde_json::json!({})).await;
         let (_, side) = create(&st, serde_json::json!({"parent": card["id"]})).await;
-        let list = list_sessions(State(st.clone())).await.unwrap().0;
+        let list = list_sessions(State(st.clone()), Query(ListQuery { scope: None }))
+            .await
+            .unwrap()
+            .0;
         let side_row = list.iter().find(|s| s.id == side["id"]).unwrap();
         assert_eq!(
             side_row.parent.as_deref(),

@@ -3,6 +3,7 @@ mod board;
 mod chat;
 mod cli;
 mod error;
+mod factory;
 mod files;
 mod git;
 mod perf;

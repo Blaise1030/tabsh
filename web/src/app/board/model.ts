@@ -100,6 +100,9 @@ export function projectInitials(name: string): string {
   return two.toUpperCase();
 }
 
+/** Whether a board event is for this page: the board is manual mode, so an event of the factory's scope is not. */
+export const inManualScope = (ev: { scope?: string }): boolean => ev.scope !== 'factory';
+
 export const asStatus = (v: unknown): Status => (STATUSES.includes(v as Status) ? (v as Status) : 'backlog');
 
 // Items by status, each list in the order given (the tab order).

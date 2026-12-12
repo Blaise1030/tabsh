@@ -95,6 +95,11 @@ export interface SessionInfo {
   // The pull requests the card holds, in added order. Missing from an older
   // daemon, which sends `pr_url` / `pr_state` alone.
   prs?: CardPr[];
+  // The factory feature a card serves, on a factory card only. The board never
+  // lists one (`GET /api/sessions` answers manual cards by default).
+  factory_repo?: string | null;
+  factory_issue?: number | null;
+  factory_stage?: string | null;
 }
 
 // A pull request a card holds: its URL as `gh` reports it, number, title, head

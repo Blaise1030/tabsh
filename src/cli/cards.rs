@@ -1,7 +1,7 @@
 //! `tabsh new` and `tabsh list`: a coding agent adds work to the board as
 //! cards, and sees the cards there.
 
-use super::daemon::{Env, request};
+use super::daemon::{Env, request, request_with};
 use crate::board::STATUSES;
 use std::{io::Read, path::Path};
 
@@ -24,6 +24,13 @@ with --status in_progress. Prints the new card's id.
                            the conversation
   --resume <template>      its resume command, {session} for the conversation
                            (default: claude --resume {session})
+  --worktree               run the card in a git worktree of --cwd's repository
+  --base <ref>             cut that worktree from <ref> (default: the repo's
+                           default branch)
+  --factory-repo <o/n>     mark the card as a factory card of that repo, with
+  --factory-issue <n>      its issue and
+  --factory-stage <s>      stage (spec, plan, track, build or verify); factory
+                           cards are left off the board (`tabsh list --factory`)
   --json                   print the card as JSON instead of its id
 
 Hand a task to its own card, with this conversation's context:
@@ -31,12 +38,15 @@ Hand a task to its own card, with this conversation's context:
   Write the release notes for the changes above. Only this task.
   EOF";
 
-pub(super) const LIST_HELP: &str = "usage: tabsh list [--status <status>] [--json]
+pub(super) const LIST_HELP: &str =
+    "usage: tabsh list [--status <status>] [--factory | --all] [--json]
 
 Lists the cards on the tabsh board: id, status and title, one a line.
 
   --status <status>   only cards in backlog, in_progress, needs_input,
                       completed or archived
+  --factory           the factory's cards instead of the board's
+  --all               both
   --json              print the cards as JSON";
 
 /// The columns a new card can start in, as from the board's `+`.
@@ -61,9 +71,22 @@ pub(super) fn new(
     let (mut name, mut cwd, mut status) = (None, None, "backlog".to_owned());
     let (mut prompt, mut prompt_file, mut command, mut resume) = (None, None, None, None);
     let (mut fork, mut json) = (false, false);
+    let (mut worktree, mut base) = (false, None);
+    let (mut factory_repo, mut factory_issue, mut factory_stage) = (None, None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--worktree" => worktree = true,
+            "--base" => base = Some(value(&mut it, a)?),
+            "--factory-repo" => factory_repo = Some(value(&mut it, a)?),
+            "--factory-stage" => factory_stage = Some(value(&mut it, a)?),
+            "--factory-issue" => {
+                let v = value(&mut it, a)?;
+                let n = v
+                    .parse::<i64>()
+                    .map_err(|_| format!("--factory-issue takes a number (got '{v}')"))?;
+                factory_issue = Some(n);
+            }
             "--name" => name = Some(value(&mut it, a)?),
             "--cwd" => cwd = Some(value(&mut it, a)?),
             "--status" => status = value(&mut it, a)?,
@@ -118,9 +141,20 @@ pub(super) fn new(
         "prompt": prompt,
         "command": command,
         "resume": resume,
+        "worktree": worktree.then_some(true),
+        "base": base,
+        "factory_repo": factory_repo,
+        "factory_issue": factory_issue,
+        "factory_stage": factory_stage,
     })
     .to_string();
-    let mut card = answer(request(env, "POST", "/api/sessions", Some(&body))?)?;
+    // A worktree is made while the daemon answers: git can take a while.
+    let wait = std::time::Duration::from_secs(if worktree { 60 } else { 1 });
+    let mut card = answer(if worktree {
+        request_with(env, "POST", "/api/sessions", Some(&body), wait)?
+    } else {
+        request(env, "POST", "/api/sessions", Some(&body))?
+    })?;
     if status == "in_progress" {
         // As a card made from In progress's `+`: the board's move, which
         // starts its agent.
@@ -150,10 +184,13 @@ fn read_prompt(file: &str, stdin: &mut dyn Read) -> Result<String, String> {
 /// The cards on the board (side terminals left out), one a line or as JSON.
 pub(super) fn list(args: &[String], env: &Env) -> Result<String, String> {
     let (mut status, mut json) = (None, false);
+    let (mut factory, mut every) = (false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--status" => status = Some(value(&mut it, a)?),
+            "--factory" => factory = true,
+            "--all" => every = true,
             "--json" => json = true,
             other => return Err(format!("unexpected argument '{other}'")),
         }
@@ -166,7 +203,18 @@ pub(super) fn list(args: &[String], env: &Env) -> Result<String, String> {
             STATUSES.join(", ")
         ));
     }
-    let all = answer(request(env, "GET", "/api/sessions", None)?)?;
+    if factory && every {
+        return Err("give --factory or --all, not both".into());
+    }
+    let scope = if every {
+        "all"
+    } else if factory {
+        "factory"
+    } else {
+        "manual"
+    };
+    let path = format!("/api/sessions?scope={scope}");
+    let all = answer(request(env, "GET", &path, None)?)?;
     let cards: Vec<&serde_json::Value> = all
         .as_array()
         .into_iter()
@@ -416,5 +464,111 @@ mod tests {
         assert!(done.contains("Beta") && !done.contains("Alpha"));
         let cards: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
         assert_eq!(cards.len(), 2);
+    }
+
+    // F2.1: the loop starts a worktree card cut from a ref, tagged with its feature.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn new_takes_a_worktree_a_base_and_the_factory_keys() {
+        let dir = crate::test_support::scratch();
+        let st = crate::test_support::test_state_at(dir.join("state.db").to_str().unwrap());
+        let url = serve(&st).await;
+        let repo = crate::test_support::scratch();
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.email", "t@t.t"]);
+        git(&["config", "user.name", "T"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let r = repo.clone();
+        let out = tokio::task::spawn_blocking(move || {
+            new(
+                &args(&[
+                    "--worktree",
+                    "--base",
+                    "origin/main",
+                    "--factory-repo",
+                    "acme/app",
+                    "--factory-issue",
+                    "7",
+                    "--factory-stage",
+                    "spec",
+                    "--prompt",
+                    "go",
+                    "--status",
+                    "in_progress",
+                    "--json",
+                ]),
+                &env(&url, None),
+                &mut &b""[..],
+                &r,
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let card: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(card["factory_repo"], "acme/app");
+        assert_eq!(card["factory_issue"], 7);
+        assert_eq!(card["factory_stage"], "spec");
+        assert_eq!(card["status"], "in_progress", "the agent starts at once");
+        assert!(card["worktree_path"].is_string(), "{card}");
+    }
+
+    #[test]
+    fn new_refuses_an_odd_factory_issue() {
+        let e = env("http://127.0.0.1:9", None);
+        let err = new(
+            &args(&["--factory-issue", "seven"]),
+            &e,
+            &mut &b""[..],
+            &here(),
+        )
+        .unwrap_err();
+        assert!(err.contains("--factory-issue takes a number"), "{err}");
+    }
+
+    // F10.5: `tabsh list` is the board's cards; --factory and --all widen it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn list_shows_manual_cards_by_default_and_the_factory_on_ask() {
+        let st = test_state();
+        let url = serve(&st).await;
+        {
+            let db = st.db.lock().unwrap();
+            let card = |name, repo| {
+                crate::sessions::store::insert_card(
+                    &db,
+                    &crate::sessions::store::NewCard {
+                        name: Some(name),
+                        factory_repo: repo,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            };
+            card("Mine", None);
+            card("Theirs", Some("acme/app"));
+        }
+        let (def, fac, all, both) = tokio::task::spawn_blocking(move || {
+            let e = env(&url, None);
+            (
+                list(&[], &e).unwrap(),
+                list(&args(&["--factory"]), &e).unwrap(),
+                list(&args(&["--all"]), &e).unwrap(),
+                list(&args(&["--factory", "--all"]), &e),
+            )
+        })
+        .await
+        .unwrap();
+        assert!(def.contains("Mine") && !def.contains("Theirs"));
+        assert!(fac.contains("Theirs") && !fac.contains("Mine"));
+        assert!(all.contains("Mine") && all.contains("Theirs"));
+        assert!(both.is_err(), "--factory and --all together");
     }
 }

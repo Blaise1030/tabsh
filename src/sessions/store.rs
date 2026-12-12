@@ -137,7 +137,8 @@ fn save(state: &AppState, id: &str, session: &Session, scrollback: Vec<u8>) {
 pub(crate) const INFO_COLUMNS: &str =
     "id, name, status, status_at, note, cwd, pinned, pending_prompt, pending_command,
      COALESCE(pending_command, resume_command), parent, mode, acp_command,
-     repo_root, worktree_path, branch, cleanup_note";
+     repo_root, worktree_path, branch, cleanup_note,
+     factory_repo, factory_issue, factory_stage";
 
 pub(crate) fn info_row(r: &rusqlite::Row) -> rusqlite::Result<SessionInfo> {
     Ok(SessionInfo {
@@ -161,6 +162,9 @@ pub(crate) fn info_row(r: &rusqlite::Row) -> rusqlite::Result<SessionInfo> {
         pr_state: None,
         cleanup_note: r.get(16)?,
         prs: Vec::new(),
+        factory_repo: r.get(17)?,
+        factory_issue: r.get(18)?,
+        factory_stage: r.get(19)?,
     })
 }
 
@@ -214,6 +218,10 @@ pub(crate) struct NewCard<'a> {
     pub(crate) worktree_path: Option<&'a str>,
     pub(crate) branch: Option<&'a str>,
     pub(crate) cleanup_note: Option<&'a str>,
+    /// The factory feature this card serves; see `SessionInfo`.
+    pub(crate) factory_repo: Option<&'a str>,
+    pub(crate) factory_issue: Option<i64>,
+    pub(crate) factory_stage: Option<&'a str>,
 }
 
 impl Default for NewCard<'_> {
@@ -236,6 +244,9 @@ impl Default for NewCard<'_> {
             worktree_path: None,
             branch: None,
             cleanup_note: None,
+            factory_repo: None,
+            factory_issue: None,
+            factory_stage: None,
         }
     }
 }
@@ -292,9 +303,10 @@ pub(crate) fn insert_card(db: &Connection, card: &NewCard) -> rusqlite::Result<S
     db.execute(
         "INSERT INTO sessions (id, name, position, cwd, status, status_at, pending_input, pending_prompt,
                                 pending_command, pinned, resume_command, agent_session, resume_input, parent, mode,
-                                acp_command, repo_root, worktree_path, branch, cleanup_note)
+                                acp_command, repo_root, worktree_path, branch, cleanup_note,
+                                factory_repo, factory_issue, factory_stage)
          VALUES (?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM sessions), ?3, ?4, unixepoch(), ?5, ?6,
-                 ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                 ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         params![
             id,
             name,
@@ -313,7 +325,10 @@ pub(crate) fn insert_card(db: &Connection, card: &NewCard) -> rusqlite::Result<S
             card.repo_root,
             card.worktree_path,
             card.branch,
-            card.cleanup_note
+            card.cleanup_note,
+            card.factory_repo,
+            card.factory_issue,
+            card.factory_stage
         ],
     )?;
     Ok(info(db, &id)?.expect("just inserted"))
@@ -497,6 +512,19 @@ pub(crate) fn clear_merged_worktree(
         params![repo_root, id],
     )?;
     Ok(())
+}
+
+/// `ids` without the factory cards (and side terminals of one).
+pub(crate) fn manual_ids(db: &Connection, ids: &[String]) -> rusqlite::Result<Vec<String>> {
+    let factory: Vec<String> = db
+        .prepare("SELECT id FROM sessions WHERE factory_repo IS NOT NULL")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(ids
+        .iter()
+        .filter(|id| !factory.contains(id))
+        .cloned()
+        .collect())
 }
 
 /// Sets the tab order: `ids` first, in that order, then any other sessions in
