@@ -9,9 +9,9 @@ import { setOpenPrTab } from './board/row-hovercard.tsx';
 import { initBoard, openTerminalOnPhone } from './board/view.tsx';
 import { deliverAgentText, focusAgentSurface } from './chat/deliver.ts';
 import { daemonFetch, waitForDaemon } from './daemon/client.ts';
-import { LOCAL_APP, MIXED_BLOCKED } from './daemon/config.ts';
-import { keepsTokenInAddress } from './daemon/parse.ts';
-import { adoptToken } from './daemon/token.ts';
+import { DAEMON, MIXED_BLOCKED } from './daemon/config.ts';
+import { keepsTokenInAddress, localAppUrl } from './daemon/parse.ts';
+import { adoptToken, getToken } from './daemon/token.ts';
 import { initExplorer } from './explorer/explorer.ts';
 import { initFilePane, loadedPane } from './files/open.tsx';
 import { startRouter } from './nav/router.ts';
@@ -60,9 +60,9 @@ const launched = adoptToken(location.hash);
 if (location.hash && !keepsTokenInAddress(location.hostname))
   history.replaceState(null, '', location.pathname + location.search);
 // A link with the token comes from a running daemon (it opens one at
-// startup), so it's safe to go straight to its copy. Without one the
+// startup), so it's safe to go straight to its copy, token in the fragment. Without one the
 // daemon may be down, and the gate explains how to start it.
-if (MIXED_BLOCKED && launched) location.replace(LOCAL_APP);
+if (MIXED_BLOCKED && launched) location.replace(localAppUrl(DAEMON, getToken()));
 initPwa();
 
 // What the file pane needs from the rest of the page.

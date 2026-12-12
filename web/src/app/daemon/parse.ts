@@ -12,3 +12,11 @@ export function keepsTokenInAddress(hostname: string): boolean {
   if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return !host.startsWith('127.');
   return host.includes(':') && host !== '::1' && !/^::ffff:127\./.test(host);
 }
+
+// The copy of the page the daemon serves, for WebKit, which won't let the
+// hosted page reach a plain-http daemon. The token rides in the fragment only
+// when the hosted page holds one; there is no handoff through the daemon.
+export function localAppUrl(daemon: string, token: string | null): string {
+  const base = daemon.replace(/\/+$/, '').replace(/:\/\/(127\.0\.0\.1|localhost):/, '://tabsh.localhost:');
+  return `${base}/app/${token ? `#token=${token}` : ''}`;
+}

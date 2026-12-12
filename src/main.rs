@@ -138,23 +138,11 @@ async fn daemon() {
     if state.host.is_none() && remote::is_enabled(&state) {
         remote::listen::keep_trying(state.clone());
     }
-    let local_host = match host.parse::<std::net::IpAddr>() {
-        Ok(ip) if ip.is_loopback() || ip.is_unspecified() => web::guard::LOCAL_NAME.into(),
-        _ => host.clone(),
-    };
-    let local_url = format!("http://{local_host}:{port}/app/#token={}", state.token);
-    let open_url = match &state.app_url {
-        Some(app_url) => {
-            let url = format!("{app_url}#token={}", state.token);
-            println!("open the app: {url}");
-            println!("  or, in Safari: {local_url}");
-            url
-        }
-        None => {
-            println!("open the app: {local_url}");
-            local_url
-        }
-    };
+    let urls = startup_urls(state.app_url.as_deref(), &host, &port, &state.token);
+    for line in &urls.lines {
+        println!("{line}");
+    }
+    let open_url = urls.open_url;
     web::pages::open_browser(&open_url);
 
     tokio::select! {
@@ -184,7 +172,7 @@ async fn shutdown_signal() {
 /// (`0.0.0.0`/`::`) over plain HTTP is refused unless
 /// `TABSH_ALLOW_INSECURE_BIND=1`: a leaked token then means remote shell
 /// access. A specific non-loopback address stays allowed (that is the
-/// documented fixed-`HOST` mode) but warns, preferring Tailscale/tunnel.
+/// documented fixed-`HOST` mode) but warns, preferring Tailscale sharing.
 fn bind_policy(host: &str, allow_insecure: bool) -> Result<Option<String>, String> {
     if host.eq_ignore_ascii_case("localhost") {
         return Ok(None);
@@ -192,7 +180,7 @@ fn bind_policy(host: &str, allow_insecure: bool) -> Result<Option<String>, Strin
     let Ok(ip) = host.parse::<std::net::IpAddr>() else {
         return Ok(Some(format!(
             "HOST={host} is not loopback; tabsh serves plain HTTP and a leaked token \
-             means shell access — prefer Tailscale or a trusted tunnel"
+             means shell access — prefer Tailscale sharing"
         )));
     };
     if ip.is_loopback() {
@@ -202,12 +190,12 @@ fn bind_policy(host: &str, allow_insecure: bool) -> Result<Option<String>, Strin
         return Err(format!(
             "refusing to bind {host} (every interface) over plain HTTP; \
              set TABSH_ALLOW_INSECURE_BIND=1 to allow it, or bind 127.0.0.1 \
-             and use Tailscale / a trusted tunnel instead"
+             and use Tailscale sharing instead"
         ));
     }
     Ok(Some(format!(
         "listening on {host} beyond this machine over plain HTTP; a leaked token \
-         means shell access — prefer Tailscale or a trusted tunnel"
+         means shell access — prefer Tailscale sharing"
     )))
 }
 
@@ -220,6 +208,37 @@ fn fixed_host(host: &str) -> Option<Arc<str>> {
     match host.parse::<std::net::IpAddr>() {
         Ok(ip) if ip.is_loopback() => None,
         _ => Some(host.into()),
+    }
+}
+
+/// What startup opens and prints: the URL for the browser, and the lines that
+/// show the pairing links. The only place the token goes into a link.
+struct StartupUrls {
+    open_url: String,
+    lines: Vec<String>,
+}
+
+fn startup_urls(app_url: Option<&str>, host: &str, port: &str, token: &str) -> StartupUrls {
+    let local_host = match host.parse::<std::net::IpAddr>() {
+        Ok(ip) if ip.is_loopback() || ip.is_unspecified() => web::guard::LOCAL_NAME.into(),
+        _ => host.to_owned(),
+    };
+    let local_url = format!("http://{local_host}:{port}/app/#token={token}");
+    match app_url {
+        Some(app_url) => {
+            let url = format!("{app_url}#token={token}");
+            StartupUrls {
+                lines: vec![
+                    format!("open the app: {url}"),
+                    format!("  or, in Safari: {local_url}"),
+                ],
+                open_url: url,
+            }
+        }
+        None => StartupUrls {
+            lines: vec![format!("open the app: {local_url}")],
+            open_url: local_url,
+        },
     }
 }
 
@@ -270,6 +289,24 @@ mod bind_policy_tests {
         }
     }
 
+    // F4.1, F4.2: the advice is Tailscale sharing, never a tunnel.
+    #[test]
+    fn the_advice_is_tailscale_sharing_not_a_tunnel() {
+        let mut messages = vec![
+            bind_policy("192.168.1.2", false).unwrap().unwrap(),
+            bind_policy("example.test", false).unwrap().unwrap(),
+            bind_policy("0.0.0.0", true).unwrap().unwrap(),
+        ];
+        for m in &messages {
+            assert!(m.contains("prefer Tailscale sharing"), "{m}");
+        }
+        messages.push(bind_policy("0.0.0.0", false).unwrap_err());
+        for m in &messages {
+            assert!(m.contains("Tailscale sharing"), "{m}");
+            assert!(!m.to_lowercase().contains("tunnel"), "{m}");
+        }
+    }
+
     #[test]
     fn a_specific_remote_address_warns_but_binds() {
         assert!(bind_policy("192.168.1.2", false).unwrap().is_some());
@@ -290,5 +327,59 @@ mod fixed_host_tests {
         assert_eq!(fixed_host("192.168.1.2").as_deref(), Some("192.168.1.2"));
         assert_eq!(fixed_host("0.0.0.0").as_deref(), Some("0.0.0.0"));
         assert_eq!(fixed_host("example.test").as_deref(), Some("example.test"));
+    }
+}
+
+#[cfg(test)]
+mod startup_urls_tests {
+    use super::startup_urls;
+
+    // F2.1: the browser opens the hosted page, paired.
+    #[test]
+    fn the_browser_opens_the_hosted_page_with_the_token() {
+        let u = startup_urls(Some("https://tabsh.cc/app/"), "127.0.0.1", "7681", "t0k3n");
+        assert_eq!(u.open_url, "https://tabsh.cc/app/#token=t0k3n");
+    }
+
+    #[test]
+    fn without_a_hosted_page_the_browser_opens_the_daemons_own() {
+        let u = startup_urls(None, "127.0.0.1", "7681", "t0k3n");
+        assert_eq!(u.open_url, "http://tabsh.localhost:7681/app/#token=t0k3n");
+        let u = startup_urls(None, "192.168.1.2", "7681", "t0k3n");
+        assert_eq!(u.open_url, "http://192.168.1.2:7681/app/#token=t0k3n");
+    }
+
+    // F2.2: the printed output still carries the pairing links.
+    #[test]
+    fn the_printed_lines_show_both_pairing_links() {
+        let u = startup_urls(Some("https://tabsh.cc/app/"), "127.0.0.1", "7681", "t0k3n");
+        assert_eq!(
+            u.lines,
+            [
+                "open the app: https://tabsh.cc/app/#token=t0k3n",
+                "  or, in Safari: http://tabsh.localhost:7681/app/#token=t0k3n",
+            ]
+        );
+        let u = startup_urls(None, "127.0.0.1", "7681", "t0k3n");
+        assert_eq!(
+            u.lines,
+            ["open the app: http://tabsh.localhost:7681/app/#token=t0k3n"]
+        );
+    }
+}
+
+// F4.3: the invariants no longer say the page routes hand out the token.
+#[cfg(test)]
+mod architecture_doc_tests {
+    #[test]
+    fn the_invariants_do_not_describe_a_token_handoff() {
+        let doc = include_str!("../docs/architecture.md").replace('\n', " ");
+        let doc = doc.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            !doc.contains("hand the token to loopback"),
+            "handoff still described"
+        );
+        assert!(!doc.contains("give the token only to loopback"));
+        assert!(!doc.to_lowercase().contains("trusted tunnel"));
     }
 }

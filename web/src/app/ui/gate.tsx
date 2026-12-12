@@ -3,7 +3,9 @@
 
 import type { JSX } from '@solidjs/web';
 import { gateMode, pairWith } from '../daemon/client.ts';
-import { LOCAL_APP } from '../daemon/config.ts';
+import { DAEMON } from '../daemon/config.ts';
+import { localAppUrl } from '../daemon/parse.ts';
+import { getToken } from '../daemon/token.ts';
 import { Button, buttonVariants } from '../kit/button.tsx';
 import { Input } from '../kit/input.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
@@ -61,7 +63,7 @@ export function Gate(): JSX.Element {
         </p>
         <Command />
         <p>
-          <a class={buttonVariants()} id="open-local" href={LOCAL_APP}>
+          <a class={buttonVariants()} id="open-local" href={localAppUrl(DAEMON, getToken())}>
             Open tabsh
           </a>
         </p>
