@@ -122,7 +122,9 @@ const urlLine = (page: Page) => new URL(page.url()).searchParams.get('line');
 // Has the shell print `shown` on a line of its own (`typed` is how the
 // command spells it, so the command's own line doesn't match), then
 // Cmd/Ctrl-clicks it: a terminal link, opened through go().
-async function openLink(page: Page, typed: string, shown: string): Promise<void> {
+// `until` is an extra check that the click opened the right file, for when a
+// tab with the same name is already showing and the head check would pass early.
+async function openLink(page: Page, typed: string, shown: string, until?: () => Promise<void>): Promise<void> {
   await typeInTerminal(page, `echo ${typed}`);
   await page.keyboard.press('Enter');
   const name = shown.split(':')[0].split('/').pop() as string;
@@ -136,6 +138,7 @@ async function openLink(page: Page, typed: string, shown: string): Promise<void>
       await page.keyboard.up('ControlOrMeta');
     }
     await expect(page.locator('#panel .pane-view:not([hidden]) .pane-head')).toContainText(name, { timeout: 1_000 });
+    await until?.();
   }).toPass({ timeout: 10_000 });
 }
 
@@ -233,8 +236,11 @@ test('a relative link after a cd opens the file of the new folder, not the open 
   await expect(fileTabs(page)).toHaveCount(1);
 
   await cdInTerminal(page, twins.beta, 'in-beta');
-  await openLink(page, 'README.md', 'README.md');
-  await expect.poll(() => urlFile(page)).toBe(`${twins.beta}/README.md`);
+  // A tab named README.md is already open, so wait for the click to resolve
+  // against the new folder, which can lag the shell's `cd`.
+  await openLink(page, 'README.md', 'README.md', async () => {
+    await expect.poll(() => urlFile(page), { timeout: 1_500 }).toBe(`${twins.beta}/README.md`);
+  });
   await expect(fileTabs(page)).toHaveCount(2);
   await expect(page.locator('#panel .pane-view:not([hidden]) .cm-content, #panel .pane-view:not([hidden]) .pane-frame')).toHaveCount(1);
   await expect(page.locator('#panel .pane-view:not([hidden]) .pane-path')).toHaveAttribute('title', `${twins.beta}/README.md`);

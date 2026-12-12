@@ -1,7 +1,6 @@
-<!-- /shipkit SDLC conventions. Written by /shipkit init; edit freely. -->
 # SDLC
 
-How a feature goes from idea to release when agents do the work, with the `/shipkit` and `/buildkit` skills from the `shipit` plugin (enabled in [.claude/settings.json](../../.claude/settings.json)). The skills hold the process; this doc holds **this project's rules**, which they look up here. 🧑 marks a gate, where the agent stops for a human.
+How a feature goes from idea to release when agents do the work, This doc holds **this project's rules**. 🧑 marks a gate, where the agent stops for a human.
 
 ## Project rules
 
@@ -32,7 +31,7 @@ Merging a PR into `main` deploys nothing by itself; it updates the release PR (`
 
 ## How work is sliced
 
-These hold for any work bigger than one PR, whether or not the `shipkit` skill is loaded.
+These hold for any work bigger than one PR, whether or not a planning skill is loaded.
 
 - No code before the spec is approved 🧑.
 - Slice by user-visible flow, never by layer. No "foundation", "types", "contract", "integration" or "e2e-only" slices.
@@ -41,4 +40,4 @@ These hold for any work bigger than one PR, whether or not the `shipkit` skill i
 - Dependencies are slice ids, listed only when a flow really needs the other slice. Independent slices run in parallel.
 - A criterion that **restores**, **resumes**, or **reopens** must name **what** comes back (git worktree, agent transcript/`resume_input`, scrollback, UI, …). Anything not named belongs in Out of scope or a later slice — never leave "restore" ambiguous.
 - A requirement that changes existing behaviour names the tests that assert the old behaviour, and says whether they change. Two requirements must not contradict each other (search the spec for the same surface).
-- Before closing the parent or running `/shipkit release`, the approved spec and plan files must be on `main` (merge the docs PR if it's still open).
+- Before closing the parent, the approved spec and plan files must be on `main` (merge the docs PR if it's still open).

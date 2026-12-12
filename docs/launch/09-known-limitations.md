@@ -30,7 +30,7 @@ why; that is how the list gets shorter.
 ## Networking
 
 - The daemon listens on loopback only. Reaching it from another device requires
-  Tailscale (or an SSH tunnel), and that is the supported path. Do not expose
+  Tailscale sharing, and that is the supported path. Do not expose
   port 7681 on your LAN; it is a shell.
 - There is no hosted/cloud mode, no account, and no relay.
 
