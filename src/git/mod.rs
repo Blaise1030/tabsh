@@ -1745,7 +1745,6 @@ mod tests {
 
         let mut events = st.events.subscribe();
         let (code, b) = merge(&st, &card.id, PR_7).await;
-        unsafe { std::env::remove_var("TABSH_GH") };
         assert_eq!(code, StatusCode::OK, "{b}");
         assert_eq!(held(&st, &card.id)[0].state, "merged");
         assert_eq!(
@@ -1758,6 +1757,7 @@ mod tests {
 
         // Merged now: not open, 409.
         let (code, _) = merge(&st, &card.id, PR_7).await;
+        unsafe { std::env::remove_var("TABSH_GH") };
         assert_eq!(code, StatusCode::CONFLICT);
     }
 
