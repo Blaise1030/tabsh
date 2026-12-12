@@ -1,6 +1,6 @@
 # Images in the Factory's New request: slice plan
 
-- Status: draft
+- Status: approved (2026-12-13)
 - Spec: [2026-12-13-factory-request-images-design.md](../specs/2026-12-13-factory-request-images-design.md) (approved 2026-12-13)
 - Parent: #474
 - Cost: $unknown · model claude-opus-5-5 · review claude-opus-5-5 · generated 2026-12-13
@@ -46,7 +46,7 @@ gh api -X DELETE repos/$R/git/refs/heads/tabsh-attachments-check
 
 ## Slice 1: Create files the issue with an attached image
 
-- Tracker: <filled in when tracked>
+- Tracker: #480
 - Depends on: none
 - Flow: developer clicks **Attach images** in New request, picks a PNG, clicks Create → sees the issue on GitHub with the image under the description; if a `gh` call fails, sees `gh`'s message with the text and images kept
 - Acceptance criteria:
@@ -108,7 +108,7 @@ gh api -X DELETE repos/$R/git/refs/heads/tabsh-attachments-check
 
 ## Slice 2: Paste, drop and the dialog's hints
 
-- Tracker: <filled in when tracked>
+- Tracker: #481
 - Depends on: 1
 - Flow: developer pastes a screenshot into the description, or drops files on the dialog → sees the images attached, other files left out with a hint, and Create disabled while a limit is passed
 - Acceptance criteria:
