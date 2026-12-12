@@ -144,6 +144,7 @@ function Rail(): JSX.Element {
 function LaneView(props: { lane: Lane }): JSX.Element {
   const lane = () => props.lane;
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: a pointer shortcut; the keyboard opens the same cards through the stage buttons and card chips below
     <article
       id={`factory-lane-${lane().issue}`}
       class={cn(
