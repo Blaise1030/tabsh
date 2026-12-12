@@ -1,8 +1,8 @@
 # Stop handing the token to loopback requests
 
-- Status: approved (2026-12-12)
+- Status: draft (revised 2026-12-12 after plan review; approval of the first version is withdrawn)
 - Tracker: none yet
-- Areas: `src/web/pages.rs`, `src/web/guard.rs` (comments only), `src/main.rs` (warning text), `web/src/app/ui/gate.tsx`, `web/src/app/daemon/config.ts`, `docs/architecture.md`
+- Areas: `src/web/pages.rs`, `src/web/guard.rs` (comments only), `src/main.rs` (warning text), `web/src/app/main.ts`, `web/src/app/daemon/parse.ts` and `config.ts`, `web/src/app/ui/gate.tsx`, `web/src/pages/docs.astro`, `docs/architecture.md`, the embedded app build (`src/app.html`, `src/app-assets/`)
 - Cost: $unknown · model session · review session · generated 2026-12-12
 
 ## Problem
@@ -11,7 +11,7 @@
 
 A local reverse proxy or tunnel makes every remote visitor look like `127.0.0.1`. If it forwards a Host that passes the Host check (default nginx `proxy_pass http://127.0.0.1:PORT`, ngrok or cloudflared with a Host rewrite, `tailscale serve --http`), an unauthenticated visitor gets the token, and the token opens shells. No code reads `Forwarded` or `X-Forwarded-*`, so the daemon cannot tell. `docs/architecture.md:281` and `src/main.rs:195-210` tell users to "prefer … a trusted tunnel", which is that setup. Found by the 2026-12-12 security audit of `main` (21217e83). Built-in Tailscale sharing is not affected: its peers are non-loopback and need a token.
 
-The handoff is also not needed for the main flow. The daemon opens the browser itself at `{app}#token=…` (`src/main.rs:145-158`) and prints the same link, and the app page already has a pair form that takes a pasted link or token (`web/src/app/ui/gate.tsx`). The only consumer of the handoff is the Safari path: `LOCAL_APP` (`web/src/app/daemon/config.ts:15`) sends the hosted page there when WebKit blocks it from reaching the daemon.
+The handoff is also not needed for the main flow. The daemon opens the browser itself at `{app}#token=…` (`src/main.rs:145-158`) and prints the same link, and the app page already has a pair form that takes a pasted link or token (`web/src/app/ui/gate.tsx`). The only consumer of the handoff is the Safari path. WebKit blocks the hosted page from reaching the daemon, so `web/src/app/main.ts:63-65` redirects a page the daemon just opened (it holds the token) to `LOCAL_APP` (`config.ts:15`, `/open`), and the Safari gate links there too. `/open` is what re-attaches the token on the daemon's own origin, which has separate storage. Without it, a Mac whose default browser is Safari lands unpaired after every start.
 
 ## Flows
 
@@ -30,13 +30,14 @@ Acceptance criteria:
 Acceptance criteria:
 - F2.1: Given the daemon starts, when it opens the browser, then the URL is `{app}#token=…` or `/app/#token=…` as today (the token rides in the fragment, which is never sent).
 - F2.2: Given the startup output, when printed, then it still shows the pairing links (the terminal is a local channel).
+- F2.3: Given WebKit opened the hosted page with `#token=…` from the daemon, when the page redirects to the daemon's own copy, then the target is `/app/#token=<that token>` (never `/open`), and the browser is paired there.
 
-### F3: Safari and iOS pair by pasting the printed link
-`Safari user is sent to the daemon's own page → sees the pair form, pastes the link tabsh printed, is paired`
+### F3: Safari and iOS reach the daemon's page, paired if the hosted page holds a token
+`Safari user follows the gate's link → lands on the daemon's own page paired if the hosted page already stored a token, otherwise sees the pair form and pastes the printed link`
 
 Acceptance criteria:
-- F3.1: Given the Safari gate, when the user follows its link, then they reach the daemon's own copy of the page (`/app/`) with no token in the URL.
-- F3.2: Given an unpaired browser on that page, when it loads, then the pair form is shown (existing gate in `pair` mode) with text saying to paste the link `tabsh` printed in the terminal.
+- F3.1: Given the Safari gate, when the user follows its link, then they reach `/app/` on the daemon's origin, with `#token=<stored token>` in the fragment only if the hosted page has one stored, and never through `/open`.
+- F3.2: Given an unpaired browser on that page, when it loads, then the pair form is shown (existing gate in `pair` mode, whose text already says to open or paste the printed link).
 - F3.3: Given a pasted pairing link, bare token, or `#token=` fragment, when submitted, then the browser is paired (existing behaviour, unchanged).
 
 ### F4: The warnings no longer recommend a tunnel
@@ -56,12 +57,17 @@ Acceptance criteria:
 
 ## Approach
 
-Delete the loopback branch in `open_app` and `open_local_app`: both always redirect without a token. Nothing else changes, because the daemon-opened browser and the printed links already carry the token in a fragment. The Safari gate points at `/app/` (no handoff) and its text tells the user to paste the printed link. Update the warnings, the architecture invariants and the guard comments to match.
+Delete the loopback branch in `open_app` and `open_local_app`: both always redirect without a token. Non-WebKit browsers are unaffected, because the daemon-opened browser and the printed links already carry the token in a fragment. For WebKit, the page that already holds the token passes it on itself: a pure `localAppUrl` builds `/app/#token=…`, used by the `main.ts` redirect and the gate link. The fragment is never sent, and the token goes only to the user's own daemon origin from a page that already holds it. `/open` stays routed, redirecting to `/app/`, so old bookmarks and hosted-page links keep landing on the pair form. Update the warnings, the architecture invariants, the guard and `pages.rs` comments, and the site docs.
 
 ```rust
 // src/web/pages.rs (CHANGED): no ConnectInfo, no is_loopback
 pub(crate) async fn open_app(State(st): State<AppState>) -> Response; // → app_url, no fragment
 pub(crate) async fn open_local_app() -> Redirect;                     // → "/app/"
+```
+
+```ts
+// web/src/app/daemon/parse.ts (NEW, pure so `node --test` can load it)
+export function localAppUrl(daemon: string, token: string | null): string; // `${host}/app/` + (token ? `#token=${token}` : '')
 ```
 
 Rejected:
@@ -81,8 +87,8 @@ Security: `security-review` runs on this change (touches `src/web/` and the toke
 
 ## Open questions
 
-- **Safari/iOS gets one extra step** (paste the printed link instead of one click). This is the only user-visible cost, and no design that fixes the proxy hole removes it, because the hosted page has no credential to ask the daemon with. ➡️ Accept it.
+- **Safari/iOS with no token stored on the hosted site** (first visit, or cleared storage) pastes the printed link instead of one click. A Safari tab the daemon opens, and a gate click after one, stay one step. No design that fixes the proxy hole removes the first-visit step. ➡️ Accept it.
 
 ## Release notes
 
-tabsh no longer hands its access token to any request from the local machine, which closed a way for anyone behind a local proxy or tunnel to get shell access. The browser tabsh opens is paired as before. On Safari and iOS, paste the link tabsh prints in the terminal. Use Tailscale sharing, not a proxy or tunnel, to reach tabsh from other devices.
+tabsh no longer hands its access token to any request from the local machine, which closed a way for anyone behind a local proxy or tunnel to get shell access. The browser tabsh opens is paired as before. On Safari and iOS, the first time you open the site without the daemon's link, paste the link tabsh prints in the terminal. Use Tailscale sharing, not a proxy or tunnel, to reach tabsh from other devices.
