@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  buildLanes,
+  type CardRef,
+  type Feature,
+  factoryCards,
+  nextPoll,
+  pollState,
+  railOrder,
+  type Snapshot,
+  stageLabel,
+  waitingCount,
+} from './model.ts';
+
+const feature = (over: Partial<Feature> = {}): Feature => ({
+  issue: 7,
+  title: 'Add a thing',
+  stage: 'spec',
+  waiting_on: 'a card',
+  gate: null,
+  slices: [],
+  ...over,
+});
+const snap = (features: Feature[], over: Partial<Snapshot> = {}): Snapshot => ({
+  repo: 'acme/app',
+  polled_at: 100_000,
+  interval_secs: 60,
+  features,
+  ...over,
+});
+const card = (id: string, issue: number, status = 'in_progress'): CardRef => ({
+  id,
+  name: id,
+  status,
+  issue,
+  statusAt: 0,
+  stage: 'spec',
+});
+
+test('F6.1: each feature is one lane with its title, stage, what it waits on and its cards', () => {
+  const lanes = buildLanes(snap([feature(), feature({ issue: 9, title: 'Other' })]), [card('a', 7), card('b', 9)]);
+  assert.equal(lanes.length, 2);
+  assert.deepEqual(
+    [lanes[0].issue, lanes[0].title, lanes[0].stage, lanes[0].waitingOn],
+    [7, 'Add a thing', 'spec', 'a card'],
+  );
+  assert.deepEqual(
+    lanes[0].cards.map((c) => c.id),
+    ['a'],
+  );
+});
+
+test('F6.1: a lane carries the cards of its slices too, and no other', () => {
+  const f = feature({ slices: [{ issue: 12, title: 's' }] });
+  const lanes = buildLanes(snap([f]), [card('own', 7), card('slice', 12), card('other', 99)]);
+  assert.deepEqual(lanes[0].cards.map((c) => c.id).sort(), ['own', 'slice']);
+});
+
+test('F6.1: the stage vocabulary names the gates as stops of their own', () => {
+  assert.equal(stageLabel('spec'), 'spec');
+  assert.equal(stageLabel('spec_gate'), 'spec gate');
+  assert.equal(stageLabel('plan_gate'), 'plan gate');
+  assert.equal(stageLabel('request'), 'request');
+});
+
+test('F6.1: the lane shows its stages up to the plan gate as nodes, done, current, then to come', () => {
+  const [lane] = buildLanes(snap([feature({ stage: 'spec_gate', waiting_on: 'you' })]), []);
+  assert.deepEqual(
+    lane.nodes.map((n) => [n.label, n.state]),
+    [
+      ['request', 'done'],
+      ['spec', 'done'],
+      ['spec gate', 'current'],
+      ['plan', 'todo'],
+      ['plan gate', 'todo'],
+    ],
+  );
+  assert.equal(lane.nodes[2].gate, true);
+  assert.equal(lane.nodes[1].gate, false);
+});
+
+test('F6.1: a feature past the plan gate has every shown node done', () => {
+  const [lane] = buildLanes(snap([feature({ stage: 'build', waiting_on: 'a slice' })]), []);
+  assert.ok(lane.nodes.every((n) => n.state === 'done'));
+});
+
+test('F6.1: the rail lists what waits on you first, then blocked, then the rest, by issue', () => {
+  const lanes = buildLanes(
+    snap([
+      feature({ issue: 1, waiting_on: 'a card' }),
+      feature({ issue: 2, waiting_on: 'blocked' }),
+      feature({ issue: 3, waiting_on: 'you' }),
+      feature({ issue: 4, waiting_on: 'a slice' }),
+      feature({ issue: 5, waiting_on: 'you' }),
+    ]),
+    [],
+  );
+  assert.deepEqual(
+    railOrder(lanes).map((l) => l.issue),
+    [3, 5, 2, 1, 4],
+  );
+});
+
+test('F6.3: with no snapshot the view says no factory has run', () => {
+  assert.deepEqual(pollState(null, 0), { kind: 'none' });
+});
+
+test('F6.3: a snapshot is fresh until it is older than 3 intervals, then stale', () => {
+  const s = snap([], { polled_at: 1_000_000, interval_secs: 60 });
+  assert.deepEqual(pollState(s, 1_000_000 + 180_000), { kind: 'fresh', polledAt: 1_000_000 });
+  assert.deepEqual(pollState(s, 1_000_000 + 180_001), { kind: 'stale', polledAt: 1_000_000 });
+});
+
+test('F10.4: the count is the features waiting on you, so a gate is not missed', () => {
+  const lanes = buildLanes(snap([feature({ waiting_on: 'you' }), feature({ issue: 8, waiting_on: 'a card' })]), []);
+  assert.equal(waitingCount(lanes), 1);
+  assert.equal(waitingCount([]), 0);
+});
+
+test('F10.2: a lane is built only from the cards it is given, none of another feature', () => {
+  const [lane] = buildLanes(snap([feature()]), [card('x', 8)]);
+  assert.deepEqual(lane.cards, []);
+});
+
+test('F10.2: a manual card, which serves no issue, is never a factory card', () => {
+  const cards = factoryCards([
+    { id: 'm', name: 'my own card', status: 'in_progress', statusAt: 5, factoryIssue: null, factoryStage: null },
+    { id: 'f', name: 'acme/app#7 spec', status: 'completed', statusAt: 8, factoryIssue: 7, factoryStage: 'spec' },
+  ]);
+  assert.deepEqual(cards, [
+    { id: 'f', name: 'acme/app#7 spec', status: 'completed', statusAt: 8, issue: 7, stage: 'spec' },
+  ]);
+});
+
+test('F10.4: only features waiting on you count: not blocked ones, not those waiting on a card', () => {
+  const lanes = buildLanes(
+    snap([
+      feature({ issue: 1, waiting_on: 'blocked' }),
+      feature({ issue: 2, waiting_on: 'a slice' }),
+      feature({ issue: 3, waiting_on: 'you' }),
+      feature({ issue: 4, waiting_on: 'you' }),
+    ]),
+    [],
+  );
+  assert.equal(waitingCount(lanes), 2);
+});
+
+test('the rail leaves the lanes it is given in their order', () => {
+  const lanes = buildLanes(snap([feature({ issue: 1 }), feature({ issue: 2, waiting_on: 'you' })]), []);
+  railOrder(lanes);
+  assert.deepEqual(
+    lanes.map((l) => l.issue),
+    [1, 2],
+  );
+});
+
+test('F6.3: the countdown runs down to the next poll, then reads overdue and keeps growing, never negative', () => {
+  const s = snap([], { polled_at: 100_000, interval_secs: 60 });
+  assert.deepEqual(nextPoll(s, 100_000), { kind: 'counting', secs: 60 });
+  assert.deepEqual(nextPoll(s, 130_500), { kind: 'counting', secs: 30 });
+  assert.deepEqual(nextPoll(s, 159_999), { kind: 'counting', secs: 1 });
+  assert.deepEqual(nextPoll(s, 160_000), { kind: 'counting', secs: 0 });
+  assert.deepEqual(nextPoll(s, 161_000), { kind: 'overdue', secs: 1 });
+  assert.deepEqual(nextPoll(s, 190_000), { kind: 'overdue', secs: 30 });
+  assert.equal(nextPoll(null, 1), null);
+});
+
+test('F6.1: a lane reads as a board card: status, repo, newest card time, and its gate PR number', () => {
+  const f = feature({
+    waiting_on: 'you',
+    stage: 'spec_gate',
+    gate: { stage: 'spec', pr: 'https://github.com/acme/app/pull/123' },
+  });
+  const [lane] = buildLanes(snap([f]), [
+    { ...card('a', 7), statusAt: 500 },
+    { ...card('b', 7), statusAt: 900 },
+  ]);
+  assert.equal(lane.status, 'needs_input');
+  assert.equal(lane.repo, 'acme/app');
+  assert.equal(lane.updatedAt, 900);
+  assert.equal(lane.prNumber, 123);
+  const [idle] = buildLanes(snap([feature()]), []);
+  assert.deepEqual([idle.status, idle.updatedAt, idle.prNumber], ['in_progress', 100, null]);
+  assert.equal(buildLanes(snap([feature({ waiting_on: 'blocked' })]), [])[0].status, 'backlog');
+});
+
+test('click-through: a stage card opens the newest card of its stage; a gate opens its stage card; request has none', () => {
+  const f = feature({ stage: 'plan', waiting_on: 'a card' });
+  const [lane] = buildLanes(snap([f]), [
+    { ...card('old-spec', 7), stage: 'spec', statusAt: 1 },
+    { ...card('new-spec', 7), stage: 'spec', statusAt: 2 },
+    { ...card('plan', 7), stage: 'plan', statusAt: 3 },
+    { ...card('other', 99), stage: 'plan', statusAt: 9 },
+  ]);
+  assert.deepEqual(
+    lane.nodes.map((n) => [n.stage, n.cardId]),
+    [
+      ['request', null],
+      ['spec', 'new-spec'],
+      ['spec_gate', 'new-spec'],
+      ['plan', 'plan'],
+      ['plan_gate', 'plan'],
+    ],
+  );
+  // A stage card names its card and says when it entered its status; a stage with none has neither.
+  assert.deepEqual(
+    lane.nodes.map((n) => [n.cardName, n.cardAt]),
+    [
+      [null, null],
+      ['new-spec', 2],
+      ['new-spec', 2],
+      ['plan', 3],
+      ['plan', 3],
+    ],
+  );
+  // The feature card opens its current stage's card; with none there, the newest card it has.
+  assert.equal(lane.openId, 'plan');
+  const [gate] = buildLanes(snap([feature({ stage: 'spec_gate' })]), [{ ...card('s', 7), stage: 'spec' }]);
+  assert.equal(gate.openId, 's');
+  assert.equal(buildLanes(snap([feature({ stage: 'request' })]), [{ ...card('s', 7), stage: 'spec' }])[0].openId, 's');
+  assert.equal(buildLanes(snap([feature()]), [])[0].openId, null);
+});

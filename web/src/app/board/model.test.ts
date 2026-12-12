@@ -13,6 +13,7 @@ import {
   foldersOf,
   group,
   inManualScope,
+  inScope,
   prMark,
   projectInitials,
   projectOf,
@@ -39,6 +40,8 @@ const card = (status: Card['status'], cwd: string | null = null, statusAt = 0): 
   prError: null,
   cleanupNote: null,
   repo: null,
+  factoryIssue: null,
+  factoryStage: null,
 });
 const item = (id: string, status: Card['status'], cwd: string | null = null, statusAt = 0) => ({
   id,
@@ -338,4 +341,14 @@ test('F10.5: the board ignores an event of the factory scope, whatever it is abo
   // A resync is for every page; an older daemon sends no scope at all.
   assert.equal(inManualScope({ scope: 'all' }), true);
   assert.equal(inManualScope({}), true);
+});
+
+test('F10.4: in manual mode a factory event is ignored, in factory mode a manual one is', () => {
+  assert.equal(inScope({ scope: 'factory' }, 'manual'), false);
+  assert.equal(inScope({ scope: 'manual' }, 'factory'), false);
+  assert.equal(inScope({ scope: 'factory' }, 'factory'), true);
+  assert.equal(inScope({ scope: 'manual' }, 'manual'), true);
+  // A resync is for every page; an older daemon sends no scope at all.
+  assert.equal(inScope({ scope: 'all' }, 'factory'), true);
+  assert.equal(inScope({}, 'manual'), true);
 });

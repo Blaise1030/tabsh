@@ -10,10 +10,10 @@
 import { boardEventsUrl } from '../daemon/client.ts';
 import { type ActivityKind, activityEffect } from '../sessions/activity.ts';
 import { ring } from '../sessions/bell.ts';
-import { type CardPr, findTerm, isOnScreen, type SessionInfo, store, sync } from '../sessions/store.ts';
+import { type CardPr, findTerm, isOnScreen, mode, type SessionInfo, store, sync } from '../sessions/store.ts';
 import { orderTabs, setName } from '../sessions/tabs.ts';
 import { openSession, parkedMs } from '../sessions/terminal.tsx';
-import { asStatus, dropOrder, inManualScope, prsOf } from './model.ts';
+import { asStatus, dropOrder, inScope, prsOf } from './model.ts';
 import { notifyStatus } from './notify.ts';
 import { applyCard } from './status.ts';
 
@@ -60,7 +60,7 @@ export function initBoardEvents(): void {
   ws.onopen = () => void sync().catch(() => {});
   ws.onmessage = (e) => {
     const ev = JSON.parse(e.data) as (BoardEvent | ActivityEvent | CreatedEvent | PrEvent) & Scoped;
-    if (!inManualScope(ev)) return;
+    if (!inScope(ev, mode())) return;
     if ('activity' in ev) return onActivity(ev);
     // Added, not re-read: a sync would undo the order a page just gave a
     // card it made itself. openSession keeps one per id, so the page that

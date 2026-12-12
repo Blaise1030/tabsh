@@ -9,7 +9,7 @@ use super::{
     daemon::{Env, request},
 };
 use crate::factory::{
-    poll::{Board, Gh, IssueRef, poll_once},
+    poll::{Board, Gh, IssueRef, poll_once, snapshot_of},
     rules::{self, Card},
     valid_repo,
 };
@@ -268,7 +268,7 @@ impl Gh for RealGh<'_> {
             "--state",
             "open",
             "--json",
-            "number,labels",
+            "number,title,labels",
             "--limit",
             "1000",
         ])?)?;
@@ -284,6 +284,7 @@ impl Gh for RealGh<'_> {
                     .collect();
                 (!roles.is_empty()).then(|| IssueRef {
                     number: i["number"].as_i64().unwrap_or(0),
+                    title: i["title"].as_str().unwrap_or_default().to_owned(),
                     roles,
                 })
             })
@@ -437,6 +438,21 @@ impl Board for RealBoard<'_> {
     }
 }
 
+/// Looks up the features once more and `PUT`s the snapshot the Factory view reads.
+fn publish(gh: &dyn Gh, board: &dyn Board, env: &Env, secs: u64) -> Result<(), String> {
+    let polled_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    let snapshot = snapshot_of(gh, board, polled_at, secs)?;
+    let body = serde_json::to_string(&snapshot).map_err(|e| e.to_string())?;
+    let a = request(env, "PUT", "/api/factory/snapshot", Some(&body))?;
+    if a.code == 204 {
+        Ok(())
+    } else {
+        Err(format!("the daemon answered {}: {}", a.code, a.body.trim()))
+    }
+}
+
 /// Runs `tabsh factory [labels]` from `here` and gives the exit code.
 pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
     let labels_only = match args {
@@ -496,6 +512,11 @@ pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
         match poll_once(&api, &board) {
             Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
             Err(e) => println!("poll failed: {e}"),
+        }
+        // After the poll, so it shows what the poll did. A failed publish only
+        // makes the view's snapshot older: the view says so itself.
+        if let Err(e) = publish(&api, &board, env, secs) {
+            println!("snapshot not published: {e}");
         }
         std::thread::sleep(Duration::from_secs(secs));
     }

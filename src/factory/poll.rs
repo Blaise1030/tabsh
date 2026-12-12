@@ -8,6 +8,8 @@ use super::rules::{self, Action, Card, Facts};
 #[derive(Clone, Debug)]
 pub(crate) struct IssueRef {
     pub(crate) number: i64,
+    /// Its title, for the Factory view only: never put in a prompt.
+    pub(crate) title: String,
     /// The roles of its factory labels (`request`, `spec`, …).
     pub(crate) roles: Vec<String>,
 }
@@ -61,6 +63,22 @@ pub(crate) fn poll_once(gh: &dyn Gh, board: &dyn Board) -> Result<Vec<String>, S
         }
     }
     Ok(log)
+}
+
+/// The snapshot the Factory view reads: the issues and cards as they are now.
+pub(crate) fn snapshot_of(
+    gh: &dyn Gh,
+    board: &dyn Board,
+    polled_at: i64,
+    interval_secs: u64,
+) -> Result<super::snapshot::Snapshot, String> {
+    Ok(super::snapshot::build(
+        gh.repo(),
+        polled_at,
+        interval_secs,
+        &gh.issues()?,
+        &board.cards()?,
+    ))
 }
 
 fn poll_issue(
@@ -187,6 +205,7 @@ mod tests {
         fn issues(&self) -> Result<Vec<IssueRef>, String> {
             Ok(vec![IssueRef {
                 number: 7,
+                title: "A feature".into(),
                 roles: self.roles(),
             }])
         }
@@ -264,6 +283,37 @@ mod tests {
             });
             Ok("card-1".into())
         }
+    }
+
+    // F6.1: the publisher's snapshot is the issues and cards as they are, stamped
+    // with when it polled and how often it does.
+    #[test]
+    fn f6_1_the_snapshot_holds_each_issue_with_its_stage_and_what_it_waits_on() {
+        let gh = FakeGh::new(&["spec"]);
+        let board = FakeBoard::default();
+        board.cards.borrow_mut().push(Card {
+            issue: 7,
+            stage: "spec".into(),
+            status: "needs_input".into(),
+            archived: false,
+            pr: None,
+        });
+        let s = snapshot_of(&gh, &board, 5_000, 60).unwrap();
+        assert_eq!(
+            (s.repo.as_str(), s.polled_at, s.interval_secs),
+            ("acme/app", 5_000, 60)
+        );
+        assert_eq!(s.features.len(), 1);
+        let f = &s.features[0];
+        assert_eq!(
+            (
+                f.issue,
+                f.title.as_str(),
+                f.stage.as_str(),
+                f.waiting_on.as_str()
+            ),
+            (7, "A feature", "spec", "you")
+        );
     }
 
     // F2.1: a writer's request starts one spec card from a fetched origin/main,

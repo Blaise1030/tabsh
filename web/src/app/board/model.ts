@@ -37,6 +37,9 @@ export interface Card {
   cleanupNote: string | null;
   // A worktree card's repo, by name (its folder is named for the card): null on a plain card.
   repo: string | null;
+  // The issue a factory card serves; null on a manual card.
+  factoryIssue: number | null;
+  factoryStage: string | null;
 }
 
 export type { CardPr };
@@ -99,6 +102,10 @@ export function projectInitials(name: string): string {
   const two = b ? a[0] + b[0] : a.length > 1 ? a[0] + a[a.length - 1] : a[0];
   return two.toUpperCase();
 }
+
+/** Whether an event is about the cards this page lists in `mode` (an older daemon sends no scope). */
+export const inScope = (ev: { scope?: string }, mode: 'manual' | 'factory'): boolean =>
+  ev.scope === undefined || ev.scope === 'all' || ev.scope === mode;
 
 /** Whether a board event is for this page: the board is manual mode, so an event of the factory's scope is not. */
 export const inManualScope = (ev: { scope?: string }): boolean => ev.scope !== 'factory';

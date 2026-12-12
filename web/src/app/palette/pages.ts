@@ -88,6 +88,9 @@ export function pages(ctx: {
   performance: AboutRow[] | null;
   toggleExplorer(): void;
   toggleBoard(): void;
+  // The Factory view, and whether the page is showing it (then the row goes back to the board).
+  toggleFactory(): void;
+  factoryOpen: boolean;
   setBoardLayout(layout: BoardLayout): void;
   // The board's saved views, the active one, and picking one (null clears).
   views: { id: string; name: string }[];
@@ -199,6 +202,12 @@ export function pages(ctx: {
               hint: keyLabel(saved.keyToggleBoard, isMac),
               keywords: 'kanban cards tasks status overview',
               run: ctx.toggleBoard,
+            },
+            {
+              label: ctx.factoryOpen ? 'Factory: back to the board' : 'Open Factory',
+              icon: icons.boardPage,
+              keywords: 'factory features specs plans gates approve ai sdlc',
+              run: ctx.toggleFactory,
             },
             ...BOARD_LAYOUT_ROWS.map(([layout, name]) => ({
               label: `Board layout: ${name}`,
