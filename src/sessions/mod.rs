@@ -1473,6 +1473,16 @@ mod tests {
         assert_eq!(kid["factory_repo"], "acme/app");
         assert!(kid["factory_issue"].is_null());
         assert!(kid["factory_stage"].is_null());
+        // A subtask's own subtask is the factory's too; an explicit repo wins over the origin's.
+        let (_, grandkid) =
+            create(&st, serde_json::json!({"cwd": "/tmp", "origin": kid["id"]})).await;
+        assert_eq!(grandkid["factory_repo"], "acme/app");
+        let (_, own) = create(
+            &st,
+            serde_json::json!({"cwd": "/tmp", "origin": parent["id"], "factory_repo": "acme/other"}),
+        )
+        .await;
+        assert_eq!(own["factory_repo"], "acme/other");
         // A manual card, or one that is not there, as origin: a manual card.
         let (_, manual) = create(&st, serde_json::json!({"cwd": "/tmp"})).await;
         for origin in [manual["id"].clone(), serde_json::json!("nope")] {
