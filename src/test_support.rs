@@ -24,6 +24,7 @@ pub(crate) fn test_state_at(db_path: &str) -> AppState {
         port: 7681,
         host: None,
         merge_cleanup_at: Default::default(),
+        factory: Default::default(),
     };
     state
         .chats
@@ -52,6 +53,7 @@ pub(crate) fn test_state() -> AppState {
         port: 7681,
         host: None,
         merge_cleanup_at: Default::default(),
+        factory: Default::default(),
     };
     state
         .chats

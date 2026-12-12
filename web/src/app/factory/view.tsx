@@ -1,0 +1,552 @@
+// The Factory view: one lane for each open feature, a rail on the left of what
+// needs you first, and when the loop last polled. It shows the factory's cards
+// only (the page is in factory mode while it is open) and writes nothing.
+import type { JSX } from '@solidjs/web';
+import { createMemo, For, onCleanup, Show } from 'solid-js';
+import { STATUS_NAMES } from '../board/glyph.ts';
+import { since } from '../board/model.ts';
+import { shown as boardShown, now, PR_MARK, ProjectBadge, STATUS_TEXT, StatusGlyph } from '../board/view.tsx';
+import { Button } from '../kit/button.tsx';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../kit/collapsible.tsx';
+import { syncSignal } from '../kit/sync-signal.ts';
+import { cn } from '../kit/utils.ts';
+import { go } from '../nav/router.ts';
+import { mode, sessionList } from '../sessions/store.ts';
+import { icons } from '../ui/icons.tsx';
+import {
+  buildLanes,
+  changedSince,
+  factoryCards,
+  type Lane,
+  nextPoll,
+  pollState,
+  railOrder,
+  readState,
+  SLICE_NAMES,
+  SLICE_STATES,
+  type SliceRow,
+  type SliceState,
+  waitingCount,
+} from './model.ts';
+import { envelope, gateKey, readDocument, receivedAt, shownVersions } from './state.ts';
+
+const lanes = createMemo((): Lane[] => {
+  const snapshot = envelope()?.snapshot;
+  if (!snapshot) return [];
+  const cards = factoryCards(
+    sessionList().map((s) => ({
+      id: s.id,
+      name: s.name(),
+      status: s.card().status,
+      statusAt: s.card().statusAt,
+      factoryStage: s.card().factoryStage,
+      factoryIssue: s.card().factoryIssue,
+    })),
+  );
+  return buildLanes(snapshot, cards);
+});
+
+/** What the toggle beside the board counts: the gates and cards waiting on you. */
+export const factoryWaiting = createMemo(() => {
+  const snapshot = envelope()?.snapshot;
+  return snapshot ? waitingCount(buildLanes(snapshot, [])) : 0;
+});
+
+const poll = createMemo(() => {
+  const env = envelope();
+  return pollState(env?.snapshot ?? null, env?.now ?? 0);
+});
+
+const WAITING: Record<string, string> = {
+  you: 'Waits on you',
+  'a card': 'Waits on a card',
+  'a slice': 'Waits on a slice',
+  blocked: 'Blocked',
+};
+
+const HOVER = 'hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)]';
+const FOCUS =
+  'outline-none focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:inset-ring-1 focus-visible:inset-ring-ring';
+// A stage of a feature, as a node on the canvas: it lifts off the ground with the board
+// card's surface and a soft shadow; the current one takes the board's current-card ring.
+const NODE =
+  'factory-node flex w-56 shrink-0 flex-col gap-1.5 rounded-lg bg-card px-3 py-2.5 text-card-foreground shadow-sm data-[state=current]:inset-ring-1 data-[state=current]:inset-ring-ring data-[state=todo]:text-muted-foreground';
+const NODE_GLYPH = { done: 'completed', todo: 'backlog' } as const;
+
+const HOVER_NODE = 'cursor-pointer hover:bg-accent';
+
+// An arrow from one node to the next: a line and a head, in the colour of what it points at
+// (to come fades), so the lane reads as a flow with its progress marked.
+function Edge(props: { state: 'done' | 'current' | 'todo'; class?: string; as?: 'li' }): JSX.Element {
+  const inner = (
+    <>
+      <span class="factory-edge-line h-px flex-1 bg-current" />
+      {icons.chevronRight()}
+    </>
+  );
+  const cls = cn(
+    'flex w-8 shrink-0 items-center self-center text-muted-foreground data-[state=todo]:text-muted-foreground/40 [&_svg]:-ml-2 [&_svg]:size-3.5',
+    props.class,
+  );
+  return props.as === 'li' ? (
+    <li class={cls} data-state={props.state} aria-hidden="true">
+      {inner}
+    </li>
+  ) : (
+    <div class={cls} data-state={props.state} aria-hidden="true">
+      {inner}
+    </div>
+  );
+}
+const open = (id: string) => go({ tab: id, drawer: true });
+
+// A stage's face, laid out as the board's card: repo badge and name, glyph, status name and
+// time on the head; the stage as the title; its card's name; the gate's PR at the bottom right.
+// With a card behind it, it is a button that opens that card.
+function NodeBody(props: {
+  node: Lane['nodes'][number];
+  status: Lane['status'];
+  repo: string;
+  pr: number | null;
+  class: string;
+  as?: 'button';
+  onClick?: (e: MouseEvent) => void;
+}): JSX.Element {
+  const n = props.node;
+  const status = n.state === 'current' ? props.status : NODE_GLYPH[n.state];
+  const body = (
+    <>
+      <div class="card-head flex min-w-0 items-center gap-2 text-[.75rem] text-muted-foreground">
+        <ProjectBadge name={props.repo} />
+        <span class="card-project min-w-0 flex-1 truncate">{props.repo}</span>
+        <span class="card-status flex shrink-0 items-center gap-1.5">
+          <StatusGlyph status={status} />
+          <span class="card-status-name">{STATUS_NAMES[status]}</span>
+          <Show when={n.cardAt}>{(t) => <span class="card-since tabular-nums">{since(t(), now())}</span>}</Show>
+        </span>
+      </div>
+      <span
+        class="factory-node-label card-title line-clamp-2 wrap-anywhere data-[state=current]:font-medium"
+        data-state={n.state}
+      >
+        {n.label}
+      </span>
+      <Show when={n.cardName}>
+        {(name) => <span class="card-meta min-w-0 truncate text-[.75rem] text-muted-foreground">{name()}</span>}
+      </Show>
+      <Show when={props.pr}>
+        {(num) => (
+          <span class="mt-auto flex justify-end text-[.75rem]">
+            <span class={PR_MARK} data-state="open">
+              {icons.gitPullRequest()}#{num()}
+            </span>
+          </span>
+        )}
+      </Show>
+    </>
+  );
+  return props.as === 'button' ? (
+    <button
+      type="button"
+      class={props.class}
+      data-state={n.state}
+      data-gate={n.gate ? '' : undefined}
+      onClick={props.onClick}
+    >
+      {body}
+    </button>
+  ) : (
+    <div class={props.class} data-state={n.state} data-gate={n.gate ? '' : undefined}>
+      {body}
+    </div>
+  );
+}
+
+// The board's glyph for a slice: the one its card would wear.
+const SLICE_GLYPH: Record<SliceState, 'completed' | 'in_progress' | 'backlog'> = {
+  merged: 'completed',
+  in_review: 'in_progress',
+  building: 'in_progress',
+  ready: 'backlog',
+  waiting: 'backlog',
+  blocked: 'backlog',
+};
+
+// A slice fanned out of the build: the board's card with its issue, its state and its PR.
+// With a build card behind it, it is a button that opens that card.
+function SliceNode(props: { slice: SliceRow }): JSX.Element {
+  const x = () => props.slice;
+  const body = (
+    <>
+      <div class="card-head flex min-w-0 items-center gap-2 text-[.75rem] text-muted-foreground">
+        <span class="card-status flex min-w-0 flex-1 items-center gap-1.5">
+          <StatusGlyph status={SLICE_GLYPH[x().state]} />
+          <span class="factory-slice-state card-status-name">{SLICE_NAMES[x().state]}</span>
+        </span>
+      </div>
+      <span class="card-title line-clamp-2 wrap-anywhere" title={`#${x().issue} ${x().title}`}>
+        #{x().issue} {x().title}
+      </span>
+      <Show when={x().pr && x().prNumber}>
+        {(num) => (
+          <span class="mt-auto flex justify-end text-[.75rem]">
+            <a
+              class={cn(PR_MARK, 'hover:underline')}
+              data-state="open"
+              href={x().pr ?? undefined}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {icons.gitPullRequest()}#{num()}
+            </a>
+          </span>
+        )}
+      </Show>
+    </>
+  );
+  return (
+    <li class="factory-slice" data-state={x().state} data-issue={x().issue}>
+      <Show when={x().cardId} fallback={<div class={cn(NODE, 'factory-slice-node')}>{body}</div>}>
+        {(id) => (
+          // The PR link inside is a sibling-level link, so the card opens through its own surface.
+          // biome-ignore lint/a11y/useKeyWithClickEvents: the keyboard reaches the same card through the card chips
+          // biome-ignore lint/a11y/noStaticElementInteractions: the keyboard reaches the same card through the card chips
+          <div class={cn(NODE, 'factory-slice-node', HOVER_NODE)} onClick={() => open(id())}>
+            {body}
+          </div>
+        )}
+      </Show>
+    </li>
+  );
+}
+
+// "Needs you first": a panel floating on the canvas, on its own tone, that folds to its
+// heading (the kit's Collapsible, as the board's groups do).
+function Rail(): JSX.Element {
+  const ordered = createMemo(() => railOrder(lanes()));
+  return (
+    <nav
+      id="factory-rail"
+      aria-label="Needs you first"
+      class="sticky top-0 left-0 z-10 max-h-full w-56 shrink-0 self-start overflow-y-auto rounded-lg bg-secondary p-1 text-secondary-foreground shadow-md"
+    >
+      <Collapsible defaultOpen>
+        <CollapsibleTrigger
+          render={(trigger) => (
+            <Button
+              {...trigger}
+              variant="ghost"
+              class="h-auto w-full cursor-pointer justify-start gap-2 rounded-md px-2 py-1 text-[.75rem] font-medium text-muted-foreground hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] aria-expanded:bg-transparent [&>svg:first-child]:size-3.5 [&>svg:first-child]:transition-transform aria-[expanded=false]:[&>svg:first-child]:-rotate-90"
+            >
+              {icons.chevronDown()}
+              <span class="flex-1 text-left">Needs you first</span>
+              <span class="tabular-nums">{ordered().length}</span>
+            </Button>
+          )}
+        />
+        <CollapsibleContent>
+          <Show
+            when={ordered().length}
+            fallback={<p class="px-2 py-1 text-[.75rem] text-muted-foreground">Nothing here.</p>}
+          >
+            <ul class="flex flex-col gap-0.5 pt-0.5">
+              <For each={ordered()}>
+                {(lane) => (
+                  <li>
+                    <button
+                      type="button"
+                      class={cn(
+                        'factory-rail-row w-full rounded-md px-2 py-1 text-left text-[.8125rem] leading-5',
+                        HOVER,
+                        FOCUS,
+                      )}
+                      data-issue={lane.issue}
+                      data-waiting={lane.waitingOn}
+                      onClick={() => document.getElementById(`factory-lane-${lane.issue}`)?.scrollIntoView()}
+                    >
+                      <span class="block truncate font-medium">
+                        #{lane.issue} {lane.title}
+                      </span>
+                      <span class="block text-[.75rem] leading-4 text-muted-foreground">
+                        {WAITING[lane.waitingOn] ?? lane.waitingOn}
+                      </span>
+                    </button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+        </CollapsibleContent>
+      </Collapsible>
+    </nav>
+  );
+}
+
+// A feature on the canvas: its own node first (the board's card: glyph, repo badge, title,
+// age, what it waits on, its gate's PR, its cards as chips), then an arrow to each stage.
+// What the gate row offers for the document: Read, or why not. Read only opens the file in
+// its card; it never approves, comments or labels (F7.4). The PR link is always the card's.
+function GateRead(props: { lane: Lane }): JSX.Element {
+  const gate = () => props.lane.gate;
+  const read = createMemo(() => {
+    const g = gate();
+    return g ? readState(g) : null;
+  });
+  const key = () => gateKey(props.lane.repo, props.lane.issue, gate()?.stage ?? '');
+  const changed = () => changedSince(shownVersions()[key()], gate());
+  const noun = () => gate()?.stage ?? 'document';
+  const note = 'min-w-0 text-[.75rem] text-muted-foreground';
+  return (
+    <Show when={gate()}>
+      {(g) => (
+        <div class="factory-gate flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" data-read={read()?.kind}>
+          <Show when={read()?.kind === 'read' || read()?.kind === 'missing'}>
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              class="factory-read cursor-pointer"
+              disabled={read()?.kind !== 'read'}
+              onClick={(e: MouseEvent) => {
+                e.stopPropagation();
+                const r = read();
+                if (r?.kind === 'read') readDocument(key(), g().version, r);
+              }}
+            >
+              Read {noun()}
+            </Button>
+          </Show>
+          <Show when={read()?.kind === 'missing'}>
+            <span class={cn(note, 'factory-read-note')}>document not on this machine</span>
+          </Show>
+          <Show when={read()?.kind === 'behind'}>
+            <span class={cn(note, 'factory-read-note')}>worktree is behind the PR</span>
+          </Show>
+          <Show when={changed()}>
+            <span class={cn(note, 'factory-changed text-destructive')} role="status">
+              changed since the gate opened: re-read before approving
+            </span>
+          </Show>
+        </div>
+      )}
+    </Show>
+  );
+}
+
+function LaneView(props: { lane: Lane }): JSX.Element {
+  const lane = () => props.lane;
+  const first = () => lane().nodes[0]?.state ?? 'todo';
+  // The gate the feature stands at carries its PR.
+  const pr = (n: Lane['nodes'][number]) => (n.gate && n.state === 'current' ? lane().prNumber : null);
+  return (
+    <article
+      id={`factory-lane-${lane().issue}`}
+      class="factory-lane flex items-center"
+      data-issue={lane().issue}
+      data-stage={lane().stage}
+      data-waiting={lane().waitingOn}
+    >
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: a pointer shortcut; the keyboard opens the same cards through the stage buttons and card chips */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: a pointer shortcut; the keyboard opens the same cards through the stage buttons and card chips */}
+      <div
+        class={cn(
+          'factory-feature flex w-72 shrink-0 flex-col gap-1.5 rounded-lg bg-card px-3 py-2.5 text-card-foreground shadow-sm',
+          lane().openId && HOVER_NODE,
+        )}
+        onClick={() => {
+          const id = lane().openId;
+          if (id) open(id);
+        }}
+      >
+        <div class="card-head flex min-w-0 items-center gap-2 text-[.75rem] text-muted-foreground">
+          <ProjectBadge name={lane().repo} />
+          <span class="card-project min-w-0 flex-1 truncate">{lane().repo}</span>
+          <span class="card-status flex shrink-0 items-center gap-1.5">
+            <StatusGlyph status={lane().status} />
+            <span class="card-status-name">{STATUS_NAMES[lane().status]}</span>
+            <span class="card-since tabular-nums">{since(lane().updatedAt, now())}</span>
+          </span>
+        </div>
+        <h3 class="card-title line-clamp-2 wrap-anywhere font-medium" title={`#${lane().issue} ${lane().title}`}>
+          #{lane().issue} {lane().title}
+        </h3>
+        <span
+          class={cn('row-line2-text factory-waiting min-w-0 truncate text-[.75rem]', STATUS_TEXT)}
+          data-kind="status"
+          data-status={lane().status}
+        >
+          {WAITING[lane().waitingOn] ?? lane().waitingOn}
+        </span>
+        <GateRead lane={lane()} />
+        <Show when={lane().buildStage}>
+          <ul class="factory-counts flex flex-wrap gap-x-2 text-[.75rem] text-muted-foreground" aria-label="Slices">
+            <For each={SLICE_STATES}>
+              {(s) => (
+                <li data-state={s}>
+                  <span class="tabular-nums">{lane().counts[s]}</span> {SLICE_NAMES[s]}
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+        <div class="mt-auto flex min-w-0 items-end gap-2">
+          <Show when={lane().cards.length}>
+            <ul class="flex min-w-0 flex-1 flex-wrap gap-1" aria-label="Cards">
+              <For each={lane().cards}>
+                {(c) => (
+                  <li>
+                    <button
+                      type="button"
+                      class={cn(
+                        'factory-card rounded-sm bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-1.5 py-0.5 text-[.6875rem] text-muted-foreground hover:bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)] hover:text-foreground',
+                        FOCUS,
+                      )}
+                      data-status={c.status}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        open(c.id);
+                      }}
+                    >
+                      {c.name}
+                    </button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+          <Show when={lane().pr && lane().prNumber}>
+            {(n) => (
+              <a
+                class={cn(PR_MARK, 'ml-auto text-[.75rem] hover:underline')}
+                data-state="open"
+                href={lane().pr ?? undefined}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {icons.gitPullRequest()}#{n()}
+              </a>
+            )}
+          </Show>
+        </div>
+      </div>
+      <Edge class="factory-link" state={first()} />
+      <ol class="factory-stages flex items-center" aria-label="Stages">
+        <For each={lane().nodes}>
+          {(n, i) => (
+            <>
+              <Show when={i() > 0}>
+                <Edge as="li" class="factory-arrow" state={n.state} />
+              </Show>
+              <li>
+                <Show
+                  when={n.cardId}
+                  fallback={<NodeBody node={n} status={lane().status} repo={lane().repo} pr={pr(n)} class={NODE} />}
+                >
+                  {(id) => (
+                    <NodeBody
+                      node={n}
+                      status={lane().status}
+                      repo={lane().repo}
+                      pr={pr(n)}
+                      as="button"
+                      class={cn(NODE, 'text-left', HOVER_NODE, FOCUS)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        open(id());
+                      }}
+                    />
+                  )}
+                </Show>
+              </li>
+            </>
+          )}
+        </For>
+      </ol>
+      <Show when={lane().buildStage}>
+        {(stage) => (
+          <>
+            <Edge class="factory-link" state="current" />
+            <section class="factory-build flex flex-col gap-2" aria-label="Build" data-stage={stage()}>
+              <h4 class="factory-build-stage text-[.75rem] font-medium text-muted-foreground">{stage()}</h4>
+              <ul class="flex flex-col gap-2" aria-label="Slices fanned out">
+                <For each={lane().slices}>{(x) => <SliceNode slice={x} />}</For>
+              </ul>
+            </section>
+          </>
+        )}
+      </Show>
+    </article>
+  );
+}
+
+// Seconds to the loop's next poll, top right; past zero it says overdue and counts the
+// lateness up, so it is never negative and never a frozen number.
+const [tick, setTick] = syncSignal(Date.now());
+function Countdown(): JSX.Element {
+  const timer = setInterval(() => setTick(Date.now()), 1000);
+  onCleanup(() => clearInterval(timer));
+  const next = createMemo(() => {
+    const env = envelope();
+    // The daemon's clock, carried on by this page's own since the envelope arrived.
+    return nextPoll(env?.snapshot ?? null, (env?.now ?? 0) + Math.max(0, tick() - receivedAt()));
+  });
+  return (
+    <Show when={next()}>
+      {(n) => (
+        <p
+          id="factory-countdown"
+          class="ml-auto text-[.75rem] text-muted-foreground tabular-nums data-[state=overdue]:text-destructive"
+          data-state={n().kind}
+        >
+          {n().kind === 'counting' ? `Next poll in ${n().secs}s` : `Poll overdue ${n().secs}s`}
+        </p>
+      )}
+    </Show>
+  );
+}
+
+function PolledLine(): JSX.Element {
+  return (
+    <p id="factory-polled" class="text-xs text-muted-foreground" data-state={poll().kind}>
+      {(() => {
+        const p = poll();
+        if (p.kind === 'none') return 'No factory has run yet.';
+        const when = new Date(p.polledAt).toLocaleTimeString();
+        return p.kind === 'stale' ? `last polled ${when} (stale: the factory may have stopped)` : `last polled ${when}`;
+      })()}
+    </p>
+  );
+}
+
+export function FactoryView(): JSX.Element {
+  return (
+    <section
+      id="factory"
+      aria-label="Factory"
+      hidden={mode() !== 'factory' || !boardShown()}
+      class="flex min-h-0 min-w-0 flex-1 flex-col drawer-full:hidden drawer-expanded:hidden split:col-start-1 split:row-start-2"
+    >
+      <header class="flex items-baseline gap-3 px-4 py-2">
+        <h1 class="text-sm font-medium">Factory</h1>
+        <PolledLine />
+        <Countdown />
+      </header>
+      <div
+        id="factory-canvas"
+        class="mx-2 mb-2 flex min-h-0 flex-1 gap-3 overflow-auto rounded-lg bg-white p-3 dark:bg-black [background-attachment:local] [background-image:radial-gradient(color-mix(in_srgb,var(--foreground)_14%,transparent)_1px,transparent_1px)] [background-size:18px_18px]"
+      >
+        <Rail />
+        <div id="factory-lanes" class="flex min-w-max flex-1 flex-col gap-6 py-1">
+          <Show
+            when={lanes().length}
+            fallback={<p class="text-sm text-muted-foreground">No feature issues are open.</p>}
+          >
+            <For each={lanes()}>{(lane) => <LaneView lane={lane} />}</For>
+          </Show>
+        </div>
+      </div>
+    </section>
+  );
+}

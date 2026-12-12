@@ -522,7 +522,9 @@ const boardSockets = new Set<FakeSocket>();
 function hook(sh: Shell, status: string, note: string): void {
   sh.info = { ...sh.info, status, status_at: now(), note };
   for (const ws of boardSockets)
-    ws.deliver(JSON.stringify({ id: sh.info.id, status, status_at: sh.info.status_at, note, source: 'hook' }));
+    ws.deliver(
+      JSON.stringify({ id: sh.info.id, status, status_at: sh.info.status_at, note, source: 'hook', scope: 'manual' }),
+    );
 }
 
 // ---- HTTP ------------------------------------------------------------------
@@ -727,6 +729,8 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
   }
 
   // The remote page's demo: sharing is on, with two paired devices.
+  // No factory runs in the demo: the Factory view says so.
+  if (path === '/api/factory') return json({ now: now() * 1000, snapshot: null });
   if (path === '/api/remote') {
     if (method === 'PUT') {
       const on = !!(body as { enabled?: boolean } | undefined)?.enabled;
@@ -750,7 +754,7 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
   if (path.startsWith('/api/sessions')) {
     const [id, action, sub] = path.slice('/api/sessions/'.length).split('/');
     const b = (body ?? {}) as Record<string, unknown>;
-    if (!id && method === 'GET') return json(shells.map((s) => s.info));
+    if (!id && method === 'GET') return json(q.get('scope') === 'factory' ? [] : shells.map((s) => s.info));
     if (!id && method === 'POST') {
       // A side terminal: a shell in its card's folder, named the lowest free Terminal N.
       const card =

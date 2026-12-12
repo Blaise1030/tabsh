@@ -13,6 +13,7 @@ import { DAEMON, MIXED_BLOCKED } from './daemon/config.ts';
 import { keepsTokenInAddress, localAppUrl } from './daemon/parse.ts';
 import { adoptToken, getToken } from './daemon/token.ts';
 import { initExplorer } from './explorer/explorer.ts';
+import { initFactory } from './factory/state.ts';
 import { initFilePane, loadedPane } from './files/open.tsx';
 import { startRouter } from './nav/router.ts';
 import { initPalette } from './palette/init.ts';
@@ -172,6 +173,7 @@ createRoot(() => {
     // has); the next window focus syncs again.
     await sync().catch(console.error);
     initBoardEvents();
+    initFactory();
     if (!store.sessions.length) await newSession().catch(console.error);
     const tab = (store.sessions.find((s) => s.id === activeId) ?? store.sessions[0])?.id ?? null;
     await startRouter({

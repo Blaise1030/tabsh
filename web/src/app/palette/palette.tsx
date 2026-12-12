@@ -9,6 +9,7 @@ import { activeViewId, applyView, boardViews } from '../board/filter-menu.tsx';
 import { setBoardLayout, toggleBoard } from '../board/view.tsx';
 import { focusAgentSurface } from '../chat/deliver.ts';
 import { daemonFetch } from '../daemon/client.ts';
+import { closeFactory, openFactory } from '../factory/state.ts';
 import {
   Command,
   CommandEmpty,
@@ -32,7 +33,7 @@ import {
   revokeRemoteDevice,
   toggleSharing,
 } from '../remote/share.ts';
-import { isChatCard, store } from '../sessions/store.ts';
+import { isChatCard, mode, store } from '../sessions/store.ts';
 import { renameSession } from '../sessions/tabs.ts';
 import { comboFromEvent, comboProblem, type KeyId } from '../settings/keys.ts';
 import type { Settings } from '../settings/schema.ts';
@@ -95,6 +96,8 @@ function palettePages(): ReturnType<typeof pages> {
     performance: performanceView,
     toggleExplorer,
     toggleBoard: () => toggleBoard(),
+    toggleFactory: () => (mode() === 'factory' ? closeFactory() : openFactory()),
+    factoryOpen: mode() === 'factory',
     setBoardLayout,
     views: boardViews(),
     activeView: activeViewId(),

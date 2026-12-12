@@ -3,6 +3,7 @@ mod board;
 mod chat;
 mod cli;
 mod error;
+mod factory;
 mod files;
 mod git;
 mod perf;
@@ -109,6 +110,7 @@ async fn daemon() {
         port: port_number,
         host: fixed_host(&host),
         merge_cleanup_at: Default::default(),
+        factory: Default::default(),
     };
     state
         .chats

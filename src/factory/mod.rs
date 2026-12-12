@@ -1,0 +1,92 @@
+//! The factory: a local AI-SDLC loop (`tabsh factory`) that runs each stage
+//! of a feature as a card. This is the daemon's side: what a factory card is
+//! (its keys) and which cards a page may see (its scope). The loop itself is
+//! `cli/factory.rs`; its pure rules are in `rules.rs`.
+
+pub(crate) mod poll;
+pub(crate) mod rules;
+pub(crate) mod snapshot;
+
+/// The stages a factory card can serve, in order.
+pub(crate) const STAGES: [&str; 5] = ["spec", "plan", "track", "build", "verify"];
+
+/// Whether `repo` is `owner/name`, as GitHub spells it.
+pub(crate) fn valid_repo(repo: &str) -> bool {
+    let part = |p: &str| {
+        !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    };
+    let dots = |p: &str| p == "." || p == "..";
+    repo.split_once('/')
+        .is_some_and(|(owner, name)| part(owner) && part(name) && !dots(owner) && !dots(name))
+}
+
+/// Checks a card's factory keys: a stage or issue needs a repo, the repo must
+/// be `owner/name`, the stage one of [`STAGES`], the issue positive.
+pub(crate) fn check_keys(
+    repo: Option<&str>,
+    issue: Option<i64>,
+    stage: Option<&str>,
+) -> Result<(), &'static str> {
+    match repo {
+        None if issue.is_some() || stage.is_some() => {
+            return Err("factory_issue and factory_stage need factory_repo");
+        }
+        Some(r) if !valid_repo(r) => return Err("factory_repo must be owner/name"),
+        _ => {}
+    }
+    if issue.is_some_and(|n| n < 1) {
+        return Err("factory_issue must be positive");
+    }
+    if stage.is_some_and(|s| !STAGES.contains(&s)) {
+        return Err("unknown factory_stage");
+    }
+    Ok(())
+}
+
+/// Which cards a list or an event stream is about. Manual mode is the
+/// board; factory mode is the Factory view. A visibility filter, not a
+/// security boundary: any token holder may ask for any scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scope {
+    Manual,
+    Factory,
+    All,
+}
+
+impl Scope {
+    pub(crate) fn parse(s: Option<&str>) -> Option<Scope> {
+        match s {
+            None | Some("manual") => Some(Scope::Manual),
+            Some("factory") => Some(Scope::Factory),
+            Some("all") => Some(Scope::All),
+            Some(_) => None,
+        }
+    }
+
+    /// A `WHERE` clause (with a leading `AND`-able condition) on `sessions`.
+    pub(crate) fn sql(self) -> &'static str {
+        match self {
+            Scope::Manual => "factory_repo IS NULL",
+            Scope::Factory => "factory_repo IS NOT NULL",
+            Scope::All => "1",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repo_names_are_owner_slash_name() {
+        assert!(valid_repo("Blaise1030/tabsh"));
+        assert!(valid_repo("a.b/c_d-e"));
+        for bad in [
+            "", "tabsh", "a/b/c", "a b/c", "/c", "a/", "a/b;rm", "x/y\n", "../..", "./x", "x/..",
+        ] {
+            assert!(!valid_repo(bad), "{bad:?}");
+        }
+    }
+}

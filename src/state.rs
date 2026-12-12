@@ -45,6 +45,8 @@ pub(crate) struct AppState {
     /// Per-card last merge-cleanup check time. Process restart clears it so
     /// the startup check retries worktrees kept earlier (F4.3).
     pub(crate) merge_cleanup_at: Arc<Mutex<HashMap<String, std::time::Instant>>>,
+    /// The factory loop's latest snapshot, for the Factory view (`factory::snapshot`).
+    pub(crate) factory: Arc<Mutex<Option<crate::factory::snapshot::Snapshot>>>,
 }
 
 /// Builds the app router with all routes and the guard middleware applied.
@@ -60,6 +62,7 @@ pub(crate) fn router(state: AppState) -> Router {
         .merge(upload::routes())
         .merge(git::routes())
         .merge(remote::routes())
+        .merge(crate::factory::snapshot::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             web::guard::guard,
@@ -133,6 +136,8 @@ mod tests {
             (Method::DELETE, "/api/sessions/x/prs?url=a"),
             (Method::POST, "/api/sessions/x/prs/merge?url=a"),
             (Method::GET, "/api/sessions/x/changes"),
+            (Method::GET, "/api/factory"),
+            (Method::PUT, "/api/factory/snapshot"),
             (Method::GET, "/api/remote"),
             (Method::PUT, "/api/remote"),
             (Method::POST, "/api/remote/devices"),
