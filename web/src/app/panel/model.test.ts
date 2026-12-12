@@ -5,6 +5,7 @@ import {
   allOpen,
   BACK_LABEL,
   BRANCH_LIST,
+  canMerge,
   changeFile,
   changeNote,
   createRegistry,
@@ -23,6 +24,8 @@ import {
   isWorktree,
   itemKey,
   menuEntries,
+  mergeLabel,
+  mergePath,
   NO_PRS_HINT,
   openLabel,
   panelItems,
@@ -582,4 +585,15 @@ test('the list is all open only when every file is; the button then collapses, e
   assert.equal(allOpen([]), false);
   assert.equal(toggleAllLabel(true), 'Collapse all files');
   assert.equal(toggleAllLabel(false), 'Expand all files');
+});
+
+test('#446: only an open PR can be merged, and the button and path are named for it', () => {
+  assert.equal(canMerge({ state: 'open' }), true);
+  assert.equal(canMerge({ state: 'merged' }), false);
+  assert.equal(canMerge({ state: 'closed' }), false);
+  assert.equal(mergeLabel({ number: 7 }), 'Merge pull request #7');
+  assert.equal(
+    mergePath('c1', 'https://github.com/o/r/pull/7'),
+    '/c1/prs/merge?url=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F7',
+  );
 });

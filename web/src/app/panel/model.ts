@@ -43,6 +43,8 @@ export const openLabel = (pr: { number: number }): string => `Open pull request 
 // The daemon path (under /api/sessions) that detaches `url` from card `id`.
 export const detachPath = (id: string, url: string): string => `/${id}/prs?url=${encodeURIComponent(url)}`;
 
+// Only an open PR can be merged: merged and closed rows show no Merge button.
+export const canMerge = (pr: { state: string }): boolean => pr.state === 'open';
 export const mergeLabel = (pr: { number: number }): string => `Merge pull request #${pr.number}`;
 
 // The daemon path (under /api/sessions) that merges the PR card `id` holds at `url`.

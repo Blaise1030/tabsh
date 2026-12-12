@@ -728,10 +728,10 @@ async fn merge_pr(
         }
         ops::pr_merge(&gh, &url).map_err(|e| api_err(StatusCode::BAD_REQUEST, e.0))?;
         // The merge went through even if the view fails; the poll catches up then.
-        if let Ok(view) = ops::pr_view_url(&gh, &url) {
-            if view.url == url {
-                refresh_pr(&st, &card, &view, &held);
-            }
+        if let Ok(view) = ops::pr_view_url(&gh, &url)
+            && view.url == url
+        {
+            refresh_pr(&st, &card, &view, &held);
         }
         let db = st.db.lock().unwrap();
         store::info(&db, &card)

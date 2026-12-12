@@ -32,6 +32,7 @@ import {
   BRANCH_LIST,
   type ChangedFile,
   type Changes,
+  canMerge,
   changeFile,
   changeNote,
   detachLabel,
@@ -566,7 +567,7 @@ function PrActions(props: { session: Session; pr: CardPr }): JSX.Element {
       >
         {icons.github()}
       </a>
-      <Show when={props.pr.state === 'open'}>
+      <Show when={canMerge(props.pr)}>
         <Button
           variant="outline"
           size="xs"
