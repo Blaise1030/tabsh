@@ -543,7 +543,7 @@ test("an open PR's Merge button merges it, shows gh's refusal, and is gone once 
     // gh refuses: its message shows and the PR stays open, Merge still there.
     writeFileSync(path.join(ghDir, 'refuse'), '');
     await merge.click();
-    await expect(body.getByRole('alert')).toContainText('Pull request is not mergeable');
+    await expect(body.locator('.pr-detach-error')).toContainText('Pull request is not mergeable');
     await expect(merge).toBeVisible();
     await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'open');
 
@@ -552,7 +552,7 @@ test("an open PR's Merge button merges it, shows gh's refusal, and is gone once 
     await merge.click();
     await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'merged');
     await expect(merge).toHaveCount(0);
-    await expect(body.getByRole('alert')).toHaveCount(0);
+    await expect(body.locator('.pr-detach-error')).toHaveCount(0);
     expect(readFileSync(path.join(ghDir, 'gh.log'), 'utf8')).toContain(`pr\nmerge\n--merge\n--\n${PR_URL}`);
   } finally {
     await daemon.cleanup();
