@@ -101,7 +101,11 @@ fn poll_issue(
         }
         facts.pr_head = Some(gh.pr_head(&pr)?);
         if rules::wants_approval_check(&facts.roles) {
-            facts.pr_branch = Some(gh.pr_branch(&pr)?);
+            let branch = gh.pr_branch(&pr)?;
+            if !crate::git::ops::valid_branch(&branch) {
+                return Err(format!("odd branch name {branch} on {pr}"));
+            }
+            facts.pr_branch = Some(branch);
         }
     }
     if rules::wants_pr_head(&facts.roles, &facts.cards) || rules::wants_approval_check(&facts.roles)

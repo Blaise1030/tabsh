@@ -203,10 +203,10 @@ fn gate_sha<'a>(markers: &'a [String], stage: &str) -> Option<&'a str> {
         .find_map(|m| m.strip_prefix(prefix.as_str()))
 }
 
-/// The comment that opens a gate on `sha`, unless one for that head exists.
+/// The comment that opens a gate on `sha`, unless the latest marker already names that head.
 fn gate_comment(stage: &str, pr: &str, sha: &str, markers: &[String]) -> Option<Action> {
     let marker = awaiting_marker(stage, sha);
-    (!markers.contains(&marker)).then(|| Action::Comment {
+    (gate_sha(markers, stage) != Some(sha)).then(|| Action::Comment {
         body: format!(
             "The {stage} is ready for review: {pr}\n\nAdd the label `{}` to approve it. \
              Changing the PR after this comment voids the approval.",
@@ -667,6 +667,20 @@ mod tests {
         assert!(
             matches!(&got[1], Action::Comment { marker, body }
             if marker == "awaiting sha=def456" && body.contains(PR)),
+            "{got:?}"
+        );
+    }
+
+    // A head that returns to an earlier marked sha still needs a marker as the
+    // latest, or the writer's approval is refused for ever.
+    #[test]
+    fn f3_5_a_head_that_returns_to_an_older_marked_sha_gets_a_fresh_marker() {
+        let mut f = gated(true, "abc123");
+        f.markers = vec!["awaiting sha=abc123".into(), "awaiting sha=def456".into()];
+        let got = decide(7, &f);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(
+            matches!(&got[1], Action::Comment { marker, .. } if marker == "awaiting sha=abc123"),
             "{got:?}"
         );
     }
