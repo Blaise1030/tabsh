@@ -37,6 +37,9 @@ export interface Node {
   state: 'done' | 'current' | 'todo';
   /** The card this stage opens, if it has one. */
   cardId: string | null;
+  /** That card's name, and when it entered its status (unix seconds). */
+  cardName: string | null;
+  cardAt: number | null;
 }
 export interface Lane {
   issue: number;
@@ -78,6 +81,8 @@ const nodesFor = (stage: string): Node[] => {
     // Past the plan gate (not shown) every shown node is done.
     state: at < 0 || i < at ? 'done' : i === at ? 'current' : 'todo',
     cardId: null,
+    cardName: null,
+    cardAt: null,
   }));
 };
 
@@ -93,7 +98,8 @@ export const buildLanes = (s: Snapshot, cards: CardRef[]): Lane[] =>
     const mine = cards.filter((c) => issues.has(c.issue));
     const nodes = nodesFor(f.stage).map((n) => {
       const want = cardStage(n.stage);
-      return { ...n, cardId: want ? (newest(mine.filter((c) => c.stage === want))?.id ?? null) : null };
+      const c = want ? newest(mine.filter((x) => x.stage === want)) : undefined;
+      return { ...n, cardId: c?.id ?? null, cardName: c?.name ?? null, cardAt: c?.statusAt ?? null };
     });
     return {
       issue: f.issue,

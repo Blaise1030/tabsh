@@ -203,6 +203,17 @@ test('click-through: a stage card opens the newest card of its stage; a gate ope
       ['plan_gate', 'plan'],
     ],
   );
+  // A stage card names its card and says when it entered its status; a stage with none has neither.
+  assert.deepEqual(
+    lane.nodes.map((n) => [n.cardName, n.cardAt]),
+    [
+      [null, null],
+      ['new-spec', 2],
+      ['new-spec', 2],
+      ['plan', 3],
+      ['plan', 3],
+    ],
+  );
   // The feature card opens its current stage's card; with none there, the newest card it has.
   assert.equal(lane.openId, 'plan');
   const [gate] = buildLanes(snap([feature({ stage: 'spec_gate' })]), [{ ...card('s', 7), stage: 'spec' }]);

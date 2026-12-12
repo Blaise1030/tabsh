@@ -176,10 +176,12 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
     await expect(lane(page).locator(`.factory-node ${label}`)).toHaveText(['request', 'spec', 'spec gate', 'plan', 'plan gate']);
     await expect(lane(page)).toHaveAttribute('data-waiting', 'you');
     // F6.1: the lane is drawn as a board card: status glyph, repo badge, title, time, a status line.
-    await expect(lane(page).locator('.row-line1 .status-glyph[data-status="needs_input"]')).toBeVisible();
+    await expect(lane(page).locator('.factory-feature .card-head .status-glyph[data-status="needs_input"]')).toBeVisible();
     await expect(lane(page).locator('.factory-feature .card-project-badge')).toHaveText('AA');
-    await expect(lane(page).locator('.card-title')).toHaveText(`#7 ${TITLE}`);
-    await expect(lane(page).locator('.row-since')).toHaveText(/^(now|\d+[mhd])$/);
+    await expect(lane(page).locator('.factory-feature .card-title')).toHaveText(`#7 ${TITLE}`);
+    await expect(lane(page).locator('.factory-feature .card-since')).toHaveText(/^(now|\d+[mhd])$/);
+    await expect(lane(page).locator('.factory-feature .card-project')).toHaveText('acme/app');
+    await expect(lane(page).locator('.factory-feature .card-status-name')).toHaveText('Needs input');
     await expect(lane(page).locator('.row-line2-text')).toHaveText('Waits on you');
     await expect(lane(page).locator('.row-line2-text')).toHaveAttribute('data-status', 'needs_input');
     // The stages stay, as one compact line, the current one readable (bold, not just a colour).
@@ -189,9 +191,20 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
     // Each stage is a card of its own (glyph, name, state, a tone behind it), joined to the next by an arrow.
     const nodes = stages.locator('.factory-node');
     await expect(nodes.locator('.status-glyph')).toHaveCount(5);
-    await expect(nodes.nth(0)).toContainText('Done');
-    await expect(nodes.nth(2)).toContainText('Current');
-    await expect(nodes.nth(4)).toContainText('To come');
+    // A stage reads as a board card: repo badge and name, glyph and status name, then its title; the time and card only when it has one.
+    await expect(nodes.locator('.card-head .card-project-badge')).toHaveCount(5);
+    await expect(nodes.locator('.card-project')).toHaveText(Array(5).fill('acme/app'));
+    await expect(nodes.locator('.card-status-name')).toHaveText(['Completed', 'Completed', 'Needs input', 'Backlog', 'Backlog']);
+    await expect(nodes.nth(0).locator('.card-since')).toHaveCount(0);
+    await expect(nodes.nth(1).locator('.card-since')).toHaveText(/^(now|\d+[mhd])$/);
+    await expect(nodes.nth(1)).toContainText('acme/app#7 spec');
+    // A minimum size, so every node is as roomy as a board card; the canvas pans instead of squeezing them.
+    for (let i = 0; i < 5; i++) {
+      const b = (await nodes.nth(i).boundingBox())!;
+      expect(b.width, `node ${i} width`).toBeGreaterThanOrEqual(220);
+      expect(b.height, `node ${i} height`).toBeGreaterThanOrEqual(100);
+    }
+    expect(((await lane(page).locator('.factory-feature').boundingBox())!).width).toBeGreaterThanOrEqual(280);
     await expect(nodes.nth(0)).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const arrows = stages.locator('.factory-arrow');
     await expect(arrows).toHaveCount(4);
@@ -229,6 +242,17 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
     const rows = page.locator('#factory-rail .factory-rail-row');
     await expect(rows).toHaveText([/#7 Add dark mode\s*Waits on you/, /#3 Older and idle\s*Waits on a card/]);
     expect(((await page.locator('#factory-rail').boundingBox())?.x ?? 1) < ((await page.locator('#factory-lanes').boundingBox())?.x ?? 0)).toBe(true);
+    // The rail is a foldable panel on a tone of its own (not the nodes'): its heading folds the list away and back.
+    const fold = page.getByRole('button', { name: 'Needs you first' });
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    const tone = (sel: string) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(await tone('#factory-rail')).not.toBe(await tone('#factory .factory-node'));
+    await fold.click();
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect(rows.first()).toBeHidden();
+    await expect(page.locator('#factory-rail')).toBeVisible();
+    await fold.click();
+    await expect(rows.first()).toBeVisible();
     // F10.2: only factory cards: the spec card is here, the manual card is not.
     await expect(lane(page).locator('.factory-card')).toHaveText(['acme/app#7 spec']);
     await expect(page.locator('#factory')).not.toContainText('Manual one');
@@ -250,8 +274,8 @@ test('Factory shows each feature up to its gate, what waits on me, and nothing l
     await expect(lane(page).locator('button.factory-node .factory-node-label')).toHaveText(['spec', 'spec gate']);
     for (const open of [
       lane(page).locator('button.factory-node').nth(1),
-      lane(page).locator('.card-title'),
-      lane(page).locator('.row-since'),
+      lane(page).locator('.factory-feature .card-title'),
+      lane(page).locator('.factory-feature .card-since'),
     ]) {
       await open.click();
       await expect(page.locator('#frame')).toBeVisible();
@@ -348,12 +372,6 @@ test('Factory counts down to the next poll, reads overdue (not negative, not fro
     await page.keyboard.press('Enter');
     await expect(page.locator('#factory')).toBeVisible();
 
-    // At the developer's window width, the whole flow of a feature is on screen: no panning to see its last stage.
-    await page.setViewportSize({ width: 1042, height: 428 });
-    const canvasBox = (await page.locator('#factory-canvas').boundingBox())!;
-    const lastNode = (await page.locator('#factory .factory-lane[data-issue="7"] .factory-node').last().boundingBox())!;
-    expect(lastNode.x + lastNode.width).toBeLessThanOrEqual(canvasBox.x + canvasBox.width);
-
     const countdown = page.locator('#factory-countdown');
     await expect(countdown).toHaveAttribute('data-state', 'counting');
     const secs = async () => Number((await countdown.innerText()).match(/\d+/)?.[0]);
@@ -370,9 +388,11 @@ test('Factory counts down to the next poll, reads overdue (not negative, not fro
     await expect.poll(secs, { timeout: 10_000 }).toBeLessThan(first);
 
     // The gate's PR is the chip at the bottom right, linking to it.
-    const chip = page.locator('#factory .factory-lane[data-issue="7"] .row-pr-mark');
+    const chip = page.locator('#factory .factory-lane[data-issue="7"] .factory-feature .row-pr-mark');
     await expect(chip).toHaveText('#123');
     await expect(chip).toHaveAttribute('href', 'https://github.com/acme/app/pull/123');
+    // The gate the feature stands at carries it too, at the bottom right of its card.
+    await expect(page.locator('#factory .factory-lane[data-issue="7"] .factory-node[data-state="current"] .row-pr-mark')).toHaveText('#123');
 
     // Past zero with no new poll: overdue, counting up, never negative.
     polledAt = Date.now() - 70_000;

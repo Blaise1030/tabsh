@@ -3,8 +3,11 @@
 // only (the page is in factory mode while it is open) and writes nothing.
 import type { JSX } from '@solidjs/web';
 import { createMemo, For, onCleanup, Show } from 'solid-js';
+import { STATUS_NAMES } from '../board/glyph.ts';
 import { since } from '../board/model.ts';
 import { shown as boardShown, now, PR_MARK, ProjectBadge, STATUS_TEXT, StatusGlyph } from '../board/view.tsx';
+import { Button } from '../kit/button.tsx';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../kit/collapsible.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { cn } from '../kit/utils.ts';
 import { go } from '../nav/router.ts';
@@ -53,8 +56,7 @@ const FOCUS =
 // A stage of a feature, as a node on the canvas: it lifts off the ground with the board
 // card's surface and a soft shadow; the current one takes the board's current-card ring.
 const NODE =
-  'factory-node flex w-[6.25rem] shrink-0 flex-col rounded-lg bg-card px-2 py-1.5 text-[.8125rem] text-card-foreground shadow-sm data-[state=current]:inset-ring-1 data-[state=current]:inset-ring-ring data-[state=todo]:text-muted-foreground';
-const NODE_STATE = { done: 'Done', current: 'Current', todo: 'To come' } as const;
+  'factory-node flex min-h-28 w-56 shrink-0 flex-col gap-1.5 rounded-lg bg-card px-3 py-2.5 text-card-foreground shadow-sm data-[state=current]:inset-ring-1 data-[state=current]:inset-ring-ring data-[state=todo]:text-muted-foreground';
 const NODE_GLYPH = { done: 'completed', todo: 'backlog' } as const;
 
 const HOVER_NODE = 'cursor-pointer hover:bg-accent';
@@ -69,7 +71,7 @@ function Edge(props: { state: 'done' | 'current' | 'todo'; class?: string; as?: 
     </>
   );
   const cls = cn(
-    'flex w-4 shrink-0 items-center text-muted-foreground data-[state=todo]:text-muted-foreground/40 [&_svg]:-ml-1.5 [&_svg]:size-3.5',
+    'flex w-8 shrink-0 items-center self-center text-muted-foreground data-[state=todo]:text-muted-foreground/40 [&_svg]:-ml-2 [&_svg]:size-3.5',
     props.class,
   );
   return props.as === 'li' ? (
@@ -84,24 +86,49 @@ function Edge(props: { state: 'done' | 'current' | 'todo'; class?: string; as?: 
 }
 const open = (id: string) => go({ tab: id, drawer: true });
 
-// A stage card's face. With a card behind it, it is a button that opens that card.
+// A stage's face, laid out as the board's card: repo badge and name, glyph, status name and
+// time on the head; the stage as the title; its card's name; the gate's PR at the bottom right.
+// With a card behind it, it is a button that opens that card.
 function NodeBody(props: {
   node: Lane['nodes'][number];
   status: Lane['status'];
+  repo: string;
+  pr: number | null;
   class: string;
   as?: 'button';
   onClick?: (e: MouseEvent) => void;
 }): JSX.Element {
   const n = props.node;
+  const status = n.state === 'current' ? props.status : NODE_GLYPH[n.state];
   const body = (
     <>
-      <span class="flex items-center gap-1.5 leading-5">
-        <StatusGlyph status={n.state === 'current' ? props.status : NODE_GLYPH[n.state]} />
-        <span class="factory-node-label font-medium data-[state=todo]:font-normal" data-state={n.state}>
-          {n.label}
+      <div class="card-head flex min-w-0 items-center gap-2 text-[.75rem] text-muted-foreground">
+        <ProjectBadge name={props.repo} />
+        <span class="card-project min-w-0 flex-1 truncate">{props.repo}</span>
+        <span class="card-status flex shrink-0 items-center gap-1.5">
+          <StatusGlyph status={status} />
+          <span class="card-status-name">{STATUS_NAMES[status]}</span>
+          <Show when={n.cardAt}>{(t) => <span class="card-since tabular-nums">{since(t(), now())}</span>}</Show>
         </span>
+      </div>
+      <span
+        class="factory-node-label card-title line-clamp-2 wrap-anywhere data-[state=current]:font-medium"
+        data-state={n.state}
+      >
+        {n.label}
       </span>
-      <span class="pl-[1.375rem] text-[.75rem] leading-4 text-muted-foreground">{NODE_STATE[n.state]}</span>
+      <Show when={n.cardName}>
+        {(name) => <span class="card-meta min-w-0 truncate text-[.75rem] text-muted-foreground">{name()}</span>}
+      </Show>
+      <Show when={props.pr}>
+        {(num) => (
+          <span class="mt-auto flex justify-end text-[.75rem]">
+            <span class={PR_MARK} data-state="open">
+              {icons.gitPullRequest()}#{num()}
+            </span>
+          </span>
+        )}
+      </Show>
     </>
   );
   return props.as === 'button' ? (
@@ -121,43 +148,64 @@ function NodeBody(props: {
   );
 }
 
+// "Needs you first": a panel floating on the canvas, on its own tone, that folds to its
+// heading (the kit's Collapsible, as the board's groups do).
 function Rail(): JSX.Element {
   const ordered = createMemo(() => railOrder(lanes()));
   return (
     <nav
       id="factory-rail"
       aria-label="Needs you first"
-      class="sticky top-0 left-0 z-10 max-h-full w-44 shrink-0 self-start overflow-y-auto rounded-lg bg-card p-2 text-card-foreground shadow-md"
+      class="sticky top-0 left-0 z-10 max-h-full w-56 shrink-0 self-start overflow-y-auto rounded-lg bg-secondary p-1 text-secondary-foreground shadow-md"
     >
-      <h2 class="mb-1 px-2 text-[.75rem] font-medium text-muted-foreground">Needs you first</h2>
-      <Show when={ordered().length} fallback={<p class="px-2 text-[.75rem] text-muted-foreground">Nothing here.</p>}>
-        <ul class="flex flex-col gap-0.5">
-          <For each={ordered()}>
-            {(lane) => (
-              <li>
-                <button
-                  type="button"
-                  class={cn(
-                    'factory-rail-row w-full rounded-md px-2 py-1 text-left text-[.8125rem] leading-5',
-                    HOVER,
-                    FOCUS,
-                  )}
-                  data-issue={lane.issue}
-                  data-waiting={lane.waitingOn}
-                  onClick={() => document.getElementById(`factory-lane-${lane.issue}`)?.scrollIntoView()}
-                >
-                  <span class="block truncate font-medium">
-                    #{lane.issue} {lane.title}
-                  </span>
-                  <span class="block text-[.75rem] leading-4 text-muted-foreground">
-                    {WAITING[lane.waitingOn] ?? lane.waitingOn}
-                  </span>
-                </button>
-              </li>
-            )}
-          </For>
-        </ul>
-      </Show>
+      <Collapsible defaultOpen>
+        <CollapsibleTrigger
+          render={(trigger) => (
+            <Button
+              {...trigger}
+              variant="ghost"
+              class="h-auto w-full cursor-pointer justify-start gap-2 rounded-md px-2 py-1 text-[.75rem] font-medium text-muted-foreground hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] aria-expanded:bg-transparent [&>svg:first-child]:size-3.5 [&>svg:first-child]:transition-transform aria-[expanded=false]:[&>svg:first-child]:-rotate-90"
+            >
+              {icons.chevronDown()}
+              <span class="flex-1 text-left">Needs you first</span>
+              <span class="tabular-nums">{ordered().length}</span>
+            </Button>
+          )}
+        />
+        <CollapsibleContent>
+          <Show
+            when={ordered().length}
+            fallback={<p class="px-2 py-1 text-[.75rem] text-muted-foreground">Nothing here.</p>}
+          >
+            <ul class="flex flex-col gap-0.5 pt-0.5">
+              <For each={ordered()}>
+                {(lane) => (
+                  <li>
+                    <button
+                      type="button"
+                      class={cn(
+                        'factory-rail-row w-full rounded-md px-2 py-1 text-left text-[.8125rem] leading-5',
+                        HOVER,
+                        FOCUS,
+                      )}
+                      data-issue={lane.issue}
+                      data-waiting={lane.waitingOn}
+                      onClick={() => document.getElementById(`factory-lane-${lane.issue}`)?.scrollIntoView()}
+                    >
+                      <span class="block truncate font-medium">
+                        #{lane.issue} {lane.title}
+                      </span>
+                      <span class="block text-[.75rem] leading-4 text-muted-foreground">
+                        {WAITING[lane.waitingOn] ?? lane.waitingOn}
+                      </span>
+                    </button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+        </CollapsibleContent>
+      </Collapsible>
     </nav>
   );
 }
@@ -167,10 +215,12 @@ function Rail(): JSX.Element {
 function LaneView(props: { lane: Lane }): JSX.Element {
   const lane = () => props.lane;
   const first = () => lane().nodes[0]?.state ?? 'todo';
+  // The gate the feature stands at carries its PR.
+  const pr = (n: Lane['nodes'][number]) => (n.gate && n.state === 'current' ? lane().prNumber : null);
   return (
     <article
       id={`factory-lane-${lane().issue}`}
-      class="factory-lane flex items-center text-[.8125rem]"
+      class="factory-lane flex items-stretch"
       data-issue={lane().issue}
       data-stage={lane().stage}
       data-waiting={lane().waitingOn}
@@ -179,7 +229,7 @@ function LaneView(props: { lane: Lane }): JSX.Element {
       {/* biome-ignore lint/a11y/noStaticElementInteractions: a pointer shortcut; the keyboard opens the same cards through the stage buttons and card chips */}
       <div
         class={cn(
-          'factory-feature flex w-52 shrink-0 flex-col rounded-lg bg-card p-2.5 text-card-foreground shadow-sm',
+          'factory-feature flex min-h-28 w-72 shrink-0 flex-col gap-1.5 rounded-lg bg-card px-3 py-2.5 text-card-foreground shadow-sm',
           lane().openId && HOVER_NODE,
         )}
         onClick={() => {
@@ -187,28 +237,54 @@ function LaneView(props: { lane: Lane }): JSX.Element {
           if (id) open(id);
         }}
       >
-        <div class="row-line1 flex min-w-0 items-center gap-2 leading-5">
-          <StatusGlyph status={lane().status} />
+        <div class="card-head flex min-w-0 items-center gap-2 text-[.75rem] text-muted-foreground">
           <ProjectBadge name={lane().repo} />
-          <h3 class="card-title min-w-0 flex-1 truncate font-medium" title={`#${lane().issue} ${lane().title}`}>
-            #{lane().issue} {lane().title}
-          </h3>
-          <span class="row-since flex-none text-[.75rem] text-muted-foreground tabular-nums">
-            {since(lane().updatedAt, now())}
+          <span class="card-project min-w-0 flex-1 truncate">{lane().repo}</span>
+          <span class="card-status flex shrink-0 items-center gap-1.5">
+            <StatusGlyph status={lane().status} />
+            <span class="card-status-name">{STATUS_NAMES[lane().status]}</span>
+            <span class="card-since tabular-nums">{since(lane().updatedAt, now())}</span>
           </span>
         </div>
-        <div class="flex min-w-0 items-center gap-2 pl-[1.375rem] text-[.75rem] leading-4">
-          <span
-            class={cn('row-line2-text factory-waiting min-w-0 flex-1 truncate', STATUS_TEXT)}
-            data-kind="status"
-            data-status={lane().status}
-          >
-            {WAITING[lane().waitingOn] ?? lane().waitingOn}
-          </span>
+        <h3 class="card-title line-clamp-2 wrap-anywhere font-medium" title={`#${lane().issue} ${lane().title}`}>
+          #{lane().issue} {lane().title}
+        </h3>
+        <span
+          class={cn('row-line2-text factory-waiting min-w-0 truncate text-[.75rem]', STATUS_TEXT)}
+          data-kind="status"
+          data-status={lane().status}
+        >
+          {WAITING[lane().waitingOn] ?? lane().waitingOn}
+        </span>
+        <div class="mt-auto flex min-w-0 items-end gap-2">
+          <Show when={lane().cards.length}>
+            <ul class="flex min-w-0 flex-1 flex-wrap gap-1" aria-label="Cards">
+              <For each={lane().cards}>
+                {(c) => (
+                  <li>
+                    <button
+                      type="button"
+                      class={cn(
+                        'factory-card rounded-sm bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-1.5 py-0.5 text-[.6875rem] text-muted-foreground hover:bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)] hover:text-foreground',
+                        FOCUS,
+                      )}
+                      data-status={c.status}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        open(c.id);
+                      }}
+                    >
+                      {c.name}
+                    </button>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
           <Show when={lane().pr && lane().prNumber}>
             {(n) => (
               <a
-                class={cn(PR_MARK, 'hover:underline')}
+                class={cn(PR_MARK, 'ml-auto text-[.75rem] hover:underline')}
                 data-state="open"
                 href={lane().pr ?? undefined}
                 target="_blank"
@@ -220,30 +296,6 @@ function LaneView(props: { lane: Lane }): JSX.Element {
             )}
           </Show>
         </div>
-        <Show when={lane().cards.length}>
-          <ul class="mt-1.5 flex flex-wrap gap-1 pl-[1.375rem]" aria-label="Cards">
-            <For each={lane().cards}>
-              {(c) => (
-                <li>
-                  <button
-                    type="button"
-                    class={cn(
-                      'factory-card rounded-sm bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-1.5 py-0.5 text-[.6875rem] text-muted-foreground hover:bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)] hover:text-foreground',
-                      FOCUS,
-                    )}
-                    data-status={c.status}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      open(c.id);
-                    }}
-                  >
-                    {c.name}
-                  </button>
-                </li>
-              )}
-            </For>
-          </ul>
-        </Show>
       </div>
       <Edge class="factory-link" state={first()} />
       <ol class="factory-stages flex items-center" aria-label="Stages">
@@ -254,11 +306,16 @@ function LaneView(props: { lane: Lane }): JSX.Element {
                 <Edge as="li" class="factory-arrow" state={n.state} />
               </Show>
               <li>
-                <Show when={n.cardId} fallback={<NodeBody node={n} status={lane().status} class={NODE} />}>
+                <Show
+                  when={n.cardId}
+                  fallback={<NodeBody node={n} status={lane().status} repo={lane().repo} pr={pr(n)} class={NODE} />}
+                >
                   {(id) => (
                     <NodeBody
                       node={n}
                       status={lane().status}
+                      repo={lane().repo}
+                      pr={pr(n)}
                       as="button"
                       class={cn(NODE, 'text-left', HOVER_NODE, FOCUS)}
                       onClick={(e) => {
