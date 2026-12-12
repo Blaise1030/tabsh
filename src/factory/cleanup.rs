@@ -163,6 +163,9 @@ mod tests {
         fn pr_branch(&self, _: &str) -> Result<String, String> {
             unimplemented!()
         }
+        fn pr_files(&self, _: &str) -> Result<Vec<String>, String> {
+            unimplemented!()
+        }
         fn edit_labels(&self, _: i64, _: &[String], _: &[String]) -> Result<(), String> {
             unimplemented!()
         }
@@ -188,6 +191,9 @@ mod tests {
             unimplemented!()
         }
         fn live_builds(&self) -> Result<u32, String> {
+            unimplemented!()
+        }
+        fn head_of(&self, _: &str) -> Option<String> {
             unimplemented!()
         }
         fn fetch(&self, _: &str) -> Result<(), String> {

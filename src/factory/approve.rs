@@ -163,6 +163,7 @@ mod tests {
             60,
             &[issue(7, roles7), issue(8, &["spec"])],
             &[card],
+            &std::collections::HashMap::new(),
         );
         s.features[0].gate.as_mut().unwrap().version = "abc123".into();
         s
