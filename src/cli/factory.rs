@@ -28,7 +28,7 @@ use std::{
     time::Duration,
 };
 
-pub(super) const HELP: &str = "usage: tabsh factory [labels] [--provider <name>]
+pub(super) const HELP: &str = "usage: tabsh factory [labels] [--provider <name>] [--supervised]
 
 Run in a clone of a GitHub repository. `tabsh factory` watches the repo's issues
 for the factory labels and runs each stage of a feature as a tabsh card in its
@@ -37,6 +37,9 @@ then the issue waits for your approval. It polls every 60 seconds until stopped
 and keeps no state of its own: labels, comments, PRs and cards are the state.
 
 `tabsh factory labels` creates the labels the factory needs that the repo lacks.
+
+--supervised is how the daemon runs a repo added on the Factory page: the loop
+exits when its stdin reaches end of file, so it never outlives the daemon.
 
 Cards run on an agent provider from the board's settings: --provider <name> (or
 TABSH_FACTORY_PROVIDER), else the first one. The name is matched without regard
@@ -601,27 +604,61 @@ fn publish(gh: &dyn Gh, board: &dyn Board, env: &Env, secs: u64) -> Result<(), S
     }
 }
 
-/// `(labels only, --provider's value)`, or None for an argument it does not know.
-fn parse_args(args: &[String]) -> Option<(bool, Option<String>)> {
-    let (mut labels, mut provider) = (false, None);
+/// What `tabsh factory` was asked to do.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Args {
+    /// `labels`: create the missing labels and exit.
+    labels: bool,
+    /// `--provider`'s value.
+    provider: Option<String>,
+    /// `--supervised`: the daemon runs this loop, and it exits when stdin ends (F2.5).
+    supervised: bool,
+}
+
+/// Calls `exit` once `input` reaches end of file (or fails), on a thread of its own:
+/// a supervised loop's stdin is a pipe the daemon holds, so it ends with the daemon (F2.5).
+fn exit_on_eof(
+    mut input: impl std::io::Read + Send + 'static,
+    exit: impl FnOnce() + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 256];
+        while matches!(input.read(&mut buf), Ok(n) if n > 0) {}
+        exit();
+    });
+}
+
+/// The arguments, or None for one it does not know.
+fn parse_args(args: &[String]) -> Option<Args> {
+    let mut out = Args::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "labels" => labels = true,
-            "--provider" => provider = Some(it.next()?.clone()),
-            other => provider = Some(other.strip_prefix("--provider=")?.to_owned()),
+            "labels" => out.labels = true,
+            "--supervised" => out.supervised = true,
+            "--provider" => out.provider = Some(it.next()?.clone()),
+            other => out.provider = Some(other.strip_prefix("--provider=")?.to_owned()),
         }
     }
     // An empty name is a mistake, not "the first provider".
-    (provider.as_deref().is_none_or(|p| !p.trim().is_empty())).then_some((labels, provider))
+    (out.provider.as_deref().is_none_or(|p| !p.trim().is_empty())).then_some(out)
 }
 
 /// Runs `tabsh factory [labels]` from `here` and gives the exit code.
 pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
-    let Some((labels_only, flag)) = parse_args(args) else {
+    let Some(Args {
+        labels: labels_only,
+        provider: flag,
+        supervised,
+    }) = parse_args(args)
+    else {
         eprintln!("tabsh factory: unexpected argument (see `tabsh factory --help`)");
         return 1;
     };
+    if supervised {
+        // The daemon holds the other end: when it exits, or is killed, so does this loop (F2.5).
+        exit_on_eof(std::io::stdin(), || std::process::exit(0));
+    }
     let wanted = flag.or_else(|| {
         std::env::var("TABSH_FACTORY_PROVIDER")
             .ok()
@@ -934,7 +971,10 @@ mod tests {
 
     #[test]
     fn f11_1_the_provider_comes_from_the_flag() {
-        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let a = |v: &[&str]| {
+            parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+                .map(|a| (a.labels, a.provider))
+        };
         assert_eq!(a(&[]), Some((false, None)));
         assert_eq!(a(&["labels"]), Some((true, None)));
         assert_eq!(
@@ -976,6 +1016,35 @@ mod tests {
         ] {
             assert_eq!(repo_of_url(url).as_deref(), want, "{url:?}");
         }
+    }
+
+    // F2.7: without --supervised the arguments read as before; F2.5: the flag is known.
+    #[test]
+    fn f2_7_supervised_is_a_flag_and_without_it_nothing_changes() {
+        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&[]), Some(Args::default()));
+        assert_eq!(a(&["--provider", "Codex"]).unwrap().supervised, false);
+        let s = a(&["--supervised"]).expect("--supervised is known");
+        assert!(s.supervised);
+        assert!(!s.labels);
+        assert_eq!(s.provider, None);
+    }
+
+    // F2.5: the watcher calls exit once stdin reaches EOF, and not before.
+    #[test]
+    fn f2_5_the_stdin_watcher_exits_at_end_of_file_only() {
+        let (reader, writer) = std::io::pipe().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        exit_on_eof(reader, move || tx.send(()).unwrap());
+        assert!(
+            rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the pipe is still open: no exit"
+        );
+        drop(writer);
+        assert!(
+            rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "EOF: exit is called"
+        );
     }
 
     fn bodies(slurped: &serde_json::Value, login: &str) -> Vec<String> {

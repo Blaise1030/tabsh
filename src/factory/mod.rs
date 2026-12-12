@@ -18,10 +18,12 @@ pub(crate) mod wait;
 /// The stages a factory card can serve, in order.
 pub(crate) const STAGES: [&str; 5] = ["spec", "plan", "track", "build", "verify"];
 
-/// Whether `repo` is `owner/name`, as GitHub spells it.
+/// Whether `repo` is `owner/name`, as GitHub spells it. A part never starts
+/// with `-`, so neither can be read as a flag where it is an argument (F1.9).
 pub(crate) fn valid_repo(repo: &str) -> bool {
     let part = |p: &str| {
         !p.is_empty()
+            && !p.starts_with('-')
             && p.chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
     };
@@ -93,6 +95,8 @@ mod tests {
         assert!(valid_repo("a.b/c_d-e"));
         for bad in [
             "", "tabsh", "a/b/c", "a b/c", "/c", "a/", "a/b;rm", "x/y\n", "../..", "./x", "x/..",
+            // F1.9: a part that `gh` or `git` could read as a flag.
+            "-x/y", "x/-y", "--help/y",
         ] {
             assert!(!valid_repo(bad), "{bad:?}");
         }
