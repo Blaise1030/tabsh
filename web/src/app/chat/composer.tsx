@@ -9,6 +9,7 @@ import { createEffect, Show } from 'solid-js';
 import { ApiError } from '../daemon/client.ts';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '../kit/input-group.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
+import { cn } from '../kit/utils.ts';
 import { icons } from '../ui/icons.tsx';
 import { MicButton } from '../voice/mic-button.tsx';
 import { AttachButton, Attachments, isImageFile, type PendingImage } from './attach.tsx';
@@ -18,9 +19,9 @@ import { insertIntoComposer, registerComposer } from './deliver.ts';
 
 /**
  * The Prompt Input's frame, shared by the chat and the New card dialog:
- * pending images as Attachments above the field, the field (a textarea the
- * caller configures), and a toolbar below it that starts with the paperclip,
- * then the caller's `children`. A pasted image is attached, not typed.
+ * an optional `header` row, pending images as Attachments above the field, the
+ * field (a textarea the caller configures), and a toolbar below it that starts
+ * with the paperclip, then the caller's `children`. A pasted image is attached, not typed.
  */
 export function PromptBox(props: {
   images: PendingImage[];
@@ -29,11 +30,20 @@ export function PromptBox(props: {
   /** Passed to the textarea (a ref, name, placeholder, key and input handlers). */
   field: ComponentProps<'textarea'>;
   class?: string;
+  /** A row above the attachments and the field, inside the box. */
+  header?: JSX.Element;
+  /** Classes for the toolbar row (the New card dialog lets it wrap). */
+  toolbarClass?: string;
   /** The toolbar after the paperclip. */
   children?: JSX.Element;
 }): JSX.Element {
   return (
     <InputGroup class={props.class}>
+      <Show when={props.header}>
+        <InputGroupAddon align="block-start" class="items-start gap-2 pb-0">
+          {props.header}
+        </InputGroupAddon>
+      </Show>
       <Show when={props.images.length}>
         <InputGroupAddon align="block-start" class="flex-wrap gap-1.5">
           <Attachments images={props.images} onRemove={props.onRemoveImage} />
@@ -48,7 +58,7 @@ export function PromptBox(props: {
           props.onAddImages(pasted);
         }}
       />
-      <InputGroupAddon align="block-end" class="gap-1">
+      <InputGroupAddon align="block-end" class={cn('gap-1', props.toolbarClass)}>
         <AttachButton onAdd={props.onAddImages} />
         {props.children}
       </InputGroupAddon>

@@ -642,51 +642,61 @@ export function NewCard(): JSX.Element {
           class={cn('flex flex-col gap-3', step() !== 'compose' && !editing() && 'hidden')}
           onSubmit={submit}
         >
-          <header class="flex items-start gap-2">
-            <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-              {/* An edited card stays in its folder. */}
-              <Show
-                when={!editing()}
-                fallback={
-                  <span
-                    class={cn(CHIP, 'cursor-default text-muted-foreground hover:bg-transparent')}
-                    title={folderText()}
-                  >
-                    {icons.folder()}
-                    <span class="truncate">{folderText()}</span>
-                  </span>
-                }
-              >
-                <ProjectOrFolderChip />
-              </Show>
-              <span class="inline-flex text-muted-foreground [&_svg]:size-3.5" aria-hidden="true">
-                {icons.chevronRight()}
-              </span>
-              <AgentMenu />
-            </div>
-            <div class="-mt-1 -mr-1.5 flex gap-0.5">
-              {/* A phone's sheet is already full width: no room to grow into. */}
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                class="max-[799px]:hidden"
-                aria-label={big() ? 'Collapse' : 'Expand'}
-                aria-pressed={big() ? 'true' : 'false'}
-                ref={listen('click', () => setBig(!big()))}
-              >
-                {big() ? icons.shrink() : icons.expand()}
-              </Button>
-              <Button variant="ghost" size="icon-sm" value="cancel" aria-label="Close" ref={listen('click', close)}>
-                {icons.close()}
-              </Button>
-            </div>
-          </header>
           <section>
             <PromptBox
-              class="h-auto rounded-xl bg-background dark:bg-background"
+              // A disabled chip (Worktree outside a repo) must not dim the whole box, as InputGroup does by default.
+              class="h-auto rounded-xl bg-background has-disabled:bg-background has-disabled:opacity-100 dark:bg-background dark:has-disabled:bg-background"
               images={images()}
               onAddImages={addImages}
               onRemoveImage={removeImage}
+              toolbarClass="flex-wrap"
+              header={
+                <>
+                  <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                    {/* An edited card stays in its folder. */}
+                    <Show
+                      when={!editing()}
+                      fallback={
+                        <span
+                          class={cn(CHIP, 'cursor-default text-muted-foreground hover:bg-transparent')}
+                          title={folderText()}
+                        >
+                          {icons.folder()}
+                          <span class="truncate">{folderText()}</span>
+                        </span>
+                      }
+                    >
+                      <ProjectOrFolderChip />
+                    </Show>
+                    <span class="inline-flex text-muted-foreground [&_svg]:size-3.5" aria-hidden="true">
+                      {icons.chevronRight()}
+                    </span>
+                    <AgentMenu />
+                  </div>
+                  <div class="-mt-1 -mr-1.5 flex gap-0.5">
+                    {/* A phone's sheet is already full width: no room to grow into. */}
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      class="max-[799px]:hidden"
+                      aria-label={big() ? 'Collapse' : 'Expand'}
+                      aria-pressed={big() ? 'true' : 'false'}
+                      ref={listen('click', () => setBig(!big()))}
+                    >
+                      {big() ? icons.shrink() : icons.expand()}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      value="cancel"
+                      aria-label="Close"
+                      ref={listen('click', close)}
+                    >
+                      {icons.close()}
+                    </Button>
+                  </div>
+                </>
+              }
               field={{
                 ref: promptRef,
                 class: cn(
@@ -699,45 +709,42 @@ export function NewCard(): JSX.Element {
                 'aria-label': 'First prompt',
                 placeholder: 'What should the agent do?',
               }}
-            />
+            >
+              {/* An edited card stays in Backlog. */}
+              <Show when={!editing()}>
+                <ColumnChip />
+              </Show>
+              <TagsChip />
+              <Show when={!editing()}>
+                <label class={cn(CHIP, 'cursor-text')}>
+                  <Switch
+                    size="sm"
+                    aria-label="Worktree"
+                    disabled={!worktreeToggle(repoAnswer()).enabled}
+                    checked={worktreeOn()}
+                    onCheckedChange={(on) => setWorktreeOn(on)}
+                  />
+                  <span>Worktree</span>
+                  <Show when={worktreeToggle(repoAnswer()).branchLabel}>
+                    {(label) => <span class="truncate">{label()}</span>}
+                  </Show>
+                </label>
+              </Show>
+              <Show when={!editing()}>
+                <label class="ml-auto inline-flex cursor-pointer items-center gap-2 text-[.8125rem] text-muted-foreground">
+                  <Switch size="sm" name="more" />
+                  Create more
+                </label>
+              </Show>
+              {/* Editing a card: no Create more, so Save keeps to the right. */}
+              <Button type="submit" class={editing() ? 'ml-auto' : ''} disabled={busy()}>
+                {editing() ? (busy() ? 'Saving…' : 'Save') : busy() ? 'Creating…' : 'Create card'}
+              </Button>
+            </PromptBox>
           </section>
-          <div class="flex flex-wrap items-center gap-1.5">
-            {/* An edited card stays in Backlog. */}
-            <Show when={!editing()}>
-              <ColumnChip />
-            </Show>
-            <TagsChip />
-            <Show when={!editing()}>
-              <label class={cn(CHIP, 'cursor-text')}>
-                <Switch
-                  size="sm"
-                  aria-label="Worktree"
-                  disabled={!worktreeToggle(repoAnswer()).enabled}
-                  checked={worktreeOn()}
-                  onCheckedChange={(on) => setWorktreeOn(on)}
-                />
-                <span>Worktree</span>
-                <Show when={worktreeToggle(repoAnswer()).branchLabel}>
-                  {(label) => <span class="truncate">{label()}</span>}
-                </Show>
-              </label>
-            </Show>
-          </div>
           <p class="new-card-error m-0 text-[.8125rem] text-destructive" role="alert" hidden={error() === null}>
             {error() ?? ''}
           </p>
-          <footer class="flex items-center gap-3">
-            <Show when={!editing()}>
-              <label class="ml-auto inline-flex cursor-pointer items-center gap-2 text-[.8125rem] text-muted-foreground">
-                <Switch size="sm" name="more" />
-                Create more
-              </label>
-            </Show>
-            {/* Editing a card: no Create more, so Save keeps to the right. */}
-            <Button type="submit" class={editing() ? 'ml-auto' : ''} disabled={busy()}>
-              {editing() ? (busy() ? 'Saving…' : 'Save') : busy() ? 'Creating…' : 'Create card'}
-            </Button>
-          </footer>
           {/* Files dragged over the dialog: a dashed outline and a hint over it all. */}
           <div
             class={cn(

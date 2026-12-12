@@ -179,6 +179,7 @@ test('the chat is all kit controls', async ({ page, daemon, project }) => {
   await dialog.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();
   await dialog.getByRole('button', { name: 'Agent' }).click();
   await dialog.getByRole('switch', { name: 'UI mode' }).check();
+  await page.keyboard.press('Escape'); // the open Agent menu would cover the toolbar
   await expectOnKit(page);
   await dialog.getByRole('button', { name: 'Create card' }).click();
   await page.locator('#board .board-card').filter({ hasText: 'Kit chat' }).click();

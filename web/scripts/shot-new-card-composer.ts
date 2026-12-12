@@ -15,7 +15,7 @@ import { openCompose } from '../e2e/helpers/new-card.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT = path.join(ROOT, 'docs/superpowers/demos');
-const STEM = '2026-12-12-new-card-composer';
+const STEM = process.env.STEM ?? '2026-12-12-new-card-composer';
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
   'base64',
