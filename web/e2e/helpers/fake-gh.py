@@ -375,6 +375,9 @@ def run(st, args):
     if cmd == ["repo", "clone"]:
         if w.get("fail_clone", 0) > 0:
             w["fail_clone"] -= 1
+            # As a real clone that fails part way: it leaves a partial folder.
+            os.makedirs(args[3], exist_ok=True)
+            open(os.path.join(args[3], "partial"), "w").close()
             print(f"GraphQL: Could not resolve to a Repository with the name '{repo}'. (repository)", file=sys.stderr)
             return 1
         src = os.path.join(os.environ["FAKE_GH_REMOTES"], repo + ".git")

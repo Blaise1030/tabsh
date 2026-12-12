@@ -768,9 +768,15 @@ test("F4.1: the envelope's repos, or none from a daemon without them", () => {
 test('F4.2: one row per added repo or snapshot, by name, with its state, reason and poll', () => {
   const now = 100_000;
   const rows = factoryRows(
-    [at('acme/both', now, [feature({ waiting_on: 'you' })]), at('acme/hand', now - 4 * 60_000), at('acme/held', now)],
+    [
+      at('acme/both', now, [feature({ waiting_on: 'you' })]),
+      at('acme/hand', now - 4 * 60_000),
+      at('acme/held', now),
+      at('acme/old', now - 4 * 60_000),
+    ],
     now,
     [
+      added('acme/old', 'running'),
       added('acme/cloning', 'cloning'),
       added('acme/both', 'running'),
       added('acme/held', 'stopped', 'another tabsh factory already runs for acme/held (pid 7)'),
@@ -785,6 +791,7 @@ test('F4.2: one row per added repo or snapshot, by name, with its state, reason 
       ['acme/failed', 'clone failed: GraphQL: Could not resolve', 'none', true],
       ['acme/hand', null, 'stale', false],
       ['acme/held', 'stopped: another tabsh factory already runs for acme/held (pid 7)', 'fresh', false],
+      ['acme/old', 'running', 'stale', false],
     ],
   );
   // A hand-run repo that isn't added shows as before: its snapshot's poll and waiting count, no state.

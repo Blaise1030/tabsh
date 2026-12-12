@@ -95,16 +95,18 @@ async function addRepo(page: Page, repo: string) {
   const dialog = page.locator('#factory-add-repo');
   await expect(dialog.getByRole('heading', { name: 'Add repo' })).toBeVisible();
   await dialog.getByRole('textbox', { name: 'Filter' }).fill(repo.split('/')[1]);
+  await expect(dialog.getByRole('option')).toHaveCount(1); // the filter hides the rest
   await dialog.getByRole('option', { name: new RegExp(`^${repo}\\b`) }).click();
   await expect(dialog.locator('#factory-add-repo-labels')).toHaveText(`All labels exist on ${repo}.`);
+  await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(dialog).toBeHidden();
 }
 
-// The pids of every `tabsh factory --supervised` running now.
-const supervised = (): number[] => {
+// The pids of the `tabsh factory --supervised` loops the daemon `parent` started.
+const supervised = (parent: number): number[] => {
   try {
-    return execFileSync('pgrep', ['-f', 'factory --supervised'], { encoding: 'utf8' })
+    return execFileSync('pgrep', ['-P', String(parent), '-f', 'factory --supervised'], { encoding: 'utf8' })
       .split('\n')
       .filter(Boolean)
       .map(Number);
@@ -151,6 +153,9 @@ test('a repo added from the page clones, its factory runs, and a request starts 
     w.admin('acme/app', 'slow-clone', '3');
     await addRepo(page, 'acme/app');
     await expect(row('acme/app').locator('.factory-row-state')).toHaveText('cloning');
+    // F4.4: a repo is added: the empty text is gone; New request waits for a snapshot.
+    await expect(page.locator('#factory-list .factory-list-empty')).toHaveCount(0);
+    await expect(page.locator('#factory-new-request')).toBeDisabled();
     await expect(row('acme/app').locator('.factory-row-state')).toHaveText('running', { timeout: 20_000 });
     expect(existsSync(path.join(daemon.dir, 'repos/acme/app/README.md'))).toBe(true);
     // F2.1: the loop polls: the repo's snapshot appears, and the row says when it polled.
@@ -224,7 +229,7 @@ test('a failed clone can be retried, a hand-run loop shows as today, and loops e
     await expect(row('acme/web').getByRole('button', { name: 'Retry' })).toHaveCount(0);
 
     // F2.5: the daemon is killed outright; every loop it started exits within 5 s. The hand-run one stays.
-    const loops = supervised();
+    const loops = supervised(daemon.pid);
     expect(loops.length).toBeGreaterThan(0);
     process.kill(daemon.pid, 'SIGKILL');
     await expect.poll(() => loops.filter(alive), { timeout: 5_000 }).toEqual([]);
