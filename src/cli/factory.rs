@@ -10,6 +10,8 @@ use super::{
 };
 use crate::factory::{
     cleanup::{Worktree, worktrees_from},
+    gh::{flatten, json},
+    labels::{Labels, ensure_labels, require_labels},
     lock::Lock,
     poll::{
         Board, Gh, IssueRef, NoProvider, SliceIssue, issues_from, poll_once, slices_from,
@@ -48,21 +50,6 @@ Needs: the tabsh daemon, `gh` signed in, and for Claude Code the /shipit and
 const CONCURRENCY: u32 = rules::MAX_BUILDS;
 /// Seconds between polls. `TABSH_FACTORY_POLL_SECS` replaces it, for tests.
 const POLL_SECS: u64 = 60;
-
-/// A label's colour and what it means, by role.
-fn label_meta(role: &str) -> (&'static str, &'static str) {
-    match role {
-        "request" => ("0e8a16", "Ask the factory to take this feature"),
-        "spec" | "plan" | "building" | "verifying" => {
-            ("1d76db", "The factory's stage for this feature")
-        }
-        "awaiting-approval" => ("fbca04", "A stage is ready; the owner decides"),
-        "approved" => ("0e8a16", "The owner approves the current gate"),
-        "ready" => ("c2e0c6", "A slice that may be built now"),
-        "in-review" => ("bfd4f2", "A slice whose PR is open"),
-        _ => ("d93f0b", "The factory stopped; remove this label to retry"),
-    }
-}
 
 /// What the checks before the loop look at.
 trait Probe {
@@ -134,35 +121,6 @@ fn repo_of_url(url: &str) -> Option<String> {
     valid_repo(&repo).then_some(repo)
 }
 
-/// The labels a repo has and can be given.
-trait Labels {
-    fn existing(&self) -> Result<Vec<String>, String>;
-    fn create(&self, name: &str, color: &str, description: &str) -> Result<(), String>;
-}
-
-/// Creates the labels the repo lacks and returns their names (F1.3).
-fn ensure_labels(l: &dyn Labels) -> Result<Vec<String>, String> {
-    let missing = rules::missing(&l.existing()?, &rules::labels());
-    for name in &missing {
-        let role = rules::role_of(name).unwrap_or("blocked");
-        let (color, description) = label_meta(role);
-        l.create(name, color, description)?;
-    }
-    Ok(missing)
-}
-
-/// Names the factory labels the repo lacks, as an error; Ok when it has them all.
-fn require_labels(l: &dyn Labels) -> Result<(), String> {
-    let missing = rules::missing(&l.existing()?, &rules::labels());
-    if missing.is_empty() {
-        return Ok(());
-    }
-    Err(format!(
-        "the repo lacks these labels: {} (run `tabsh factory labels`)",
-        missing.join(", ")
-    ))
-}
-
 // ---- the real thing ----
 
 /// Seconds a `gh` call may take. `TABSH_FACTORY_GH_TIMEOUT_SECS` replaces it, for tests.
@@ -203,20 +161,6 @@ fn gh(args: &[&str]) -> Result<String, String> {
             err.trim()
         ))
     }
-}
-
-fn json(text: &str) -> Result<serde_json::Value, String> {
-    serde_json::from_str(text).map_err(|e| format!("gh answered something odd: {e}"))
-}
-
-/// `gh api --paginate --slurp` answers a list of pages; this is their items.
-fn flatten(pages: serde_json::Value) -> Vec<serde_json::Value> {
-    pages
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|p| p.as_array().cloned().unwrap_or_else(|| vec![p.clone()]))
-        .collect()
 }
 
 /// Whether `program` is a file on `PATH` (or, with a slash, the file itself).
@@ -771,7 +715,6 @@ pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
 
     struct FakeProbe {
         daemon: bool,
@@ -1033,59 +976,6 @@ mod tests {
         ] {
             assert_eq!(repo_of_url(url).as_deref(), want, "{url:?}");
         }
-    }
-
-    struct FakeLabels {
-        have: Vec<String>,
-        made: RefCell<Vec<String>>,
-    }
-    impl Labels for FakeLabels {
-        fn existing(&self) -> Result<Vec<String>, String> {
-            Ok(self.have.clone())
-        }
-        fn create(&self, name: &str, _: &str, _: &str) -> Result<(), String> {
-            self.made.borrow_mut().push(name.to_owned());
-            Ok(())
-        }
-    }
-
-    // F1.3: only the missing labels are created; running without them exits 1 naming them.
-    #[test]
-    fn f1_3_labels_creates_only_the_missing_ones() {
-        let l = FakeLabels {
-            have: vec![rules::label("request"), "bug".into()],
-            made: RefCell::default(),
-        };
-        let created = ensure_labels(&l).unwrap();
-        assert_eq!(created.len(), 9);
-        assert_eq!(*l.made.borrow(), created);
-        assert!(!created.contains(&rules::label("request")));
-        let all = FakeLabels {
-            have: rules::labels(),
-            made: RefCell::default(),
-        };
-        assert!(ensure_labels(&all).unwrap().is_empty());
-        assert!(all.made.borrow().is_empty());
-    }
-
-    #[test]
-    fn f1_3_without_the_labels_the_loop_refuses_and_names_them() {
-        let l = FakeLabels {
-            have: vec![rules::label("request")],
-            made: RefCell::default(),
-        };
-        let err = require_labels(&l).unwrap_err();
-        let named: Vec<String> = rules::missing(&l.have, &rules::labels());
-        assert_eq!(named.len(), 9);
-        for n in &named {
-            assert!(err.contains(n.as_str()), "{n} missing from {err}");
-        }
-        assert!(!err.contains(&rules::label("request")), "{err}");
-        let all = FakeLabels {
-            have: rules::labels(),
-            made: RefCell::default(),
-        };
-        assert!(require_labels(&all).is_ok());
     }
 
     fn bodies(slurped: &serde_json::Value, login: &str) -> Vec<String> {

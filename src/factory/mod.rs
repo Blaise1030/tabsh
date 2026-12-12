@@ -6,6 +6,7 @@
 pub(crate) mod approve;
 pub(crate) mod cleanup;
 pub(crate) mod gh;
+pub(crate) mod labels;
 pub(crate) mod lock;
 pub(crate) mod poll;
 pub(crate) mod provider;

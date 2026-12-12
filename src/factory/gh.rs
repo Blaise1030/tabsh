@@ -68,6 +68,21 @@ async fn gh_write_within(args: Vec<String>, limit: Duration) -> Result<String, S
     })
 }
 
+/// `gh`'s answer as JSON, or an error that says it was not.
+pub(crate) fn json(text: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str(text).map_err(|e| format!("gh answered something odd: {e}"))
+}
+
+/// `gh api --paginate --slurp` answers a list of pages; this is their items.
+pub(crate) fn flatten(pages: serde_json::Value) -> Vec<serde_json::Value> {
+    pages
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|p| p.as_array().cloned().unwrap_or_else(|| vec![p.clone()]))
+        .collect()
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
