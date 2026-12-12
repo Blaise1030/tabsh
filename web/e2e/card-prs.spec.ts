@@ -22,7 +22,8 @@ const card = (page: Page, name: string) => page.locator('#board .board-card').fi
 
 // A `gh` logged in to github.com only, that views PR_URL (typed with or without
 // a trailing `/`) as a PR titled "Fix it" from `fix/it`, open until a test writes
-// another state (`MERGED`, `CLOSED`) to `<dir>/state`; PR_URL_2 as a merged PR
+// another state (`MERGED`, `CLOSED`) to `<dir>/state` (`pr merge` writes `MERGED`, or
+// fails "not mergeable" while `<dir>/refuse` exists); PR_URL_2 as a merged PR
 // with no title, PR_URL_3 as a closed one; and fails like gh for anything else.
 function fakeGh(dir: string): string {
   const gh = path.join(dir, 'fake-gh');
@@ -35,6 +36,11 @@ if [ "$1" = auth ] && [ "$2" = status ]; then
   [ "$last" = github.com ] && exit 0
   echo "not logged in to $last" >&2
   exit 1
+fi
+if [ "$1" = pr ] && [ "$2" = merge ] && [ "$last" = '${PR_URL}' ]; then
+  if [ -f '${path.join(dir, 'refuse')}' ]; then echo 'Pull request is not mergeable' >&2; exit 1; fi
+  echo MERGED > '${stateFile}'
+  exit 0
 fi
 if [ "$1" = pr ] && [ "$2" = view ] && { [ "$last" = '${PR_URL}' ] || [ "$last" = '${PR_URL}/' ]; }; then
   state=OPEN
@@ -511,6 +517,50 @@ const LIGHT_TEXT: Record<PrState, Rgb> = {
 // #381 F1, F2: in the built-in dark themes and Nord, every badge's text reads at
 // 4.5:1 or more on the background it is drawn on; in a light theme too, and in
 // the colour it had before.
+test("an open PR's Merge button merges it, shows gh's refusal, and is gone once merged (#446)", async ({ page }) => {
+  test.setTimeout(60_000);
+  const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-plain-')));
+  const daemon = await startDaemon({ env: { TABSH_GH: fakeGh(ghDir) } });
+  try {
+    await setOnboarded(page, daemon, true);
+    const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+      headers: { Authorization: `Bearer ${daemon.token}` },
+      data: { name: 'Card that merges a PR', cwd: folder },
+    });
+    expect(made.status()).toBe(200);
+    const { id } = (await made.json()) as { id: string };
+    const added = await runCli(daemon, ['pr', 'add', PR_URL], id);
+    expect(added.code, added.stderr).toBe(0);
+    await openApp(page, daemon);
+    await boardAlone(page);
+    const target = card(page, 'Card that merges a PR');
+    await target.click();
+    await openInPanel(page, 'Pull requests');
+    const body = page.locator('#pr');
+    const merge = body.getByRole('button', { name: 'Merge pull request #7', exact: true });
+
+    // gh refuses: its message shows and the PR stays open, Merge still there.
+    writeFileSync(path.join(ghDir, 'refuse'), '');
+    await merge.click();
+    await expect(body.getByRole('alert')).toContainText('Pull request is not mergeable');
+    await expect(merge).toBeVisible();
+    await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'open');
+
+    // gh agrees: the row and the board badge turn merged, and Merge goes.
+    rmSync(path.join(ghDir, 'refuse'));
+    await merge.click();
+    await expect(target.locator('a.pr-badge')).toHaveAttribute('data-state', 'merged');
+    await expect(merge).toHaveCount(0);
+    await expect(body.getByRole('alert')).toHaveCount(0);
+    expect(readFileSync(path.join(ghDir, 'gh.log'), 'utf8')).toContain(`pr\nmerge\n--merge\n--\n${PR_URL}`);
+  } finally {
+    await daemon.cleanup();
+    rmSync(ghDir, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test('PR badges read at 4.5:1 in dark and light themes, on the card and in the Pull requests tab', async ({ page }) => {
   test.setTimeout(180_000);
   const ghDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-gh-prs-')));
