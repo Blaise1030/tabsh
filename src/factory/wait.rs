@@ -18,13 +18,33 @@ pub(crate) fn next_wait(base: u64, failures: u32) -> u64 {
 }
 
 /// Runs `cmd` and gives its output, or kills it after `limit`.
-pub(crate) fn run_with_timeout(mut cmd: Command, limit: Duration) -> Result<Output, String> {
+pub(crate) fn run_with_timeout(cmd: Command, limit: Duration) -> Result<Output, String> {
+    run_with_input(cmd, None, limit)
+}
+
+/// As [`run_with_timeout`], writing `input`, if any, to the command's standard input.
+pub(crate) fn run_with_input(
+    mut cmd: Command,
+    input: Option<Vec<u8>>,
+    limit: Duration,
+) -> Result<Output, String> {
     // Its own process group, so a timeout kills what `gh` started too.
     cmd.stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
-    let child = cmd.spawn().map_err(|e| format!("can't run it: {e}"))?;
+    if input.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("can't run it: {e}"))?;
     let pid = child.id();
+    // Written from its own thread, so a command that never reads it is still
+    // killed at the limit; the kill closes the pipe and ends the write.
+    if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&bytes);
+        });
+    }
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
@@ -68,6 +88,37 @@ mod tests {
             "{:?}",
             start.elapsed()
         );
+    }
+
+    // F3.4 (request images): a JSON body reaches `gh` on its standard input.
+    #[test]
+    fn f3_4_the_input_is_written_to_the_command_s_standard_input() {
+        let out = run_with_input(
+            Command::new("cat"),
+            Some(b"{\"a\": 1}".to_vec()),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"{\"a\": 1}");
+    }
+
+    // F3.4 (request images): a command that never reads its input, more than a pipe
+    // holds, is still killed at its limit; the call does not wait on the write.
+    #[test]
+    fn f3_4_a_command_that_never_reads_its_input_is_still_killed_at_the_limit() {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("20");
+            let res = run_with_input(cmd, Some(vec![b'x'; 1 << 20]), Duration::from_millis(300));
+            let _ = tx.send(res);
+        });
+        let res = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the call returned within its limit");
+        let err = res.unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
     }
 
     #[test]
