@@ -40,6 +40,8 @@ export interface Card {
   // The issue a factory card serves; null on a manual card.
   factoryIssue: number | null;
   factoryStage: string | null;
+  // The `owner/name` the factory card's issue belongs to: an issue number alone names nothing.
+  factoryRepo: string | null;
 }
 
 export type { CardPr };

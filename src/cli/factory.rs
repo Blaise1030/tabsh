@@ -366,53 +366,28 @@ struct RealBoard<'a> {
     here: &'a Path,
 }
 
-impl Board for RealBoard<'_> {
-    fn cards(&self) -> Result<Vec<Card>, String> {
+impl RealBoard<'_> {
+    /// The daemon's factory cards, of every repo.
+    fn factory_cards(&self) -> Result<serde_json::Value, String> {
         let a = request(self.env, "GET", "/api/sessions?scope=factory", None)?;
         if a.code != 200 {
             return Err(format!("the daemon answered {}", a.code));
         }
-        let all = json(&a.body)?;
-        Ok(all
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|c| c["parent"].is_null() && c["factory_repo"] == self.repo)
-            .filter_map(|c| {
-                Some(Card {
-                    issue: c["factory_issue"].as_i64()?,
-                    stage: c["factory_stage"].as_str()?.to_owned(),
-                    status: c["status"].as_str()?.to_owned(),
-                    archived: c["status"] == "archived",
-                    pr: c["prs"][0]["url"].as_str().map(str::to_owned),
-                })
-            })
-            .collect())
+        json(&a.body)
+    }
+}
+
+impl Board for RealBoard<'_> {
+    fn cards(&self) -> Result<Vec<Card>, String> {
+        Ok(cards_from(&self.factory_cards()?, Some(self.repo)))
     }
 
     fn live_builds(&self) -> Result<u32, String> {
         // Every repo's build cards share the limit (F9.3): not filtered by repo.
-        let a = request(self.env, "GET", "/api/sessions?scope=factory", None)?;
-        if a.code != 200 {
-            return Err(format!("the daemon answered {}", a.code));
-        }
-        let all = json(&a.body)?;
-        let cards: Vec<Card> = all
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|c| c["parent"].is_null())
-            .filter_map(|c| {
-                Some(Card {
-                    issue: c["factory_issue"].as_i64()?,
-                    stage: c["factory_stage"].as_str()?.to_owned(),
-                    status: c["status"].as_str()?.to_owned(),
-                    archived: c["status"] == "archived",
-                    pr: None,
-                })
-            })
-            .collect();
-        Ok(rules::live_builds(&cards))
+        Ok(rules::live_builds(&cards_from(
+            &self.factory_cards()?,
+            None,
+        )))
     }
 
     fn fetch(&self, branch: &str) -> Result<(), String> {
@@ -466,6 +441,44 @@ impl Board for RealBoard<'_> {
         }
         let args: Vec<String> = args.into_iter().map(String::from).collect();
         cards::new(&args, self.env, &mut std::io::empty(), self.here).map(|id| id.trim().to_owned())
+    }
+}
+
+/// The top-level factory cards in a `GET /api/sessions?scope=factory` answer;
+/// of one repo when `repo` is given, else of every repo.
+fn cards_from(all: &serde_json::Value, repo: Option<&str>) -> Vec<Card> {
+    all.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["parent"].is_null() && repo.is_none_or(|r| c["factory_repo"] == r))
+        .filter_map(|c| {
+            Some(Card {
+                issue: c["factory_issue"].as_i64()?,
+                stage: c["factory_stage"].as_str()?.to_owned(),
+                status: c["status"].as_str()?.to_owned(),
+                archived: c["status"] == "archived",
+                pr: c["prs"][0]["url"].as_str().map(str::to_owned),
+            })
+        })
+        .collect()
+}
+
+/// What a publish says: `None` for nothing. A refused repo (409: the daemon
+/// holds its 10) is said once and then the loop polls on quietly.
+fn publish_note(r: Result<(), String>, told: &mut bool) -> Option<String> {
+    match r {
+        Ok(()) => {
+            *told = false;
+            None
+        }
+        Err(e) if e.starts_with("the daemon answered 409") => {
+            if std::mem::replace(told, true) {
+                None
+            } else {
+                Some(format!("snapshot not published: {e} (still polling)"))
+            }
+        }
+        Err(e) => Some(format!("snapshot not published: {e}")),
     }
 }
 
@@ -539,6 +552,7 @@ pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
         env,
         here,
     };
+    let mut refused = false;
     loop {
         match poll_once(&api, &board) {
             Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
@@ -546,8 +560,8 @@ pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
         }
         // After the poll, so it shows what the poll did. A failed publish only
         // makes the view's snapshot older: the view says so itself.
-        if let Err(e) = publish(&api, &board, env, secs) {
-            println!("snapshot not published: {e}");
+        if let Some(note) = publish_note(publish(&api, &board, env, secs), &mut refused) {
+            println!("{note}");
         }
         std::thread::sleep(Duration::from_secs(secs));
     }
@@ -656,6 +670,49 @@ mod tests {
             5,
             "all of them, not the first"
         );
+    }
+
+    fn card_json(repo: &str, issue: i64, stage: &str, status: &str) -> serde_json::Value {
+        serde_json::json!({
+            "parent": null, "factory_repo": repo, "factory_issue": issue,
+            "factory_stage": stage, "status": status,
+        })
+    }
+
+    // F9.3: the limit counts live build cards of every repo; a repo's own cards are its own.
+    #[test]
+    fn f9_3_live_builds_count_every_repo_but_cards_are_one_repos() {
+        let mut side = card_json("acme/api", 5, "build", "in_progress");
+        side["parent"] = "x".into();
+        let all = serde_json::json!([
+            card_json("acme/web", 1, "build", "in_progress"),
+            card_json("acme/api", 1, "build", "in_progress"),
+            card_json("acme/api", 2, "build", "needs_input"),
+            card_json("acme/api", 3, "build", "completed"),
+            card_json("acme/api", 4, "spec", "in_progress"),
+            side,
+        ]);
+        assert_eq!(rules::live_builds(&cards_from(&all, None)), 3);
+        let web = cards_from(&all, Some("acme/web"));
+        assert_eq!(web.len(), 1);
+        assert_eq!(web[0].issue, 1);
+        assert_eq!(cards_from(&all, Some("acme/api")).len(), 4);
+    }
+
+    // F9.2: a refused repo is told once, then the loop keeps polling quietly; other failures are always told.
+    #[test]
+    fn f9_2_a_409_is_printed_once_and_other_failures_each_time() {
+        let refused = "the daemon answered 409: too many repos";
+        let mut told = false;
+        assert!(publish_note(Err(refused.into()), &mut told).is_some());
+        assert_eq!(publish_note(Err(refused.into()), &mut told), None);
+        assert_eq!(publish_note(Ok(()), &mut told), None);
+        // Accepted again, then refused again: worth saying again.
+        assert!(publish_note(Err(refused.into()), &mut told).is_some());
+        let mut told = false;
+        for _ in 0..2 {
+            assert!(publish_note(Err("the daemon answered 500: x".into()), &mut told).is_some());
+        }
     }
 
     #[test]

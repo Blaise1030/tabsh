@@ -5,9 +5,13 @@ import { daemonFetch } from '../daemon/client.ts';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { go } from '../nav/router.ts';
 import { switchMode } from '../sessions/store.ts';
-import type { Envelope } from './model.ts';
+import { type Envelope, snapshotsOf } from './model.ts';
 
 export const [envelope, setEnvelope] = syncSignal<Envelope | null>(null);
+/** The repo the top bar shows, or null for All. */
+export const [repoFilter, setRepoFilter] = syncSignal<string | null>(null);
+/** Every repo's snapshot, in the daemon's order. */
+export const snapshots = () => snapshotsOf(envelope());
 /** When this page (its own clock) received the envelope: the countdown runs on from the daemon's `now`. */
 export const [receivedAt, setReceivedAt] = syncSignal(0);
 

@@ -42,6 +42,7 @@ const card = (status: Card['status'], cwd: string | null = null, statusAt = 0): 
   repo: null,
   factoryIssue: null,
   factoryStage: null,
+  factoryRepo: null,
 });
 const item = (id: string, status: Card['status'], cwd: string | null = null, statusAt = 0) => ({
   id,

@@ -730,7 +730,7 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
 
   // The remote page's demo: sharing is on, with two paired devices.
   // No factory runs in the demo: the Factory view says so.
-  if (path === '/api/factory') return json({ now: now() * 1000, snapshot: null });
+  if (path === '/api/factory') return json({ now: now() * 1000, snapshots: [] });
   if (path === '/api/remote') {
     if (method === 'PUT') {
       const on = !!(body as { enabled?: boolean } | undefined)?.enabled;

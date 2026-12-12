@@ -45,8 +45,9 @@ pub(crate) struct AppState {
     /// Per-card last merge-cleanup check time. Process restart clears it so
     /// the startup check retries worktrees kept earlier (F4.3).
     pub(crate) merge_cleanup_at: Arc<Mutex<HashMap<String, std::time::Instant>>>,
-    /// The factory loop's latest snapshot, for the Factory view (`factory::snapshot`).
-    pub(crate) factory: Arc<Mutex<Option<crate::factory::snapshot::Snapshot>>>,
+    /// Each repo's latest factory snapshot (by `owner/name`), for the Factory view (`factory::snapshot`).
+    pub(crate) factory:
+        Arc<Mutex<std::collections::BTreeMap<String, crate::factory::snapshot::Snapshot>>>,
 }
 
 /// Builds the app router with all routes and the guard middleware applied.
