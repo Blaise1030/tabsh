@@ -18,13 +18,26 @@ pub(crate) fn next_wait(base: u64, failures: u32) -> u64 {
 }
 
 /// Runs `cmd` and gives its output, or kills it after `limit`.
-pub(crate) fn run_with_timeout(mut cmd: Command, limit: Duration) -> Result<Output, String> {
+pub(crate) fn run_with_timeout(cmd: Command, limit: Duration) -> Result<Output, String> {
+    run_with_timeout_in(cmd, limit, |_| {})
+}
+
+/// [`run_with_timeout`], handing the process group it starts to `started` first,
+/// so the caller can stop it before the limit (a clone whose repo is removed).
+pub(crate) fn run_with_timeout_in(
+    cmd: Command,
+    limit: Duration,
+    started: impl FnOnce(i32),
+) -> Result<Output, String> {
+    let mut cmd = cmd;
     // Its own process group, so a timeout kills what `gh` started too.
     cmd.stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
     let child = cmd.spawn().map_err(|e| format!("can't run it: {e}"))?;
     let pid = child.id();
+    // The group's id is its leader's pid.
+    started(pid as i32);
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
@@ -63,6 +76,30 @@ mod tests {
         let start = Instant::now();
         let err = run_with_timeout(cmd, Duration::from_millis(300)).unwrap_err();
         assert!(err.contains("timed out"), "{err}");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    // Autostart F1.5: the caller gets the process group, and killing it ends the call early.
+    #[test]
+    fn f1_5_the_caller_gets_the_process_group_and_can_stop_it() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 20 & wait"]);
+        let start = Instant::now();
+        let mut group = None;
+        let out = run_with_timeout_in(cmd, Duration::from_secs(30), |pgid| {
+            group = Some(pgid);
+            // SAFETY: a plain kill(2) of the group the call just started.
+            unsafe { libc::kill(-pgid, libc::SIGKILL) };
+        });
+        assert!(group.is_some_and(|g| g > 0), "{group:?}");
+        assert!(
+            out.map_or(true, |o| !o.status.success()),
+            "a killed group is no success"
+        );
         assert!(
             start.elapsed() < Duration::from_secs(5),
             "{:?}",

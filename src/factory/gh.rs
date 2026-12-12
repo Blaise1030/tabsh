@@ -39,6 +39,16 @@ pub(super) fn page_only(
 /// How long a write may take before `gh` is stopped: the loop's own limit (F1.5).
 pub(super) const GH_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// `gh` with a fixed argv (never a shell string), no prompts and no stdin: how
+/// the daemon runs every `gh` call, its writes and its clones alike.
+pub(crate) fn gh_command(args: &[String]) -> std::process::Command {
+    let mut cmd = std::process::Command::new(crate::git::ops::gh_path());
+    cmd.args(args)
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(std::process::Stdio::null());
+    cmd
+}
+
 /// Runs `gh` with a fixed argv (never a shell string) on the blocking pool,
 /// stopped after [`GH_TIMEOUT`], and answers its stdout, or `gh`'s own stderr
 /// as the error.
@@ -46,13 +56,9 @@ pub(super) async fn gh_write(args: Vec<String>) -> Result<String, String> {
     gh_write_within(args, GH_TIMEOUT).await
 }
 
-async fn gh_write_within(args: Vec<String>, limit: Duration) -> Result<String, String> {
+pub(crate) async fn gh_write_within(args: Vec<String>, limit: Duration) -> Result<String, String> {
     let out = tokio::task::spawn_blocking(move || {
-        let mut cmd = std::process::Command::new(crate::git::ops::gh_path());
-        cmd.args(&args)
-            .env("GH_PROMPT_DISABLED", "1")
-            .stdin(std::process::Stdio::null());
-        super::wait::run_with_timeout(cmd, limit)
+        super::wait::run_with_timeout(gh_command(&args), limit)
     })
     .await
     .map_err(|e| e.to_string())?
