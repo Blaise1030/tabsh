@@ -35,19 +35,9 @@ async fn upload(
     body: Bytes,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let base = std::path::Path::new(&q.name)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file");
-    let safe: String = base
+    let safe: String = safe_name(&q.name)
+        .unwrap_or_else(|| "file".to_owned())
         .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "._-".contains(c) {
-                c
-            } else {
-                '_'
-            }
-        })
         .take(100)
         .collect();
     let nanos = std::time::SystemTime::now()
@@ -68,6 +58,24 @@ async fn upload(
     .map_err(internal_error)?
     .map_err(internal_error)?;
     Ok(Json(serde_json::json!({ "path": path.to_string_lossy() })))
+}
+
+/// A sent file name, safe to put in a path: its last path part, each character
+/// outside `A–Z a–z 0–9 . _ -` as `_`; None when it has no last part (`..`, `/`).
+/// Each caller adds its own length cap and fallback (factory images, F3.2, share it).
+pub(crate) fn safe_name(name: &str) -> Option<String> {
+    let base = std::path::Path::new(name).file_name()?.to_str()?;
+    Some(
+        base.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect(),
+    )
 }
 
 /// Where uploads are saved: beside the database, as an absolute path even
@@ -98,6 +106,38 @@ mod tests {
             uploads_dir("/home/me/.tabsh/state.db").unwrap(),
             std::path::Path::new("/home/me/.tabsh/uploads")
         );
+    }
+
+    /// A dropped file keeps its last path part, each other character as `_`, up to 100 of them.
+    #[tokio::test]
+    async fn a_dropped_file_s_name_is_its_last_part_with_odd_characters_replaced() {
+        let saved = |name: &str| {
+            let name = name.to_owned();
+            async move {
+                let st = crate::test_support::test_state();
+                let Json(v) = upload(State(st), Query(UploadQuery { name }), Bytes::from("x"))
+                    .await
+                    .unwrap();
+                let path = v["path"].as_str().unwrap().to_owned();
+                std::fs::remove_file(&path).unwrap();
+                // `<nanos>-<counter>-<name>`
+                path.rsplit('/')
+                    .next()
+                    .unwrap()
+                    .splitn(3, '-')
+                    .nth(2)
+                    .unwrap()
+                    .to_owned()
+            }
+        };
+        assert_eq!(
+            saved("../../a dir/my file$(x).png").await,
+            "my_file__x_.png"
+        );
+        assert_eq!(saved("é-ok_1.txt").await, "_-ok_1.txt");
+        assert_eq!(saved("..").await, "file");
+        let long = format!("{}.png", "n".repeat(120));
+        assert_eq!(saved(&long).await, "n".repeat(100));
     }
 
     /// #270 break: tests use `:memory:`; uploads must not go into the cwd.

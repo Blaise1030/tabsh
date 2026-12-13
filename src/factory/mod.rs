@@ -6,6 +6,7 @@
 pub(crate) mod approve;
 pub(crate) mod cleanup;
 pub(crate) mod gh;
+pub(crate) mod images;
 pub(crate) mod labels;
 pub(crate) mod lock;
 pub(crate) mod poll;
@@ -19,6 +20,16 @@ pub(crate) mod wait;
 
 /// The stages a factory card can serve, in order.
 pub(crate) const STAGES: [&str; 5] = ["spec", "plan", "track", "build", "verify"];
+
+/// A character that would make a title not one line of plain text: a control
+/// character, a Unicode line or paragraph separator, or a bidi control that
+/// would show it in another order than it was typed.
+pub(crate) fn breaks_the_line(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}')
+        || ('\u{202a}'..='\u{202e}').contains(&c)
+        || ('\u{2066}'..='\u{2069}').contains(&c)
+}
 
 /// Whether `repo` is `owner/name`, as GitHub spells it. A part never starts
 /// with `-`, so neither can be read as a flag where it is an argument (F1.9),

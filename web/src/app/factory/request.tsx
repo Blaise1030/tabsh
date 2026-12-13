@@ -2,19 +2,24 @@
 // description. Create asks the daemon to file the issue with the request label;
 // the loop does the rest. Loaded on first use (view.tsx's `later`), out of the
 // first page load. The text goes to GitHub only, as a child string or a field's value.
+// Images picked with Attach images wait under the description, each with its thumbnail
+// and a Remove action; Create sends them with the text (images F1.1, F1.4, F1.6).
 import type { JSX } from '@solidjs/web';
-import { createMemo, For } from 'solid-js';
+import { createMemo, For, Show } from 'solid-js';
+import { AttachButton, Attachments, type PendingImage, revokeImages } from '../chat/attach.tsx';
 import { Button } from '../kit/button.tsx';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../kit/dialog.tsx';
 import { Input } from '../kit/input.tsx';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '../kit/select.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { Textarea } from '../kit/textarea.tsx';
-import { pollState, requestHint, requestProblem } from './model.ts';
+import { pollState, REQUEST_IMAGE_TYPES, requestHint, requestProblem } from './model.ts';
 import { envelope, requestOpen, requestPick, sendRequest, setRequestOpen, setRequestPick, snapshots } from './state.ts';
 
 const [title, setTitle] = syncSignal('');
 const [body, setBody] = syncSignal('');
+/** The images to send, in the order added; each thumbnail's URL is revoked once it goes. */
+const [images, setImages] = syncSignal<PendingImage[]>([]);
 const [sending, setSending] = syncSignal(false);
 /** The daemon's or `gh`'s refusal, shown until the next try; the fields keep their text. */
 const [failure, setFailure] = syncSignal<string | null>(null);
@@ -42,9 +47,18 @@ export function RequestDialog(): JSX.Element {
   const label = (r: string) => (stale().has(r) ? `${r} (not polling)` : r);
   let titleEl: HTMLInputElement | undefined;
 
+  const addImages = (files: FileList | File[]) =>
+    setImages([...images(), ...[...files].map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+  const removeImage = (image: PendingImage) => {
+    revokeImages([image]);
+    setImages(images().filter((x) => x !== image));
+  };
+  // Cancel or a filed request: the next open starts with no images (the text stays until filed).
   const close = () => {
     setRequestOpen(false);
     setFailure(null);
+    revokeImages(images());
+    setImages([]);
   };
   const submit = async (e: SubmitEvent) => {
     e.preventDefault();
@@ -52,7 +66,12 @@ export function RequestDialog(): JSX.Element {
     if (!repo || problem() || sending()) return;
     setSending(true);
     setFailure(null);
-    const refused = await sendRequest(repo, title(), body());
+    const refused = await sendRequest(
+      repo,
+      title(),
+      body(),
+      images().map((x) => x.file),
+    );
     setSending(false);
     if (refused) {
       // Cancelled while it was sending: the refusal is not kept for a later, unrelated open.
@@ -118,6 +137,12 @@ export function RequestDialog(): JSX.Element {
               value={body()}
               onInput={(e) => setBody(e.currentTarget.value)}
             />
+            <div class="flex flex-wrap items-center gap-1.5">
+              <Show when={images().length}>
+                <Attachments images={images()} onRemove={removeImage} />
+              </Show>
+              <AttachButton accept={REQUEST_IMAGE_TYPES.join(',')} disabled={sending()} onAdd={addImages} />
+            </div>
           </div>
           <p class="factory-request-problem min-h-4 text-[.75rem] text-muted-foreground empty:hidden" role="status">
             {shownProblem() ?? ''}

@@ -138,6 +138,11 @@ async fn daemon() {
         .await
         .unwrap_or_else(|e| panic!("failed to bind {addr}: {e}"));
     println!("tabsh listening on http://{addr} (state: {db_path})");
+    // New request's image staging folders a crash left behind (request images F3.4): only
+    // once this daemon holds its port, so a second one never clears a running one's.
+    if let Ok(dir) = factory::images::staging_parent(&db_path) {
+        factory::images::clear_staging(&dir);
+    }
     // Each added repo's factory starts once this daemon answers, since its preflight asks (F2.2).
     let added = factory::repos::added(&state.db.lock().unwrap());
     state.repos.start_all(&added);
