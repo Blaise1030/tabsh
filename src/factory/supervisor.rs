@@ -401,16 +401,16 @@ impl Supervisor {
         // A weak hold: a supervisor dropped (in tests) drops its loops' stdin too.
         let me = Arc::downgrade(self);
         let (repo, clone) = (repo.to_owned(), clone.to_path_buf());
+        let group = run.child.id() as libc::pid_t;
         std::thread::spawn(move || {
             let status = run.child.wait();
-            // What it wrote to stderr last, once the pipe ends (a moment, if something it started holds it).
+            // What it started dies with it, so no orphaned `gh` runs beside the loop that replaces it.
+            // SAFETY: a plain kill(2) of the process group the loop led; the group outlives its leader
+            // only while it has members, so its id can't be another's yet.
+            unsafe { libc::kill(-group, libc::SIGKILL) };
+            // What it wrote to stderr last, once the pipe ends.
             let _ = run.stderr_done.recv_timeout(Duration::from_secs(1));
-            let why = run
-                .last_line
-                .lock()
-                .unwrap()
-                .take()
-                .unwrap_or_else(|| how_it_ended(status));
+            let why = why_it_stopped(run.last_line.lock().unwrap().take(), status);
             if let Some(me) = me.upgrade() {
                 me.exited(&repo, &clone, generation, why, started.elapsed());
             }
@@ -484,7 +484,8 @@ impl Supervisor {
             std::thread::spawn(move || {
                 copy_lines(err, Some(log), |line| {
                     let line = line.trim();
-                    if !line.is_empty() {
+                    // Rust prints this after a panic's message: the message is the reason.
+                    if !line.is_empty() && !line.starts_with("note: run with `RUST_BACKTRACE=") {
                         *last.lock().unwrap() = Some(reason_of(line));
                     }
                 });
@@ -509,9 +510,9 @@ impl Supervisor {
             std::fs::create_dir_all(data)
                 .map_err(|e| format!("can't make {}: {e}", data.display()))?;
         }
-        plain_dir(&self.log_dir)?;
+        private_dir(&self.log_dir)?;
         let dir = self.log_dir.join(owner);
-        plain_dir(&dir)?;
+        private_dir(&dir)?;
         let log = dir.join(format!("{name}.log"));
         // rename(2) moves a symlink itself, never what it points at.
         match std::fs::rename(&log, dir.join(format!("{name}.log.1"))) {
@@ -540,6 +541,20 @@ const REASON_LIMIT: usize = 500;
 fn reason_of(line: &str) -> String {
     let line = line.strip_prefix("tabsh factory: ").unwrap_or(line);
     line.chars().take(REASON_LIMIT).collect()
+}
+
+/// Why a loop stopped, as its row reads it (F2.4): the last line it wrote to stderr, with the
+/// signal when one ended it; else how it ended.
+fn why_it_stopped(
+    last_line: Option<String>,
+    status: std::io::Result<std::process::ExitStatus>,
+) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    match (last_line, status.as_ref().ok().and_then(|s| s.signal())) {
+        (Some(line), Some(sig)) => format!("{line} (killed by signal {sig})"),
+        (Some(line), None) => line,
+        (None, _) => how_it_ended(status),
+    }
 }
 
 /// How a loop that wrote nothing to stderr ended.
@@ -595,20 +610,29 @@ pub(crate) fn restart_wait(exits: u32, ran_for: Duration) -> (u64, u32) {
     )
 }
 
-/// Opens a loop's log afresh for appending, mode 0600, following no symlink (F2.6).
+/// Opens a loop's log for appending, mode 0600: always a new file (the last one was moved
+/// aside), so neither a symlink nor a hard link put in its place is written through (F2.6).
 pub(crate) fn open_log_file(path: &Path) -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let file = std::fs::OpenOptions::new()
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         // Appending: the stdout and stderr copies share it, and neither overwrites the other.
         .custom_flags(libc::O_NOFOLLOW | libc::O_APPEND)
-        .open(path)?;
-    // A file that was already there keeps its mode otherwise.
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    Ok(file)
+        .open(path)
+}
+
+/// `path` as a real folder only the user can read (made 0700 if missing), never a symlink.
+fn private_dir(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::DirBuilderExt;
+    not_a_link(path)?;
+    match std::fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("can't make {}: {e}", path.display())),
+    }
+    plain_dir(path)
 }
 
 /// A clone under way; the last one to end clears the empty `.cloning` folders.
@@ -1233,8 +1257,54 @@ mod tests {
         });
         assert_eq!(
             sup.state("acme/app"),
-            Some(RepoState::Stopped("poll failed: HTTP 502".into()))
+            Some(RepoState::Stopped(
+                "poll failed: HTTP 502 (killed by signal 9)".into()
+            ))
         );
+    }
+
+    // F2.4: a loop that panics reads its panic message, not the backtrace note Rust prints after it.
+    #[test]
+    fn f2_4_a_loop_that_panics_reads_its_message_not_the_backtrace_note() {
+        let dir = scratch();
+        let sup = quick(
+            &dir,
+            "echo \"thread 'main' panicked at src/cli/factory.rs:1:1:\" >&2\necho 'the snapshot would not parse' >&2\necho 'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace' >&2\nexit 101",
+        );
+        run_in_clone(&sup, &dir, "acme/app");
+        until("stopped", Duration::from_secs(5), || {
+            matches!(sup.state("acme/app"), Some(RepoState::Stopped(_)))
+        });
+        assert_eq!(
+            sup.state("acme/app"),
+            Some(RepoState::Stopped("the snapshot would not parse".into()))
+        );
+    }
+
+    // F2.4: what a loop started in its process group dies with it, so no orphaned `gh` runs beside
+    // the loop that replaces it.
+    #[test]
+    fn f2_4_what_a_loop_started_dies_when_it_exits() {
+        let dir = scratch();
+        let orphan = dir.join("orphan");
+        let sup = quick(
+            &dir,
+            &format!(
+                "sleep 30 &\necho $! > '{o}.tmp'; mv '{o}.tmp' '{o}'\nexit 1",
+                o = orphan.display()
+            ),
+        );
+        run_in_clone(&sup, &dir, "acme/app");
+        let pid: i32 = wait_for(&orphan).trim().parse().unwrap();
+        let start = Instant::now();
+        // SAFETY: kill(2) with signal 0 only asks whether the process exists.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "what the loop started outlived it"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     // F2.4: a loop that wrote nothing to stderr reads how it ended; while it runs it has no retry time.
@@ -1308,6 +1378,11 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600, "{f}");
         }
+        // Their folders are the user's alone.
+        for d in ["data/factory", "data/factory/acme"] {
+            let mode = std::fs::metadata(dir.join(d)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{d}");
+        }
     }
 
     // F2.6: the log is opened O_NOFOLLOW: a symlink in its place is refused, never written through.
@@ -1320,6 +1395,13 @@ mod tests {
         symlink(&outside, &link).unwrap();
         assert!(open_log_file(&link).is_err());
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "");
+        // A hard link put in its place after the rotation is refused too: the log is always a new file.
+        let theirs = dir.join("theirs");
+        std::fs::write(&theirs, "keep").unwrap();
+        let hard = dir.join("hard.log");
+        std::fs::hard_link(&theirs, &hard).unwrap();
+        assert!(open_log_file(&hard).is_err());
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "keep");
         // A symlinked folder on the way is refused too: the loop reads stopped, and nothing is written there.
         let sup = quick(&dir, "echo hi; echo oops >&2; exit 1");
         let away = dir.join("away");
