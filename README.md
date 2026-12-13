@@ -41,6 +41,10 @@ tabsh also serves the app itself, and tabsh.cc sends Safari there:
 Set `TABSH_NO_BROWSER=1` to start without opening a browser (e.g. as a service);
 it's skipped over SSH and on Linux without a display anyway.
 
+The Factory page works through the GitHub CLI, `gh`, signed in to your account.
+Attaching images to a New request needs `gh` 2.99.0 or later; a request without
+images works with an older one.
+
 ## Why a browser tab?
 
 Look at where your work happens. The issue is in a tab. So are the pull request,
