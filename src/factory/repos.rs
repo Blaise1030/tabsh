@@ -623,13 +623,27 @@ mod tests {
         let st = test_state();
         let (code, msg) = add_one(&st, "acme/app").await;
         assert_eq!(code, StatusCode::CONFLICT);
-        assert!(msg.starts_with("missing labels: "), "{msg}");
-        assert!(msg.contains(&rules::label("blocked")), "{msg}");
+        assert_eq!(
+            msg,
+            "missing labels: tabsh:factory:spec, tabsh:factory:plan, tabsh:factory:building, \
+             tabsh:factory:verifying, tabsh:factory:awaiting-approval, tabsh:factory:approved, \
+             tabsh:factory:ready, tabsh:factory:in-review, tabsh:factory:blocked"
+        );
+        // A body without `create_labels` is the same: no label is created.
+        let (code, bare) = post_to(
+            &st,
+            "/api/factory/repos",
+            "t0k3n",
+            Some(OWN),
+            serde_json::json!({"repo": "acme/app"}),
+        )
+        .await;
+        assert_eq!((code, bare), (StatusCode::CONFLICT, msg));
         assert!(rows(&st).is_empty());
         assert_eq!(st.repos.state("acme/app"), None);
         assert_eq!(
             gh.calls(),
-            ["label list -R acme/app --json name --limit 1000"]
+            ["label list -R acme/app --json name --limit 1000"; 2]
         );
     }
 
@@ -655,16 +669,23 @@ mod tests {
         .await
     }
 
-    /// The argv of `gh label create` for `name` on `repo`, as `tabsh factory labels` colours it.
-    fn create_argv(repo: &str, name: &str) -> Vec<String> {
-        let (color, description) =
-            crate::factory::labels::label_meta(rules::role_of(name).unwrap());
+    /// The argv of `gh label create` for `name` on `acme/app`, with the colour and description
+    /// `tabsh factory labels` gives it (written out, not read from the code under test).
+    fn create_argv(name: &str) -> Vec<String> {
+        let (color, description) = match name {
+            "tabsh:factory:ready" => ("c2e0c6", "A slice that may be built now"),
+            "tabsh:factory:in-review" => ("bfd4f2", "A slice whose PR is open"),
+            "tabsh:factory:blocked" => {
+                ("d93f0b", "The factory stopped; remove this label to retry")
+            }
+            other => panic!("no literal for {other}"),
+        };
         [
             "label",
             "create",
             name,
             "-R",
-            repo,
+            "acme/app",
             "--color",
             color,
             "--description",
@@ -692,7 +713,7 @@ mod tests {
             .map(str::to_owned)
             .to_vec(),
         ];
-        want.extend(lacking.iter().map(|n| create_argv("acme/app", n)));
+        want.extend(lacking.iter().map(|n| create_argv(n)));
         assert_eq!(gh.argv(), want);
     }
 
@@ -725,20 +746,21 @@ fi"#;
         assert_eq!(msg, "HTTP 422: Validation Failed");
         assert!(rows(&st).is_empty());
         assert_eq!(st.repos.state("acme/app"), None);
-        let creates: Vec<String> = gh
-            .calls()
-            .into_iter()
-            .filter(|c| c.starts_with("label create"))
-            .collect();
-        assert_eq!(
-            creates.len(),
-            2,
-            "no create after the failed one: {creates:?}"
-        );
-        assert!(creates[0].starts_with(&format!("label create {}", lacking[0])));
+        // The list, the first create, the failed second: no third create, and nothing undone.
+        let mut want = vec![
+            [
+                "label", "list", "-R", "acme/app", "--json", "name", "--limit", "1000",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ];
+        want.push(create_argv(&lacking[0]));
+        let calls = gh.calls();
+        assert_eq!(calls.len(), 3, "{calls:?}");
+        assert_eq!(gh.argv()[..2], want);
         assert!(
-            gh.calls().iter().all(|c| !c.starts_with("label delete")),
-            "the labels created stay"
+            calls[2].starts_with(&format!("label create {} ", lacking[1])),
+            "{calls:?}"
         );
     }
 

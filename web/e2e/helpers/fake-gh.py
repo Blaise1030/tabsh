@@ -6,7 +6,8 @@ daemon and a spec can use it at once. It answers what the factory asks of
 GitHub, as `gh` would, and records every call in `log`:
 
   auth status [--hostname H]            ok for github.com
-  label list|create                     the repo's labels (create keeps --color and --description)
+  label list|create|delete              the repo's labels (create keeps --color and --description)
+  api -X DELETE repos/R/labels/NAME     deletes the label too
   issue list|edit|comment|view          issues, their labels and comments
   api repos/R/issues/N/events           labeled/unlabeled events, with actors
   api repos/R/issues/N/comments         comments (id, body, user, html_url, updated_at)
@@ -295,6 +296,9 @@ def run(st, args):
         w.setdefault("label_meta", {})[args[2]] = meta
         print(args[2])
         return 0
+    if cmd == ["label", "delete"]:
+        w["labels"] = [l for l in w["labels"] if l != args[2]]
+        return 0
     if cmd == ["issue", "list"]:
         state = (flag_values(args, "--state") or ["open"])[0]
         rows = [i for i in w["issues"].values() if state == "all" or i["state"] == state]
@@ -371,6 +375,9 @@ def run(st, args):
         wrap = (lambda v: [v]) if paged else (lambda v: v)
         if path == "user":
             out({"login": st["login"]}, args)
+            return 0
+        if rest[:1] == ["labels"] and flag_values(args, "-X") == ["DELETE"]:
+            w["labels"] = [l for l in w["labels"] if l != "/".join(rest[1:])]
             return 0
         if path.split("?")[0] == "user/repos":
             q = dict(kv.split("=", 1) for kv in path.split("?", 1)[1].split("&")) if "?" in path else {}

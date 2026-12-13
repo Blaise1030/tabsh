@@ -777,7 +777,11 @@ test('F1.2: a list gh could not read shows its words and says to run gh auth log
     message: 'To get started with GitHub CLI, please run:  gh auth login',
     hint: 'Run gh auth login in a terminal, then open Add repo again.',
   });
-  assert.equal(listFailure('  ').message, 'gh could not list your repos.');
+  // No `gh` at all, or no words from it: still a message, and the same way out.
+  assert.deepEqual(listFailure('  '), {
+    message: 'gh could not list your repos.',
+    hint: 'Run gh auth login in a terminal, then open Add repo again.',
+  });
 });
 
 test("F4.1: the envelope's repos, or none from a daemon without them", () => {

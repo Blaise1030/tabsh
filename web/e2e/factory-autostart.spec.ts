@@ -261,14 +261,21 @@ test('signed out, the dialog says to sign in; missing labels are named and creat
   const daemon = await startDaemon({ env: w.env });
   const row = (repo: string) => page.locator(`#factory-list .factory-item[data-repo="${repo}"]`);
   const dialog = page.locator('#factory-add-repo');
+  // The repos the daemon saved, as `GET /api/factory` lists them.
+  const addedNames = async () =>
+    (
+      (await (
+        await page.request.get(`${daemon.baseUrl}/api/factory`, { headers: { Authorization: `Bearer ${daemon.token}` } })
+      ).json()) as { repos: Array<{ repo: string }> }
+    ).repos.map((r) => r.repo);
   try {
     await openFactory(page, daemon);
 
     // F1.2: `gh` is signed out: the dialog lists nothing, shows gh's message and says to run gh auth login.
     w.admin('acme/app', 'sign-out');
     await page.getByRole('button', { name: 'Add repo' }).click();
-    await expect(dialog.locator('.factory-add-repo-error')).toContainText('To get started with GitHub CLI');
-    await expect(dialog.locator('.factory-add-repo-signin')).toContainText('gh auth login');
+    await expect(dialog.getByRole('alert')).toContainText('To get started with GitHub CLI');
+    await expect(dialog.getByText('Run gh auth login in a terminal, then open Add repo again.')).toBeVisible();
     await expect(dialog.getByRole('option')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     w.admin('acme/app', 'sign-in');
@@ -279,7 +286,7 @@ test('signed out, the dialog says to sign in; missing labels are named and creat
     const pickWeb = async () => {
       await page.getByRole('button', { name: 'Add repo' }).click();
       await dialog.getByRole('option', { name: /^acme\/web/ }).click();
-      await expect(dialog.locator('#factory-add-repo-missing li')).toHaveText(lacking);
+      await expect(dialog.getByRole('list', { name: 'Missing labels' }).getByRole('listitem')).toHaveText(lacking);
       await expect(dialog.locator('#factory-add-repo-labels')).toHaveText('tabsh will create these on acme/web.');
     };
     await pickWeb();
@@ -289,6 +296,7 @@ test('signed out, the dialog says to sign in; missing labels are named and creat
     await expect(dialog).toBeHidden();
     expect(labelCreates(w)).toEqual([]);
     await expect(row('acme/web')).toHaveCount(0);
+    expect(await addedNames()).toEqual([]);
 
     // F1.5, F1.6: confirmed, the three labels are created with `tabsh factory labels`' colours and descriptions.
     await pickWeb();
@@ -325,6 +333,7 @@ test('signed out, the dialog says to sign in; missing labels are named and creat
     await expect(dialog.getByRole('alert')).toContainText('HTTP 422: Validation Failed');
     await expect(dialog).toBeVisible();
     await expect(row('acme/lib')).toHaveCount(0);
+    expect(await addedNames()).toEqual(['acme/web']);
     expect(labelsOf(w, 'acme/lib').names).toEqual(['bug', ...LABELS.slice(0, -3), lacking[0]]);
   } finally {
     await daemon.cleanup();
