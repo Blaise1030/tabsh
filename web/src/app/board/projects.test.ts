@@ -1,14 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  addProject,
-  filterProjects,
-  initialProject,
-  nextLastProject,
-  type Project,
-  removeProject,
-  seedProjects,
-} from './projects.ts';
+import { addProject, filterProjects, nextLastProject, type Project, removeProject, seedProjects } from './projects.ts';
 
 const p = (name: string, path: string): Project => ({ name, path });
 
@@ -41,14 +33,6 @@ test('seedProjects names a project by the folder last segment', () => {
   assert.deepEqual(seedProjects([{ card: { cwd: '/Users/a/code/my-app', repo: null, statusAt: 1 } }]), [
     p('my-app', '/Users/a/code/my-app'),
   ]);
-});
-
-test('initialProject prefers lastProject when it is still in the list', () => {
-  const list = [p('A', '/a'), p('B', '/b')];
-  assert.equal(initialProject(list, '/b'), list[1]);
-  assert.equal(initialProject(list, '/gone'), list[0]);
-  assert.equal(initialProject(list, ''), list[0]);
-  assert.equal(initialProject([], '/a'), undefined);
 });
 
 test('nextLastProject updates only for a saved project, not a one-off folder', () => {

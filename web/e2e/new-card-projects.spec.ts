@@ -31,6 +31,7 @@ test('project row Remove stays inside the New card dialog', async ({ page, daemo
     const dialog = page.locator('#new-card');
     await expect(dialog).toBeVisible();
     const row = dialog.getByRole('option', { name: path.basename(deep) });
+    await row.hover();
     await expect(row).toHaveAttribute('data-highlighted', '');
     const remove = dialog.getByRole('button', { name: `Remove ${path.basename(deep)}` });
     await expect(remove).toBeVisible();
@@ -78,12 +79,11 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
     const search = dialog.getByPlaceholder('Search projects…');
     await expect(search).toBeVisible();
     await expect(search).toBeFocused();
-    // lastProject = b → highlighted; ArrowUp moves onto a, Enter selects
-    await expect(dialog.getByRole('option', { name: path.basename(b) })).toHaveAttribute(
-      'data-highlighted',
-      '',
-    );
-    await page.keyboard.press('ArrowUp');
+    // The first row is highlighted, not lastProject (b); ArrowDown past the
+    // two actions reaches a, Enter selects
+    await expect(dialog.getByRole('option', { name: 'Use a folder…' })).toHaveAttribute('data-highlighted', '');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
     await expect(dialog.getByRole('option', { name: path.basename(a) })).toHaveAttribute(
       'data-highlighted',
       '',

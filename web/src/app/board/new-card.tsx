@@ -50,7 +50,7 @@ import { STATUS_NAMES } from './glyph.ts';
 import { recentFolders, type Status, withImages } from './model.ts';
 import { canUseUi, openTabCreateBody } from './new-card-mode.ts';
 import { ProjectBadge, ProjectPicker } from './project-picker.tsx';
-import { addProject, initialProject, nextLastProject, removeProject, seedProjects } from './projects.ts';
+import { addProject, nextLastProject, removeProject, seedProjects } from './projects.ts';
 import { applyCard, cardOf } from './status.ts';
 import { TagsPanel } from './tags-submenu.tsx';
 import { moveToTop, setNewCard } from './view.tsx';
@@ -157,10 +157,8 @@ function ensureProjects(): Project[] {
   return seeded;
 }
 
-function highlightFor(list: Project[]): string {
-  const initial = initialProject(list, current.saved.lastProject);
-  return initial ? `project:${initial.path}` : 'action:use';
-}
+// The picker opens on its first row, Use a folder….
+const FIRST_ROW = 'action:use';
 
 function enterCompose(cwd: string, project: Project | null, asOneOff: boolean): void {
   cwdEl.value = cwd;
@@ -174,7 +172,7 @@ function enterCompose(cwd: string, project: Project | null, asOneOff: boolean): 
 
 function backToPicker(): void {
   setProjectQuery('');
-  setProjectHighlight(highlightFor(projects()));
+  setProjectHighlight(FIRST_ROW);
   setStep('pick');
   flush();
   requestAnimationFrame(() => searchEl?.focus());
@@ -227,9 +225,9 @@ export function openNewCard(status: Status): void {
   folder.reset(recent, cardsHome());
   cwdEl.value = '';
   setFolderText('');
-  const list = ensureProjects();
+  ensureProjects();
   setProjectQuery('');
-  setProjectHighlight(highlightFor(list));
+  setProjectHighlight(FIRST_ROW);
   setStep('pick');
   // Flush before open: JSX still reads the deferred Solid signal, so opening
   // in the same turn as setStep('pick') would paint the compose step first.
@@ -598,7 +596,7 @@ export function NewCard(): JSX.Element {
               const next = removeProject(projects(), path);
               setProjects(next);
               saveSettings({ projects: next });
-              if (projectHighlight() === `project:${path}`) setProjectHighlight(highlightFor(next));
+              if (projectHighlight() === `project:${path}`) setProjectHighlight(FIRST_ROW);
             }}
           />
         </div>
@@ -649,7 +647,7 @@ export function NewCard(): JSX.Element {
           <section>
             <PromptBox
               // A disabled chip (Worktree outside a repo) must not dim the whole box, as InputGroup does by default.
-              class="h-auto rounded-[inherit] border-0 bg-transparent has-disabled:bg-transparent has-disabled:opacity-100 dark:bg-transparent dark:has-disabled:bg-transparent"
+              class="h-auto rounded-[inherit] border-0 bg-transparent has-[[data-ui=input-group-control]:focus-visible]:ring-0 has-disabled:bg-transparent has-disabled:opacity-100 dark:bg-transparent dark:has-disabled:bg-transparent"
               images={images()}
               onAddImages={addImages}
               onRemoveImage={removeImage}

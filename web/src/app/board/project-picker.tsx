@@ -66,9 +66,9 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
         query={props.query}
         onQueryChange={(q) => {
           props.onQueryChange(q);
-          // The actions sit first, so the list's own "first item" would be one
-          // of them: keep Enter on the first matching project.
-          const first = filterProjects(props.projects, q)[0];
+          // With nothing typed, the first row (Use a folder…); while searching,
+          // the first matching project, so Enter picks what was searched for.
+          const first = q.trim() ? filterProjects(props.projects, q)[0] : undefined;
           props.onHighlightChange(first ? `project:${first.path}` : 'action:use');
         }}
         value={props.highlight}
@@ -86,7 +86,7 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
         />
         <CommandEmpty class="py-2.5 text-sm text-muted-foreground">No matching projects</CommandEmpty>
         <CommandList class="max-h-[min(20rem,50vh)]">
-          <CommandGroup class="p-0.5">
+          <CommandGroup class="p-0.5 pt-1.5">
             <CommandItem value="action:use" label="Use a folder…" class="h-8 gap-2 py-1">
               {icons.folder()}
               <span>Use a folder…</span>

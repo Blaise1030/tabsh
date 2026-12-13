@@ -290,6 +290,12 @@ test("New card's prompt is the chat Composer: field, attachments and paperclip i
   await expect(composer.locator('textarea[name="prompt"]')).toHaveCSS('font-size', '17px');
   await expect(dialog.getByRole('button', { name: 'Send' })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  // The composer is the card: no focus ring round it while the prompt is focused.
+  await composer.locator('textarea[name="prompt"]').focus();
+  await expect(composer.locator('textarea[name="prompt"]')).toBeFocused();
+  // (Tailwind's ring is a box-shadow; ring-0 leaves it at 0px spread.)
+  const shadow = await composer.evaluate((el) => getComputedStyle(el).boxShadow);
+  expect(shadow.match(/\S+px/g)?.filter((v) => v !== '0px') ?? []).toEqual([]);
 });
 
 // The composer is composable: the project and agent chips (and Expand, Close)
