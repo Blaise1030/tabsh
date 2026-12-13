@@ -65,9 +65,7 @@ pub(crate) fn check(images: Vec<Image>) -> Result<Vec<Checked>, Refusal> {
 /// The sent name as a refusal shows it: on one line, with no control or bidi
 /// character, and at most 60 characters (then `…`).
 fn shown_name(name: &str) -> String {
-    let mut kept = name
-        .chars()
-        .filter(|c| !super::request::breaks_the_line(*c));
+    let mut kept = name.chars().filter(|c| !super::breaks_the_line(*c));
     let mut shown: String = kept.by_ref().take(NAME_LIMIT).collect();
     if kept.next().is_some() {
         shown.push('…');
@@ -210,14 +208,19 @@ fn remove_folder(dir: &std::path::Path) {
     }
 }
 
-/// F3.4, at start: removes the staging folders a crash left under `parent`.
-/// A symlink, at `parent` or among its children, is neither followed nor removed.
+/// F3.4, at start: removes the staging folders a crash left under `parent`: only
+/// those named as [`stage`] names them (32 lowercase hex characters). A symlink,
+/// at `parent` or among its children, is neither followed nor removed.
 pub(crate) fn clear_staging(parent: &std::path::Path) {
     if !real_folder(parent) {
         return;
     }
+    let ours =
+        |name: &str| name.len() == 32 && name.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'));
     for entry in std::fs::read_dir(parent).into_iter().flatten().flatten() {
-        remove_folder(&entry.path());
+        if entry.file_name().to_str().is_some_and(ours) {
+            remove_folder(&entry.path());
+        }
     }
 }
 
@@ -489,34 +492,39 @@ pub(in crate::factory) mod tests {
     }
 
     // F3.4: at start, the folders a crash left are removed; a symlink among them is neither
-    // followed nor removed, one inside them is not followed, and nothing outside
-    // `request-images/` is touched.
+    // followed nor removed, one inside them is not followed, a folder the daemon did not
+    // make is left alone, and nothing outside `request-images/` is touched.
     #[test]
     fn f3_4_start_up_cleanup_removes_leftover_folders_and_nothing_outside() {
         let root = crate::test_support::scratch();
         let parent = root.join("request-images");
-        std::fs::create_dir_all(parent.join("aaaa/deeper")).unwrap();
-        std::fs::write(parent.join("aaaa/1-a.png"), PNG).unwrap();
-        std::fs::write(parent.join("aaaa/deeper/x"), "x").unwrap();
-        std::fs::create_dir(parent.join("bbbb")).unwrap();
-        std::fs::write(parent.join("bbbb/body.md"), "b").unwrap();
+        let (a, b) = ("a".repeat(32), "0123456789abcdef".repeat(2));
+        std::fs::create_dir_all(parent.join(&a).join("deeper")).unwrap();
+        std::fs::write(parent.join(&a).join("1-a.png"), PNG).unwrap();
+        std::fs::write(parent.join(&a).join("deeper/x"), "x").unwrap();
+        std::fs::create_dir(parent.join(&b)).unwrap();
+        std::fs::write(parent.join(&b).join("body.md"), "b").unwrap();
         let outside = crate::test_support::scratch();
         std::fs::write(outside.join("keep"), "k").unwrap();
         std::os::unix::fs::symlink(&outside, parent.join("link")).unwrap();
         // One inside a leftover folder too: removed as a link, never followed.
-        std::os::unix::fs::symlink(&outside, parent.join("aaaa/deeper/evil")).unwrap();
+        std::os::unix::fs::symlink(&outside, parent.join(&a).join("deeper/evil")).unwrap();
         std::fs::write(root.join("state.db"), "db").unwrap();
+        // A folder the daemon did not make (not 32 hex characters) is left alone.
+        std::fs::create_dir(parent.join("mine")).unwrap();
+        std::fs::write(parent.join("mine/notes.txt"), "n").unwrap();
         clear_staging(&parent);
-        assert_eq!(listing(&parent), ["link"]);
+        assert_eq!(listing(&parent), ["link", "mine"]);
+        assert_eq!(listing(&parent.join("mine")), ["notes.txt"]);
         assert_eq!(listing(&outside), ["keep"]);
         assert_eq!(listing(&root), ["request-images", "state.db"]);
         // A symlinked `request-images/` is not followed either.
         let other = crate::test_support::scratch();
-        std::fs::create_dir(other.join("cccc")).unwrap();
+        std::fs::create_dir(other.join("c".repeat(32))).unwrap();
         let linked = crate::test_support::scratch().join("request-images");
         std::os::unix::fs::symlink(&other, &linked).unwrap();
         clear_staging(&linked);
-        assert_eq!(listing(&other), ["cccc"]);
+        assert_eq!(listing(&other), ["c".repeat(32)]);
         // No folder yet: nothing to do.
         clear_staging(&root.join("missing"));
     }

@@ -73,7 +73,8 @@ test('New request attaches images: picked, removed, uploaded by gh issue create 
     FAKE_GH_STATE: w.state,
     FAKE_GH_REPO: REPO,
   };
-  // F3.4: a staging folder a crash left behind is cleared when the daemon starts.
+  // F3.4: a staging folder a crash left behind (named as the daemon names them) is cleared
+  // when the daemon starts.
   const stateDir = mkdtempSync(path.join(tmpdir(), 'tabsh-e2e-'));
   const leftover = path.join(stateDir, 'request-images', 'deadbeefdeadbeefdeadbeefdeadbeef');
   mkdirSync(leftover, { recursive: true });
@@ -103,7 +104,8 @@ test('New request attaches images: picked, removed, uploaded by gh issue create 
   let loop: ChildProcess | null = null;
 
   try {
-    expect(existsSync(leftover)).toBe(false);
+    // Cleared once the daemon listens.
+    await expect.poll(() => existsSync(leftover)).toBe(false);
     // Each thumbnail URL the page lets go of.
     await page.addInitScript(() => {
       const revoked: string[] = [];

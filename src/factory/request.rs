@@ -70,37 +70,41 @@ async fn request(
     // F12.4 ran first, in `page_first`. F12.3: everything is checked before `gh` runs; `gh` gets the snapshot's key.
     let repo = polled_repo(&st, &req.repo)?;
     check_text(&req.title, &req.body)?;
-    let _claim = InFlight::claim(&repo, &req.title)?;
+    let claim = InFlight::claim(&repo, &req.title)?;
     // F3.1: every image is checked before any `gh` call.
     let images = images::check(req.images)?;
-    if !images.is_empty() {
-        let parent = images::staging_parent(&st.db_path).map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("could not stage the images: {e}"),
+    let parent = images::staging_parent(&st.db_path);
+    // Filed on its own task, which holds the claim and any staging folder until `gh` is done:
+    // a request dropped mid-call (its tab closed) neither frees the claim nor pulls its images
+    // from under `gh` (images F2.1, F3.4).
+    tokio::spawn(async move {
+        let _claim = claim;
+        if !images.is_empty() {
+            let parent = parent.map_err(|_| staging_failed())?;
+            let (url, partial) = file_with_images(
+                &repo,
+                &req.title,
+                &req.body,
+                images,
+                &parent,
+                ATTACH_TIMEOUT,
             )
-        })?;
-        let (url, partial) = file_with_images(
-            &repo,
-            &req.title,
-            &req.body,
-            images,
-            &parent,
-            ATTACH_TIMEOUT,
-        )
-        .await?;
-        return Ok((StatusCode::CREATED, Json(Created { url, partial })));
-    }
-    let out = gh_write(create_args(&repo, &req.title, &req.body))
-        .await
-        .map_err(|msg| (StatusCode::BAD_GATEWAY, msg))?;
-    Ok((
-        StatusCode::CREATED,
-        Json(Created {
-            url: out.trim().to_owned(),
-            partial: false,
-        }),
-    ))
+            .await?;
+            return Ok((StatusCode::CREATED, Json(Created { url, partial })));
+        }
+        let out = gh_write(create_args(&repo, &req.title, &req.body))
+            .await
+            .map_err(|msg| (StatusCode::BAD_GATEWAY, msg))?;
+        Ok((
+            StatusCode::CREATED,
+            Json(Created {
+                url: out.trim().to_owned(),
+                partial: false,
+            }),
+        ))
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
 }
 
 /// The requests `gh` is filing now, by (repo, title): the same one sent again
@@ -155,7 +159,7 @@ fn check_text(title: &str, body: &str) -> Result<(), Refusal> {
     if title.chars().count() > TITLE_LIMIT {
         return bad("the title is over 256 characters");
     }
-    if title.chars().any(breaks_the_line) {
+    if title.chars().any(super::breaks_the_line) {
         return bad("the title must be one line of text");
     }
     if body.trim().is_empty() {
@@ -174,6 +178,14 @@ fn check_text(title: &str, body: &str) -> Result<(), Refusal> {
 /// How long the `gh issue create` with images may take: it uploads up to 10 MB
 /// (images F3.4). Other writes keep [`super::gh::GH_TIMEOUT`].
 const ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The answer when the images can't be written to their staging folder.
+fn staging_failed() -> Refusal {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "could not stage the images".to_owned(),
+    )
+}
 
 /// What a `gh` before 2.99.0, which has no `--attach`, gets in place of its own words (images F2.6).
 const OLD_GH: &str = "Attaching images needs gh 2.99.0 or later.";
@@ -197,10 +209,9 @@ async fn file_with_images(
             .map_err(|e| e.to_string())
             .and_then(|r| r.map_err(|e| e.to_string()))
             .map_err(|e| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("could not stage the images: {e}"),
-                )
+                // The daemon's log has the cause; the page gets fixed words, not the folder's path.
+                eprintln!("tabsh: could not stage a request's images: {e}");
+                staging_failed()
             })?;
     let result = gh_write_within(
         attach_args(repo, title, staged.files()),
@@ -211,7 +222,10 @@ async fn file_with_images(
     drop(staged);
     let gh_failed = |msg: String| (StatusCode::BAD_GATEWAY, msg);
     match result {
-        Ok(out) => Ok((out.trim().to_owned(), false)),
+        Ok(out) => Ok((
+            issue_url(&out).unwrap_or_else(|| out.trim().to_owned()),
+            false,
+        )),
         Err(WriteError::Failed { message, stdout }) => match issue_url(&stdout) {
             Some(url) => Ok((url, true)),
             None if message.contains("unknown flag: --attach") => Err(gh_failed(OLD_GH.to_owned())),
@@ -236,16 +250,6 @@ fn issue_url(stdout: &str) -> Option<String> {
                     .is_some_and(|(_, n)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
         })
         .map(str::to_owned)
-}
-
-/// A character that would make a title not one line of plain text: a control
-/// character, a Unicode line or paragraph separator, or a bidi control that
-/// would show it in another order than it was typed.
-pub(super) fn breaks_the_line(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}')
-        || ('\u{202a}'..='\u{202e}').contains(&c)
-        || ('\u{2066}'..='\u{2069}').contains(&c)
 }
 
 /// `gh issue create -R <repo> --title=<title> --body=<body> --label tabsh:factory:request`:
@@ -752,6 +756,84 @@ mod tests {
         );
         assert_eq!(gh.argv().len(), 1);
         assert!(!gh.cwds()[0].exists(), "removed after a failure");
+    }
+
+    // F2.1, F3.4 (code review): a request dropped mid-call (its tab closed) keeps its staging
+    // folder, and its claim, until gh is done; then the folder goes.
+    #[tokio::test]
+    async fn f2_1_a_request_dropped_mid_call_keeps_its_folder_and_claim_until_gh_is_done() {
+        let gh = FakeGh::with(
+            false,
+            URL,
+            r#"pwd -P > "$LOG.cwd"; sleep 1; ls > "$LOG.seen""#,
+        );
+        let st = polling();
+        let req = || with_images("Dropped", "Please", &[("a.png", PNG)]);
+        let dropped =
+            tokio::time::timeout(std::time::Duration::from_millis(300), ok_post(&st, req())).await;
+        assert!(dropped.is_err(), "still being filed");
+        let (code, msg) = ok_post(&st, req()).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{msg}");
+        let started = std::time::Instant::now();
+        while gh.calls().is_empty() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(5));
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let seen = std::fs::read_to_string(gh.path("calls.seen")).unwrap();
+        assert_eq!(seen.lines().collect::<Vec<_>>(), ["1-a.png", "body.md"]);
+        let cwd = std::fs::read_to_string(gh.path("calls.cwd")).unwrap();
+        let cwd = std::path::Path::new(cwd.trim());
+        while cwd.exists() {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(5),
+                "removed once gh is done"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
+    // F3.4 (code review): images that can't be staged (a symlink planted as `request-images/`)
+    // are a 500 in fixed words, without the data folder's path; gh never runs.
+    #[tokio::test]
+    async fn f3_4_a_staging_failure_is_500_without_the_folder_s_path() {
+        let gh = FakeGh::scripted(&[created()]);
+        let root = crate::test_support::scratch();
+        let outside = crate::test_support::scratch();
+        let parent = root.join("request-images");
+        std::os::unix::fs::symlink(&outside, &parent).unwrap();
+        let images = images::check(vec![images::Image {
+            name: "a.png".into(),
+            data: STANDARD.encode(PNG),
+        }])
+        .ok()
+        .unwrap();
+        let err = file_with_images("acme/app", "t", "b", images, &parent, ATTACH_TIMEOUT)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err,
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not stage the images".to_owned()
+            )
+        );
+        assert!(gh.argv().is_empty());
+    }
+
+    // F2.2 (code review): a call that worked but printed more than the URL answers the URL alone.
+    #[tokio::test]
+    async fn f2_2_a_success_answers_the_issue_url_alone() {
+        let _gh = FakeGh::scripted(&[Answer::ok(
+            "Creating issue in acme/app\n\nhttps://github.com/acme/app/issues/12\n",
+        )]);
+        let st = polling();
+        let (code, answer) =
+            ok_post(&st, with_images("Dark mode", "Please", &[("a.png", PNG)])).await;
+        assert_eq!(code, StatusCode::CREATED, "{answer}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&answer).unwrap(),
+            serde_json::json!({"url": "https://github.com/acme/app/issues/12"})
+        );
     }
 
     // F2.4: gh exits non-zero having printed something other than an issue URL on stdout: still

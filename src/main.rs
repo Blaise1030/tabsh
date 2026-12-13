@@ -66,10 +66,6 @@ async fn daemon() {
         format!("{new}/state.db")
     });
     let db = open_db(&db_path).unwrap_or_else(|e| panic!("failed to open {db_path}: {e}"));
-    // New request's image staging folders a crash left behind (request images F3.4).
-    if let Ok(dir) = factory::images::staging_parent(&db_path) {
-        factory::images::clear_staging(&dir);
-    }
     let token_path = std::path::Path::new(&db_path).with_file_name("token");
     let token = auth::load_or_create_token(&token_path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", token_path.display()));
@@ -142,6 +138,11 @@ async fn daemon() {
         .await
         .unwrap_or_else(|e| panic!("failed to bind {addr}: {e}"));
     println!("tabsh listening on http://{addr} (state: {db_path})");
+    // New request's image staging folders a crash left behind (request images F3.4): only
+    // once this daemon holds its port, so a second one never clears a running one's.
+    if let Ok(dir) = factory::images::staging_parent(&db_path) {
+        factory::images::clear_staging(&dir);
+    }
     // Each added repo's factory starts once this daemon answers, since its preflight asks (F2.2).
     let added = factory::repos::added(&state.db.lock().unwrap());
     state.repos.start_all(&added);

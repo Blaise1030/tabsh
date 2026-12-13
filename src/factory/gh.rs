@@ -253,7 +253,7 @@ exit $(cat "$d/code.$n")
             }
         }
         /// A `gh` that gives the `n`th call the `n`th answer, records each call's
-        /// argv and standard input, and fails any call past the script.
+        /// argv and working folder, and fails any call past the script.
         pub(in crate::factory) fn scripted(answers: &[Answer]) -> Self {
             let g = GH_ENV.lock().unwrap_or_else(|e| e.into_inner());
             let dir = scratch();
@@ -274,6 +274,10 @@ exit $(cat "$d/code.$n")
                 argv: dir.join("argv"),
                 dir,
             }
+        }
+        /// A file beside the call log, by name: where a `before` line can write (`"$LOG.x"` is `calls.x`).
+        pub(in crate::factory) fn path(&self, name: &str) -> std::path::PathBuf {
+            self.dir.join(name)
         }
         /// Each scripted call's working folder, symlinks resolved, in order.
         pub(in crate::factory) fn cwds(&self) -> Vec<std::path::PathBuf> {
