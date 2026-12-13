@@ -22,7 +22,7 @@ don't commit them. Without them the daemon serves a placeholder page at `/app/`.
 ## Tests
 
 ```sh
-cargo test
+cargo nextest run   # or cargo test; install with cargo install cargo-nextest --locked
 cd web && npm test && npm run check && npm run lint
 ```
 
