@@ -37,6 +37,30 @@ pub(crate) fn valid_repo(repo: &str) -> bool {
     })
 }
 
+/// `owner/name` from an `origin` URL: its last two path segments, without `.git`
+/// (`git@github.com:o/n.git`, `https://github.com/o/n`, or a local `…/o/n.git`).
+pub(crate) fn repo_of_url(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let mut parts = url.rsplit(['/', ':']);
+    let (name, owner) = (parts.next()?, parts.next()?);
+    let repo = format!("{owner}/{name}");
+    valid_repo(&repo).then_some(repo)
+}
+
+/// `owner/name` of the clone at `dir`, from its `origin`: the check `tabsh
+/// factory` makes before it starts, and the daemon makes of a clone it reuses.
+pub(crate) fn origin_repo(dir: &std::path::Path) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    repo_of_url(&String::from_utf8_lossy(&out.stdout))
+}
+
 /// Checks a card's factory keys: a stage or issue needs a repo, the repo must
 /// be `owner/name`, the stage one of [`STAGES`], the issue positive.
 pub(crate) fn check_keys(
@@ -93,6 +117,20 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_repo_is_the_last_two_segments_of_the_origin_url() {
+        for (url, want) in [
+            ("git@github.com:acme/app.git\n", Some("acme/app")),
+            ("https://github.com/acme/app", Some("acme/app")),
+            ("https://github.com/acme/app.git/", Some("acme/app")),
+            ("/tmp/x/remotes/acme/app.git", Some("acme/app")),
+            ("app", None),
+            ("", None),
+        ] {
+            assert_eq!(repo_of_url(url).as_deref(), want, "{url:?}");
+        }
+    }
 
     #[test]
     fn repo_names_are_owner_slash_name() {
