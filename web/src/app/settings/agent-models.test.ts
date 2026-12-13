@@ -51,6 +51,12 @@ test('withModel fills {model}, or drops it and the flag before it for Default', 
   // A quoted placeholder is still the flag's value.
   assert.equal(withModel('claude --model "{model}" {prompt}', null), 'claude {prompt}');
   assert.equal(withModel("claude --model '{model}' {prompt}", 'opus'), "claude --model 'opus' {prompt}");
+  // A {model} inside the flag's value takes the flag with it.
+  assert.equal(withModel('opencode --model anthropic/{model} --prompt {prompt}', null), 'opencode --prompt {prompt}');
+  assert.equal(
+    withModel('opencode --model anthropic/{model} {prompt}', 'opus'),
+    'opencode --model anthropic/opus {prompt}',
+  );
 });
 
 test('modelIn finds the model a stored command was made with from its template', () => {

@@ -100,7 +100,9 @@ function pickProvider(name: string): void {
   // An edited card keeps the mode it was made with.
   const mode = !editing() && agentMode() === 'ui' && !canUseUi(providerNamed(name)) ? 'tui' : agentMode();
   setAgentMode(mode);
-  setModel(rememberedModel(name, mode));
+  // Back on an edited card's own agent: its own model. A GUI card's is the chat's.
+  if (editing()) setModel(name === editedProvider ? editedModel : mode === 'ui' ? null : rememberedModel(name, mode));
+  else setModel(rememberedModel(name, mode));
 }
 
 // A model the new mode doesn't offer (TUI without `{model}`) falls back to Default.
@@ -497,7 +499,8 @@ function AgentPicker(): JSX.Element {
   const prov = () => providerNamed(provider());
   const offered = () => modelsFor(prov(), agentMode(), current.saved.agentModels);
   const iconOf = (name: string) => providerIcon(providerNamed(name)?.command ?? '');
-  const modelName = () => offered().find((m) => m.id === model())?.name ?? 'Default';
+  // An edited card's model may no longer be in its agent's list: show its id.
+  const modelName = () => offered().find((m) => m.id === model())?.name ?? model() ?? 'Default';
   const choices = (): PickerChoice[] => searchChoices([{ id: DEFAULT_MODEL, name: 'Default' }, ...offered()], query());
   const footer = (): string | undefined => {
     const p = prov();

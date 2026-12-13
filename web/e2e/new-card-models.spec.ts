@@ -151,10 +151,21 @@ test('editing a card opens on the agent and model it was made with, and keeps th
   await picker(page).getByRole('option', { name: 'Smart' }).click();
   await dialog.getByRole('button', { name: 'Create card' }).click();
   await expect(card(page, 'Edit me')).toBeVisible();
+  // A later card on Fast makes Fast the agent's remembered pick.
+  await openCompose(page, project, 'Backlog');
+  await dialog.locator('textarea[name="prompt"]').fill('Fast one');
+  await agentButton(page).click();
+  await picker(page).getByRole('option', { name: 'Fast' }).click();
+  await dialog.getByRole('button', { name: 'Create card' }).click();
+  await expect(card(page, 'Fast one')).toBeVisible();
 
   await card(page, 'Edit me').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Edit card' }).click();
   await expect(agentButton(page)).toContainText('Fake ACP');
+  await expect(agentButton(page)).toContainText('Smart');
+  // Trying another agent and coming back finds the card's own model again.
+  await pickAgent(page, 'Fresh ACP');
+  await pickAgent(page, 'Fake ACP');
   await expect(agentButton(page)).toContainText('Smart');
   await dialog.locator('textarea[name="prompt"]').fill('Edited');
   await dialog.getByRole('button', { name: /^Save/ }).click();

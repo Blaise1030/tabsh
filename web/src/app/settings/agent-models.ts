@@ -34,9 +34,9 @@ export function takesModel(command: string): boolean {
 
 /**
  * The startup command with `model` in place of `{model}`. With no model (or
- * one that isn't plain), `{model}` goes, and so does the flag before it:
- * `--model {model}`, `-m {model}` and `--model={model}` all leave the agent
- * on its default.
+ * one that isn't plain), the word holding `{model}` goes, and so does the
+ * flag before it: `--model {model}`, `-m {model}`, `--model a/{model}` and
+ * `--model={model}` all leave the agent on its default.
  */
 export function withModel(command: string, model: string | null): string {
   if (!takesModel(command)) return command;
@@ -48,13 +48,12 @@ export function withModel(command: string, model: string | null): string {
       out.push(word);
       continue;
     }
-    if (BARE.test(word) && out.at(-1)?.startsWith('-')) out.pop();
+    // `--model={model}` goes alone; any other word holding it (`{model}`,
+    // `"{model}"`, `anthropic/{model}`) is the value of the flag before it.
+    if (!word.startsWith('-') && out.at(-1)?.startsWith('-')) out.pop();
   }
   return out.join(' ');
 }
-
-// `{model}` as a word of its own, quoted or not: the value of the flag before it.
-const BARE = /^(["']?)\{model\}\1$/;
 
 /**
  * The model `command` (as a card stored it) was made with from the provider's

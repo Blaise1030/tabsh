@@ -47,8 +47,8 @@ pub(crate) fn launch_line(command: &str) -> String {
 
 const PROMPT_ARG: &str = "\"$TABSH_PROMPT\"";
 
-/// `command` with an unfilled `{model}` dropped, and the flag before it
-/// (`--model {model}`, `-m {model}`; `--model={model}` is one word), so the
+/// `command` with the word holding an unfilled `{model}` dropped, and the flag
+/// before it (`--model {model}`, `-m a/{model}`; `--model={model}` is one word), so the
 /// agent runs its default model. New card fills `{model}` itself; the other
 /// ways in (the welcome's Set up card, the factory, `tabsh new --command`)
 /// send a provider's command as it is. `command` is already one line.
@@ -62,8 +62,9 @@ fn without_model(command: &str) -> String {
             words.push(word);
             continue;
         }
-        let bare = ["{model}", "\"{model}\"", "'{model}'"].contains(&word);
-        if bare && words.last().is_some_and(|w| w.starts_with('-')) {
+        // `--model={model}` goes alone; any other word holding it (`{model}`,
+        // `"{model}"`, `anthropic/{model}`) is the value of the flag before it.
+        if !word.starts_with('-') && words.last().is_some_and(|w| w.starts_with('-')) {
             words.pop();
         }
     }
@@ -1643,6 +1644,11 @@ mod tests {
             launch_line("claude --model \"{model}\" {prompt}"),
             "claude \"$TABSH_PROMPT\"\r",
             "a quoted placeholder is still the flag's value"
+        );
+        assert_eq!(
+            launch_line("opencode --model anthropic/{model} --prompt {prompt}"),
+            "opencode --prompt \"$TABSH_PROMPT\"\r",
+            "a placeholder inside the flag's value takes the flag with it"
         );
         assert_eq!(
             launch_line("mycli {model}"),
