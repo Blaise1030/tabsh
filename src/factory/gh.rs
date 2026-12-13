@@ -51,7 +51,8 @@ pub(crate) fn gh_command(args: &[String]) -> std::process::Command {
 
 /// Runs `gh` with a fixed argv (never a shell string) on the blocking pool,
 /// stopped after [`GH_TIMEOUT`], and answers its stdout, or `gh`'s own stderr
-/// as the error.
+/// as the error. Named for the writes it was made for; the page's reads
+/// (Add repo's list and labels) run through it too.
 pub(super) async fn gh_write(args: Vec<String>) -> Result<String, String> {
     gh_write_within(args, GH_TIMEOUT).await
 }
