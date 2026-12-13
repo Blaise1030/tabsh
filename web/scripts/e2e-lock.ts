@@ -24,6 +24,9 @@ export interface LockOptions {
   // How long a lock with no owner.json yet counts as being written by its
   // creator, rather than left behind half-made.
   staleNoOwnerMs?: number;
+  // A lock held longer than this is taken over even if its pid is alive: the
+  // run died and an unrelated process reused its pid.
+  maxAgeMs?: number;
   log?: (message: string) => void;
 }
 
@@ -80,28 +83,65 @@ export async function acquireE2eLock(options: LockOptions): Promise<() => void> 
   const waitStarted = Date.now();
   let lastNotice = 0;
 
-  for (;;) {
+  const maxAgeMs = options.maxAgeMs ?? 3 * 60 * 60 * 1000;
+  const guard = `${lock}.takeover`;
+
+  const take = (): boolean => {
     try {
       mkdirSync(lock);
-      writeFileSync(path.join(lock, 'owner.json'), JSON.stringify(me));
-      if (lastNotice) log(`e2e lock: taken after waiting ${Math.round((Date.now() - waitStarted) / 1000)} s.`);
-      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+      throw error;
+    }
+    writeFileSync(path.join(lock, 'owner.json'), JSON.stringify(me));
+    return true;
+  };
+
+  // Why the current lock can be taken over, or null while its holder counts as live.
+  const staleReason = (): string | null => {
+    const owner = readOwner(lock);
+    if (!owner) {
+      return ageMs(lock) > staleNoOwnerMs
+        ? `${lock} has no owner and is older than ${staleNoOwnerMs / 1000} s`
+        : null;
+    }
+    if (!isAlive(owner.pid)) return `the run that held it (pid ${owner.pid}) is no longer running`;
+    // A pid can be reused by an unrelated process once its run has died.
+    if (Date.now() - owner.started > maxAgeMs) return `it has been held since ${describe(owner)}, too long to be live`;
+    return null;
+  };
+
+  // Takes over a stale lock. Two waiting runs can both see it stale, so the
+  // removal happens under a second lock, `<lock>.takeover`, and only after
+  // checking again that the lock is still the stale one: otherwise the slower
+  // run would delete the lock the faster one had just taken.
+  const takeOver = (): boolean => {
+    try {
+      mkdirSync(guard);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      // A guard is held for microseconds; an old one was left by a run that died holding it.
+      if (ageMs(guard) > 10_000) rmSync(guard, { recursive: true, force: true });
+      return false;
     }
+    try {
+      const reason = staleReason();
+      if (!reason) return false;
+      log(`e2e lock: ${reason}; taking it over.`);
+      rmSync(lock, { recursive: true, force: true });
+      return take();
+    } finally {
+      rmSync(guard, { recursive: true, force: true });
+    }
+  };
 
-    const owner = readOwner(lock);
-    if (owner && !isAlive(owner.pid)) {
-      log(`e2e lock: the run that held it (pid ${owner.pid}) is no longer running; taking it over.`);
-      rmSync(lock, { recursive: true, force: true });
-      continue;
-    }
-    if (!owner && ageMs(lock) > staleNoOwnerMs) {
-      log(`e2e lock: ${lock} has no owner and is older than ${staleNoOwnerMs / 1000} s; taking it over.`);
-      rmSync(lock, { recursive: true, force: true });
-      continue;
+  for (;;) {
+    if (take() || (staleReason() && takeOver())) {
+      if (lastNotice) log(`e2e lock: taken after waiting ${Math.round((Date.now() - waitStarted) / 1000)} s.`);
+      break;
     }
     if (Date.now() - lastNotice >= 60_000) {
+      const owner = readOwner(lock);
       const who = owner ? describe(owner) : 'a run that is starting';
       log(`e2e lock: waiting for another e2e run on this machine (${who}). Set TABSH_E2E_LOCK=off to skip.`);
       lastNotice = Date.now();
