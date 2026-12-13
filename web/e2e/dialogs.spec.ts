@@ -4,7 +4,7 @@
 // are the kit's, with New card's chips the kit's menu, select and popovers.
 import type { Locator, Page } from '@playwright/test';
 import { dropSessions, expect, openApp, setOnboarded, test } from './fixture.ts';
-import { openCompose } from './helpers/new-card.ts';
+import { openCompose, pickAgent } from './helpers/new-card.ts';
 
 // A 1×1 PNG.
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -190,11 +190,7 @@ test("a chat image's lightbox is a kit dialog: focus stays inside, Esc and the b
     await openCompose(page, project, 'In progress');
     const dialog = page.getByRole('dialog', { name: 'New card' });
     await dialog.locator('textarea[name="prompt"]').fill('Show a picture');
-    await dialog.getByRole('button', { name: 'Agent' }).click();
-    await page.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();
-    await dialog.getByRole('button', { name: 'Agent' }).click();
-    await page.getByRole('switch', { name: 'UI mode' }).check();
-    await page.keyboard.press('Escape');
+    await pickAgent(page, 'Fake ACP', 'GUI');
     await dialog.getByRole('button', { name: 'Create card' }).click();
     await page.locator('#board .board-card').filter({ hasText: 'Show a picture' }).click();
     const field = page.getByRole('region', { name: 'Chat' }).getByRole('textbox', { name: 'Message' });
@@ -406,7 +402,7 @@ test('New card: Enter adds a line, Ctrl or ⌘ + Enter creates the card', async 
   }
 });
 
-// F3.4: New card's chips are the kit's: the agent chip a Dropdown Menu, the
+// F3.4: New card's chips are the kit's: the agent chip a Popover (the model picker), the
 // column chip a Select, the tags and folder chips Popovers, each with today's
 // choices.
 test("New card's chips open the kit's menu, select and popovers with today's choices", async ({
@@ -421,10 +417,14 @@ test("New card's chips open the kit's menu, select and popovers with today's cho
   const dialog = page.getByRole('dialog', { name: 'New card' });
 
   await dialog.getByRole('button', { name: 'Agent' }).click();
-  const agents = page.getByRole('menu', { name: 'Agent' });
-  await expect(agents).toHaveAttribute('data-slot', 'menu-content');
-  await expect(agents.getByRole('menuitemradio')).toHaveText(['true', 'touch launched', 'touch dragged']);
-  await expect(agents.getByRole('switch', { name: 'UI mode' })).toBeVisible();
+  const agents = page.locator('[aria-label="Agent and model"]');
+  await expect(agents).toHaveAttribute('data-slot', 'popover-content');
+  await expect(agents.getByRole('radiogroup', { name: 'Agent' }).getByRole('radio')).toHaveText([
+    'true',
+    'touch launched',
+    'touch dragged',
+  ]);
+  await expect(agents.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio')).toHaveText(['TUI', 'GUI']);
   await page.keyboard.press('Escape');
   await expect(agents).toBeHidden();
   await expect(dialog).toBeVisible();

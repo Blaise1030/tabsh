@@ -239,7 +239,12 @@ function Workspace(): JSX.Element {
                 const visible = () => active()?.id === s.id;
                 return (
                   <div class="chat-host absolute inset-0 min-h-0 min-w-0" hidden={!visible()}>
-                    <ChatPanel sessionId={s.id} agentCommand={s.card().agent} active={visible()} />
+                    <ChatPanel
+                      sessionId={s.id}
+                      agentCommand={s.card().agent}
+                      acpCommand={s.card().acp}
+                      active={visible()}
+                    />
                   </div>
                 );
               }}

@@ -8,7 +8,7 @@
 import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
 import { cdInTerminal, dropSessions, expect, openApp, openExplorer, setOnboarded, TEST_PROVIDERS, test } from './fixture.ts';
-import { openCompose } from './helpers/new-card.ts';
+import { openCompose, pickAgent } from './helpers/new-card.ts';
 
 const BASECOAT = ['btn', 'badge', 'input', 'select', 'card', 'kbd', 'dropdown-menu', 'command', 'popover', 'tabs'];
 const BOARD_KEY = process.platform === 'darwin' ? 'Meta+KeyB' : 'Control+Shift+KeyB';
@@ -175,11 +175,7 @@ test('the chat is all kit controls', async ({ page, daemon, project }) => {
   await openCompose(page, project, 'In progress');
   const dialog = page.locator('#new-card');
   await dialog.locator('textarea[name="prompt"]').fill('Kit chat');
-  await dialog.getByRole('button', { name: 'Agent' }).click();
-  await dialog.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Agent' }).click();
-  await dialog.getByRole('switch', { name: 'UI mode' }).check();
-  await page.keyboard.press('Escape'); // the open Agent menu would cover the toolbar
+  await pickAgent(page, 'Fake ACP', 'GUI');
   await expectOnKit(page);
   await dialog.getByRole('button', { name: 'Create card' }).click();
   await page.locator('#board .board-card').filter({ hasText: 'Kit chat' }).click();

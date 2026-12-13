@@ -17,21 +17,16 @@
 // and tags, in the folder and column it has.
 // biome-ignore-all lint/a11y/noNoninteractiveElementToInteractiveRole: the folder field's listbox, filled by folder-picker.ts
 import type { JSX } from '@solidjs/web';
-import { createEffect, For, flush, Show } from 'solid-js';
+import { createEffect, For, flush, onCleanup, Show } from 'solid-js';
 import { PromptBox } from '../chat/composer.tsx';
+import { ModelPicker, type PickerChoice } from '../chat/model-picker.tsx';
+import { searchChoices } from '../chat/model-search.ts';
 import { ApiError, api, daemonFetch, uploadFile } from '../daemon/client.ts';
 import { Button } from '../kit/button.tsx';
 import { Dialog, DialogContent, DialogTitle } from '../kit/dialog.tsx';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '../kit/dropdown-menu.tsx';
 import { listen } from '../kit/listen.ts';
 import { Popover, PopoverContent, PopoverTrigger } from '../kit/popover.tsx';
+import { SegmentedControl, SegmentedControlItem } from '../kit/segmented-control.tsx';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '../kit/select.tsx';
 import { Switch } from '../kit/switch.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
@@ -42,8 +37,9 @@ import { setName } from '../sessions/tabs.ts';
 import { setTags, tagBadge } from '../sessions/tags.tsx';
 import type { AgentMode, Project } from '../settings/schema.ts';
 import { current, saveSetting, saveSettings } from '../settings/settings.ts';
-import { isMac } from '../ui/dom.ts';
+import { isMac, narrow, phone } from '../ui/dom.ts';
 import { glyph, icons, providerIcon } from '../ui/icons.tsx';
+import { modelsFor, reportedAgo, takesModel, withModel } from './agent-models.ts';
 import { setEditCard } from './card-menu.ts';
 import { type FolderPicker, initFolderPicker } from './folder-picker.ts';
 import { STATUS_NAMES } from './glyph.ts';
@@ -88,6 +84,32 @@ let tagsPanel: TagsPanel;
 const [providers, setProviders] = syncSignal<string[]>([]);
 const [provider, setProvider] = syncSignal('');
 const [agentMode, setAgentMode] = syncSignal<AgentMode>('tui');
+// The model picked for the provider (null: Default, the agent's own choice).
+const [model, setModel] = syncSignal<string | null>(null);
+
+const providerNamed = (name: string) => current.saved.providers.find((p) => p.name === name);
+
+// The model last picked for `name`, if it is still offered in `mode`.
+function rememberedModel(name: string, mode: AgentMode): string | null {
+  const id = current.saved.agentModel[name];
+  return id && modelsFor(providerNamed(name), mode, current.saved.agentModels).some((m) => m.id === id) ? id : null;
+}
+
+function pickProvider(name: string): void {
+  setProvider(name);
+  const mode = agentMode() === 'ui' && !canUseUi(providerNamed(name)) ? 'tui' : agentMode();
+  setAgentMode(mode);
+  setModel(rememberedModel(name, mode));
+}
+
+// A model the new mode doesn't offer (TUI without `{model}`) falls back to Default.
+function pickMode(mode: AgentMode): void {
+  if (mode === 'ui' && !canUseUi(providerNamed(provider()))) return;
+  setAgentMode(mode);
+  const picked = model();
+  if (picked && !modelsFor(providerNamed(provider()), mode, current.saved.agentModels).some((m) => m.id === picked))
+    setModel(null);
+}
 const [error, setError] = syncSignal<string | null>(null);
 const [open, setOpen] = syncSignal(false); // the dialog
 const [tagsOpen, setTagsOpen] = syncSignal(false);
@@ -234,6 +256,7 @@ export function openNewCard(status: Status): void {
   const prov = current.saved.providers.find((p) => p.name === picked);
   const mode = current.saved.agentMode;
   setAgentMode(mode === 'ui' && canUseUi(prov) ? 'ui' : 'tui');
+  setModel(rememberedModel(picked, agentMode()));
   const { tag } = newTabGroup();
   setPickedTags(tag ? [tag] : []);
   tagsPanel.field.value = '';
@@ -256,6 +279,8 @@ export function openEditCard(s: Session): void {
   // Its agent, when it's still one of the providers.
   editedProvider = current.saved.providers.find((p) => p.command === s.card().command)?.name ?? '';
   setProvider(editedProvider);
+  setAgentMode(s.mode === 'ui' ? 'ui' : 'tui');
+  setModel(null);
   setPickedTags([...s.tags()]);
   tagsPanel.field.value = '';
   promptEl.value = s.card().prompt ?? '';
@@ -264,7 +289,9 @@ export function openEditCard(s: Session): void {
 
 async function save(s: Session): Promise<void> {
   const picked = tagsPanel.withTyped(pickedTags());
-  const chosen = provider() === editedProvider ? null : current.saved.providers.find((p) => p.name === provider());
+  // The agent changes when another provider or a model is picked; else the card keeps its command.
+  const chosen =
+    provider() === editedProvider && !model() ? null : current.saved.providers.find((p) => p.name === provider());
   setBusy(true);
   setError(null);
   let info: SessionInfo | null;
@@ -281,7 +308,10 @@ async function save(s: Session): Promise<void> {
       // Without a command, the card keeps its agent.
       info = await api<SessionInfo>('PATCH', `/${s.id}/prompt`, {
         prompt,
-        ...(chosen && { command: chosen.command, resume: chosen.resume }),
+        ...(chosen && {
+          command: withModel(chosen.command, agentMode() === 'tui' ? model() : null),
+          resume: chosen.resume,
+        }),
       });
     } catch (err) {
       // 409: it left Backlog, so its agent already has the prompt.
@@ -327,7 +357,12 @@ async function submit(e: Event): Promise<void> {
     const prompt = withImages(String(data.get('prompt') ?? '').trim(), paths);
     try {
       const body = {
-        ...openTabCreateBody({ ...(cwd && { cwd }), prompt, command, resume: resume ?? '' }, chosen, agentMode()),
+        ...openTabCreateBody(
+          { ...(cwd && { cwd }), prompt, command, resume: resume ?? '' },
+          chosen,
+          agentMode(),
+          model(),
+        ),
         ...worktreeBody(worktreeOn() && worktreeToggle(repoAnswer()).enabled),
       };
       s = await openTab(body, false);
@@ -344,6 +379,12 @@ async function submit(e: Event): Promise<void> {
   // The next card offers it first.
   saveSetting('agentProvider', chosen.name);
   saveSetting('agentMode', agentMode());
+  // The model offered first for this provider next time; Default forgets it.
+  const models = { ...current.saved.agentModel };
+  const pickedModel = model();
+  if (pickedModel) models[chosen.name] = pickedModel;
+  else delete models[chosen.name];
+  saveSetting('agentModel', models);
   if (more) {
     // Same project, agent, column and tags; a fresh prompt (F1.8).
     promptEl.value = '';
@@ -433,57 +474,141 @@ function ColumnChip(): JSX.Element {
 }
 const COLUMNS: Start[] = ['backlog', 'in_progress'];
 
-// Agent chip: provider plus TUI/UI in one menu. The face shows the mode so
-// the separate mode crumb is not needed.
-function AgentMenu(): JSX.Element {
-  const prov = () => current.saved.providers.find((p) => p.name === provider());
-  const iconOf = (name: string) => providerIcon(current.saved.providers.find((p) => p.name === name)?.command ?? '');
+// Agent button: the provider, its model and TUI | GUI in one popover, on the
+// chat's model picker frame (`chat/model-picker.tsx`): the providers in a rail,
+// the chosen one's models in a searchable list (Default first: the agent's own
+// choice), and the mode in the bottom bar. The models are the ones its agent
+// last reported in a chat (`agent-models.ts`); a TUI card needs `{model}` in
+// the provider's command to take one. An edited card keeps its mode.
+const DEFAULT_MODEL = '__default__';
+
+function AgentPicker(): JSX.Element {
+  const [open, setOpen] = syncSignal(false);
+  const [query, setQuery] = syncSignal('');
+  const isNarrow = matches(narrow);
+  const isPhone = matches(phone);
+  const prov = () => providerNamed(provider());
+  const offered = () => modelsFor(prov(), agentMode(), current.saved.agentModels);
+  const iconOf = (name: string) => providerIcon(providerNamed(name)?.command ?? '');
+  const modelName = () => offered().find((m) => m.id === model())?.name ?? 'Default';
+  const choices = (): PickerChoice[] => searchChoices([{ id: DEFAULT_MODEL, name: 'Default' }, ...offered()], query());
+  const footer = (): string | undefined => {
+    const p = prov();
+    if (!p) return undefined;
+    if (agentMode() === 'tui' && !takesModel(p.command))
+      return `${p.name}'s command has no {model}, so it runs its default. Add {model} to it in the palette's agent settings to pick one.`;
+    if (!offered().length)
+      return canUseUi(p)
+        ? `No models yet. Run a GUI card with ${p.name} once and its models show up here.`
+        : `${p.name} has no GUI (ACP) command, so its models can't be listed.`;
+    return undefined;
+  };
+  const caption = () => {
+    const known = current.saved.agentModels[provider()];
+    return known && offered().length
+      ? `Models as ${provider()} reported them ${reportedAgo(known.at, Date.now())}`
+      : '';
+  };
   return (
-    // Not modal, as before: a press outside closes it and reaches what it hit.
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger aria-label="Agent" class={AGENT_BUTTON}>
-        {providerIcon(prov()?.command ?? '')()}
-        <span class="truncate">{provider() || 'Agent'}</span>
-        <span class="ml-0.5 shrink-0 rounded bg-foreground/8 px-1.5 text-[.6875rem] font-medium text-muted-foreground">
-          {agentMode() === 'ui' ? 'UI' : 'TUI'}
-        </span>
-        {icons.chevronDown()}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent aria-label="Agent" align="start" class="min-w-48">
-        <DropdownMenuRadioGroup
-          value={provider()}
-          onValueChange={(v) => {
-            setProvider(v);
-            const next = current.saved.providers.find((p) => p.name === v);
-            if (agentMode() === 'ui' && !canUseUi(next)) setAgentMode('tui');
-          }}
-        >
-          <For each={providers()}>
-            {(v) => (
-              <DropdownMenuRadioItem value={v} label={v} closeOnSelect>
-                {named(iconOf(v), v || 'Agent')}
-              </DropdownMenuRadioItem>
-            )}
-          </For>
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <label class="flex cursor-default items-center justify-between gap-3 px-1.5 py-1 text-[.8125rem] has-disabled:opacity-55">
-          <span>Mode</span>
-          <span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span class={agentMode() === 'tui' ? 'font-medium text-foreground' : ''}>TUI</span>
-            <Switch
-              size="sm"
-              aria-label="UI mode"
-              checked={agentMode() === 'ui'}
-              disabled={!canUseUi(prov())}
-              onCheckedChange={(on) => setAgentMode(on && canUseUi(prov()) ? 'ui' : 'tui')}
-            />
-            <span class={agentMode() === 'ui' ? 'font-medium text-foreground' : ''}>UI</span>
+    <ModelPicker
+      open={open()}
+      onOpenChange={(next) => {
+        if (next) setQuery('');
+        setOpen(next);
+      }}
+      label="Agent and model"
+      narrow={isNarrow()}
+      phone={isPhone()}
+      trigger={(trigger) => (
+        <button {...trigger} type="button" aria-label="Agent" title="Agent and model" class={AGENT_BUTTON}>
+          {iconOf(provider())()}
+          <span class="truncate">{provider() || 'Agent'}</span>
+          <span class="shrink-0 text-muted-foreground/60">·</span>
+          <span class="truncate">{modelName()}</span>
+          <span class="ml-0.5 shrink-0 rounded bg-foreground/8 px-1.5 text-[.6875rem] font-medium text-muted-foreground">
+            {agentMode() === 'ui' ? 'GUI' : 'TUI'}
           </span>
-        </label>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          {icons.chevronDown()}
+        </button>
+      )}
+      list={{
+        choices: choices(),
+        current: model() ?? DEFAULT_MODEL,
+        query: query(),
+        onQueryChange: setQuery,
+        onPick: (id) => {
+          setModel(id === DEFAULT_MODEL ? null : id);
+          setOpen(false);
+        },
+        mark: () => iconOf(provider())(),
+        note: (c) => (c.id === DEFAULT_MODEL ? "agent's choice" : undefined),
+        placeholder: 'Search models',
+        footer: footer(),
+        width: 'w-72',
+      }}
+      rail={
+        <div class="flex w-44 min-w-0 shrink-0 flex-col gap-1 border-r p-2">
+          <span class="px-1.5 pb-0.5 text-xs text-muted-foreground">Agent</span>
+          <SegmentedControl
+            aria-label="Agent"
+            orientation="vertical"
+            value={provider()}
+            onValueChange={(v: string | null) => {
+              if (v) pickProvider(v);
+            }}
+          >
+            <For each={providers()}>
+              {(name) => (
+                <SegmentedControlItem
+                  value={name}
+                  class="justify-start gap-2 text-left [&_svg]:size-3.5 [&_svg]:shrink-0"
+                >
+                  {named(iconOf(name), name)}
+                </SegmentedControlItem>
+              )}
+            </For>
+          </SegmentedControl>
+        </div>
+      }
+      bar={
+        <>
+          <SegmentedControl
+            aria-label="Mode"
+            disabled={!!editing()}
+            title={editing() ? 'A card keeps the mode it was made with' : undefined}
+            value={agentMode()}
+            onValueChange={(v: string | null) => {
+              if (v === 'tui' || v === 'ui') pickMode(v);
+            }}
+          >
+            <SegmentedControlItem value="tui" class="px-4">
+              TUI
+            </SegmentedControlItem>
+            <SegmentedControlItem
+              value="ui"
+              class="px-4"
+              disabled={!canUseUi(prov())}
+              title={canUseUi(prov()) ? undefined : `${provider()} has no GUI (ACP) command`}
+            >
+              GUI
+            </SegmentedControlItem>
+          </SegmentedControl>
+          <Show when={caption()}>
+            <span class="text-xs text-muted-foreground">{caption()}</span>
+          </Show>
+        </>
+      }
+    />
   );
+}
+
+/** Whether a media query matches, kept current while the component lives. */
+function matches(query: MediaQueryList): () => boolean {
+  const [on, setOn] = syncSignal(query.matches);
+  const sync = () => setOn(query.matches);
+  query.addEventListener('change', sync);
+  onCleanup(() => query.removeEventListener('change', sync));
+  return on;
 }
 
 // The New card dialog lives as long as the page.
@@ -706,7 +831,7 @@ export function NewCard(): JSX.Element {
                 placeholder: 'What should the agent do?',
               }}
             >
-              <AgentMenu />
+              <AgentPicker />
               <Show when={!editing()}>
                 <label class={cn(CHIP, 'cursor-text')}>
                   <Switch

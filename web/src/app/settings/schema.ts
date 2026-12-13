@@ -1,3 +1,4 @@
+import { type KnownModel, type KnownModels, plainModel } from '../board/agent-models.ts';
 // The settings stored on the daemon, and how a stored object is cleaned up.
 import { CARD_SOUNDS, FONT_SIZES, FONTS, THEMES, TYPING_SOUNDS } from './catalog.ts';
 import { comboProblem, type KeyId, keybindings } from './keys.ts';
@@ -26,6 +27,8 @@ export type DiffLayout = (typeof DIFF_LAYOUTS)[number];
 // `{session}` for the conversation ('' for none). `{session}` in `command`
 // too means tabsh names the conversation, so it resumes without hooks.
 // `acp`, when present, is the command that speaks ACP for a UI-mode card.
+// `{model}` in `command` is where New card puts the model picked for a TUI
+// card; with Default it goes, with the flag before it (`agent-models.ts`).
 export interface Provider {
   name: string;
   command: string;
@@ -36,26 +39,26 @@ export interface Provider {
 export const DEFAULT_PROVIDERS: Provider[] = [
   {
     name: 'Claude Code',
-    command: 'claude {prompt}',
+    command: 'claude --model {model} {prompt}',
     resume: 'claude --resume {session}',
     acp: 'npx --yes @agentclientprotocol/claude-agent-acp',
   },
   {
     name: 'Codex',
-    command: 'codex {prompt}',
+    command: 'codex -m {model} {prompt}',
     resume: 'codex resume {session}',
     acp: 'npx --yes @agentclientprotocol/codex-acp',
   },
   // Cursor's CLI is `agent`. `--resume=<id>` continues one chat.
   {
     name: 'Cursor CLI',
-    command: 'agent {prompt}',
+    command: 'agent --model {model} {prompt}',
     resume: 'agent --resume={session}',
     acp: 'cursor-agent acp',
   },
   {
     name: 'OpenCode',
-    command: 'opencode --session ses_{session} --prompt {prompt}',
+    command: 'opencode --model {model} --session ses_{session} --prompt {prompt}',
     resume: 'opencode --session ses_{session}',
     acp: 'opencode acp',
   },
@@ -83,6 +86,15 @@ const PRE_ACP_PROVIDERS: Provider[] = [
   { name: 'Cursor CLI', command: 'agent {prompt}', resume: 'agent --resume={session}' },
 ];
 
+// The stock commands before they took a `{model}`. A provider still on its
+// old one (by name) picks up the new one; an edited command is kept.
+const PRE_MODEL_COMMANDS: Record<string, string> = {
+  'Claude Code': 'claude {prompt}',
+  Codex: 'codex {prompt}',
+  'Cursor CLI': 'agent {prompt}',
+  OpenCode: 'opencode --session ses_{session} --prompt {prompt}',
+};
+
 export const MAX_PROVIDERS = 12;
 
 export const AGENT_MODES = ['tui', 'ui'] as const;
@@ -101,7 +113,7 @@ function cleanProviders(stored: Record<string, unknown>): Provider[] {
   if (!Array.isArray(stored.providers)) {
     const old = Array.isArray(stored.agentCommands) ? stored.agentCommands.map(text) : [];
     const extra = [...new Set(old)]
-      .filter((c) => c && !DEFAULT_PROVIDERS.some((p) => p.command === c))
+      .filter((c) => c && !DEFAULT_PROVIDERS.some((p) => p.command === c || PRE_MODEL_COMMANDS[p.name] === c))
       .map((c) => ({ name: c, command: c, resume: '' }));
     return [...DEFAULT_PROVIDERS, ...extra].slice(0, MAX_PROVIDERS);
   }
@@ -129,9 +141,11 @@ function cleanProviders(stored: Record<string, unknown>): Provider[] {
   // Customized lists keep their commands; fill a missing ACP from the stock
   // provider of the same name (case-insensitive) so UI mode can turn on.
   return list.slice(0, MAX_PROVIDERS).map((p) => {
-    if (p.acp) return p;
+    const stockNow = DEFAULT_PROVIDERS.find((d) => d.name === p.name);
+    const upgraded = stockNow && PRE_MODEL_COMMANDS[p.name] === p.command ? { ...p, command: stockNow.command } : p;
+    if (upgraded.acp) return upgraded;
     const acp = DEFAULT_PROVIDERS.find((d) => d.name.toLowerCase() === p.name.toLowerCase())?.acp;
-    return acp ? { ...p, acp } : p;
+    return acp ? { ...upgraded, acp } : upgraded;
   });
 }
 
@@ -168,6 +182,8 @@ export interface Settings {
   providers: Provider[];
   agentProvider: string; // the provider New card offers first: the last one used
   agentMode: AgentMode; // TUI or UI for the next New card
+  agentModels: Record<string, KnownModels>; // per provider: the models its agent last reported (the chat's picker records them)
+  agentModel: Record<string, string>; // per provider: the model last picked in New card (absent: Default)
   boardOnboarded: boolean; // the board's setup screen was dealt with (set up or skipped)
   boardLayout: BoardLayout;
   welcomeSeen: boolean; // the welcome tour was seen (finished, skipped or closed)
@@ -203,6 +219,8 @@ export function defaults(isMac: boolean): Settings {
     providers: DEFAULT_PROVIDERS,
     agentProvider: DEFAULT_PROVIDERS[0].name,
     agentMode: 'tui',
+    agentModels: {},
+    agentModel: {},
     boardOnboarded: false,
     boardLayout: 'list',
     welcomeSeen: false,
@@ -223,6 +241,34 @@ function cleanProjects(stored: unknown): Project[] | null {
     list.push({ name, path });
   }
   return list;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+// Per provider, its reported models with plain ids; anything malformed goes.
+function cleanAgentModels(stored: unknown): Record<string, KnownModels> {
+  const out: Record<string, KnownModels> = {};
+  if (!isRecord(stored)) return out;
+  for (const [provider, entry] of Object.entries(stored)) {
+    if (!isRecord(entry) || !Array.isArray(entry.models) || typeof entry.at !== 'number') continue;
+    const models: KnownModel[] = [];
+    for (const m of entry.models) {
+      if (!isRecord(m) || typeof m.id !== 'string' || typeof m.name !== 'string' || !plainModel(m.id)) continue;
+      models.push({ id: m.id, name: m.name, ...(typeof m.description === 'string' && { description: m.description }) });
+    }
+    out[provider] = { models, at: entry.at };
+  }
+  return out;
+}
+
+// Per provider, the plain model id last picked.
+function cleanAgentModel(stored: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!isRecord(stored)) return out;
+  for (const [provider, id] of Object.entries(stored)) {
+    if (typeof id === 'string' && plainModel(id)) out[provider] = id;
+  }
+  return out;
 }
 
 // Drops unknown values (e.g. a theme removed in a later version).
@@ -288,6 +334,8 @@ export function cleanSettings(stored: Record<string, unknown>, isMac: boolean): 
       const agentMode = AGENT_MODES.find((m) => m === stored.agentMode) ?? d.agentMode;
       return { providers, agentProvider: chosen.name, agentMode };
     })(),
+    agentModels: cleanAgentModels(stored.agentModels),
+    agentModel: cleanAgentModel(stored.agentModel),
     boardOnboarded: stored.boardOnboarded === true,
     boardLayout: BOARD_LAYOUTS.find((l) => l === stored.boardLayout) ?? d.boardLayout,
     welcomeSeen: stored.welcomeSeen === true,

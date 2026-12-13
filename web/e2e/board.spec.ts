@@ -59,12 +59,11 @@ async function newCard(
   command = 'true',
   status: 'Backlog' | 'In progress' | 'Working' = 'Backlog',
 ): Promise<void> {
-  const { openCompose } = await import('./helpers/new-card.ts');
+  const { openCompose, pickAgent } = await import('./helpers/new-card.ts');
   await openCompose(page, cwd, status);
   const dialog = page.locator('#new-card');
   await dialog.locator('textarea[name="prompt"]').fill(prompt);
-  await dialog.getByRole('button', { name: 'Agent' }).click();
-  await dialog.getByRole('menuitemradio', { name: command, exact: true }).click();
+  await pickAgent(page, command);
   await dialog.getByRole('button', { name: 'Create card' }).click();
   await expect(dialog).toBeHidden();
 }
@@ -2289,7 +2288,7 @@ test('tags ticked in the Tags panel show on the card, and are offered next time'
   const rows = page.locator('#new-card .tags-submenu .menu-check');
   await openApp(page, daemon);
   await page.locator('#board-btn').click();
-  const { openCompose } = await import('./helpers/new-card.ts');
+  const { openCompose, pickAgent } = await import('./helpers/new-card.ts');
   await openCompose(page, project);
   await page.locator('#new-card textarea[name="prompt"]').fill('Tag me');
   await expect(chip).toHaveText('Tags');
@@ -2390,7 +2389,7 @@ test("the group's tag starts as a chip, and taking it off leaves the card untagg
 
   await page.locator('#board-btn').click();
   {
-    const { openCompose } = await import('./helpers/new-card.ts');
+    const { openCompose, pickAgent } = await import('./helpers/new-card.ts');
     await openCompose(page, project);
   }
   const chips = page.locator('#new-card button[aria-label="Tags"] .tag-badge');
@@ -2750,7 +2749,7 @@ test("images attached to a new card reach its agent's prompt as paths", async ({
   await openApp(page, daemon);
   await boardAlone(page);
   {
-    const { openCompose } = await import('./helpers/new-card.ts');
+    const { openCompose, pickAgent } = await import('./helpers/new-card.ts');
     await openCompose(page, project, 'In progress');
   }
   const dialog = page.locator('#new-card');
@@ -2780,7 +2779,7 @@ test("the column chip's select picks where a new card goes, and Esc closes only 
   await openApp(page, daemon);
   await boardAlone(page);
   {
-    const { openCompose } = await import('./helpers/new-card.ts');
+    const { openCompose, pickAgent } = await import('./helpers/new-card.ts');
     await openCompose(page, project);
   }
   const chip = page.locator('#new-card').getByRole('combobox', { name: 'Column' });

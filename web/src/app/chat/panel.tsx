@@ -50,6 +50,8 @@ if (import.meta.env.DEV) flushCounter.__tabshChatFlushes ??= 0;
 export function ChatPanel(props: {
   sessionId: string;
   agentCommand?: string | null;
+  /** The card's ACP command: its models are recorded under the provider that has it. */
+  acpCommand?: string | null;
   /** When false, the panel stays mounted but drops its stream (tab not visible). */
   active?: boolean;
 }): JSX.Element {
@@ -349,6 +351,7 @@ export function ChatPanel(props: {
           <ModelPopover
             sessionId={props.sessionId}
             agentCommand={props.agentCommand}
+            acpCommand={props.acpCommand}
             busy={busy()}
             ended={turnsEnded()}
             active={isActive()}

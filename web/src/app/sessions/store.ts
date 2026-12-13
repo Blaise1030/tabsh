@@ -84,6 +84,8 @@ export interface SessionInfo {
   pending_command?: string | null;
   // The agent it runs (its launch or resume command), if any.
   agent_command?: string | null;
+  // A UI card's ACP command, as stored at create.
+  acp_command?: string | null;
   parent?: string | null;
   mode: 'tui' | 'ui';
   repo_root?: string | null;
@@ -237,6 +239,7 @@ export async function openTab(
     resume?: string;
     mode?: 'tui' | 'ui';
     acp_command?: string;
+    model?: string;
     worktree?: boolean;
   },
   focus = true,

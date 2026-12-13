@@ -1,4 +1,5 @@
-// The composer's one control for the agent's settings. Its button says what
+// The composer's one control for the agent's settings, on the shared model picker
+// frame (`model-picker.tsx`, New card's agent button uses it too). Its button says what
 // the agent runs ("Opus 5.5 High"); clicking it opens a dialog with the model
 // list: the kit's Command in a popover, which opens on its search field, which
 // narrows the models by name or id; arrows and Enter pick, Esc closes. When the
@@ -18,15 +19,15 @@
 
 import type { JSX } from '@solidjs/web';
 import { createEffect, For, onCleanup, Show } from 'solid-js';
+import { providerForAcp, recordModels } from '../board/agent-models.ts';
 import { ApiError } from '../daemon/client.ts';
 import { Button } from '../kit/button.tsx';
-import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '../kit/command.tsx';
 import { InputGroupButton } from '../kit/input-group.tsx';
-import { listen } from '../kit/listen.ts';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '../kit/popover.tsx';
 import { SegmentedControl, SegmentedControlItem } from '../kit/segmented-control.tsx';
 import { Switch } from '../kit/switch.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
+import { current, saveSetting } from '../settings/settings.ts';
 import { narrow, phone } from '../ui/dom.ts';
 import { icons, providerIcon } from '../ui/icons.tsx';
 import {
@@ -46,6 +47,7 @@ import {
 import { configRoles, providers, triggerLabel } from './config-roles.ts';
 import { modeIcon } from './mode-icon.ts';
 import { type ModelBrand, modelBrand } from './model-brand.ts';
+import { ModelPicker } from './model-picker.tsx';
 import { searchChoices } from './model-search.ts';
 
 type Props = {
@@ -56,8 +58,30 @@ type Props = {
   /** The card is on screen. A hidden panel never wakes its agent. */
   active: boolean;
   agentCommand?: string | null;
+  /** The card's ACP command, to record its models under its provider for New card. */
+  acpCommand?: string | null;
   onError: (message: string | null) => void;
 };
+
+// How long a recorded list counts as fresh: a load within it writes nothing
+// unless the list changed, so polls and turn ends don't write settings.
+const RECORD_EVERY_MS = 60 * 60_000;
+
+/**
+ * The models a UI card's agent reports, saved under its provider (found by
+ * its ACP command), so New card can offer them before a card exists.
+ */
+function recordProviderModels(acp: string | null | undefined, options: ChatConfigOption[]): void {
+  const model = options.find((o) => o.role === 'model');
+  const provider = providerForAcp(current.saved.providers, acp);
+  if (!model || !provider) return;
+  const now = Date.now();
+  const next = recordModels(current.saved.agentModels, provider.name, model.options, now);
+  const before = current.saved.agentModels[provider.name];
+  const same = before && JSON.stringify(before.models) === JSON.stringify(next[provider.name].models);
+  if (same && now - before.at < RECORD_EVERY_MS) return;
+  saveSetting('agentModels', next);
+}
 
 /** The agent's options for the card, once it is live, and the way to change one. */
 function agentOptions(props: Props) {
@@ -83,6 +107,7 @@ function agentOptions(props: Props) {
       }
       if (!next.length) return false;
       setOptions(next);
+      recordProviderModels(props.acpCommand, next);
       return true;
     } catch {
       return false;
@@ -369,7 +394,7 @@ export function ModelPopover(props: Props): JSX.Element {
   };
 
   return (
-    <Popover
+    <ModelPicker
       open={open()}
       onOpenChange={(next: boolean) => {
         if (next) {
@@ -378,156 +403,113 @@ export function ModelPopover(props: Props): JSX.Element {
         } else setPermissionsOpen(false);
         setOpen(next);
       }}
-    >
-      <PopoverTrigger
-        render={(trigger) => (
-          <InputGroupButton
-            {...trigger}
-            size="sm"
-            variant="ghost"
-            class="rounded-md"
-            aria-label={roles().model ? 'Model' : 'Permissions'}
-            title={roles().model ? 'Model' : 'Permissions'}
-            data-auto={approvals.auto() ? 'true' : undefined}
+      label={roles().model ? 'Model' : 'Settings'}
+      narrow={isNarrow()}
+      phone={isPhone()}
+      trigger={(trigger) => (
+        <InputGroupButton
+          {...trigger}
+          size="sm"
+          variant="ghost"
+          class="rounded-md"
+          aria-label={roles().model ? 'Model' : 'Permissions'}
+          title={roles().model ? 'Model' : 'Permissions'}
+          data-auto={approvals.auto() ? 'true' : undefined}
+        >
+          {roles().model ? mark(current()) : agentMark()()}
+          <span class="truncate">{triggerLabel(roles()) ?? 'Permissions'}</span>
+          <Show when={approvals.auto()}>
+            {(() => {
+              // Allow all shows in the toolbar without opening anything.
+              const svg = icons.shieldOff();
+              svg.dataset.icon = 'shieldOff';
+              return svg;
+            })()}
+          </Show>
+          {icons.chevronDown()}
+        </InputGroupButton>
+      )}
+      list={
+        roles().model
+          ? {
+              choices: searchChoices(shown(), query()),
+              current: model().current,
+              query: query(),
+              onQueryChange: (next: string) => setQuery(next),
+              onPick: (id: string) => pick(id),
+              mark: (choice) => mark(choice),
+              disabled: props.busy,
+              title: wait(),
+              placeholder: 'Search models',
+            }
+          : undefined
+      }
+      rail={
+        <Show when={rail().length}>
+          <fieldset
+            aria-label="Vendor"
+            class="m-0 flex w-11 min-w-0 shrink-0 flex-col items-center gap-1 border-0 p-1.5 pt-2.5"
           >
-            {roles().model ? mark(current()) : agentMark()()}
-            <span class="truncate">{triggerLabel(roles()) ?? 'Permissions'}</span>
-            <Show when={approvals.auto()}>
-              {(() => {
-                // Allow all shows in the toolbar without opening anything.
-                const svg = icons.shieldOff();
-                svg.dataset.icon = 'shieldOff';
-                return svg;
-              })()}
-            </Show>
-            {icons.chevronDown()}
-          </InputGroupButton>
-        )}
-      />
-      <PopoverContent
-        aria-label={roles().model ? 'Model' : 'Settings'}
-        side="top"
-        align="start"
-        initialFocus={isPhone() ? 'content' : roles().model ? 'input' : 'auto'}
-        class={`max-w-[calc(100vw-1rem)] gap-0 p-0 ${isNarrow() ? 'w-[calc(100vw-1rem)]' : 'w-auto'}`}
-      >
-        <Show when={roles().model}>
-          <div class={`flex min-h-0 ${isNarrow() ? 'flex-col' : ''}`}>
-            {/* The rail comes after the list in the DOM (the tab order) and before it on screen. */}
-            <div class="flex min-w-0 flex-row-reverse">
-              <Command
-                class={`min-w-0 shrink ${isNarrow() ? 'flex-1' : 'w-64'}`}
-                filter={false}
-                query={query()}
-                onQueryChange={(next: string) => setQuery(next)}
-                defaultValue={model().current}
-                onAction={(id: string) => pick(id)}
-                // Esc closes the dialog at once, rather than first clearing the search.
-                ref={listen(
-                  'keydown',
-                  (e) => {
-                    if (e.key !== 'Escape' || e.isComposing) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setOpen(false);
-                  },
-                  { capture: true },
-                )}
-              >
-                <CommandInput
-                  aria-label="Search models"
-                  placeholder="Search models"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-                <CommandEmpty class="py-4">No matches</CommandEmpty>
-                <CommandList class="max-h-64 p-1">
-                  <For each={searchChoices(shown(), query())}>
-                    {(opt) => (
-                      <CommandItem
-                        value={opt.id}
-                        label={opt.name}
-                        disabled={props.busy}
-                        title={wait()}
-                        aria-current={opt.id === model().current ? 'true' : undefined}
-                      >
-                        {mark(opt)}
-                        <span class="flex min-w-0 flex-1 flex-col">
-                          <span class="truncate">{opt.name}</span>
-                          <Show when={opt.description}>
-                            <span class="truncate text-xs text-muted-foreground">{opt.description}</span>
-                          </Show>
-                        </span>
-                        <Show when={opt.id === model().current}>{icons.check()}</Show>
-                      </CommandItem>
-                    )}
-                  </For>
-                </CommandList>
-              </Command>
-              <Show when={rail().length}>
-                <fieldset
-                  aria-label="Vendor"
-                  class="m-0 flex w-11 min-w-0 shrink-0 flex-col items-center gap-1 border-0 p-1.5 pt-2.5"
+            <For each={rail()}>
+              {(entry) => (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={entry.label}
+                  title={entry.label}
+                  aria-pressed={entry.id === active()?.id ? 'true' : 'false'}
+                  class="aria-pressed:bg-foreground/10 aria-pressed:text-foreground"
+                  // A mouse click leaves focus in the search field, so the keys still move and pick.
+                  onMouseDown={(e: MouseEvent) => e.preventDefault()}
+                  onClick={() => {
+                    setVendor(entry.id);
+                  }}
                 >
-                  <For each={rail()}>
-                    {(entry) => (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={entry.label}
-                        title={entry.label}
-                        aria-pressed={entry.id === active()?.id ? 'true' : 'false'}
-                        class="aria-pressed:bg-foreground/10 aria-pressed:text-foreground"
-                        // A mouse click leaves focus in the search field, so the keys still move and pick.
-                        onMouseDown={(e: MouseEvent) => e.preventDefault()}
-                        onClick={() => {
-                          setVendor(entry.id);
-                        }}
-                      >
-                        <Show when={entry.id !== 'all'} fallback={<span class="text-xs">All</span>}>
-                          {brandMark(entry.brand)}
-                        </Show>
-                      </Button>
-                    )}
-                  </For>
-                </fieldset>
-              </Show>
-            </div>
-            <Show when={roles().effort}>
-              {(effort) => (
-                <div class={`flex shrink-0 flex-col gap-2 p-2 ${isNarrow() ? 'border-t' : 'w-40 border-l'}`}>
-                  <h3 class="flex items-baseline justify-between gap-2 px-1 text-xs">
-                    <span class="font-medium">Reasoning</span>
-                    <span class="truncate text-muted-foreground">{current()?.name ?? model().current}</span>
-                  </h3>
-                  <SegmentedControl
-                    aria-label="Reasoning"
-                    orientation={isNarrow() ? 'horizontal' : 'vertical'}
-                    title={wait()}
-                    disabled={props.busy}
-                    value={agent.target()?.id === effort().id ? agent.target()?.value : effort().current}
-                    onValueChange={(value: string | null) => {
-                      if (value) void agent.choose(effort(), value);
-                    }}
-                  >
-                    <For each={effort().options} keyed={(level) => level.id}>
-                      {(level) => (
-                        <SegmentedControlItem
-                          value={level().id}
-                          class={isNarrow() ? 'min-w-0 flex-1' : 'justify-start text-left'}
-                        >
-                          <span class="truncate">{level().name}</span>
-                        </SegmentedControlItem>
-                      )}
-                    </For>
-                  </SegmentedControl>
-                </div>
+                  <Show when={entry.id !== 'all'} fallback={<span class="text-xs">All</span>}>
+                    {brandMark(entry.brand)}
+                  </Show>
+                </Button>
               )}
-            </Show>
-          </div>
+            </For>
+          </fieldset>
         </Show>
-        <div class={`flex flex-wrap items-center gap-x-4 gap-y-2 p-2 ${roles().model ? 'border-t' : ''}`}>
+      }
+      side={
+        <Show when={roles().effort}>
+          {(effort) => (
+            <div class={`flex shrink-0 flex-col gap-2 p-2 ${isNarrow() ? 'border-t' : 'w-40 border-l'}`}>
+              <h3 class="flex items-baseline justify-between gap-2 px-1 text-xs">
+                <span class="font-medium">Reasoning</span>
+                <span class="truncate text-muted-foreground">{current()?.name ?? model().current}</span>
+              </h3>
+              <SegmentedControl
+                aria-label="Reasoning"
+                orientation={isNarrow() ? 'horizontal' : 'vertical'}
+                title={wait()}
+                disabled={props.busy}
+                value={agent.target()?.id === effort().id ? agent.target()?.value : effort().current}
+                onValueChange={(value: string | null) => {
+                  if (value) void agent.choose(effort(), value);
+                }}
+              >
+                <For each={effort().options} keyed={(level) => level.id}>
+                  {(level) => (
+                    <SegmentedControlItem
+                      value={level().id}
+                      class={isNarrow() ? 'min-w-0 flex-1' : 'justify-start text-left'}
+                    >
+                      <span class="truncate">{level().name}</span>
+                    </SegmentedControlItem>
+                  )}
+                </For>
+              </SegmentedControl>
+            </div>
+          )}
+        </Show>
+      }
+      bar={
+        <>
           <Show when={roles().speed}>
             {(speed) => (
               <SegmentedControl
@@ -571,8 +553,8 @@ export function ModelPopover(props: Props): JSX.Element {
           <Show when={roles().mode} fallback={allowAllSwitch()}>
             {(mode) => permissions(mode)}
           </Show>
-        </div>
-      </PopoverContent>
-    </Popover>
+        </>
+      }
+    />
   );
 }

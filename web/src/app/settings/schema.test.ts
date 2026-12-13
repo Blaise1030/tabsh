@@ -176,10 +176,58 @@ test('default providers carry their ACP commands', () => {
   assert.ok(byName.get('Cursor CLI')?.acp?.includes('acp'));
   assert.equal(byName.get('Cursor CLI')?.acp, 'cursor-agent acp');
   assert.equal(byName.get('OpenCode')?.acp, 'opencode acp');
-  assert.equal(byName.get('OpenCode')?.command, 'opencode --session ses_{session} --prompt {prompt}');
+  assert.equal(byName.get('OpenCode')?.command, 'opencode --model {model} --session ses_{session} --prompt {prompt}');
   assert.equal(byName.get('OpenCode')?.resume, 'opencode --session ses_{session}');
   assert.equal(byName.get('Claude Code')?.acp, 'npx --yes @agentclientprotocol/claude-agent-acp');
   assert.equal(byName.get('Codex')?.acp, 'npx --yes @agentclientprotocol/codex-acp');
+});
+test('the stock providers take a {model} for New card to fill', () => {
+  const byName = new Map(DEFAULT_PROVIDERS.map((p) => [p.name, p.command]));
+  assert.equal(byName.get('Claude Code'), 'claude --model {model} {prompt}');
+  assert.equal(byName.get('Codex'), 'codex -m {model} {prompt}');
+  assert.equal(byName.get('Cursor CLI'), 'agent --model {model} {prompt}');
+});
+test('a provider still on its old stock command picks up {model}; an edited one is kept', () => {
+  const s = cleanSettings(
+    {
+      providers: [
+        { name: 'Claude Code', command: 'claude {prompt}', resume: 'claude --resume {session}' },
+        { name: 'Codex', command: 'codex --full-auto {prompt}', resume: 'codex resume {session}' },
+        { name: 'Mine', command: 'mine {prompt}', resume: '' },
+      ],
+    },
+    true,
+  );
+  const byName = new Map(s.providers.map((p) => [p.name, p.command]));
+  assert.equal(byName.get('Claude Code'), 'claude --model {model} {prompt}');
+  assert.equal(byName.get('Codex'), 'codex --full-auto {prompt}');
+  assert.equal(byName.get('Mine'), 'mine {prompt}');
+});
+test("New card's model lists and picks are cleaned: plain ids only", () => {
+  assert.deepEqual(defaults(true).agentModels, {});
+  assert.deepEqual(defaults(true).agentModel, {});
+  const s = cleanSettings(
+    {
+      agentModels: {
+        'Claude Code': {
+          models: [
+            { id: 'opus', name: 'Opus', description: 'Best', extra: 1 },
+            { id: 'bad id', name: 'Bad' },
+            { id: 'sonnet' },
+          ],
+          at: 5,
+        },
+        Junk: 'nope',
+        Codex: { models: 'nope', at: 1 },
+      },
+      agentModel: { 'Claude Code': 'opus', Codex: 'x; rm', Other: 3 },
+    },
+    true,
+  );
+  assert.deepEqual(s.agentModels, {
+    'Claude Code': { models: [{ id: 'opus', name: 'Opus', description: 'Best' }], at: 5 },
+  });
+  assert.deepEqual(s.agentModel, { 'Claude Code': 'opus' });
 });
 test('cleaning keeps a non-empty acp and strips an empty one', () => {
   const s = cleanSettings(
