@@ -1626,10 +1626,12 @@ pub(crate) mod tests {
         sup.start_all(&["acme/app".into(), "acme/gone".into(), "acme/linked".into()]);
         assert_eq!(sup.state("acme/app"), Some(RepoState::Running));
         // `>>` creates the file before the line lands, so wait for the line, not the file.
+        let mut lines = String::new();
         until("the loop's line", Duration::from_secs(5), || {
-            std::fs::read_to_string(&seen).is_ok_and(|s| s.ends_with('\n'))
+            lines = std::fs::read_to_string(&seen).unwrap_or_default();
+            lines.ends_with('\n')
         });
-        let seen = std::fs::read_to_string(&seen).unwrap();
+        let seen = lines;
         assert_eq!(
             seen.lines().collect::<Vec<_>>(),
             [std::fs::canonicalize(repos.join("acme/app"))
