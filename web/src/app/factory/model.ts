@@ -78,7 +78,7 @@ export interface AddedRepo {
   path: string;
   state: 'cloning' | 'clone_failed' | 'running' | 'stopped';
   reason?: string;
-  /** When a stopped loop starts again: slice 2 sends it; nothing reads it yet. */
+  /** When a stopped loop starts again, in unix ms (F2.4): a stopped row shows it. */
   retry_at?: number;
 }
 /** The added repos an answer holds; none from a daemon from before Add repo. */
@@ -389,6 +389,8 @@ export interface FactoryRow {
   state?: string | null;
   /** Its clone failed: the row offers Retry. */
   retry?: boolean;
+  /** Its loop stopped: when the daemon starts it again (unix ms, F2.4); null otherwise. */
+  retryAt: number | null;
 }
 /**
  * One row per added repo or snapshot, by repo name (F13.1, autostart F4.1, F4.2): a snapshot gives
@@ -411,6 +413,7 @@ export const factoryRows = (all: Snapshot[], now: number, added: AddedRepo[] = [
         status: waiting > 0 ? 'needs_input' : parked ? 'backlog' : 'in_progress',
         state: a ? stateText(a) : null,
         retry: a?.state === 'clone_failed',
+        retryAt: a?.state === 'stopped' ? (a.retry_at ?? null) : null,
       };
     });
 };
@@ -448,13 +451,17 @@ export const requestHint = (title: string, body: string): string | null => {
   return requestProblem(title.trim() ? title : 'x', body.trim() ? body : 'x');
 };
 
-/** What the sidebar says once the issue exists (F12.2); a stopped factory (a stale snapshot) takes it later. */
-export const requestNote = (url: string, repo: string, stale = false): string => {
+/**
+ * What the sidebar says once the issue exists (F12.2); a stopped factory (a stale snapshot) takes it
+ * later. For an added repo, a stale snapshot names the row's state, not `tabsh factory` (F4.5).
+ */
+export const requestNote = (url: string, repo: string, stale = false, added: AddedRepo | null = null): string => {
   const n = url.match(/\/issues\/(\d+)$/)?.[1];
   const what = `Requested ${n ? `#${n} ` : ''}in ${repo}`;
-  return stale
-    ? `${what}: its factory is not polling; it starts once \`tabsh factory\` runs there again`
-    : `${what}: the factory starts it on its next poll`;
+  if (!stale) return `${what}: the factory starts it on its next poll`;
+  return added
+    ? `${what}: its factory is ${stateText(added)}`
+    : `${what}: its factory is not polling; it starts once \`tabsh factory\` runs there again`;
 };
 
 /** What the form says on a refusal: the daemon's or `gh`'s own words (F12.2). */

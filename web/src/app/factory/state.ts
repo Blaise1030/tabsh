@@ -119,7 +119,7 @@ export async function sendRequest(repo: string, title: string, body: string): Pr
   }
   const env = envelope();
   const stale = pollState(snapshots().find((s) => s.repo === repo) ?? null, env?.now ?? 0).kind === 'stale';
-  setRequestDone(requestNote(url, repo, stale));
+  setRequestDone(requestNote(url, repo, stale, addedRepos().find((a) => a.repo === repo) ?? null));
   void refreshFactory();
   return null;
 }
