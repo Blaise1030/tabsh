@@ -4,7 +4,7 @@
 import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
 import { dropSessions, expect, openApp, setOnboarded, TEST_PROVIDERS, test } from './fixture.ts';
-import { openCompose } from './helpers/new-card.ts';
+import { openCompose, pickAgent } from './helpers/new-card.ts';
 
 const card = (page: Page, name: string) => page.locator('#board .board-card').filter({ hasText: name });
 const col = (page: Page, status: string) => page.locator(`#board .board-col[data-status="${status}"]`);
@@ -44,12 +44,8 @@ test('a UI card in progress shows the chat composer', async ({ page, daemon, pro
   await dialog.locator('input[name="cwd"]').fill(project);
   await dialog.locator('input[name="cwd"]').press('Enter');
   await dialog.locator('textarea[name="prompt"]').fill('Say hello');
-  await dialog.locator('button[aria-label="Agent"]').click();
-  await dialog.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();
-  await dialog.locator('button[aria-label="Agent"]').click();
-  await dialog.getByRole('switch', { name: 'UI mode' }).check();
-  await page.keyboard.press('Escape'); // the open Agent menu would cover the toolbar
-  await expect(dialog.locator('button[aria-label="Agent"]')).toContainText('UI');
+  await pickAgent(page, 'Fake ACP', 'GUI');
+  await expect(dialog.locator('button[aria-label="Agent"]')).toContainText('GUI');
   await dialog.locator('button[type="submit"]').click();
 
   const created = card(page, 'Say hello');
@@ -69,6 +65,18 @@ test('a UI card in progress shows the chat composer', async ({ page, daemon, pro
   const model = page.getByRole('button', { name: 'Model' });
   await expect(model).toContainText('Fast');
   await expect(model.locator('svg').first()).toBeVisible();
+
+  // Unlike New card's, the chat composer keeps its focus ring (a box-shadow
+  // with a non-zero spread on its input group) while its field is focused.
+  await composer(page).focus();
+  // `has` is matched inside each group, so it takes the field by role alone.
+  const group = chat(page)
+    .locator('[data-slot="input-group"]')
+    .filter({ has: page.getByRole('textbox', { name: 'Message' }) });
+  await expect(group).toHaveCount(1);
+  await expect
+    .poll(() => group.evaluate((el) => (getComputedStyle(el).boxShadow.match(/\S+px/g) ?? []).some((v) => v !== '0px')))
+    .toBe(true);
 });
 
 // Every UI card keeps a hidden chat panel. Loading the app must not wake an
@@ -117,11 +125,7 @@ async function openUiCard(page: Page, project: string, name: string): Promise<vo
   await dialog.locator('input[name="cwd"]').fill(project);
   await dialog.locator('input[name="cwd"]').press('Enter');
   await dialog.locator('textarea[name="prompt"]').fill(name);
-  await dialog.locator('button[aria-label="Agent"]').click();
-  await dialog.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();
-  await dialog.locator('button[aria-label="Agent"]').click();
-  await dialog.getByRole('switch', { name: 'UI mode' }).check();
-  await page.keyboard.press('Escape'); // the open Agent menu would cover the toolbar
+  await pickAgent(page, 'Fake ACP', 'GUI');
   await dialog.locator('button[type="submit"]').click();
   // The launch turn can move the card to Needs input before this looks.
   const created = card(page, name);

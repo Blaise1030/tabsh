@@ -48,9 +48,9 @@ test('a provider is added and edited in the palette and offered by New card', as
   await page.locator('#board-btn').click();
   await openCompose(page, '/tmp');
   await page.locator('#new-card button[aria-label="Agent"]').click();
-  const options = page.locator('#new-card [role="menu"][aria-label="Agent"] [role="menuitemradio"]');
+  const options = page.getByRole('radiogroup', { name: 'Agent' }).getByRole('radio');
   await expect(options).toHaveText(['Claude Code', 'Codex', 'Cursor CLI', 'OpenCode', 'Aider <b>x</b>']);
-  await page.keyboard.press('Escape'); // the menu closes, not the dialog
+  await page.keyboard.press('Escape'); // the picker closes, not the dialog
   await expect(options.first()).toBeHidden();
   await page.locator('#new-card').getByRole('button', { name: 'Close' }).filter({ visible: true }).click();
   await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: before });

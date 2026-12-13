@@ -43,3 +43,18 @@ export async function openCompose(
   await expect(dialog.locator('textarea[name="prompt"]')).toBeVisible();
   await expect(dialog.getByTestId('new-card-step')).toHaveText('compose');
 }
+
+/**
+ * In New card's compose step, pick the agent `name` (and the mode, if given)
+ * in the agent and model picker, then close it.
+ */
+export async function pickAgent(page: Page, name: string, mode?: 'TUI' | 'GUI'): Promise<void> {
+  const dialog = page.locator('#new-card');
+  await dialog.getByRole('button', { name: 'Agent' }).click();
+  const agents = page.getByRole('radiogroup', { name: 'Agent' });
+  await agents.getByRole('radio', { name, exact: true }).click();
+  if (mode) await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: mode }).click();
+  await page.keyboard.press('Escape');
+  await expect(agents).toBeHidden();
+  await expect(dialog).toBeVisible();
+}

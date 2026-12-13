@@ -27,6 +27,9 @@ export interface Card {
   command: string | null;
   // The agent it runs, by command, for its icon.
   agent: string | null;
+  // A UI card's ACP command: which provider it runs, so its chat can record
+  // the provider's models for New card. Absent on older payloads.
+  acp?: string | null;
   // Worktree card fields: null on a plain card. `prError` is local only
   // (Create PR failed); the rest come from the daemon.
   branch: string | null;

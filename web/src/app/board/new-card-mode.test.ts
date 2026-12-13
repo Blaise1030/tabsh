@@ -24,3 +24,33 @@ test('openTabCreateBody sends acp_command only for UI mode', () => {
   assert.deepEqual(openTabCreateBody(base, p, 'ui'), { ...base, mode: 'ui', acp_command: 'npx acp' });
   assert.deepEqual(openTabCreateBody(base, provider(), 'ui'), { ...base, mode: 'ui' });
 });
+
+test('openTabCreateBody puts the picked model in a TUI command, and sends it for a UI card', () => {
+  const base = { prompt: 'hi', command: 'claude --model {model} {prompt}', resume: '' };
+  const p = provider('npx acp');
+  assert.deepEqual(openTabCreateBody(base, p, 'tui', 'opus'), {
+    ...base,
+    command: 'claude --model opus {prompt}',
+    mode: 'tui',
+  });
+  assert.deepEqual(openTabCreateBody(base, p, 'tui', null), { ...base, command: 'claude {prompt}', mode: 'tui' });
+  assert.deepEqual(openTabCreateBody(base, p, 'ui', 'opus'), {
+    ...base,
+    command: 'claude {prompt}',
+    mode: 'ui',
+    acp_command: 'npx acp',
+    model: 'opus',
+  });
+  assert.deepEqual(openTabCreateBody(base, p, 'ui', null), {
+    ...base,
+    command: 'claude {prompt}',
+    mode: 'ui',
+    acp_command: 'npx acp',
+  }); // An id that isn't plain never reaches the daemon: the agent runs its default.
+  assert.deepEqual(openTabCreateBody(base, p, 'ui', 'x; rm -rf ~'), {
+    ...base,
+    command: 'claude {prompt}',
+    mode: 'ui',
+    acp_command: 'npx acp',
+  });
+});

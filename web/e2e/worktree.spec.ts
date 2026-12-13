@@ -18,7 +18,7 @@ import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { startDaemon, type Daemon } from './daemon.ts';
 import { expect, openApp, openInPanel, setOnboarded, termText, TEST_PROVIDERS, test, typeInTerminal } from './fixture.ts';
-import { openCompose } from './helpers/new-card.ts';
+import { openCompose, pickAgent } from './helpers/new-card.ts';
 
 const PRINT = 'pwd; git branch --show-current; echo';
 const col = (page: Page, status: string) => page.locator(`#board .board-col[data-status="${status}"]`);
@@ -73,8 +73,7 @@ async function fillDialog(page: Page, prompt: string, repo: string, worktree: bo
     await expect(page.locator('#new-card')).toContainText('tabsh/');
     await toggle.check();
   }
-  await page.locator('#new-card button[aria-label="Agent"]').click();
-  await page.locator('#new-card').getByRole('menuitemradio', { name: PRINT, exact: true }).click();
+  await pickAgent(page, PRINT);
 }
 
 test.beforeEach(async ({ page, daemon }) => {

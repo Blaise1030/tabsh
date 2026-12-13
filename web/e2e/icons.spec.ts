@@ -39,7 +39,7 @@ test('F1.7 an icon made hidden is hidden from a screen reader (the folder icon)'
 test('F2.2 a checked menu item shows its check', async ({ page }) => {
   await openCompose(page, '/tmp');
   await page.locator('#new-card button[aria-label="Agent"]').click();
-  const check = page.locator('[role="menu"][aria-label="Agent"] [role="menuitemradio"][aria-checked="true"] svg').last();
+  const check = page.locator('[aria-label="Agent and model"] [aria-current="true"] svg').last();
   await expect(check).toBeVisible();
   const drawn = await check.evaluate((svg) => svg.querySelector('path')?.getBBox().width ?? 0);
   expect(drawn).toBeGreaterThan(0);
