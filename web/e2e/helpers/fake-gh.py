@@ -14,6 +14,12 @@ GitHub, as `gh` would, and records every call in `log`:
   issue close N                         closes the issue
   issue create -R R --title=T --body=B --label L   a new open issue, labelled by
                                         the login; prints its URL
+  issue create … --body-file=F --attach=P …   as gh 2.99.0+: F and each P are read
+                                        from the working folder; each `(P)` in the body
+                                        becomes `(https://github.com/user-attachments/assets/<uuid>)`,
+                                        an unreferenced P is appended as an image line; the
+                                        argv, working folder and each file's size and sha256
+                                        are kept in `creates`
   api repos/R/issues/N/sub_issues       the issue's sub-issues, with title, labels, state
   api repos/R/collaborators/L/permission   admin | write | read
   pr view [--json F] [--jq .X] -- URL   a PR (or by branch name)
@@ -35,6 +41,11 @@ A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   set-permission LOGIN LEVEL   fail-next N                (the next N calls fail)
   hang-next N                  (the next N calls hang for a minute, then fail)
   fail-create N                (the next N `issue create` calls fail; other calls run)
+  partial-attach N             (the next N `issue create` calls with `--attach` file the
+                               issue and print its URL, then fail as a partial upload does)
+  old-gh N                     (the next N `issue create` calls with `--attach` fail as a
+                               gh before 2.99.0 does: `unknown flag: --attach`, no URL)
+  slow-create SECS             (the next `issue create` waits SECS after filing, outside the lock)
   set-user-repos JSON          (what `api user/repos` lists: [{full_name, private, permissions}])
   set-labels NAME...           (the repo's labels)
   fail-clone N                 (the repo's next N clones fail)
@@ -46,6 +57,7 @@ A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
                                file, hangs SECS, then clones; killing it leaves the folder)
 """
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -53,6 +65,7 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 
 STATE = os.environ["FAKE_GH_STATE"]
 # Set: one repo's world, at the top of the state (the specs that run one loop per state file).
@@ -201,6 +214,12 @@ def admin(st, args):
         st["fail_next"] = int(rest[0])
     elif op == "fail-create":
         w["fail_create"] = int(rest[0])
+    elif op == "partial-attach":
+        w["partial_attach"] = int(rest[0])
+    elif op == "old-gh":
+        w["old_gh"] = int(rest[0])
+    elif op == "slow-create":
+        w["create_delay"] = float(rest[0])
     elif op == "hang-next":
         st["hang_next"] = int(rest[0])
     elif op == "set-user-repos":
@@ -343,7 +362,28 @@ def run(st, args):
             return 1
         # Only the `--flag=value` spelling the daemon uses: a value is never a flag of its own.
         joined = lambda flag: [a[len(flag) + 1:] for a in args if a.startswith(flag + "=")]
-        title, body = joined("--title"), joined("--body")
+        title, body, attach = joined("--title"), joined("--body"), joined("--attach")
+        if attach and w.get("old_gh", 0) > 0:
+            w["old_gh"] -= 1
+            print("unknown flag: --attach\n\nUsage:  gh issue create [flags]\n", file=sys.stderr)
+            return 1
+        body_file = joined("--body-file")
+        if body_file:
+            # Relative to the working folder, as gh reads it.
+            with open(body_file[0], encoding="utf-8") as bf:
+                body = [bf.read()]
+        files = {}
+        for a in attach:
+            with open(a, "rb") as af:
+                data = af.read()
+            files[a] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+            link = f"https://github.com/user-attachments/assets/{uuid.uuid4()}"
+            if f"({a})" in body[0]:
+                body[0] = body[0].replace(f"({a})", f"({link})")
+            else:
+                body[0] += f"\n\n![{os.path.basename(a)}]({link})"
+        if attach or body_file:
+            w.setdefault("creates", []).append({"argv": args, "cwd": os.getcwd(), "files": files})
         if not title or not body:
             print("gh: --title and --body are required when not running interactively", file=sys.stderr)
             return 1
@@ -360,7 +400,14 @@ def run(st, args):
             issue["labels"].append(l)
             label_event(st, issue, "labeled", l, None)
         print(f"https://github.com/{repo}/issues/{n}")
-        return 0
+        if attach and w.get("partial_attach", 0) > 0:
+            # As `gh issue create --help` says: the issue is created with the uploads that worked,
+            # its URL printed, and gh exits non-zero.
+            w["partial_attach"] -= 1
+            print(f"failed to upload {attach[-1]}: HTTP 502", file=sys.stderr)
+            return 1
+        delay = w.pop("create_delay", 0)
+        return ("sleep", delay, 0) if delay else 0
     if cmd == ["issue", "close"]:
         issue = w["issues"].get(args[2])
         if not issue:

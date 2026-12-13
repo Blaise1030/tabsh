@@ -1,9 +1,11 @@
-// Images in the Factory's New request, slice 1 (#480): Attach images → Create → the issue holds
-// one line per image, linked by the commit that stored them on `tabsh-factory-attachments`.
+// Images in the Factory's New request, slice 1 (#480): Attach images → Create → one
+// `gh issue create --body-file=./body.md --attach=./<k>-<name> …`, run in a staging folder beside
+// the database, and the issue holds one uploaded image line per image.
 // One clone, `acme/app`, its `tabsh factory` loop and the daemon share one stateful fake `gh`
 // (TABSH_GH, FAKE_GH_STATE), as in factory-sidebar.spec.ts.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,8 +17,8 @@ const BIN = process.env.TABSH_BIN ?? path.resolve(here, '../../target/debug/tabs
 const FAKE_GH = path.resolve(here, 'helpers/fake-gh.py');
 const FAKE_AGENT = path.resolve(here, 'helpers/fake-factory-agent.py');
 const REPO = 'acme/app';
-const BRANCH = 'refs/heads/tabsh-factory-attachments';
 const L = (role: string) => `tabsh:factory:${role}`;
+const ASSET = /^https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]{36}$/;
 
 // A 1×1 PNG and a 1×1 JPEG.
 const PNG = Buffer.from(
@@ -28,6 +30,7 @@ const JPEG = Buffer.from(
   'base64',
 );
 const png = (name: string) => ({ name, mimeType: 'image/png', buffer: PNG });
+const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.t', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -51,14 +54,9 @@ function world(root: string) {
   return { clone, home, state: path.join(root, 'gh-state.json') };
 }
 
-type GitObjects = {
-  blobs: Record<string, { size: number }>;
-  trees: Record<string, { base_tree: string | null; tree: { path: string; mode: string; type: string; sha: string }[] }>;
-  commits: Record<string, { message: string; tree: string; parents: string[] }>;
-  refs: Record<string, string>;
-};
+type Create = { argv: string[]; cwd: string; files: Record<string, { size: number; sha256: string }> };
 
-test('New request attaches images: picked, removed, committed on their own branch and linked from the issue', async ({
+test('New request attaches images: picked, removed, uploaded by gh issue create --attach from a staging folder', async ({
   page,
 }) => {
   test.setTimeout(300_000);
@@ -89,15 +87,14 @@ test('New request attaches images: picked, removed, committed on their own branc
   const dump = () =>
     JSON.parse(admin('dump')) as {
       issues: Record<string, { title: string; body: string; labels: string[] }>;
-      git: GitObjects;
+      creates?: Create[];
     };
-  // The daemon's own writes: the Git Data calls and `issue create`, in order (the loop only reads issues).
-  const writes = () =>
-    (JSON.parse(admin('calls')) as string[][]).filter(
-      (c) => (c[0] === 'api' && c.some((a) => a.includes('/git/'))) || (c[0] === 'issue' && c[1] === 'create'),
-    );
-  const said = (c: string[]) =>
-    c[0] === 'issue' ? 'issue create' : `${c.includes('-X') ? c[c.indexOf('-X') + 1] : 'GET'} ${c.find((a) => a.startsWith('repos/'))}`;
+  // Every `issue create` the daemon ran, in order (the loop only reads issues).
+  const creates = () => (JSON.parse(admin('calls')) as string[][]).filter((c) => c[0] === 'issue' && c[1] === 'create');
+  // The ones with a body file, with the folder each ran in and the files it attached.
+  const staged = () => dump().creates ?? [];
+  // The staging folders' parent, beside the database.
+  const stagingParent = path.join(realpathSync(daemon.dir), 'request-images');
   let loop: ChildProcess | null = null;
 
   try {
@@ -129,6 +126,11 @@ test('New request attaches images: picked, removed, committed on their own branc
     const attach = dialog.getByRole('button', { name: 'Attach images' });
     const thumbs = dialog.locator('img');
     const removes = dialog.getByRole('button', { name: /^Remove / });
+    const titleField = page.locator('#factory-request-title');
+    const description = page.locator('#factory-request-body');
+    const create = page.locator('#factory-request-create');
+    const failure = dialog.locator('.factory-request-failure');
+    const note = page.locator('#factory-sidebar .factory-request-done');
     const pick = async (...files: { name: string; mimeType: string; buffer: Buffer }[]) => {
       const chooser = page.waitForEvent('filechooser');
       await attach.click();
@@ -136,8 +138,9 @@ test('New request attaches images: picked, removed, committed on their own branc
       await c.setFiles(files);
       return c;
     };
+    const labels = async () => removes.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
 
-    // F1.1: the picker offers the four types only; each pick is an attachment, in the order added.
+    // 1. F1.1: the picker offers the four types only; each pick is an attachment, in the order added.
     await newRequest.click();
     await expect(dialog).toBeVisible();
     const chooser = await pick(png('one.png'), png('two.png'));
@@ -146,30 +149,21 @@ test('New request attaches images: picked, removed, committed on their own branc
     // A second pick adds to the first.
     await pick({ name: 'three.jpg', mimeType: 'image/jpeg', buffer: JPEG });
     await expect(removes).toHaveCount(3);
-    expect(await removes.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual([
-      'Remove one.png',
-      'Remove two.png',
-      'Remove three.jpg',
-    ]);
+    expect(await labels()).toEqual(['Remove one.png', 'Remove two.png', 'Remove three.jpg']);
     await expect(dialog.getByText('one.png', { exact: true })).toBeVisible();
     await expect(thumbs).toHaveCount(3);
     const urls = await thumbs.evaluateAll((els) => els.map((e) => (e as HTMLImageElement).src));
     for (const u of urls) expect(u).toMatch(/^blob:/);
     // Under the description.
-    const description = page.locator('#factory-request-body');
     expect((await thumbs.first().boundingBox())!.y).toBeGreaterThan((await description.boundingBox())!.y);
 
-    // F1.4: Remove takes it away and lets go of its thumbnail URL.
+    // F1.4: Remove takes it away and lets go of its thumbnail URL, and only its own.
     await dialog.getByRole('button', { name: 'Remove two.png' }).click();
     await expect(removes).toHaveCount(2);
     await expect(thumbs).toHaveCount(2);
-    expect(await removes.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual([
-      'Remove one.png',
-      'Remove three.jpg',
-    ]);
+    expect(await labels()).toEqual(['Remove one.png', 'Remove three.jpg']);
     const revoked = () => page.evaluate(() => (window as unknown as { revoked: string[] }).revoked);
     await expect.poll(revoked).toContain(urls[1]);
-    // Only its own: the others still show.
     expect(await revoked()).not.toContain(urls[0]);
     expect(await revoked()).not.toContain(urls[2]);
 
@@ -180,105 +174,115 @@ test('New request attaches images: picked, removed, committed on their own branc
     await expect(dialog).toBeVisible();
     await expect(thumbs).toHaveCount(0);
 
-    // F2.4: a failing images call files no issue; gh's words show and the text and images stay.
+    // 2. F2.4, F1.6: gh fails with no URL: its words show, and the text and both images stay.
     const TITLE = 'Images please';
     const BODY = 'See the mockups.';
     await pick(png('first shot.png'), png('../../.github/workflows/x.yml'));
-    await page.locator('#factory-request-title').fill(TITLE);
+    await titleField.fill(TITLE);
     await description.fill(BODY);
-    admin('fail-api', '1');
-    const create = page.locator('#factory-request-create');
-    await create.click();
-    const failure = dialog.locator('.factory-request-failure');
-    await expect(failure).toHaveText('gh: simulated api failure (HTTP 502)');
-    await expect(page.locator('#factory-request-title')).toHaveValue(TITLE);
-    await expect(description).toHaveValue(BODY);
-    await expect(thumbs).toHaveCount(2);
-    expect(writes().map(said)).toEqual([
-      `GET repos/${REPO}/git/ref/heads/tabsh-factory-attachments`,
-      `POST repos/${REPO}/git/blobs`,
-    ]);
-
-    // F2.5: the images are committed, then `issue create` fails: gh's words, everything kept.
     admin('fail-create', '1');
-    const before = writes().length;
     await create.click();
     await expect(failure).toHaveText('HTTP 403: Resource not accessible by integration');
-    await expect(page.locator('#factory-request-title')).toHaveValue(TITLE);
+    await expect(titleField).toHaveValue(TITLE);
     await expect(description).toHaveValue(BODY);
     await expect(thumbs).toHaveCount(2);
-    const first = writes().slice(before);
-    expect(first.map(said)).toEqual([
-      `GET repos/${REPO}/git/ref/heads/tabsh-factory-attachments`,
-      `POST repos/${REPO}/git/blobs`,
-      `POST repos/${REPO}/git/blobs`,
-      `POST repos/${REPO}/git/trees`,
-      `POST repos/${REPO}/git/commits`,
-      `POST repos/${REPO}/git/refs`,
-      'issue create',
-    ]);
-    // F3.4: every JSON body went on stdin.
-    for (const c of first.filter((c) => c[0] === 'api' && c.includes('POST'))) {
-      expect(c.slice(-2)).toEqual(['--input', '-']);
-      expect(c.join(' ')).not.toContain('{');
-    }
-    let g = dump().git;
-    const c1 = g.refs[BRANCH];
-    expect(Object.keys(g.refs)).toEqual([BRANCH]);
-    expect(g.commits[c1].parents).toEqual([]);
-    expect(g.commits[c1].message).toMatch(/\[skip ci\]$/);
-    const paths1 = g.trees[g.commits[c1].tree].tree.map((e) => e.path);
-    expect(paths1).toHaveLength(2);
-    const [, stamp] = paths1[0].match(/^requests\/(\d{4}-\d{2}-\d{2}-\d{6})\/1-first_shot\.png$/)!;
-    // The daemon's clock in UTC: within a minute of now.
-    const [, y, mo, dd, hh, mi, ss] = stamp.match(/^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})$/)!.map(Number);
-    expect(Math.abs(Date.UTC(y, mo - 1, dd, hh, mi, ss) - Date.now())).toBeLessThan(60_000);
-    expect(paths1[1]).toBe(`requests/${stamp}/2-x.png`);
+    expect(creates()).toHaveLength(1);
+    // F2.1: the failed call's staging folder is gone too.
+    expect(readdirSync(stagingParent)).toEqual([]);
 
-    // F2.2: Create again: a new commit on the first, the ref moved without force, then the issue.
-    await page.waitForTimeout(1_100); // a retry a second later: a new folder (F2.5)
-    const again = writes().length;
+    // 3. F2.1, F2.2: Create again: one `issue create`, run in a staging folder beside the database,
+    // with the body file and one attachment per image, in order.
     const issuesBefore = Object.keys(dump().issues);
     // While it is sent, no image can be added that would then be dropped unsent.
-    admin('slow-api', '2');
+    admin('slow-create', '2');
     await create.click();
     await expect(attach).toBeDisabled();
     await expect(dialog).toBeHidden();
-    const second = writes().slice(again);
-    expect(second.map(said)).toEqual([
-      `GET repos/${REPO}/git/ref/heads/tabsh-factory-attachments`,
-      `GET repos/${REPO}/git/commits/${c1}`,
-      `POST repos/${REPO}/git/blobs`,
-      `POST repos/${REPO}/git/blobs`,
-      `POST repos/${REPO}/git/trees`,
-      `POST repos/${REPO}/git/commits`,
-      `PATCH repos/${REPO}/git/refs/heads/tabsh-factory-attachments`,
-      'issue create',
+    await expect(note).toHaveText(/^Requested #(\d+) in acme\/app: the factory starts it on its next poll$/);
+    const all = creates();
+    expect(all).toHaveLength(2);
+    expect(all[1]).toEqual([
+      'issue',
+      'create',
+      '-R',
+      REPO,
+      `--title=${TITLE}`,
+      '--body-file=./body.md',
+      '--attach=./1-first_shot.png',
+      '--attach=./2-x.png',
+      '--label',
+      L('request'),
     ]);
-    g = dump().git;
-    const c2 = g.refs[BRANCH];
-    expect(c2).not.toBe(c1);
-    expect(g.commits[c2].parents).toEqual([c1]);
-    const t2 = g.trees[g.commits[c2].tree];
-    expect(t2.base_tree).toBe(g.commits[c1].tree);
-    const paths2 = t2.tree.map((e) => e.path);
-    const [, stamp2] = paths2[0].match(/^requests\/(\d{4}-\d{2}-\d{2}-\d{6})\/1-first_shot\.png$/)!;
-    expect(stamp2).not.toBe(stamp);
-    const issueBody = (second.at(-1) as string[]).find((a) => a.startsWith('--body='))!.slice('--body='.length);
-    expect(issueBody).toBe(
-      `${BODY}\n\n` +
-        `![first_shot.png](https://github.com/${REPO}/blob/${c2}/requests/${stamp2}/1-first_shot.png?raw=true)\n` +
-        `![x.png](https://github.com/${REPO}/blob/${c2}/requests/${stamp2}/2-x.png?raw=true)`,
-    );
+    const [, s3] = staged();
+    // Beside the database, under a random name; not the shared temporary folder itself.
+    expect(path.dirname(s3.cwd)).toBe(stagingParent);
+    expect(path.basename(s3.cwd)).toMatch(/^[0-9a-f]{32}$/);
+    expect(s3.files).toEqual({
+      './1-first_shot.png': { size: PNG.length, sha256: sha256(PNG) },
+      './2-x.png': { size: PNG.length, sha256: sha256(PNG) },
+    });
+    // The issue's body: the description, a blank line, then each image as gh uploaded it, in order.
     const n = Object.keys(dump().issues).find((k) => !issuesBefore.includes(k))!;
-    expect(dump().issues[n].body).toBe(issueBody);
+    const lines = dump().issues[n].body.split('\n');
+    expect(lines.slice(0, 2)).toEqual([BODY, '']);
+    expect(lines).toHaveLength(4);
+    const [img1, img2] = lines.slice(2).map((l) => l.match(/^!\[([^\]]*)\]\((.*)\)$/)!);
+    expect([img1[1], img2[1]]).toEqual(['first_shot.png', 'x.png']);
+    expect(img1[2]).toMatch(ASSET);
+    expect(img2[2]).toMatch(ASSET);
+    expect(img1[2]).not.toBe(img2[2]);
+    // No staging folder is left.
+    expect(readdirSync(stagingParent)).toEqual([]);
     // F1.6: filed, the next open has no attachments.
     await newRequest.click();
     await expect(dialog).toBeVisible();
     await expect(thumbs).toHaveCount(0);
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
 
-    // F3.3: 9 MB of images (over axum's 2 MB default) is taken; a body over 14 MB is refused unread.
+    // 4. F2.5: gh filed the issue and printed its URL, but some uploads failed: it counts as created,
+    // the dialog closes, and the sidebar says to check the issue. One `issue create`, no retry.
+    admin('partial-attach', '1');
+    await pick(png('a.png'), png('b.png'));
+    await titleField.fill('Partly uploaded');
+    await description.fill('Two images');
+    await create.click();
+    await expect(dialog).toBeHidden();
+    await expect(note).toHaveText(
+      /^Requested #(\d+) in acme\/app\. Some images may not have uploaded: check the issue\.$/,
+    );
+    expect(creates()).toHaveLength(3);
+    expect(readdirSync(stagingParent)).toEqual([]);
+
+    // 5. F2.6: a gh older than 2.99.0 refuses --attach: the dialog names the version, and keeps
+    // the text and the image. Without images, the same request is filed as today.
+    admin('old-gh', '1');
+    await newRequest.click();
+    await expect(dialog).toBeVisible();
+    await pick(png('old.png'));
+    await titleField.fill('Old gh');
+    await description.fill('Please');
+    await create.click();
+    await expect(failure).toHaveText('Attaching images needs gh 2.99.0 or later.');
+    await expect(titleField).toHaveValue('Old gh');
+    await expect(description).toHaveValue('Please');
+    await expect(thumbs).toHaveCount(1);
+    await dialog.getByRole('button', { name: 'Remove old.png' }).click();
+    await expect(thumbs).toHaveCount(0);
+    await create.click();
+    await expect(dialog).toBeHidden();
+    expect(creates().at(-1)).toEqual([
+      'issue',
+      'create',
+      '-R',
+      REPO,
+      '--title=Old gh',
+      '--body=Please',
+      '--label',
+      L('request'),
+    ]);
+    expect(creates()).toHaveLength(5);
+
+    // 6. F3.3: 9 MB of images (over axum's 2 MB default) is taken; a body over 14 MB is refused
+    // unread, with no `gh` call.
     const ok = { ...auth, Origin: daemon.baseUrl, 'Content-Type': 'application/json' };
     const big = (mb: number) =>
       Buffer.concat([PNG.subarray(0, 8), Buffer.alloc(Math.floor(mb * 1024 * 1024) - 8, 7)]).toString('base64');
@@ -295,7 +299,7 @@ test('New request attaches images: picked, removed, committed on their own branc
       },
     });
     expect(nine.status(), await nine.text()).toBe(201);
-    const written = writes().length;
+    expect(creates()).toHaveLength(6);
     const huge = await page.request.post(`${daemon.baseUrl}/api/factory/request`, {
       headers: ok,
       data: JSON.stringify({
@@ -306,15 +310,15 @@ test('New request attaches images: picked, removed, committed on their own branc
       }),
     });
     expect(huge.status()).toBe(413);
-    expect(writes()).toHaveLength(written);
+    expect(creates()).toHaveLength(6);
 
-    // F3.6: the spec card the loop starts for the issue gets no image name in its prompt.
+    // 7. F3.6: the spec card the loop starts for the issue gets no image name in its prompt.
     await expect.poll(() => dump().issues[n].labels, { timeout: 90_000 }).toContain(L('spec'));
     const promptFile = path.join(prompts, `${n}.txt`);
     await expect.poll(() => existsSync(promptFile), { timeout: 60_000 }).toBe(true);
     const prompt = readFileSync(promptFile, 'utf8');
     expect(prompt).toContain(`#${n}`);
-    for (const secret of ['first_shot', 'x.png', 'requests/', 'tabsh-factory-attachments', c2]) {
+    for (const secret of ['first_shot', 'x.png', 'user-attachments', 'body.md', 'request-images']) {
       expect(prompt).not.toContain(secret);
     }
   } finally {
