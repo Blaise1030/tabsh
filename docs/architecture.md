@@ -5,8 +5,13 @@ tabsh has two parts:
 - a web app (`web/`, built with Astro) that shows them.
 
 The daemon also embeds a built copy of the app (`src/app.html`, the Factory
-page's `src/factory.html`, and the bundle both share, `src/app-assets/`), so
-that `cargo install --git` works without npm.
+page's `src/factory.html`, and the bundle both share, `src/app-assets/`). The
+copy is not committed: `npm run build` in `web/` writes it, and the release
+workflow builds it before compiling the daemon. Without it (a clean checkout,
+`cargo install --git`), `build.rs` embeds a placeholder page that says how to
+build it, sets the `tabsh_placeholder_app` cfg so the tests that read the real
+bundle are ignored, and fails instead when `TABSH_REQUIRE_WEB_APP` is set (the
+release build and CI's Linux daemon job set it).
 
 Both sides are split by **feature**, not by layer. A change to one feature
 should touch one folder.
@@ -214,7 +219,7 @@ into it first, so the markup comes from components.
 - **The diff view stays lazy:** `panel/diffs.tsx` is the only importer of
   `@pierre/diffs`, and `panel/pr.tsx` reaches it through `import()` when a card's (or a PR's)
   changes first have a patch. The library loads every Shiki grammar and theme through
-  `import()` maps, which would put about 400 chunks (12 MB) into the committed,
+  `import()` maps, which would put about 400 chunks (12 MB) into the
   embedded build, so `astro.config.mjs` aliases those catalogs to the stand-ins in
   `web/src/vendor/` (`aliases.mjs`, tested by `aliases.test.ts`, which also scans the
   library for a catalog it would load that is not aliased; `stubs/langs.js` is the one
@@ -361,11 +366,11 @@ A refactor must not change any of these.
 Run at the repo root:
 - `cargo fmt --check`
 - `cargo clippy --all-targets --locked -- -D warnings`
-- `cargo test --locked`
+- `cargo nextest run --locked` (or `cargo test --locked` without nextest)
 
 Run in `web/`:
 - `npm run check`: strict TypeScript, through `astro check`
 - `npm run lint`: Biome, for lint and formatting
 - `npm test`
-- `npm run build`: this also refreshes `src/app.html` and `src/app-assets/`,
-  which are committed
+- `npm run build`: this also writes the daemon's embedded copy (`src/app.html`,
+  `src/factory.html`, `src/app-assets/`), which is not committed

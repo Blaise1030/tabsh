@@ -24,12 +24,8 @@ and keep the version out of launch copy. Do not launch `0.1.40` as-is.
 - [ ] The mobile/launch fixes are merged.
 - [ ] `cd web && npm test && npm run check && npm run lint` pass.
 - [ ] `cargo test` passes.
-- [ ] `npm run build` in `web/` is committed: `src/app.html` and
-      `src/app-assets/` match the web source. The release workflow fails
-      otherwise.
-- [ ] Run `npm ci` in `web/` before that build. A stale local `node_modules`
-      produces different asset hashes from CI; that is exactly how the first
-      1.0.0 attempt failed at "Check the daemon's copy of the app page".
+- [ ] `npm run build` in `web/` succeeds. The built app is not committed:
+      the release workflow builds it.
 - [ ] `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` exist as repository
       secrets, otherwise the deploy step is skipped with a warning.
 - [ ] `HOMEBREW_TAP_DEPLOY_KEY` exists, otherwise the tap update fails after

@@ -21,7 +21,9 @@ That installs the release binary to `~/.local/bin` (macOS or Linux,
 checksum-verified), then runs tabsh until you close the terminal. Re-run the
 installer to upgrade. Set `TABSH_VERSION` to pin a release or
 `TABSH_INSTALL_DIR` to install elsewhere. Or build it with Rust:
-`cargo install --git https://github.com/Blaise1030/tabsh`.
+`cargo install --git https://github.com/Blaise1030/tabsh`. That build has no
+copy of the app (it is built at release), so use it with the hosted app at
+tabsh.cc; Safari needs a release install.
 
 Prefer Homebrew? Install with:
 
@@ -125,9 +127,10 @@ same browser and the daemon sends you back to the app, paired.
 
 ## Working on the app page
 
-The daemon embeds a copy of the app page (`src/app.html`). `npm run build` in
-`web/` refreshes it; commit it along with your changes. The release build
-checks that the committed copy matches the web source.
+The daemon embeds a copy of the app page (`src/app.html`, `src/factory.html`,
+`src/app-assets/`). `npm run build` in `web/` writes it; it is not committed,
+and the release workflow builds it. A daemon built without it serves a
+placeholder page at its own `/app/`.
 
 To build the app page and start a development daemon, run from the repo root:
 

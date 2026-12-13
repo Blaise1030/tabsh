@@ -17,16 +17,41 @@ npm run test:e2e                     # or: TABSH_BIN=/path/to/tabsh npm run test
 `../target/debug/tabsh` relative to `web/`. CI builds it with
 `cargo build --locked` and sets `TABSH_BIN` the same way.
 
+### One run at a time per machine
+
+A run first takes a machine-wide lock (`/tmp/tabsh-e2e.lock`, see
+`scripts/e2e-lock.ts`), so parallel sessions don't run the suite together and
+overload the machine into timing failures. A second run prints
+`e2e lock: waiting for another e2e run on this machine (pid …)` and starts when
+the first finishes. A lock left by a killed run, or held for over 3 hours, is
+taken over. `TABSH_E2E_LOCK=off` skips the lock; `TABSH_E2E_LOCK=<path>` moves it.
+
+Two things to know: Playwright's UI mode (and the VS Code extension) holds
+the lock until you close it, so close it or set `TABSH_E2E_LOCK=off` there.
+And a second run waiting in the **same** `web/` folder has already cleared
+`test-results/`, so the running one loses its traces; wait for it instead.
+
 ## When it runs
 
-PR CI does not run e2e — run the specs your change touches locally before
-pushing, and state which ones and their result in the PR's Verification
-section. The
+PR CI runs the specs the changed paths map to
+(`.github/scripts/select-e2e.mjs`), except `@timing` specs, which run at
+release. Only features little else imports have a rule (factory, palette,
+panel, welcome, the daemon's file routes, upload); a rule also runs
+the specs of the features that import it. A change to board, chat, sessions,
+git, remote, explorer, files, voice, sound, shared code, this harness or config runs
+the full suite; a changed spec runs itself; docs run only smoke. A test checks
+the rules against the real import graph, so an import that crosses features
+fails it until the rules catch up.
+
+Locally, `npm run test:e2e:affected` runs the same selection for your branch
+against `origin/main`, uncommitted files included (the rebuilt embedded app
+is ignored). When the change maps to the full suite it runs only the specs
+you changed, plus smoke, and leaves the rest to CI; `-- --all` runs
+everything. Other arguments go to Playwright
+(`npm run test:e2e:affected -- --workers=1`). The
 release workflow runs the full suite before publishing, and publishing waits
 on it, so a failure stops the release. Because e2e uses the daemon's embedded
-app, run it against the committed `src/app.html` / `src/app-assets/` (or a
-fresh `npm run build:dev`); the release build verifies that the committed
-assets match.
+app, which is not committed, run `npm run build:dev` and `cargo build` first.
 
 A spec that measures main-thread time is tagged `@timing`
 (`chat-long-thread.spec.ts`). CI runs those in their own job, apart from the four sharded runs, with

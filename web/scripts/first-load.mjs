@@ -7,7 +7,7 @@
 //   node scripts/first-load.mjs [dir] [-v]
 //
 // `dir` holds `app/index.html` and `_astro/`: `dist` after `npm run build`
-// (the default). To measure a commit's embedded copy, lay its `src/app.html`
+// (the default). To measure the daemon's embedded copy, lay `src/app.html`
 // out as `app/index.html` and `src/app-assets/` as `_astro/`.
 import fs from 'node:fs';
 import path from 'node:path';
