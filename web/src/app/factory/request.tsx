@@ -3,7 +3,9 @@
 // the loop does the rest. Loaded on first use (view.tsx's `later`), out of the
 // first page load. The text goes to GitHub only, as a child string or a field's value.
 // Images picked with Attach images wait under the description, each with its thumbnail
-// and a Remove action; Create sends them with the text (images F1.1, F1.4, F1.6).
+// and a Remove action; Create sends them with the text (images F1.1, F1.4, F1.6). Images
+// pasted or dropped anywhere on the dialog join them; other files are left out
+// with a hint, and a passed image limit disables Create (F1.2, F1.3, F1.5).
 import type { JSX } from '@solidjs/web';
 import { createMemo, For, Show } from 'solid-js';
 import { AttachButton, Attachments, type PendingImage, revokeImages } from '../chat/attach.tsx';
@@ -13,13 +15,15 @@ import { Input } from '../kit/input.tsx';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '../kit/select.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { Textarea } from '../kit/textarea.tsx';
-import { pollState, REQUEST_IMAGE_TYPES, requestHint, requestProblem } from './model.ts';
+import { imageProblem, pollState, REQUEST_IMAGE_TYPES, requestHint, requestImages, requestProblem } from './model.ts';
 import { envelope, requestOpen, requestPick, sendRequest, setRequestOpen, setRequestPick, snapshots } from './state.ts';
 
 const [title, setTitle] = syncSignal('');
 const [body, setBody] = syncSignal('');
 /** The images to send, in the order added; each thumbnail's URL is revoked once it goes. */
 const [images, setImages] = syncSignal<PendingImage[]>([]);
+/** The last paste or drop left out a file that is not one of the four image types (F1.3). */
+const [leftOut, setLeftOut] = syncSignal(false);
 const [sending, setSending] = syncSignal(false);
 /** The daemon's or `gh`'s refusal, shown until the next try; the fields keep their text. */
 const [failure, setFailure] = syncSignal<string | null>(null);
@@ -43,12 +47,21 @@ export function RequestDialog(): JSX.Element {
   );
   const problem = createMemo(() => requestProblem(title(), body()));
   // A blank field is plain from the disabled button; a limit gets words even while the other is blank.
-  const shownProblem = () => requestHint(title(), body());
+  const imagesProblem = createMemo(() => imageProblem(images().map((x) => x.file)));
+  const hints = () =>
+    [
+      leftOut() ? 'Only PNG, JPEG, GIF and WebP images can be attached.' : null,
+      imagesProblem(),
+      requestHint(title(), body()),
+    ].filter((h) => h !== null);
   const label = (r: string) => (stale().has(r) ? `${r} (not polling)` : r);
   let titleEl: HTMLInputElement | undefined;
 
-  const addImages = (files: FileList | File[]) =>
-    setImages([...images(), ...[...files].map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+  const addImages = (files: FileList | File[]) => {
+    const { kept, left } = requestImages([...files]);
+    setLeftOut(left.length > 0);
+    setImages([...images(), ...kept.map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+  };
   const removeImage = (image: PendingImage) => {
     revokeImages([image]);
     setImages(images().filter((x) => x !== image));
@@ -57,13 +70,14 @@ export function RequestDialog(): JSX.Element {
   const close = () => {
     setRequestOpen(false);
     setFailure(null);
+    setLeftOut(false);
     revokeImages(images());
     setImages([]);
   };
   const submit = async (e: SubmitEvent) => {
     e.preventDefault();
     const repo = requestPick();
-    if (!repo || problem() || sending()) return;
+    if (!repo || problem() || imagesProblem() || sending()) return;
     setSending(true);
     setFailure(null);
     const refused = await sendRequest(
@@ -85,7 +99,31 @@ export function RequestDialog(): JSX.Element {
 
   return (
     <Dialog open={requestOpen()} onOpenChange={(next) => (next ? setRequestOpen(true) : close())}>
-      <DialogContent id="factory-request" initialFocus={() => titleEl} class="sm:max-w-md">
+      <DialogContent
+        id="factory-request"
+        initialFocus={() => titleEl}
+        class="sm:max-w-md"
+        // Files dropped anywhere on the dialog are its own, never the terminal's behind it (ui/drop.ts);
+        // while sending, they are taken and dropped.
+        onDragOver={(e: DragEvent) => {
+          if (!e.dataTransfer?.types.includes('Files')) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }}
+        onPaste={(e: ClipboardEvent) => {
+          // Pasted files are attached, never typed. Text goes in as the browser types it, even with
+          // the picture of itself Excel, Word or Docs put beside it on the clipboard.
+          const files = e.clipboardData?.files;
+          if (!files?.length || e.clipboardData?.types.includes('text/plain') || sending()) return;
+          e.preventDefault();
+          addImages(files);
+        }}
+        onDrop={(e: DragEvent) => {
+          if (!e.dataTransfer?.types.includes('Files')) return;
+          e.preventDefault();
+          if (!sending()) addImages(e.dataTransfer.files);
+        }}
+      >
         <DialogTitle>New request</DialogTitle>
         <DialogDescription class="text-[.8125rem] text-muted-foreground">
           Files a GitHub issue labelled for the factory. It starts on the next poll.
@@ -145,7 +183,7 @@ export function RequestDialog(): JSX.Element {
             </div>
           </div>
           <p class="factory-request-problem min-h-4 text-[.75rem] text-muted-foreground empty:hidden" role="status">
-            {shownProblem() ?? ''}
+            <For each={hints()}>{(h) => <span class="block">{h}</span>}</For>
           </p>
           <p
             class="factory-request-failure text-[.75rem] text-destructive empty:hidden"
@@ -161,7 +199,7 @@ export function RequestDialog(): JSX.Element {
             <Button
               type="submit"
               id="factory-request-create"
-              disabled={!requestPick() || problem() !== null || sending()}
+              disabled={!requestPick() || problem() !== null || imagesProblem() !== null || sending()}
             >
               {sending() ? 'Creating…' : 'Create'}
             </Button>
