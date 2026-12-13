@@ -150,9 +150,12 @@ export const listGithubRepos = () => post<{ repos: GithubRepo[]; cut: boolean }>
 /** The factory labels `repo` lacks (F1.3). */
 export const repoLabels = (repo: string) => post<{ missing: string[] }>('/api/factory/github-repos/labels', { repo });
 
-/** Adds `repo`, or clones it again after a failed clone (F1.5, F1.8): null once the daemon took it, else why not. */
-export async function addRepo(repo: string): Promise<string | null> {
-  const r = await post<null>('/api/factory/repos', { repo, create_labels: false });
+/**
+ * Adds `repo`, or clones it again after a failed clone (F1.5, F1.8), first creating the labels it
+ * lacks when `createLabels` (F1.4, F1.6): null once the daemon took it, else why not.
+ */
+export async function addRepo(repo: string, createLabels = false): Promise<string | null> {
+  const r = await post<null>('/api/factory/repos', { repo, create_labels: createLabels });
   void refreshFactory();
   return r.ok ? null : r.error;
 }

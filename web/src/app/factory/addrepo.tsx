@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../kit/di
 import { Input } from '../kit/input.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { cn } from '../kit/utils.ts';
-import { addTarget, type GithubRepo, latestOnly, listNote, pickRows } from './model.ts';
+import { addTarget, type GithubRepo, latestOnly, listFailure, listNote, pickRows } from './model.ts';
 import { addedRepos, addOpen, addRepo, listGithubRepos, repoLabels, setAddOpen } from './state.ts';
 
 /** The account's list: not asked yet, loading, the repos, or `gh`'s words. */
@@ -71,10 +71,11 @@ export function AddRepoDialog(): JSX.Element {
   const submit = async (e: SubmitEvent) => {
     e.preventDefault();
     const repo = picked();
-    if (!repo || !target()?.ok || sending()) return;
+    const t = target();
+    if (!repo || !t || sending()) return;
     setSending(true);
     setFailure(null);
-    const refused = await addRepo(repo);
+    const refused = await addRepo(repo, t.create);
     setSending(false);
     if (refused) {
       if (addOpen()) setFailure(refused);
@@ -105,8 +106,11 @@ export function AddRepoDialog(): JSX.Element {
             </p>
           </Show>
           <Show when={listing().kind === 'error'}>
-            <p class="factory-add-repo-error text-[.75rem] text-destructive" role="alert">
-              {(listing() as Extract<Listing, { kind: 'error' }>).text}
+            <p class="factory-add-repo-error text-[.75rem] whitespace-pre-line text-destructive" role="alert">
+              {listFailure((listing() as Extract<Listing, { kind: 'error' }>).text).message}
+            </p>
+            <p class="factory-add-repo-signin text-[.75rem] text-muted-foreground">
+              {listFailure('').hint}
             </p>
           </Show>
           <Show when={listing().kind === 'repos'}>
@@ -144,6 +148,13 @@ export function AddRepoDialog(): JSX.Element {
               {listNote((listing() as Extract<Listing, { kind: 'repos' }>).cut) ?? ''}
             </p>
           </Show>
+          <Show when={(target()?.missing.length ?? 0) > 0}>
+            <ul id="factory-add-repo-missing" aria-label="Missing labels" class="flex flex-col gap-0.5 pl-1">
+              <For each={target()?.missing ?? []}>
+                {(name) => <li class="font-mono text-[.75rem]">{name}</li>}
+              </For>
+            </ul>
+          </Show>
           <p
             id="factory-add-repo-labels"
             class="min-h-4 text-[.75rem] text-muted-foreground empty:hidden"
@@ -162,8 +173,8 @@ export function AddRepoDialog(): JSX.Element {
             <Button type="button" variant="ghost" onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" id="factory-add-repo-add" disabled={!target()?.ok || sending()}>
-              {sending() ? 'Adding…' : 'Add'}
+            <Button type="submit" id="factory-add-repo-add" disabled={!target() || sending()}>
+              {sending() ? 'Adding…' : (target()?.button ?? 'Add')}
             </Button>
           </div>
         </form>
