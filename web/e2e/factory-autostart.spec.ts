@@ -297,9 +297,16 @@ test('Remove stops a repo and keeps its clone, cards and issues; adding it again
         timeout: 30_000,
       })
       .toBe(1);
-    const card = (await cards()).find((c) => c.factory_repo === 'acme/app' && c.factory_stage === 'spec');
+    const specCard = async () => (await cards()).find((c) => c.factory_repo === 'acme/app' && c.factory_stage === 'spec');
+    // Its worktree is made as the card starts.
+    await expect
+      .poll(async () => {
+        const wt = (await specCard())?.worktree_path;
+        return typeof wt === 'string' && existsSync(wt);
+      }, { timeout: 30_000 })
+      .toBe(true);
+    const card = await specCard();
     const worktree = String(card?.worktree_path);
-    expect(existsSync(worktree)).toBe(true);
     const loops = supervised(daemon.pid);
     expect(loops.length).toBe(1);
 
