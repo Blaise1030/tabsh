@@ -73,7 +73,12 @@ test('New request attaches images: picked, removed, uploaded by gh issue create 
     FAKE_GH_STATE: w.state,
     FAKE_GH_REPO: REPO,
   };
-  const daemon = await startDaemon({ env: base });
+  // F3.4: a staging folder a crash left behind is cleared when the daemon starts.
+  const stateDir = mkdtempSync(path.join(tmpdir(), 'tabsh-e2e-'));
+  const leftover = path.join(stateDir, 'request-images', 'deadbeefdeadbeefdeadbeefdeadbeef');
+  mkdirSync(leftover, { recursive: true });
+  writeFileSync(path.join(leftover, '1-a.png'), PNG);
+  const daemon = await startDaemon({ env: base, dir: stateDir });
   const auth = { Authorization: `Bearer ${daemon.token}` };
   const env: Record<string, string | undefined> = {
     ...process.env,
@@ -98,6 +103,7 @@ test('New request attaches images: picked, removed, uploaded by gh issue create 
   let loop: ChildProcess | null = null;
 
   try {
+    expect(existsSync(leftover)).toBe(false);
     // Each thumbnail URL the page lets go of.
     await page.addInitScript(() => {
       const revoked: string[] = [];
@@ -129,8 +135,8 @@ test('New request attaches images: picked, removed, uploaded by gh issue create 
     const titleField = page.locator('#factory-request-title');
     const description = page.locator('#factory-request-body');
     const create = page.locator('#factory-request-create');
-    const failure = dialog.locator('.factory-request-failure');
-    const note = page.locator('#factory-sidebar .factory-request-done');
+    const failure = dialog.getByRole('alert');
+    const note = page.locator('#factory-sidebar').getByRole('status');
     const pick = async (...files: { name: string; mimeType: string; buffer: Buffer }[]) => {
       const chooser = page.waitForEvent('filechooser');
       await attach.click();
@@ -253,12 +259,16 @@ test('New request attaches images: picked, removed, uploaded by gh issue create 
     );
     expect(creates()).toHaveLength(3);
     expect(readdirSync(stagingParent)).toEqual([]);
+    // F1.6: filed, if partly: the next open is empty, so Create can't file it again.
+    await newRequest.click();
+    await expect(dialog).toBeVisible();
+    await expect(thumbs).toHaveCount(0);
+    await expect(titleField).toHaveValue('');
+    await expect(description).toHaveValue('');
 
     // 5. F2.6: a gh older than 2.99.0 refuses --attach: the dialog names the version, and keeps
     // the text and the image. Without images, the same request is filed as today.
     admin('old-gh', '1');
-    await newRequest.click();
-    await expect(dialog).toBeVisible();
     await pick(png('old.png'));
     await titleField.fill('Old gh');
     await description.fill('Please');
