@@ -954,6 +954,8 @@ test('F1.3: pasted or dropped files keep PNG, JPEG, GIF and WebP, in order, and 
     f('c.gif', 'image/gif'),
     f('phone.heic', 'image/heic'),
     f('d.webp', 'image/webp'),
+    // By type, not by name.
+    f('renamed.png', 'image/svg+xml'),
   ];
   const { kept, left } = requestImages(files);
   assert.deepEqual(
@@ -962,7 +964,7 @@ test('F1.3: pasted or dropped files keep PNG, JPEG, GIF and WebP, in order, and 
   );
   assert.deepEqual(
     left.map((x) => x.name),
-    ['logo.svg', 'spec.pdf', 'phone.heic'],
+    ['logo.svg', 'spec.pdf', 'phone.heic', 'renamed.png'],
   );
 });
 

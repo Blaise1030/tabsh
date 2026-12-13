@@ -399,18 +399,33 @@ test('New request takes pasted and dropped images, leaves out other files, and n
     const pngs = (n: number, size?: number) =>
       Array.from({ length: n }, (_, i) => ({ name: `s${i + 1}.png`, type: 'image/png', size }));
 
-    // 1. F1.2: a pasted image is attached and the text is unchanged; pasted text is typed.
-    expect(await send('#factory-request-body', 'paste', [{ name: 'shot.png', type: 'image/png' }])).toBe(true);
-    await expect(removes).toHaveCount(1);
-    expect(await labels()).toEqual(['Remove shot.png']);
-    await expect(description).toHaveValue('See: ');
+    // 1. F1.2: a real paste (the system clipboard, then the paste key) into the focused description.
+    // An image is attached and the text is unchanged; text is typed.
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const pasteKey = async () => {
+      await description.focus();
+      await page.keyboard.press('End');
+      await page.keyboard.press('ControlOrMeta+V');
+    };
+    await page.evaluate(async (png) => {
+      const blob = new Blob([new Uint8Array(png)], { type: 'image/png' });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    }, [...PNG]);
+    await pasteKey();
+    await expect(removes).toHaveCount(1);
+    await expect(description).toHaveValue('See: ');
     await page.evaluate(() => navigator.clipboard.writeText('pasted words'));
-    await description.focus();
-    await page.keyboard.press('End');
-    await page.keyboard.press('ControlOrMeta+V');
+    await pasteKey();
     await expect(description).toHaveValue('See: pasted words');
     await expect(removes).toHaveCount(1);
+    // F1.3: a pasted file of another type is left out, with the hint.
+    await description.focus();
+    expect(await send('#factory-request-body', 'paste', [{ name: 'logo.svg', type: 'image/svg+xml' }])).toBe(true);
+    await expect(hint).toHaveText('Only PNG, JPEG, GIF and WebP images can be attached.');
+    await expect(removes).toHaveCount(1);
+    await expect(description).toHaveValue('See: pasted words');
+    await dialog.getByRole('button', { name: /^Remove / }).click();
+    await expect(removes).toHaveCount(0);
 
     // 2. F1.3: a PNG, an SVG and a PDF dropped on the dialog: the PNG only, and the type hint.
     await expect(hint).toBeHidden();
@@ -421,10 +436,10 @@ test('New request takes pasted and dropped images, leaves out other files, and n
     ]);
     // Cancelled, so taken by the dialog: the terminal behind it gets nothing (ui/drop.ts skips it).
     expect(dropped).toBe(true);
-    expect(await labels()).toEqual(['Remove shot.png', 'Remove drop.png']);
+    expect(await labels()).toEqual(['Remove drop.png']);
     await expect(hint).toHaveText('Only PNG, JPEG, GIF and WebP images can be attached.');
     await expect(create).toBeEnabled();
-    for (const name of ['shot.png', 'drop.png']) await dialog.getByRole('button', { name: `Remove ${name}` }).click();
+    await dialog.getByRole('button', { name: 'Remove drop.png' }).click();
     await expect(removes).toHaveCount(0);
 
     // 3. F1.5: six images: at most 5, and Create disabled. Remove one: Create enabled.
@@ -443,6 +458,7 @@ test('New request takes pasted and dropped images, leaves out other files, and n
     await expect(hint).toHaveText('big.png is over 5 MB');
     await expect(create).toBeDisabled();
     await dialog.getByRole('button', { name: 'Remove big.png' }).click();
+    await expect(hint).toBeHidden();
     await expect(create).toBeEnabled();
     await send('#factory-request', 'drop', pngs(3, 4 * MB));
     await expect(hint).toHaveText('the images are over 10 MB in total');
