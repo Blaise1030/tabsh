@@ -19,9 +19,15 @@ npm run test:e2e                     # or: TABSH_BIN=/path/to/tabsh npm run test
 
 ## When it runs
 
-PR CI does not run e2e — run the specs your change touches locally before
-pushing, and state which ones and their result in the PR's Verification
-section. The
+PR CI runs the specs the changed paths map to
+(`.github/scripts/select-e2e.mjs`): a feature's daemon or web source runs
+that feature's specs, a changed spec runs itself, docs run only smoke, and
+any path no rule maps (shared code, this harness, config) runs the full suite.
+Locally, `npm run test:e2e:affected` runs the same selection for your branch
+against `origin/main`, uncommitted files included; extra arguments go to
+Playwright (`npm run test:e2e:affected -- --workers=1`). A new spec must be
+added to a rule in `select-e2e.mjs` (or to `fullSuiteOnly`); its test fails
+until it is. The
 release workflow runs the full suite before publishing, and publishing waits
 on it, so a failure stops the release. Because e2e uses the daemon's embedded
 app, run it against the committed `src/app.html` / `src/app-assets/` (or a
