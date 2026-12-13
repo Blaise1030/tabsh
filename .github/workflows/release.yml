@@ -81,7 +81,7 @@ jobs:
           name: binary-${{ matrix.target }}
           path: tabsh-*.tar.gz*
 
-  # The only CI e2e run: PRs run e2e locally instead. The full suite gates
+  # PR CI runs only the specs a change maps to (ci.yml); this full run gates
   # publishing — `publish` needs the e2e jobs — so a failure stops the release.
   # The daemon is built once here and shared by every shard.
   e2e-build:

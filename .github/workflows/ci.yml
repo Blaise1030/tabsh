@@ -1,8 +1,10 @@
 name: CI
 
-# Every push and pull request checks the daemon and web source. E2E runs
-# locally and in full before a release (see release.yml), not on PRs. The
-# site build and Cloudflare deploy run only from the release workflow.
+# Every push and pull request checks the daemon and web source, and runs the
+# e2e specs its changed paths map to (.github/scripts/select-e2e.mjs; unmapped
+# paths run the full suite). The release workflow runs the full suite again
+# before publishing. The site build and Cloudflare deploy run only from the
+# release workflow.
 on:
   push:
     branches: [main]
@@ -78,3 +80,92 @@ jobs:
       # The unit tests check the built bundle's size (assets-size.test.ts).
       - run: npm run build
       - run: npm test
+      - run: node --test ../.github/scripts/select-e2e.test.mjs
+
+  e2e-select:
+    name: Select E2E specs
+    runs-on: ubuntu-latest
+    outputs:
+      specs: ${{ steps.select.outputs.specs }}
+      shards: ${{ steps.select.outputs.shards }}
+      shard_count: ${{ steps.select.outputs.shard_count }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The selector diffs the PR base (or the previous main commit)
+          # against this commit, so both must be available locally.
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: select
+        run: node .github/scripts/select-e2e.mjs
+        env:
+          E2E_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          E2E_HEAD: ${{ github.sha }}
+
+  # The daemon is built once here and shared by every shard.
+  e2e-build:
+    name: Build daemon for E2E
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      # The daemon embeds the app it serves. The specs drive a development
+      # build of it, which prints Solid's dev diagnostics (the fixture fails a
+      # spec on one).
+      - name: Build the app with Solid's development build
+        run: npm run build:dev
+        working-directory: web
+      - name: Build the daemon
+        run: cargo build --locked
+        env:
+          # Fail rather than embed the placeholder page if the app is missing.
+          TABSH_REQUIRE_WEB_APP: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e2e-daemon
+          path: target/debug/tabsh
+          retention-days: 3
+
+  e2e:
+    name: E2E ${{ matrix.shard }}/${{ needs.e2e-select.outputs.shard_count }}
+    needs: [e2e-select, e2e-build]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.e2e-select.outputs.shards) }}
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-daemon
+          path: ${{ runner.temp }}/daemon
+      - run: chmod +x "$RUNNER_TEMP/daemon/tabsh"
+      - run: npx playwright install --with-deps chromium
+      # Timing specs (@timing) need a runner to themselves; the release
+      # workflow runs them. An empty list runs the full suite.
+      - run: |
+          read -r -a e2e_specs <<< "$E2E_SPECS"
+          npm run test:e2e -- "${e2e_specs[@]}" --grep-invert @timing --pass-with-no-tests --shard=${{ matrix.shard }}/${{ needs.e2e-select.outputs.shard_count }}
+        env:
+          TABSH_BIN: ${{ runner.temp }}/daemon/tabsh
+          E2E_SPECS: ${{ needs.e2e-select.outputs.specs }}

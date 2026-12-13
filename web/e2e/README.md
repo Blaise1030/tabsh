@@ -33,9 +33,22 @@ And a second run waiting in the **same** `web/` folder has already cleared
 
 ## When it runs
 
-PR CI does not run e2e — run the specs your change touches locally before
-pushing, and state which ones and their result in the PR's Verification
-section. The
+PR CI runs the specs the changed paths map to
+(`.github/scripts/select-e2e.mjs`), except `@timing` specs, which run at
+release. Only features little else imports have a rule (factory, palette,
+panel, welcome, the daemon's file routes, upload); a rule also runs
+the specs of the features that import it. A change to board, chat, sessions,
+git, remote, explorer, files, voice, sound, shared code, this harness or config runs
+the full suite; a changed spec runs itself; docs run only smoke. A test checks
+the rules against the real import graph, so an import that crosses features
+fails it until the rules catch up.
+
+Locally, `npm run test:e2e:affected` runs the same selection for your branch
+against `origin/main`, uncommitted files included (the rebuilt embedded app
+is ignored). When the change maps to the full suite it runs only the specs
+you changed, plus smoke, and leaves the rest to CI; `-- --all` runs
+everything. Other arguments go to Playwright
+(`npm run test:e2e:affected -- --workers=1`). The
 release workflow runs the full suite before publishing, and publishing waits
 on it, so a failure stops the release. Because e2e uses the daemon's embedded
 app, which is not committed, run `npm run build:dev` and `cargo build` first.
