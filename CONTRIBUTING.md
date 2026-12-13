@@ -47,6 +47,46 @@ Releases are automatic. A push to `main` updates the release PR; merging it
 builds the binaries, publishes the GitHub release, updates the Homebrew tap and
 deploys the site. Don't tag or edit the release by hand.
 
+### Release docs and announcements
+
+Before the release PR merges, check what the release changes for users and what
+needs to be written about it. Merging the release PR deploys the site, so any
+page changes must be on `main` first.
+
+1. List the user-visible changes since the last release. Start from the new
+   section in the release PR's `CHANGELOG.md`, then check the PRs merged since
+   the last tag (`git log $(git describe --tags --abbrev=0 --match 'v*')..origin/main --merges`)
+   for user-visible changes the changelog leaves out, such as `docs:` PRs.
+   Write each as "You can now …" or "… no longer …". Refactors, dependency
+   bumps, CI and test changes are not on the list.
+2. Sort each change by size:
+   - **Major:** a new capability or a changed workflow. Needs docs, the landing
+     page if it changes what tabsh is, and an announcement.
+   - **Medium:** a notable improvement. Needs docs if behaviour changed. Propose
+     an announcement if it's worth one; the maintainer decides.
+   - **Minor:** fixes and polish. The changelog is enough.
+3. Check each page against the list. For each one that needs changing, describe
+   the edit and why:
+   - `web/src/pages/docs.astro`: commands, flags, settings or behaviour that
+     changed.
+   - `web/src/pages/index.astro`: the landing page, only when a major change
+     alters what tabsh does or how it's pitched.
+   - `web/src/pages/press.astro` and `README.md`: facts or copy that are now
+     wrong. Press screenshots are 1270 × 760 dark PNGs in `web/public/press/`;
+     if one is out of date, retake it at that size rather than reusing a PR
+     screenshot.
+4. Draft an announcement for each major change, and for each medium change
+   proposed in step 2. The site has no blog, so the draft is text the
+   maintainer publishes elsewhere.
+5. Show the list, the planned page edits and the drafts to the maintainer 🧑.
+   Only after they approve, make the page edits in one PR and merge it before
+   the release PR. Nothing is published by an agent.
+
+The changelog page renders `CHANGELOG.md`, which the release PR writes; don't
+edit it. Everything here, announcements and the landing page included, keeps
+the dry tone (see Style): say what the change does, use numbers only from the
+change itself, and use demos from the merged PRs.
+
 ## Style
 
 - Rust: `cargo fmt` and `cargo clippy` before pushing.

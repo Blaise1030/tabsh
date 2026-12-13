@@ -20,14 +20,14 @@ How a feature goes from idea to release when agents do the work, This doc holds 
 | Owners and shared seams | not set (owner's choice: one maintainer) |
 | Code review | [REVIEW.md](../../REVIEW.md) |
 | Security | [SECURITY.md](../../SECURITY.md) and the security invariants in [docs/architecture.md](../architecture.md); the `security-review` skill runs on any change to `src/web/`, auth or the token, the CSP (`APP_CSP`, `web/public/_headers`), file access, process spawning, or code that deletes or overwrites user data ([REVIEW.md](../../REVIEW.md) item 5) |
-| Release checklist | [CONTRIBUTING.md § Commits and releases](../../CONTRIBUTING.md#commits-and-releases) |
+| Release checklist | [CONTRIBUTING.md § Commits and releases](../../CONTRIBUTING.md#commits-and-releases), including [§ Release docs and announcements](../../CONTRIBUTING.md#release-docs-and-announcements) |
 | Deployment: how changes reach production, and in what order | See Deployment below |
 
 A rule marked `not set` was skipped at init. A phase that needs it asks the human.
 
 ## Deployment
 
-Merging a PR into `main` deploys nothing by itself; it updates the release PR (`release/next`). Merging the release PR builds the binaries, publishes the GitHub release, updates the Homebrew tap and deploys the site, all from `.github/workflows/release.yml`. There are no manual steps: no migrations, config or flags to apply by hand. Don't tag or edit a release by hand.
+Merging a PR into `main` deploys nothing by itself; it updates the release PR (`release/next`). Merging the release PR builds the binaries, publishes the GitHub release, updates the Homebrew tap and deploys the site, all from `.github/workflows/release.yml`. There are no manual deploy steps: no migrations, config or flags to apply by hand. Before the release PR merges, run the release checklist, including the docs and announcements review, whose page edits merge to `main` first. Don't tag or edit a release by hand.
 
 ## How work is sliced
 
