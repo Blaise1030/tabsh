@@ -10,6 +10,8 @@ use super::{
 };
 use crate::factory::{
     cleanup::{Worktree, worktrees_from},
+    gh::{flatten, json},
+    labels::{Labels, ensure_labels, require_labels},
     lock::Lock,
     poll::{
         Board, Gh, IssueRef, NoProvider, SliceIssue, issues_from, poll_once, slices_from,
@@ -26,7 +28,7 @@ use std::{
     time::Duration,
 };
 
-pub(super) const HELP: &str = "usage: tabsh factory [labels] [--provider <name>]
+pub(super) const HELP: &str = "usage: tabsh factory [labels] [--provider <name>] [--supervised]
 
 Run in a clone of a GitHub repository. `tabsh factory` watches the repo's issues
 for the factory labels and runs each stage of a feature as a tabsh card in its
@@ -35,6 +37,9 @@ then the issue waits for your approval. It polls every 60 seconds until stopped
 and keeps no state of its own: labels, comments, PRs and cards are the state.
 
 `tabsh factory labels` creates the labels the factory needs that the repo lacks.
+
+--supervised is how the daemon runs a repo added on the Factory page: the loop
+exits when its stdin reaches end of file, so it never outlives the daemon.
 
 Cards run on an agent provider from the board's settings: --provider <name> (or
 TABSH_FACTORY_PROVIDER), else the first one. The name is matched without regard
@@ -47,21 +52,6 @@ Needs: the tabsh daemon, `gh` signed in, and for Claude Code the /shipit and
 /// Build cards live at once, across repos.
 /// Seconds between polls. `TABSH_FACTORY_POLL_SECS` replaces it, for tests.
 const POLL_SECS: u64 = 60;
-
-/// A label's colour and what it means, by role.
-fn label_meta(role: &str) -> (&'static str, &'static str) {
-    match role {
-        "request" => ("0e8a16", "Ask the factory to take this feature"),
-        "spec" | "plan" | "building" | "verifying" => {
-            ("1d76db", "The factory's stage for this feature")
-        }
-        "awaiting-approval" => ("fbca04", "A stage is ready; the owner decides"),
-        "approved" => ("0e8a16", "The owner approves the current gate"),
-        "ready" => ("c2e0c6", "A slice that may be built now"),
-        "in-review" => ("bfd4f2", "A slice whose PR is open"),
-        _ => ("d93f0b", "The factory stopped; remove this label to retry"),
-    }
-}
 
 /// What the checks before the loop look at.
 trait Probe {
@@ -141,35 +131,6 @@ fn repo_of_url(url: &str) -> Option<String> {
     valid_repo(&repo).then_some(repo)
 }
 
-/// The labels a repo has and can be given.
-trait Labels {
-    fn existing(&self) -> Result<Vec<String>, String>;
-    fn create(&self, name: &str, color: &str, description: &str) -> Result<(), String>;
-}
-
-/// Creates the labels the repo lacks and returns their names (F1.3).
-fn ensure_labels(l: &dyn Labels) -> Result<Vec<String>, String> {
-    let missing = rules::missing(&l.existing()?, &rules::labels());
-    for name in &missing {
-        let role = rules::role_of(name).unwrap_or("blocked");
-        let (color, description) = label_meta(role);
-        l.create(name, color, description)?;
-    }
-    Ok(missing)
-}
-
-/// Names the factory labels the repo lacks, as an error; Ok when it has them all.
-fn require_labels(l: &dyn Labels) -> Result<(), String> {
-    let missing = rules::missing(&l.existing()?, &rules::labels());
-    if missing.is_empty() {
-        return Ok(());
-    }
-    Err(format!(
-        "the repo lacks these labels: {} (run `tabsh factory labels`)",
-        missing.join(", ")
-    ))
-}
-
 // ---- the real thing ----
 
 /// Seconds a `gh` call may take. `TABSH_FACTORY_GH_TIMEOUT_SECS` replaces it, for tests.
@@ -210,20 +171,6 @@ fn gh(args: &[&str]) -> Result<String, String> {
             err.trim()
         ))
     }
-}
-
-fn json(text: &str) -> Result<serde_json::Value, String> {
-    serde_json::from_str(text).map_err(|e| format!("gh answered something odd: {e}"))
-}
-
-/// `gh api --paginate --slurp` answers a list of pages; this is their items.
-fn flatten(pages: serde_json::Value) -> Vec<serde_json::Value> {
-    pages
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|p| p.as_array().cloned().unwrap_or_else(|| vec![p.clone()]))
-        .collect()
 }
 
 /// Whether `program` is a file on `PATH` (or, with a slash, the file itself).
@@ -664,27 +611,61 @@ fn publish(gh: &dyn Gh, board: &dyn Board, env: &Env, secs: u64) -> Result<(), S
     }
 }
 
-/// `(labels only, --provider's value)`, or None for an argument it does not know.
-fn parse_args(args: &[String]) -> Option<(bool, Option<String>)> {
-    let (mut labels, mut provider) = (false, None);
+/// What `tabsh factory` was asked to do.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Args {
+    /// `labels`: create the missing labels and exit.
+    labels: bool,
+    /// `--provider`'s value.
+    provider: Option<String>,
+    /// `--supervised`: the daemon runs this loop, and it exits when stdin ends (F2.5).
+    supervised: bool,
+}
+
+/// Calls `exit` once `input` reaches end of file (or fails), on a thread of its own:
+/// a supervised loop's stdin is a pipe the daemon holds, so it ends with the daemon (F2.5).
+fn exit_on_eof(
+    mut input: impl std::io::Read + Send + 'static,
+    exit: impl FnOnce() + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 256];
+        while matches!(input.read(&mut buf), Ok(n) if n > 0) {}
+        exit();
+    });
+}
+
+/// The arguments, or None for one it does not know.
+fn parse_args(args: &[String]) -> Option<Args> {
+    let mut out = Args::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "labels" => labels = true,
-            "--provider" => provider = Some(it.next()?.clone()),
-            other => provider = Some(other.strip_prefix("--provider=")?.to_owned()),
+            "labels" => out.labels = true,
+            "--supervised" => out.supervised = true,
+            "--provider" => out.provider = Some(it.next()?.clone()),
+            other => out.provider = Some(other.strip_prefix("--provider=")?.to_owned()),
         }
     }
     // An empty name is a mistake, not "the first provider".
-    (provider.as_deref().is_none_or(|p| !p.trim().is_empty())).then_some((labels, provider))
+    (out.provider.as_deref().is_none_or(|p| !p.trim().is_empty())).then_some(out)
 }
 
 /// Runs `tabsh factory [labels]` from `here` and gives the exit code.
 pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
-    let Some((labels_only, flag)) = parse_args(args) else {
+    let Some(Args {
+        labels: labels_only,
+        provider: flag,
+        supervised,
+    }) = parse_args(args)
+    else {
         eprintln!("tabsh factory: unexpected argument (see `tabsh factory --help`)");
         return 1;
     };
+    if supervised {
+        // The daemon holds the other end: when it exits, or is killed, so does this loop (F2.5).
+        exit_on_eof(std::io::stdin(), || std::process::exit(0));
+    }
     let wanted = flag.or_else(|| {
         std::env::var("TABSH_FACTORY_PROVIDER")
             .ok()
@@ -779,7 +760,6 @@ pub(super) fn run(args: &[String], env: &Env, here: &Path) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
 
     struct FakeProbe {
         daemon: bool,
@@ -1011,7 +991,10 @@ mod tests {
 
     #[test]
     fn f11_1_the_provider_comes_from_the_flag() {
-        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let a = |v: &[&str]| {
+            parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+                .map(|a| (a.labels, a.provider))
+        };
         assert_eq!(a(&[]), Some((false, None)));
         assert_eq!(a(&["labels"]), Some((true, None)));
         assert_eq!(
@@ -1055,57 +1038,33 @@ mod tests {
         }
     }
 
-    struct FakeLabels {
-        have: Vec<String>,
-        made: RefCell<Vec<String>>,
-    }
-    impl Labels for FakeLabels {
-        fn existing(&self) -> Result<Vec<String>, String> {
-            Ok(self.have.clone())
-        }
-        fn create(&self, name: &str, _: &str, _: &str) -> Result<(), String> {
-            self.made.borrow_mut().push(name.to_owned());
-            Ok(())
-        }
+    // F2.7: without --supervised the arguments read as before; F2.5: the flag is known.
+    #[test]
+    fn f2_7_supervised_is_a_flag_and_without_it_nothing_changes() {
+        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&[]), Some(Args::default()));
+        assert!(!a(&["--provider", "Codex"]).unwrap().supervised);
+        let s = a(&["--supervised"]).expect("--supervised is known");
+        assert!(s.supervised);
+        assert!(!s.labels);
+        assert_eq!(s.provider, None);
     }
 
-    // F1.3: only the missing labels are created; running without them exits 1 naming them.
+    // F2.5: the watcher calls exit once stdin reaches EOF, and not before.
     #[test]
-    fn f1_3_labels_creates_only_the_missing_ones() {
-        let l = FakeLabels {
-            have: vec![rules::label("request"), "bug".into()],
-            made: RefCell::default(),
-        };
-        let created = ensure_labels(&l).unwrap();
-        assert_eq!(created.len(), 9);
-        assert_eq!(*l.made.borrow(), created);
-        assert!(!created.contains(&rules::label("request")));
-        let all = FakeLabels {
-            have: rules::labels(),
-            made: RefCell::default(),
-        };
-        assert!(ensure_labels(&all).unwrap().is_empty());
-        assert!(all.made.borrow().is_empty());
-    }
-
-    #[test]
-    fn f1_3_without_the_labels_the_loop_refuses_and_names_them() {
-        let l = FakeLabels {
-            have: vec![rules::label("request")],
-            made: RefCell::default(),
-        };
-        let err = require_labels(&l).unwrap_err();
-        let named: Vec<String> = rules::missing(&l.have, &rules::labels());
-        assert_eq!(named.len(), 9);
-        for n in &named {
-            assert!(err.contains(n.as_str()), "{n} missing from {err}");
-        }
-        assert!(!err.contains(&rules::label("request")), "{err}");
-        let all = FakeLabels {
-            have: rules::labels(),
-            made: RefCell::default(),
-        };
-        assert!(require_labels(&all).is_ok());
+    fn f2_5_the_stdin_watcher_exits_at_end_of_file_only() {
+        let (reader, writer) = std::io::pipe().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        exit_on_eof(reader, move || tx.send(()).unwrap());
+        assert!(
+            rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the pipe is still open: no exit"
+        );
+        drop(writer);
+        assert!(
+            rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "EOF: exit is called"
+        );
     }
 
     fn bodies(slurped: &serde_json::Value, login: &str) -> Vec<String> {

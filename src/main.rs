@@ -90,6 +90,7 @@ async fn daemon() {
     });
     let self_url = self_url(&host, &port);
     let remote = remote::load(&db).unwrap_or_else(|e| panic!("failed to read {db_path}: {e}"));
+    let repos = factory::supervisor::Supervisor::for_daemon(&db_path, &self_url);
     let port_number: u16 = port
         .parse()
         .unwrap_or_else(|e| panic!("invalid port {port}: {e}"));
@@ -111,6 +112,7 @@ async fn daemon() {
         host: fixed_host(&host),
         merge_cleanup_at: Default::default(),
         factory: Default::default(),
+        repos: Arc::new(repos),
     };
     state
         .chats
@@ -151,6 +153,8 @@ async fn daemon() {
         res = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()) => res.unwrap(),
         _ = shutdown_signal() => {
             SHUTTING_DOWN.store(true, Ordering::SeqCst);
+            // A clone's time limit is a thread here: stop it rather than leave it unlimited.
+            state.repos.stop_clones();
             flush(&state);
             // `exit` runs no destructors: record chats' pending deltas.
             state.chats.flush_all();

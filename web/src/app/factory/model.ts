@@ -69,7 +69,28 @@ export interface Envelope {
   snapshots?: Snapshot[];
   /** The answer of a daemon from before several repos shared the view: one snapshot. */
   snapshot?: Snapshot | null;
+  /** The repos added on the page, by name (autostart F4.1). */
+  repos?: AddedRepo[];
 }
+/** An added repo's state (autostart F4.1). */
+export interface AddedRepo {
+  repo: string;
+  path: string;
+  state: 'cloning' | 'clone_failed' | 'running' | 'stopped';
+  reason?: string;
+  /** When a stopped loop starts again: slice 2 sends it; nothing reads it yet. */
+  retry_at?: number;
+}
+/** The added repos an answer holds; none from a daemon from before Add repo. */
+export const addedOf = (e: Envelope | null): AddedRepo[] => e?.repos ?? [];
+/** An added repo's state as its row reads it: the state's name, then its reason. */
+const STATE_NAMES: Record<AddedRepo['state'], string> = {
+  cloning: 'cloning',
+  clone_failed: 'clone failed',
+  running: 'running',
+  stopped: 'stopped',
+};
+const stateText = (r: AddedRepo): string => STATE_NAMES[r.state] + (r.reason ? `: ${r.reason}` : '');
 /** The snapshots an answer holds: its list, else the one older daemons sent, else none. */
 export const snapshotsOf = (e: Envelope | null): Snapshot[] => e?.snapshots ?? (e?.snapshot ? [e.snapshot] : []);
 export interface CardRef {
@@ -364,21 +385,35 @@ export interface FactoryRow {
   waiting: number;
   /** The board's glyph: waiting on you is Needs input, a stale factory is parked, else running. */
   status: 'needs_input' | 'in_progress' | 'backlog';
+  /** An added repo's state and reason, as the row reads it; null for a hand-run repo. */
+  state?: string | null;
+  /** Its clone failed: the row offers Retry. */
+  retry?: boolean;
 }
-/** One row per snapshot, by repo name. */
-export const factoryRows = (all: Snapshot[], now: number): FactoryRow[] =>
-  [...all]
-    .sort((a, b) => a.repo.localeCompare(b.repo))
-    .map((s) => {
+/**
+ * One row per added repo or snapshot, by repo name (F13.1, autostart F4.1, F4.2): a snapshot gives
+ * the poll and what waits on you, whichever loop sent it; an added repo, its state and Retry.
+ */
+export const factoryRows = (all: Snapshot[], now: number, added: AddedRepo[] = []): FactoryRow[] => {
+  const repos = [...new Set([...all.map((s) => s.repo), ...added.map((a) => a.repo)])];
+  return repos
+    .sort((a, b) => a.localeCompare(b))
+    .map((repo) => {
+      const s = all.find((x) => x.repo === repo) ?? null;
+      const a = added.find((x) => x.repo === repo) ?? null;
       const poll = pollState(s, now);
-      const waiting = s.features.filter((f) => f.waiting_on === 'you').length;
+      const waiting = s ? s.features.filter((f) => f.waiting_on === 'you').length : 0;
+      const parked = s ? poll.kind === 'stale' : a?.state === 'clone_failed' || a?.state === 'stopped';
       return {
-        repo: s.repo,
+        repo,
         poll,
         waiting,
-        status: waiting > 0 ? 'needs_input' : poll.kind === 'stale' ? 'backlog' : 'in_progress',
+        status: waiting > 0 ? 'needs_input' : parked ? 'backlog' : 'in_progress',
+        state: a ? stateText(a) : null,
+        retry: a?.state === 'clone_failed',
       };
     });
+};
 
 /** A Factories row's click (F13.2): it focuses its repo, or, already focused, shows all (null). */
 export const toggleFocus = (focus: string | null, repo: string): string | null => (focus === repo ? null : repo);
@@ -424,3 +459,45 @@ export const requestNote = (url: string, repo: string, stale = false): string =>
 
 /** What the form says on a refusal: the daemon's or `gh`'s own words (F12.2). */
 export const requestFailure = (status: number, text: string): string => text.trim() || `request failed (${status})`;
+
+/** What the Factories list says with no repo added and no snapshot (F4.4). */
+export const EMPTY_FACTORIES = 'No factory yet. Add a repo to start one.';
+
+/**
+ * Only the newest of several calls holds (F1.1): each call to the returned function gives a check that
+ * stays true until the next call, so a slow answer to an earlier open of a dialog is dropped.
+ */
+export const latestOnly = (): (() => () => boolean) => {
+  let n = 0;
+  return () => {
+    const mine = ++n;
+    return () => mine === n;
+  };
+};
+
+/** A repo the account can push to, as `POST /api/factory/github-repos` lists it. */
+export interface GithubRepo {
+  repo: string;
+  private: boolean;
+}
+/** A row of Add repo's list: already added ones can't be picked. */
+export interface PickRow extends GithubRepo {
+  added: boolean;
+}
+/** Add repo's rows (F1.1): those whose name holds the filter, without regard to case, each marked if added. */
+export const pickRows = (list: GithubRepo[], added: string[], filter: string): PickRow[] => {
+  const want = filter.trim().toLowerCase();
+  return list.filter((r) => r.repo.toLowerCase().includes(want)).map((r) => ({ ...r, added: added.includes(r.repo) }));
+};
+/** What the dialog says under a list cut at 1000 (F1.1). */
+export const listNote = (cut: boolean): string | null => (cut ? 'Showing the first 1000 repos.' : null);
+/** What the dialog says of a picked repo's labels (F1.3); until labels can be created here, it says how. */
+export const labelsText = (repo: string, missing: string[]): string =>
+  missing.length === 0
+    ? `All labels exist on ${repo}.`
+    : `${repo} lacks these labels: ${missing.join(', ')}. Run tabsh factory labels in a clone of it, then pick it again.`;
+/** Whether a picked repo may be added, and what the dialog says of it (F1.3). */
+export const addTarget = (repo: string, missing: string[]): { ok: boolean; text: string } => ({
+  ok: missing.length === 0,
+  text: labelsText(repo, missing),
+});
