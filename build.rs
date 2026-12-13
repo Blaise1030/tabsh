@@ -48,12 +48,17 @@ fn main() {
         println!("cargo::rustc-cfg=tabsh_placeholder_app");
         // Rerun once `npm run build` writes the app into src/.
         println!("cargo::rerun-if-changed={}", manifest.join("src").display());
+        // Nothing under OUT_DIR is watched: it is rewritten on each run, so a
+        // watch would rerun this script, and rebuild the crate, every time.
         let page = out.join("placeholder.html");
         std::fs::write(&page, PLACEHOLDER_HTML).unwrap();
-        let assets = out.join("placeholder-assets");
-        std::fs::create_dir_all(&assets).unwrap();
-        std::fs::write(assets.join("placeholder.css"), PLACEHOLDER_CSS).unwrap();
-        embed(&assets, "APP_ASSETS", "app_assets.rs");
+        std::fs::write(
+            out.join("app_assets.rs"),
+            format!(
+                "static APP_ASSETS: &[(&str, &[u8])] = &[(\"placeholder.css\", {PLACEHOLDER_CSS:?}.as_bytes())];\n"
+            ),
+        )
+        .unwrap();
         (page.clone(), page)
     };
     std::fs::write(

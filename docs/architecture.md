@@ -219,7 +219,7 @@ into it first, so the markup comes from components.
 - **The diff view stays lazy:** `panel/diffs.tsx` is the only importer of
   `@pierre/diffs`, and `panel/pr.tsx` reaches it through `import()` when a card's (or a PR's)
   changes first have a patch. The library loads every Shiki grammar and theme through
-  `import()` maps, which would put about 400 chunks (12 MB) into the committed,
+  `import()` maps, which would put about 400 chunks (12 MB) into the
   embedded build, so `astro.config.mjs` aliases those catalogs to the stand-ins in
   `web/src/vendor/` (`aliases.mjs`, tested by `aliases.test.ts`, which also scans the
   library for a catalog it would load that is not aliased; `stubs/langs.js` is the one
