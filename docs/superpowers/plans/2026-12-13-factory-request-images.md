@@ -1,110 +1,82 @@
 # Images in the Factory's New request: slice plan
 
-- Status: approved (2026-12-13)
-- Spec: [2026-12-13-factory-request-images-design.md](../specs/2026-12-13-factory-request-images-design.md) (approved 2026-12-13)
+- Status: draft (revision 2, for spec revision 2: `gh issue create --attach`. Revision 1 was approved on 2026-12-13; its slice 1 was built as PR #488 and is reworked here before merge)
+- Spec: [2026-12-13-factory-request-images-design.md](../specs/2026-12-13-factory-request-images-design.md) (revision 2, draft)
 - Parent: #474
 - Cost: $unknown · model claude-opus-5-5 · review claude-opus-5-5 · generated 2026-12-13
 
 Two slices: slice 2 needs slice 1 merged.
 
-1. **Create files the issue with an attached image** (the walking skeleton): Attach images → Create → the issue holds the image lines, with every daemon check that guards the new write (F3.1 to F3.4) and both failure paths (F2.4, F2.5). A merged slice reaches the release PR, so it must never store unchecked bytes or names, and its route must take the images its checks allow.
-2. **Paste, drop and the dialog's hints**: the browser side only.
+1. **Create files the issue with an attached image** (the walking skeleton): Attach images → Create → the issue holds the uploaded images, with every daemon check (F3) and every failure path (F2.4 to F2.6).
+2. **Paste, drop and the dialog's hints**: the browser side only. Unchanged from revision 1.
 
-## Risk check: before slice 1, done by the owner
+F2.5 and F2.6 stay in slice 1, though slice 1 is meant to be the thinnest version: a merged slice can reach a release, and without F2.5 a partial upload would file the issue twice. Each is a few lines once the URL is kept (spec § Approach).
 
-Spec § Approach: do `blob/<sha>/<path>?raw=true` images show on a **private** repo's issue page for a signed-in reader? Only a signed-in browser can tell, so the owner runs this before approving the plan, in a private repo they can write (`R=<owner>/<repo>`; `shot.png` any image of about 5 MB). It needs no tabsh code and makes one throwaway branch and issue:
+**Order and the tracker.** The #488 rework starts only after spec revision 2 and this plan are approved. At approval, issue #480's body is rewritten from this slice, and #488's description is rewritten: its questions about the private-repo check and permanent commits no longer apply.
 
-```sh
-R=<owner>/<private repo>
-B64=$(base64 -i shot.png | tr -d '\n')
-time BLOB=$(printf '{"content":"%s","encoding":"base64"}' "$B64" | gh api -X POST repos/$R/git/blobs --input - -q .sha)
-TREE=$(printf '{"tree":[{"path":"requests/check/1-shot.png","mode":"100644","type":"blob","sha":"%s"}]}' "$BLOB" | gh api -X POST repos/$R/git/trees --input - -q .sha)
-COMMIT=$(printf '{"message":"image check [skip ci]","tree":"%s","parents":[]}' "$TREE" | gh api -X POST repos/$R/git/commits --input - -q .sha)
-gh api -X POST repos/$R/git/refs -f ref=refs/heads/tabsh-attachments-check -f sha=$COMMIT
-gh issue create -R $R --title "image check" --body "![shot](https://github.com/$R/blob/$COMMIT/requests/check/1-shot.png?raw=true)"
-# Open the printed issue signed in: is the image shown? Then clean up:
-gh api -X DELETE repos/$R/git/refs/heads/tabsh-attachments-check
-```
+**Reworking PR #488.** Slice 1 is rebuilt on #488's branch (`feat/factory-request-images`), not from scratch. These parts stay: the dialog (F1.1, F1.4, F1.6, F1.7); `images::check` and the name cleaning (F3.1, F3.2); the 14 MB body limit (F3.3); the request checks (F3.5); the prompt test (F3.6); `AttachButton`'s `accept`; and `sendRequest`'s images. These parts go, with their tests: `images::commit`; `gh_write_with_input` and `run_with_input` (with its two `F3.4 (request images)` tests in `wait.rs`); the `repo_turn` lock, which only kept two requests from racing on the branch (with `f2_4_two_image_requests_to_one_repo_take_turns` and `f2_5_a_failed_issue_create_after_the_commit…`); the clock seam; and the Git Data calls in the fake `gh`. They're replaced by F2.1's staging and `--attach`.
 
-- **Shown:** approve the plan. The slice 1 builder records the answer and the blob's upload time in the [trial log](../retros/trial-log.md).
-- **Not shown:** don't approve. The spec goes back to its gate with the fallback in its Open question 1.
-- **The blob step took over about 20 s:** say so at approval. Each `gh` call is stopped after 30 s (`GH_TIMEOUT`), so 5 MB images would fail on that link.
+**Already checked** (spec § Problem, 2026-12-13, `gh` 2.107.0, a private repo): `--attach` rewrote a `./1.png` reference in place, also when run from the staging folder with relative paths, and the link answers 404 when signed out. So the owner doesn't need to run a risk check before slice 1. A partial upload failure (F2.5) wasn't triggered against real GitHub. The fake `gh` models only what `gh issue create --help` says: the issue is filed, the URL printed, and the exit code is non-zero. Nothing reads the body back.
 
-**Test seams** (slice 1 builds them; slice 2 uses them):
-- **Fake `gh`, e2e** (`web/e2e/helpers/fake-gh.py`) learns the Git Data calls. It finds the `api` path as the first argument that isn't a flag or a flag's value (today it reads `args[1]`, which is `-X` here). The calls:
-  - `api repos/R/git/ref/heads/B`: `HTTP 404` on stderr when the branch is missing.
-  - `api -X POST repos/R/git/blobs|trees|commits --input -`: reads the JSON on stdin, records it, prints a new SHA.
-  - The ref create (`POST repos/R/git/refs`) and update (`PATCH repos/R/git/refs/heads/B`): the update is refused unless `force` is false and the new commit's parent is the tip the fake holds.
-  - It records each body so the e2e can assert the paths, the `[skip ci]` message and the parent.
-  - A `fail-api N` admin command makes the next N `api` POST or PATCH calls fail, as `fail-create` does for `issue create`. The loop's `api` reads don't use it up.
-- **Fake `gh`, Rust** (`FakeGh` in `src/factory/gh.rs` tests) gains, without changing its current constructors or their tests:
-  - a script of answers, one per call (stdout and exit code, with `HTTP 404` or another message on stderr);
-  - failing at call N only;
-  - each call's standard input recorded beside its argv.
-- **A clock** passed to `images::commit`, so unit tests fix the folder name.
+**Test seams** (slice 1 builds them):
+- **Fake `gh`, e2e** (`web/e2e/helpers/fake-gh.py`) learns:
+  - `issue create --body-file=<file> --attach=<path> …`, with paths relative to its working folder: it reads the body file, rewrites each `./<file>` reference to `https://github.com/user-attachments/assets/<a new uuid>` (as real `gh` does), keeps the issue and records the argv, the working folder and the attached files' bytes.
+  - `partial-attach N`, an admin command: the next N issue creates with attachments still file the issue, print its URL and exit 1.
+  - `old-gh N`, an admin command: the next N issue creates with `--attach` fail with `unknown flag: --attach` and print no URL, as a `gh` older than 2.99.0 does.
+- **Fake `gh`, Rust** (`FakeGh` in `src/factory/gh.rs` tests) gains a script of answers, one per call, each with stdout, stderr and exit code, so a non-zero exit can still print a URL. Its current constructors and their tests stay unchanged. (#488 already has most of this.)
 - Any slice that changes `web/src` also rebuilds and commits `src/app.html` and `src/app-assets/` in the same commit ([verification.md](../../conventions/verification.md)).
 
 ## Slice 1: Create files the issue with an attached image
 
 - Tracker: #480
 - Depends on: none
-- Flow: developer clicks **Attach images** in New request, picks a PNG, clicks Create → sees the issue on GitHub with the image under the description; if a `gh` call fails, sees `gh`'s message with the text and images kept
+- Flow: developer clicks **Attach images** in New request, picks a PNG, clicks Create → sees the issue on GitHub with the image under the description; if `gh` fails, sees its message with the text and images kept; if only some images upload, sees which ones didn't
 - Acceptance criteria:
   - F1.1: Given the New request dialog is open, when the developer clicks **Attach images**, then the file picker offers PNG, JPEG, GIF and WebP files only, and each file picked appears under the description as an attachment with its thumbnail, its name and a Remove action, in the order added.
   - F1.4: Given an attachment, when the developer clicks its Remove action, then it is gone from the dialog and its thumbnail URL is revoked.
   - F1.6: Given images are attached, when the developer clicks Cancel or Create succeeds, then the next time the dialog opens it has no attachments. When Create fails, the dialog keeps the attachments, as it keeps the text (factory F12.2).
   - F1.7: Given a request with no images, the dialog behaves as it does today: `web/e2e/factory-sidebar.spec.ts` and the `requestProblem`, `requestHint` and `requestNote` tests in `web/src/app/factory/model.test.ts` pass unchanged.
-  - F2.1: Given a request with images, when the developer clicks Create, then before filing the issue the daemon adds all of its images in one commit to the repo's branch `tabsh-factory-attachments`:
-    - each image at `requests/<YYYY-MM-DD-HHMMSS>/<k>-<name>`: the commit's UTC time, `k` counting from 1, `name` as F3.2 makes it;
-    - the commit message ends `[skip ci]`, so GitHub Actions don't run on it;
-    - if the branch does not exist, the commit has no parent and creates it; otherwise its parent is the branch's tip.
-  - F2.2: Then the daemon runs the factory F12.2 `gh issue create`, with `--body=` holding the description, a blank line, and one line per image in order: `![<name>](https://github.com/<repo>/blob/<commit sha>/<path>?raw=true)`. The link names the commit, so it keeps working whatever later happens to the branch.
+  - F2.1: Given a request with images, when the developer clicks Create, then the daemon makes a new staging folder (Approach) holding the images as `<k>-<name>` (`k` counting from 1, `name` as F3.2 makes it) and a `body.md`: the description, a blank line, and one line per image in order, `![<name>](./<k>-<name>)`. It runs the factory F12.2 `gh issue create` with its working folder set to the staging folder, `--body-file=./body.md` in place of `--body=`, and one `--attach=./<k>-<name>` per image in order. The title, repo and label are as today. The staging folder is removed afterwards, whether the call worked, failed or timed out.
+  - F2.2: Then the issue's body is the description, a blank line, and one `![<name>](https://github.com/user-attachments/assets/<id>)` line per image, in order.
   - F2.3: Given a request with no images, the daemon makes no call besides the F12.2 `gh issue create`, with the same argv as today: `f12_2_a_request_runs_one_fixed_argv_issue_create_with_the_request_label` in `src/factory/request.rs` passes unchanged.
-  - F2.4: Given any `gh` call for the images fails, including a branch update GitHub refuses because the tip moved meanwhile, the daemon files no issue and the dialog shows `gh`'s own message, keeping the text and the images (F1.6). Nothing retries by itself; clicking Create again starts over.
-  - F2.5: Given the images were committed and `gh issue create` then fails, the dialog shows `gh`'s message. The committed images stay on the branch; a retry commits them again in a new folder.
+  - F2.4: Given `gh issue create` exits non-zero without printing an issue URL, then the dialog shows `gh`'s own message and keeps the text and the images (F1.6). Nothing retries by itself. Given the call is stopped at its time limit (F3.4), the message also says the issue may have been filed, so check the repo before clicking Create again.
+  - F2.5: Given `gh issue create` exits non-zero but printed an issue URL (some uploads failed), then the request counts as created: the reply carries the URL with `partial: true`, the dialog closes as F12.2 says, and the sidebar's note reads `Requested #<n> in <repo>. Some images may not have uploaded: check the issue.` Clicking Create can't file it again, because the dialog is closed and empty.
+  - F2.6: Given `gh` fails with `unknown flag: --attach` (a `gh` older than 2.99.0), then the dialog shows `Attaching images needs gh 2.99.0 or later.` in place of `gh`'s message, and keeps the text and the images. The daemon runs no `gh --version`.
   - F3.1: `POST /api/factory/request` takes an optional `images` list, each `{name, data}` with `data` the file's bytes in standard base64. It is refused with `400` before any `gh` call when: there are more than 5 images; any image decodes to more than 5 MB; all of them decode to more than 10 MB in total; any `data` is not valid base64; or any image's first bytes are not a PNG, JPEG, GIF or WebP signature (so an SVG, or HTML renamed `.png`, is refused).
   - F3.2: The stored name is the sent name cleaned as `src/upload.rs` cleans a dropped file's name today (its last path part; each character outside `A–Z a–z 0–9 . _ -` becomes `_`), with its own extension dropped, cut to 60 characters, and the extension of the type its bytes show added (`.png`, `.jpg`, `.gif`, `.webp`). An empty result is `image`. So `../../.github/workflows/x.yml` holding PNG bytes is stored as `<k>-x.png` in the request's folder.
-  - F3.3: The route's body limit is 14 MB (axum's default, 2 MB, applies today): enough for 10 MB of images in base64 plus the text. A larger body is refused before it is read.
-  - F3.4: The only ref the daemon creates or moves is `refs/heads/tabsh-factory-attachments`, in the snapshot's repo (the F12.3 key, never the request's text), and it never forces an update. Every call is a fixed argv; JSON bodies go to `gh` on its standard input (`--input -`), never through a shell or a file.
-  - F3.5: The F12.3 and F12.4 checks (polled repo, title and description limits, browser Origin, no device token) and the in-flight 409 run first and are unchanged: every existing test in `src/factory/request.rs` passes unchanged. The description's 16 KB limit counts the typed text only, not the image lines F2.2 adds.
+  - F3.3: The route's body limit is 14 MB (axum's default, 2 MB, applies today): enough for 10 MB of images in base64 plus the text. A larger body is refused with `413` before it is read.
+  - F3.4: The daemon creates or moves no git ref. Every call is a fixed argv in the snapshot's repo (the F12.3 key, never the request's text), never through a shell. The images and body file exist only in F2.1's staging folder, under the names F3.2 makes, and only for the length of the call. Making or removing that folder never follows a symlink, and never removes anything outside it. The `gh issue create` with images is stopped after 120 s (other writes keep 30 s), since it uploads up to 10 MB.
+  - F3.5: The F12.3 and F12.4 checks (polled repo, title and description limits, browser Origin, no device token) and the in-flight 409 run first and are unchanged: every existing test in `src/factory/request.rs` passes unchanged. The description's 16 KB limit counts the typed text only, not the image lines F2.1 adds.
   - F3.6: Image bytes and names never enter a card prompt: the spec card the loop starts gets the prompt of factory F2.2, unchanged.
-- How the plan reads two spec phrases:
-  - **"The commit's UTC time" (F2.1)** is the daemon's clock when it builds the commit. GitHub stamps the commit a few seconds later at most.
-  - **"In a new folder" (F2.5)** holds for a retry a second or more later. A retry in the same second reuses the folder, and the new commit's files replace the old ones at the branch tip. Each issue's links still name their own commit, so every issue shows its own images. Tests compare commit SHAs, not folder names.
-- End-to-end test: `web/e2e/factory-request-images.spec.ts` (NEW), with the factory sidebar spec's setup (a clone, a running loop, the stateful fake `gh` as `TABSH_GH`):
-  1. Open New request, click **Attach images**: the picker's `accept` is the four types. Pick two PNGs and a JPEG: three attachments in order, with names and thumbnails. Remove the second: two left, its `blob:` URL revoked. Cancel and reopen: none.
-  2. Attach two PNGs, fill title and description, set `fail-api 1`, click Create: `gh`'s message shows, the text and both attachments are kept, and the log has no `issue create`.
-  3. Set `fail-create 1`, click Create: `gh`'s message shows, everything is kept. The log has, in order: the ref read (404), two blobs, a tree, a commit with no parent and a message ending `[skip ci]`, a ref create for `refs/heads/tabsh-factory-attachments`, and the failed `issue create`.
-  4. Click Create again: a new commit whose parent is the first, a ref update without `force`, then `issue create` whose `--body=` is the description, a blank line, and two `![…](https://github.com/<repo>/blob/<that commit's sha>/requests/<time>/<k>-<name>?raw=true)` lines. The dialog closes; reopened, it has no attachments.
-  5. Post 9 MB of images through `page.request` (a body over axum's 2 MB default): `201`. Post a body over 14 MB: refused, and no new `gh` call.
-  6. Once the loop starts the spec card, its prompt holds no image name.
-- Unit tests: one per criterion, by id.
-  - Rust, in `src/factory/images.rs`, `src/factory/request.rs`, `src/factory/gh.rs` and `src/factory/wait.rs` (`#[cfg(test)]`, with the scripted `FakeGh` and a fixed clock):
-    - F2.1: the paths, `[skip ci]`, one commit for all images; no parent when the ref read answers `HTTP 404`, the tip as parent otherwise.
-    - F2.2: the body is the description, a blank line, then one line per image in order, naming the commit's SHA.
-    - F2.3: the existing test, unchanged, and no `api` call.
-    - F2.4: a failure at each step (ref read other than 404, blob, tree, commit, ref update) answers `502` with `gh`'s message and makes no later call; a refused update is not retried.
-    - F2.5: the commit succeeds and `issue create` fails: `502` with `gh`'s message; a second request makes a new commit.
-    - F3.1: one case for each of the five refusals, each with no `gh` call; the limits themselves pass.
-    - F3.2: the traversal name; a name of only bad characters → `image`; a 70-character name cut to 60; a `.jpeg` name holding PNG bytes → `.png`.
-    - F3.3: a body just under 14 MB reaches the checks; one over is refused and no `gh` call runs.
-    - F3.4: every ref call names `refs/heads/tabsh-factory-attachments` in the snapshot key's repo, even when a name or the title holds another ref; no body has `"force": true`; each JSON body is on stdin, never in argv; a `gh` that never reads its stdin is still stopped at the limit.
-    - F3.5: every existing request test passes unchanged; a 16 KB description with images is accepted.
-    - F3.6: the prompt builder's existing test passes unchanged. The builder takes no issue text, so image lines can't reach it; the end-to-end test checks the started card's prompt.
-  - Web: F1.7 by the existing `model.test.ts` and `factory-sidebar.spec.ts`, unchanged. F1.1, F1.4 and F1.6 are UI behaviour in `request.tsx`, not a pure module, so the end-to-end test is their test.
+- End-to-end test: `web/e2e/factory-request-images.spec.ts`, with the factory sidebar spec's setup: a clone, a running loop, and the stateful fake `gh` as `TABSH_GH`.
+  1. Open New request and click **Attach images**: the picker's `accept` is the four types. Pick two PNGs and a JPEG: three attachments in order, with names and thumbnails. Remove the second: two are left, and its `blob:` URL is revoked. Cancel and reopen: none.
+  2. Attach two PNGs, fill in the title and description, set `fail-create 1`, and click Create: `gh`'s message shows, and the text and both attachments are kept.
+  3. Click Create again. The log has one `issue create`, run in a folder beside the database (not `/tmp`), with `--body-file=./body.md`, two `--attach=./<k>-<name>` entries in order, and the same title, repo and label as today. The issue's body is the description, a blank line, and two `![<name>](https://github.com/user-attachments/assets/<uuid>)` lines in order. The dialog closes, and reopened it has no attachments. No staging folder is left.
+  4. Set `partial-attach 1`, attach two PNGs and click Create: the dialog closes, and the sidebar says `Requested #<n> in <repo>. Some images may not have uploaded: check the issue.` The log has exactly one `issue create`.
+  5. Set `old-gh 1`, attach a PNG and click Create: `Attaching images needs gh 2.99.0 or later.` shows, and the text and image are kept. Clear the images and click Create: the issue is filed as today.
+  6. Post 9 MB of images through `page.request` (a body over axum's 2 MB default): `201`. Post a body over 14 MB: `413`, and no new `gh` call.
+  7. Once the loop starts the spec card, its prompt holds no image name.
+- Unit tests: one per criterion, by id. They run in Rust, in `src/factory/images.rs`, `src/factory/request.rs` and `src/factory/gh.rs` (`#[cfg(test)]`, with the scripted `FakeGh`):
+  - F2.1: the staged files' names and order; the body file's text; the argv (`--body-file=./body.md`, one `--attach=./<k>-<name>` per image in order, no `--body=`) and the working folder; the folder's mode is `0700`, with a random name under `request-images/` beside the database; it's removed after success, after failure and after a timeout.
+  - F2.2: the request answers the URL `gh` printed. The rewrite itself is `gh`'s, and the end-to-end test checks it through the fake.
+  - F2.3: the existing test passes unchanged: no `--body-file`, no `--attach`, no working folder.
+  - F2.4: non-zero with no URL → `502` with `gh`'s message; a timeout → the message says the issue may have been filed.
+  - F2.5: non-zero with a URL → `201` with that URL and `partial: true`, and one call in all.
+  - F2.6: `unknown flag: --attach` on stderr → the version message; no `--version` call.
+  - F3.1 to F3.3, F3.5, F3.6: as #488 tests them today, with F3.3 checking `413`.
+  - F3.4: a file name or title holding `../`, `#` or a ref still stages only `<k>-<name>` files; a symlink planted at the staging folder's name or inside `request-images/` is neither followed nor removed, and staging fails instead; the start-up cleanup removes leftover children and nothing outside; the call with attachments is stopped at 120 s, and other writes at 30 s.
+  - Web: F1.7 by the existing `model.test.ts` and `factory-sidebar.spec.ts`, unchanged. F1.1, F1.4 and F1.6 are behaviour in `request.tsx`, not a pure module, so the end-to-end test is their test. If F2.5's sidebar note and F2.6's message are built in `model.ts`, they get `model.test.ts` cases.
 - Touches:
-  - Daemon: `src/factory/images.rs` (NEW), `src/factory/request.rs` (`images`; `DefaultBodyLimit::max(14 MB)` on the route, as `src/upload.rs` does), `src/factory/gh.rs` (`gh_write_with_input`; the scripted `FakeGh`), `src/factory/wait.rs` (`run_with_timeout` takes an optional stdin and writes it from its own thread, so a `gh` that stalls is still killed at the limit), `src/factory/mod.rs`.
-  - `src/upload.rs`: the shared helper does only what both callers share (the last path part, then the character map). Each caller keeps its own length cap: 100 there, 60 for images. A new test pins the upload name cleaning before the change.
-  - `Cargo.toml`: `base64 = "0.22"` as a direct dependency. It's already in `Cargo.lock` through `axum`, so no second version comes in.
-  - Web: `web/src/app/factory/request.tsx`, `web/src/app/factory/state.ts` (`sendRequest` takes `images: File[]` and base64-encodes them), `web/src/app/factory/model.ts` (`REQUEST_IMAGE_TYPES`), `web/src/app/chat/attach.tsx` (`AttachButton` takes `accept`), the embedded app rebuild.
-  - Tests: `web/e2e/helpers/fake-gh.py`, `web/e2e/factory-request-images.spec.ts` (NEW).
-  - Docs: `docs/architecture.md` (the daemon's `factory/` row: `images.rs`, the third write and the 14 MB limit; the web `factory/` row: the dialog's images), `docs/superpowers/specs/2026-12-12-factory-design.md` (F6.4: its writes gain the images commit, under New request), the trial log (the risk check's answer and blob time).
-- Builds: `Request.images`, `Image`, `images::check`, `images::commit`, `gh_write_with_input`, the route's body limit, `REQUEST_IMAGE_TYPES`, `AttachButton`'s `accept`, `sendRequest`'s `images`; the dialog's `syncSignal<PendingImage[]>` shown with `Attachments`; the test seams
-- Existing tests that change: none. The spec requires these to pass unchanged: `src/factory/request.rs`'s tests, `model.test.ts`'s request tests and `factory-sidebar.spec.ts`. `src/upload.rs`'s and `src/factory/wait.rs`'s tests, and the chat composer's attach tests in `chat-ui.spec.ts`, pass unchanged too: `accept` defaults to `image/*`.
-- Security: the `security-review` skill runs on this slice (a new GitHub write, uploaded bytes and a larger body; SDLC § Security).
+  - Daemon: `src/factory/images.rs` (`stage` replaces `commit`), `src/factory/request.rs` (the call with attachments, F2.5's `partial` and F2.6's message), `src/factory/gh.rs` (`gh_write_within` takes a working folder and keeps stdout on failure; the scripted `FakeGh`; `gh_write_with_input` removed), `src/factory/wait.rs` (`run_with_input` and its tests removed), and the daemon's start-up (clearing leftover staging folders)
+  - Web: `web/src/app/factory/request.tsx` and `state.ts` (F2.5's sidebar note, F2.6's message), plus #488's web changes as they are
+  - Tests: `web/e2e/helpers/fake-gh.py`, `web/e2e/factory-request-images.spec.ts`
+  - Docs: `docs/architecture.md` (the daemon's `factory/` row: `images.rs`, `--attach`, the 14 MB limit and the `gh` 2.99.0 requirement for images; no new write); `docs/superpowers/specs/2026-12-12-factory-design.md` (F6.4: New request's `gh issue create` may carry attachments); `README.md` (requirements: `gh` 2.99.0 or later to attach images)
+- Builds: `images::stage` and the start-up cleanup, `gh_write_within`'s working folder and kept stdout, F2.5's note, F2.6's message, and the fake `gh`'s `--attach`, `partial-attach` and `old-gh`. The rest is kept from #488.
+- Existing tests that change: none of the ones the spec pins (`src/factory/request.rs`'s tests, `model.test.ts`'s request tests and `factory-sidebar.spec.ts`). #488's own tests for the removed code (listed above) go with it.
+- Security: the `security-review` skill runs on this slice: uploaded bytes on disk for one call, and new `gh` arguments (SDLC § Security).
 - Owner: one maintainer (not set)  ·  Shared seams: none
 - Not in this slice: paste, drop, the type hint and the dialog's limit hint (slice 2). Until slice 2, the daemon still refuses images over the limits (F3.1), in its own words.
-- Done when: every criterion above has a passing test, the end-to-end test passes, the required checks are green, the trial log has the risk check's answer, and the PR links this item
+- Done when: every criterion above has a passing test, the end-to-end test passes, the required checks are green, and the PR links this item
 
 ## Slice 2: Paste, drop and the dialog's hints
 
@@ -141,9 +113,10 @@ gh api -X DELETE repos/$R/git/refs/heads/tabsh-attachments-check
 | F1.4 | 1 | F2.3 | 1 | F3.4 | 1 |
 | F1.5 | 2 | F2.4 | 1 | F3.5 | 1 |
 | F1.6 | 1 | F2.5 | 1 | F3.6 | 1 |
+|  |  | F2.6 | 1 |  |  |
 
-18 criteria, each in exactly one slice.
+19 criteria, each in exactly one slice.
 
 ## Deployment
 
-Merge only: merging into `main` updates the release PR, and merging that builds and publishes everything through `.github/workflows/release.yml` (SDLC § Deployment). No migration, config or flag; the daemon makes the `tabsh-factory-attachments` branch on first use.
+Merge only: merging into `main` updates the release PR, and merging that builds and publishes everything through `.github/workflows/release.yml` (SDLC § Deployment). There is no migration, config or flag. Attaching images needs `gh` 2.99.0 or later on the machine running the daemon (F2.6); the README says so.
