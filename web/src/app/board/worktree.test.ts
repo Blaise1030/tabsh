@@ -5,7 +5,7 @@ import { contrastRatio, hexRgb, mixSrgb, type Rgb } from '../ui/contrast.ts';
 import type { CardPr } from './model.ts';
 import { canCreatePr, createdPr, PR_BADGE, type PrState, prBadge, worktreeBody, worktreeToggle } from './worktree.ts';
 
-test('a repo answer enables the toggle, with no branch label beside it', () => {
+test('a repo answer enables the toggle and carries no branch label', () => {
   assert.deepEqual(worktreeToggle({ root: '/repo', default_branch: 'main' }), { enabled: true });
 });
 
