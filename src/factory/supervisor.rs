@@ -91,7 +91,7 @@ pub(crate) struct Supervisor {
     clone_limit: Duration,
     /// Where each loop's log goes: `<data folder>/factory` (F2.6).
     log_dir: PathBuf,
-    /// One second of the restart's wait (F2.4); shorter in tests.
+    /// One second of the restart's wait and of the 5-minute run that resets it (F2.4); shorter in tests.
     restart_unit: Duration,
     /// Off in tests that only check the routes: a clone is recorded, never run.
     live: bool,
@@ -432,7 +432,9 @@ impl Supervisor {
             let Some(e) = all.get_mut(repo).filter(|e| e.generation == generation) else {
                 return;
             };
-            let (wait, exits) = restart_wait(e.exits, ran_for);
+            // In seconds of `restart_unit`, so a test can make 5 minutes short.
+            let ran = Duration::from_secs_f64(ran_for.div_duration_f64(self.restart_unit));
+            let (wait, exits) = restart_wait(e.exits, ran);
             e.exits = exits;
             let delay = self.restart_unit.saturating_mul(wait as u32);
             e.state = RepoState::Stopped(why);
@@ -1149,7 +1151,7 @@ mod tests {
         let sup = quick(
             &dir,
             &format!(
-                "echo start >> '{}'\necho 'tabsh factory: gh not found' >&2\necho 'tabsh factory: label tabsh:factory:request is missing' >&2\necho fine\nexit 1",
+                "perl -MTime::HiRes=time -e 'printf \"%d\\n\", time*1000' >> '{}'\necho 'tabsh factory: gh not found' >&2\necho 'tabsh factory: label tabsh:factory:request is missing' >&2\necho fine\nexit 1",
                 starts.display()
             ),
         );
@@ -1167,11 +1169,72 @@ mod tests {
         // The first wait is 5 units: 100 ms here.
         assert!(retry_at >= before + 100, "{retry_at} vs {before}");
         assert!(retry_at <= now_ms() + 100, "{retry_at}");
-        // Started again, and again: 5, then 10, then 20 units between starts.
-        until("three starts", Duration::from_secs(5), || {
-            std::fs::read_to_string(&starts).is_ok_and(|s| s.lines().count() >= 3)
+        // Started again, and again: at least 5, then 10, then 20 units (100, 200, 400 ms) between starts.
+        until("four starts", Duration::from_secs(5), || {
+            std::fs::read_to_string(&starts).is_ok_and(|s| s.lines().count() >= 4)
         });
-        assert!(sup.repos.lock().unwrap()["acme/app"].exits >= 2);
+        let at: Vec<u64> = std::fs::read_to_string(&starts)
+            .unwrap()
+            .lines()
+            .map(|l| l.trim().parse().unwrap())
+            .collect();
+        let gaps: Vec<u64> = at.windows(2).take(3).map(|w| w[1] - w[0]).collect();
+        for (gap, least) in gaps.iter().zip([100, 200, 400]) {
+            assert!(*gap >= least, "gaps {gaps:?}: one under {least} ms");
+        }
+    }
+
+    // F2.4: a run of 5 minutes or more starts the count of exits in a row again. With a 1 ms
+    // unit, 5 minutes is 300 ms: three quick exits, one 500 ms run, then a loop that stays.
+    #[test]
+    fn f2_4_a_run_of_5_minutes_starts_the_count_of_exits_again() {
+        let dir = scratch();
+        let n = dir.join("n");
+        let program = dir.join("fake-loop");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\necho x >> '{n}'\nrun=$(wc -l < '{n}' | tr -d ' ')\n[ \"$run\" -le 3 ] && exit 1\n[ \"$run\" -eq 4 ] && {{ sleep 0.5; exit 1; }}\nexec cat\n",
+                n = n.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sup = Arc::new(Supervisor {
+            restart_unit: Duration::from_millis(1),
+            ..Supervisor::new(&dir.join("data"), program, "u", "/x/state.db")
+        });
+        run_in_clone(&sup, &dir, "acme/app");
+        until("the fifth run", Duration::from_secs(5), || {
+            std::fs::read_to_string(&n).is_ok_and(|s| s.lines().count() >= 5)
+                && sup.state("acme/app") == Some(RepoState::Running)
+        });
+        assert_eq!(
+            sup.repos.lock().unwrap()["acme/app"].exits,
+            1,
+            "the long run reset the count; its own exit is the one"
+        );
+    }
+
+    // F2.4: the row's reason is the last line the loop wrote to stderr, even when a signal ended it.
+    #[test]
+    fn f2_4_a_loop_killed_after_writing_to_stderr_reads_that_line() {
+        let dir = scratch();
+        let sup = quick(
+            &dir,
+            "echo 'tabsh factory: poll failed: HTTP 502' >&2\necho $$ > \"$PWD/pid\"\nexec cat",
+        );
+        let clone = run_in_clone(&sup, &dir, "acme/app");
+        let pid: i32 = wait_for(&clone.join("pid")).trim().parse().unwrap();
+        // SAFETY: a plain kill(2) of the fake loop this test started.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        until("stopped", Duration::from_secs(5), || {
+            matches!(sup.state("acme/app"), Some(RepoState::Stopped(_)))
+        });
+        assert_eq!(
+            sup.state("acme/app"),
+            Some(RepoState::Stopped("poll failed: HTTP 502".into()))
+        );
     }
 
     // F2.4: a loop that wrote nothing to stderr reads how it ended; while it runs it has no retry time.
@@ -1204,7 +1267,7 @@ mod tests {
         let sup = quick(
             &dir,
             &format!(
-                "echo x >> '{n}'\nrun=$(wc -l < '{n}' | tr -d ' ')\necho \"out $run\"\necho \"err $run\" >&2\nexit 1",
+                "echo x >> '{n}'\nrun=$(wc -l < '{n}' | tr -d ' ')\necho \"out $run\"\necho \"err $run\" >&2\n[ \"$run\" -lt 4 ] && exit 1\nexec cat",
                 n = n.display()
             ),
         );
@@ -1213,19 +1276,26 @@ mod tests {
         until("four starts", Duration::from_secs(5), || {
             std::fs::read_to_string(&n).is_ok_and(|s| s.lines().count() >= 4)
         });
-        let runs = std::fs::read_to_string(&n).unwrap().lines().count();
-        until("the last run's log", Duration::from_secs(5), || {
-            std::fs::read_to_string(logs.join("app.log")).is_ok_and(|s| s.contains("err"))
+        // The fourth run stays: its log is the newest, the third's is .log.1, and nothing older is kept.
+        until("the fourth run's log", Duration::from_secs(5), || {
+            std::fs::read_to_string(logs.join("app.log"))
+                .is_ok_and(|s| s.contains("out 4") && s.contains("err 4"))
         });
-        let log = std::fs::read_to_string(logs.join("app.log")).unwrap();
-        let old = std::fs::read_to_string(logs.join("app.log.1")).unwrap();
-        // The newest log is one run's; .log.1 the run before it, and nothing older is kept.
-        let run_of = |s: &str| -> usize { s.lines().next().unwrap()[4..].parse().unwrap() };
-        assert!(log.contains("out ") && log.contains("err "), "{log}");
-        assert_eq!(log.lines().count(), 2, "{log}");
-        assert_eq!(old.lines().count(), 2, "{old}");
-        assert!(run_of(&log) >= runs - 1, "{log}");
-        assert_eq!(run_of(&old) + 1, run_of(&log));
+        let mut log: Vec<String> = std::fs::read_to_string(logs.join("app.log"))
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let mut old: Vec<String> = std::fs::read_to_string(logs.join("app.log.1"))
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        // Two pipes: their lines may land in either order.
+        log.sort();
+        old.sort();
+        assert_eq!(log, ["err 4", "out 4"]);
+        assert_eq!(old, ["err 3", "out 3"]);
         assert_eq!(
             std::fs::read_dir(&logs).unwrap().count(),
             2,
@@ -1265,12 +1335,38 @@ mod tests {
         assert_eq!(std::fs::read_dir(&away).unwrap().count(), 0);
     }
 
+    // F2.6: a symlink where the supervisor's log goes is never written through: it is moved aside
+    // like a log, and a fresh file takes its place.
+    #[test]
+    fn f2_6_a_symlink_at_the_log_s_path_is_not_written_through() {
+        let dir = scratch();
+        let outside = dir.join("outside");
+        std::fs::write(&outside, "").unwrap();
+        let logs = dir.join("data/factory/acme");
+        std::fs::create_dir_all(&logs).unwrap();
+        symlink(&outside, logs.join("app.log")).unwrap();
+        let sup = quick(&dir, "echo hi\necho oops >&2\nexec cat");
+        run_in_clone(&sup, &dir, "acme/app");
+        until("the log", Duration::from_secs(5), || {
+            std::fs::read_to_string(logs.join("app.log")).is_ok_and(|s| s.contains("oops"))
+        });
+        assert!(
+            !logs
+                .join("app.log")
+                .symlink_metadata()
+                .unwrap()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "");
+    }
+
     // F2.2: on start-up the daemon starts each added repo whose clone is ready, deletes a leftover
     // .cloning folder, and marks a missing clone (or a symlink in its place) clone failed.
     #[test]
     fn f2_2_start_up_starts_ready_repos_deletes_cloning_and_marks_a_missing_clone() {
         let dir = scratch();
-        let (sup, seen) = supervisor(&dir);
+        let seen = dir.join("seen");
+        let sup = quick(&dir, &format!("pwd -P >> '{}'\nexec cat", seen.display()));
         let repos = dir.join("data/repos");
         std::fs::create_dir_all(repos.join("acme/app")).unwrap();
         std::fs::create_dir_all(repos.join(".cloning/acme/old")).unwrap();
@@ -1283,11 +1379,12 @@ mod tests {
         assert_eq!(sup.state("acme/app"), Some(RepoState::Running));
         let seen = wait_for(&seen);
         assert_eq!(
-            seen.lines().next().unwrap(),
-            std::fs::canonicalize(repos.join("acme/app"))
+            seen.lines().collect::<Vec<_>>(),
+            [std::fs::canonicalize(repos.join("acme/app"))
                 .unwrap()
                 .to_str()
-                .unwrap()
+                .unwrap()],
+            "one loop, in the ready clone"
         );
         assert_eq!(
             sup.state("acme/gone"),

@@ -288,7 +288,10 @@ test('a loop that exits is restarted, says why, keeps a log, and starts again wi
     // The second exit in a row waits 10 s: long enough for the row to show it.
     await kill();
     await expect(lib).toHaveText('stopped: killed by signal 9', { timeout: 6_000 });
-    await expect(row('acme/lib').locator('.factory-row-retry-at')).toHaveText(/^retries at \d/);
+    // The time shown is the daemon's retry_at, in the page's own clock format.
+    const retryAt = (await added('acme/lib'))?.retry_at as number;
+    const shown = await page.evaluate((at) => new Date(at).toLocaleTimeString(), retryAt);
+    await expect(row('acme/lib').locator('.factory-row-retry-at')).toHaveText(`retries at ${shown}`);
     await expect(lib).toHaveText('running', { timeout: 20_000 });
     await expect(row('acme/lib').locator('.factory-row-retry-at')).toHaveCount(0);
     // F2.6: the loop's output is logged beside the database, and each start moves the last log to .log.1.
