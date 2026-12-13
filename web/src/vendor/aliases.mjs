@@ -1,6 +1,6 @@
 // What the build swaps in for @pierre/diffs' catalogs. Left alone, the library loads every
 // Shiki grammar and theme through `import()` maps, and the build would emit a chunk for each:
-// 404 files and 12 MB, all committed to src/app-assets/ and embedded in the daemon. These
+// 404 files and 12 MB, all copied to src/app-assets/ and embedded in the daemon. These
 // stand-ins keep that to the files the diff view uses (panel/diffs.tsx registers its own
 // languages and theme). Plain module, no Astro: astro.config.mjs and the unit test load it.
 import { fileURLToPath } from 'node:url';

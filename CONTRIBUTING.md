@@ -6,17 +6,18 @@ larger than a bug fix, open an issue first so we can agree on the shape.
 ## Setup
 
 ```sh
-cargo build
 (cd web && npm install && npm run build)
+cargo build
 TABSH_DB=target/dev/state.db TABSH_ORIGINS= cargo run -- 7682
 ```
 
 That runs beside your everyday tabsh on 7681, with its own port, sessions and
 token. Open `http://tabsh.localhost:7682`.
 
-`npm run build` in `web/` refreshes the daemon's embedded copy of the app
-(`src/app.html`, `src/app-assets/`). Commit those files with your web changes;
-the release build fails if they don't match.
+`npm run build` in `web/` writes the daemon's embedded copy of the app
+(`src/app.html`, `src/factory.html`, `src/app-assets/`); the next `cargo build`
+embeds it. Git ignores those files and the release workflow builds them, so
+don't commit them. Without them the daemon serves a placeholder page at `/app/`.
 
 ## Tests
 

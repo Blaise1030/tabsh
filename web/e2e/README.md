@@ -24,9 +24,7 @@ pushing, and state which ones and their result in the PR's Verification
 section. The
 release workflow runs the full suite before publishing, and publishing waits
 on it, so a failure stops the release. Because e2e uses the daemon's embedded
-app, run it against the committed `src/app.html` / `src/app-assets/` (or a
-fresh `npm run build:dev`); the release build verifies that the committed
-assets match.
+app, which is not committed, run `npm run build:dev` and `cargo build` first.
 
 A spec that measures main-thread time is tagged `@timing`
 (`chat-long-thread.spec.ts`). CI runs those in their own job, apart from the four sharded runs, with
