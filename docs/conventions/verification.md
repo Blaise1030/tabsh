@@ -37,6 +37,7 @@ A slice may treat a failure listed here as unrelated when the same spec also fai
 | Rust tests › `chat::routes::tests` (a different one each run: `a_follow_up_message…`, `approve_…`, `stop_during_start_…`) | #503 | fails on a clean `main` (93d9653f) in 3 of 3 runs at load averages 22–65: a fixed 3 s deadline passes before the fake agent answers |
 | `factory-page.spec.ts` › the Factory is a page of its own: … | #494 | fails on a clean `main` (eab62f0b) in 3 of 4 local runs under load: after the Board link, the URL is `/app/?tab=<id>`, not `/app/` |
 | `chat-long-thread.spec.ts` › a streamed reply costs as much per flush at 500 turns as at 20 @timing | #312 | fails on a clean `main` (eab62f0b) in 2 of 2 local runs: 500 turns cost about 3.2× 20 turns, over the 3× bound |
+| `explorer-actions.spec.ts` › a row's menu inserts its path, cds there and opens a tab there | #533 | failed in 1 full run on `main` (9ece096a) at load about 17: the new tab's label never read `src` in 10 s. Passed 53 of 53 runs on 9ece096a since (10 alone, 40 at load up to 78, 1 suite prefix, 1 full suite); root cause not found |
 | `worktree.spec.ts` › merged PR cleanup removes the worktree and branch on daemon restart | #512 | fails on a clean `main` (c8401fb5) in 2 of 2 local runs: `head-oid` is read before the terminal command writes it |
 
 #265, #266 and #268 stopped reproducing (40–75 runs each, plus 6 full suites) once the `crowd` fixture stopped flooding macOS file events (#263); reopen the issue and add a row if one comes back.
