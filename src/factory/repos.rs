@@ -760,6 +760,35 @@ fi"#;
         );
     }
 
+    // F1.9, F1.6: with `create_labels` and labels missing, a device, a call without an Origin and a
+    // bad repo are still refused before gh runs: no label is read or created.
+    #[tokio::test]
+    async fn f1_9_a_refused_add_with_create_labels_creates_no_label() {
+        let (have, _) = all_but_three();
+        let gh = FakeGh::printing(false, &have);
+        let st = test_state();
+        let (_, device) = crate::remote::mint(&st, "Pixel").unwrap();
+        let creating = |repo: &str| serde_json::json!({"repo": repo, "create_labels": true});
+        let refusals = [
+            ("t0k3n", None, "acme/app", StatusCode::FORBIDDEN),
+            (
+                device.as_str(),
+                Some(OWN),
+                "acme/app",
+                StatusCode::FORBIDDEN,
+            ),
+            ("t0k3n", Some(OWN), "-x/y", StatusCode::BAD_REQUEST),
+            ("t0k3n", Some(OWN), "x/-y", StatusCode::BAD_REQUEST),
+        ];
+        for (token, origin, repo, want) in refusals {
+            let (code, msg) =
+                post_to(&st, "/api/factory/repos", token, origin, creating(repo)).await;
+            assert_eq!(code, want, "{repo} {origin:?}: {msg}");
+        }
+        assert!(gh.calls().is_empty(), "{:?}", gh.calls());
+        assert!(rows(&st).is_empty());
+    }
+
     // F1.9: each refusal writes nothing and runs no gh.
     #[tokio::test]
     async fn f1_9_each_refusal_writes_nothing_and_runs_no_gh() {
