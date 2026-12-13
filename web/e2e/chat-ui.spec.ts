@@ -69,6 +69,18 @@ test('a UI card in progress shows the chat composer', async ({ page, daemon, pro
   const model = page.getByRole('button', { name: 'Model' });
   await expect(model).toContainText('Fast');
   await expect(model.locator('svg').first()).toBeVisible();
+
+  // Unlike New card's, the chat composer keeps its focus ring (a box-shadow
+  // with a non-zero spread on its input group) while its field is focused.
+  await composer(page).focus();
+  // `has` is matched inside each group, so it takes the field by role alone.
+  const group = chat(page)
+    .locator('[data-slot="input-group"]')
+    .filter({ has: page.getByRole('textbox', { name: 'Message' }) });
+  await expect(group).toHaveCount(1);
+  await expect
+    .poll(() => group.evaluate((el) => (getComputedStyle(el).boxShadow.match(/\S+px/g) ?? []).some((v) => v !== '0px')))
+    .toBe(true);
 });
 
 // Every UI card keeps a hidden chat panel. Loading the app must not wake an
