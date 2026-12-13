@@ -13,3 +13,8 @@ web/test-results/
 web/bench/results/*
 !web/bench/results/baseline.json
 .tmp-egm/
+
+# The built app, written by `npm run build` in web/ (the release workflow builds it).
+src/app.html
+src/factory.html
+src/app-assets/

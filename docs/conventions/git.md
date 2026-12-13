@@ -8,4 +8,4 @@
   - **Before and after:** when a change alters how something looks (layout, colour, spacing, type, a restyled component), add screenshots of each changed surface before (on `main`) and after (on the branch), in one dark and one light terminal theme. Save them as `docs/superpowers/demos/YYYY-MM-DD-<slug>-<surface>-<before|after>-<dark|light>.png` and embed them in the PR body under `## Looks`, as a table with before and after side by side.
   - A path written as text doesn't count: GitHub doesn't play it inline.
 - **Review:** no reviewers are requested (one maintainer). Open the PR as a draft and mark it ready for review when its checks are green.
-- Commit `src/app.html` and `src/app-assets/` with any web change that alters the app (see [verification.md](verification.md)).
+- Never commit the built app (`src/app.html`, `src/factory.html`, `src/app-assets/`): it is ignored, and the release workflow builds it (see [verification.md](verification.md)).

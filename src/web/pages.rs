@@ -8,18 +8,18 @@ use axum::{
 
 use crate::AppState;
 
-/// The app page, built from web/ (`npm run build` there copies it here). The
-/// daemon serves its own copy at /app/ for browsers that won't let the hosted
-/// one reach it: WebKit blocks https pages from calling http://127.0.0.1.
-const APP_HTML: &str = include_str!("../app.html");
+// The app page and the Factory page, `APP_HTML` and `FACTORY_HTML`: built from
+// web/ (`npm run build` there copies them to src/app.html and src/factory.html),
+// or a placeholder page when they weren't built (see build.rs). The daemon
+// serves its own copy at /app/ for browsers that won't let the hosted one reach
+// it: WebKit blocks https pages from calling http://127.0.0.1.
+include!(concat!(env!("OUT_DIR"), "/app_pages.rs"));
 /// The page's daemon address as built for the hosted site, emptied when this
 /// daemon serves it so the page talks to its own origin.
 const HOSTED_DAEMON_META: &str = r#"<meta name="tabsh-daemon" content="http://127.0.0.1:7681">"#;
 static APP_PAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| own_origin(APP_HTML));
-/// The Factory page (F14), built beside the board's (`npm run build` copies it
-/// here). It shares the board page's bundle in `src/app-assets/`, and is
-/// served the same way.
-const FACTORY_HTML: &str = include_str!("../factory.html");
+/// The Factory page (F14), built beside the board's. It shares the board page's
+/// bundle in `src/app-assets/`, and is served the same way.
 static FACTORY_PAGE: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| own_origin(FACTORY_HTML));
 
@@ -161,6 +161,10 @@ mod tests {
     ];
 
     #[test]
+    #[cfg_attr(
+        tabsh_placeholder_app,
+        ignore = "needs the built web app: cd web && npm run build"
+    )]
     fn entry_script_does_not_bundle_the_editor() {
         let assets = crate::web::assets::app_assets();
         let asset = |name: &str| {
@@ -234,6 +238,10 @@ mod tests {
     /// import runs first, so the opening /api/about leaves the page and
     /// connect-src refuses demo.tabsh.invalid.
     #[test]
+    #[cfg_attr(
+        tabsh_placeholder_app,
+        ignore = "needs the built web app: cd web && npm run build"
+    )]
     fn demo_bundle_patches_fetch_before_the_app() {
         let js = crate::web::assets::app_assets()
             .iter()
@@ -280,6 +288,10 @@ mod tests {
     /// demo pages load from it is xterm's, and only scripts and styles may
     /// come from it.
     #[test]
+    #[cfg_attr(
+        tabsh_placeholder_app,
+        ignore = "needs the built web app: cd web && npm run build"
+    )]
     fn the_cdn_serves_xterm_only() {
         const CDN: &str = "https://cdn.jsdelivr.net/";
         let demo = include_str!("../../web/src/pages/demo/index.astro");
@@ -388,6 +400,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        tabsh_placeholder_app,
+        ignore = "needs the built web app: cd web && npm run build"
+    )]
     fn local_app_points_at_its_own_origin() {
         for (page, html) in PAGES {
             assert_eq!(html.matches(HOSTED_DAEMON_META).count(), 1, "{page}");
@@ -440,6 +456,10 @@ mod tests {
 
     /// F14.1: each page says which it is, so the one bundle shows the board or the Factory.
     #[test]
+    #[cfg_attr(
+        tabsh_placeholder_app,
+        ignore = "needs the built web app: cd web && npm run build"
+    )]
     fn each_page_names_itself() {
         assert!(APP_HTML.contains(r#"<meta name="tabsh-page" content="board">"#));
         assert!(FACTORY_HTML.contains(r#"<meta name="tabsh-page" content="factory">"#));
@@ -448,6 +468,10 @@ mod tests {
 
     /// The body is one mount point: the markup comes from script.
     #[test]
+    #[cfg_attr(
+        tabsh_placeholder_app,
+        ignore = "needs the built web app: cd web && npm run build"
+    )]
     fn app_body_is_one_mount_point() {
         for (page, html) in PAGES {
             let body = html.split("<body").nth(1).expect("the page has a body");
@@ -460,6 +484,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        tabsh_placeholder_app,
+        ignore = "needs the built web app: cd web && npm run build"
+    )]
     fn app_page_scripts_are_embedded() {
         use crate::web::assets;
         // Every /_astro/ file either page references must be servable by the daemon.
