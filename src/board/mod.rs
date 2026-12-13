@@ -790,6 +790,10 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             "ALTER TABLE sessions ADD COLUMN acp_command TEXT",
         ),
         (
+            "agent_model",
+            "ALTER TABLE sessions ADD COLUMN agent_model TEXT",
+        ),
+        (
             "repo_root",
             "ALTER TABLE sessions ADD COLUMN repo_root TEXT",
         ),

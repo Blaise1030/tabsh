@@ -439,6 +439,21 @@ impl ChatManager {
             Some(BoardPipe { db, events });
     }
 
+    /// The card's model picked in New card, taken so it applies once.
+    fn take_picked_model(&self, session_id: &str) -> Option<String> {
+        let db = self
+            .inner
+            .board
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|b| b.db.clone())?;
+        let conn = db.lock().unwrap_or_else(|e| e.into_inner());
+        crate::sessions::store::take_agent_model(&conn, session_id)
+            .ok()
+            .flatten()
+    }
+
     pub(crate) fn is_live(&self, session_id: &str) -> bool {
         self.live(session_id).is_some()
     }
@@ -625,10 +640,40 @@ impl ChatManager {
                 .initialize()
                 .await
                 .map_err(|e| ChatError::Failed(e.to_string()))?;
-            let created = client
+            let mut created = client
                 .session_new(cwd)
                 .await
                 .map_err(|e| ChatError::Failed(e.to_string()))?;
+            // The model picked in New card, before the first prompt: only one
+            // the agent offers, and once (a restart keeps the chat's choice).
+            if let Some(model) = self.take_picked_model(session_id) {
+                let config_id = created
+                    .config
+                    .by_role(Role::Model)
+                    .filter(|c| c.options.iter().any(|o| o.id == model))
+                    .map(|c| c.config_id.clone());
+                if let Some(config_id) = config_id {
+                    match client
+                        .set_config_option(&created.session_id, &config_id, &model)
+                        .await
+                    {
+                        Ok(Some(next)) => created.config = next,
+                        Ok(None) => {
+                            if let Some(c) = created
+                                .config
+                                .0
+                                .iter_mut()
+                                .find(|c| c.config_id == config_id)
+                            {
+                                c.current = model;
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("chat: could not start {session_id} on its picked model: {e}")
+                        }
+                    }
+                }
+            }
             // OpenCode (and similar) can resume a backend session that still
             // holds a prompt from a prior daemon death. Clear it so the first
             // real message is not rejected with "already has an active ACP prompt".

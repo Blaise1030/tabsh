@@ -288,6 +288,9 @@ struct NewSession {
     mode: Option<String>,
     /// The provider's ACP command, for a `"ui"` card.
     acp_command: Option<String>,
+    /// The model picked in New card for a `"ui"` card: applied when its
+    /// agent first starts, if the agent offers it. A plain id only.
+    model: Option<String>,
     #[serde(default)]
     worktree: Option<bool>,
     /// The ref a worktree card is cut from (default: the repo's default branch).
@@ -504,6 +507,13 @@ fn create_card(st: &AppState, mut body: NewSession) -> Result<SessionInfo, ApiEr
     // `TABSH_CHAT_ACP`) instead of the provider command the page sent, unless
     // that command is `fake-agent` with arguments, which a test uses to pick a
     // profile and which stands (even over `TABSH_CHAT_ACP`).
+    let model = body.model.as_deref();
+    if model.is_some_and(|m| !store::plain_model(m)) {
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            "model must be a plain id (letters, digits and . _ / : @ + -)",
+        ));
+    }
     let given_acp = body
         .acp_command
         .as_deref()
@@ -533,6 +543,12 @@ fn create_card(st: &AppState, mut body: NewSession) -> Result<SessionInfo, ApiEr
     };
     let card = store::insert_card(&st.db.lock().unwrap(), &card)
         .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if mode == "ui"
+        && let Some(model) = model
+    {
+        store::set_agent_model(&st.db.lock().unwrap(), &card.id, model)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
     // Worktree: insert first (real id), then create, then point cwd at it.
     // On failure the row and any partial worktree go: no half-made card.
     let card = if let Some(repo) = repo {
@@ -1604,6 +1620,85 @@ mod tests {
         let (_, plain) = create(&st, serde_json::json!({"cwd": "/tmp"})).await;
         assert_eq!(plain["mode"], "tui", "an omitted mode defaults to tui");
         assert_eq!(column(&st, &plain["id"], "mode").as_deref(), Some("tui"));
+    }
+
+    #[tokio::test]
+    async fn a_ui_card_stores_the_model_picked_in_new_card() {
+        let st = test_state();
+        let (code, body) = create(
+            &st,
+            serde_json::json!({"cwd": "/tmp", "mode": "ui", "model": "claude-opus/4.5"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(
+            column(&st, &body["id"], "agent_model").as_deref(),
+            Some("claude-opus/4.5")
+        );
+        let (_, none) = create(&st, serde_json::json!({"cwd": "/tmp", "mode": "ui"})).await;
+        assert_eq!(column(&st, &none["id"], "agent_model"), None);
+    }
+
+    #[tokio::test]
+    async fn a_model_that_is_not_a_plain_id_is_refused() {
+        let st = test_state();
+        for bad in ["a b", "x;rm -rf ~", "$(id)", "", &"m".repeat(129)] {
+            let (code, _) = create(
+                &st,
+                serde_json::json!({"cwd": "/tmp", "mode": "ui", "model": bad}),
+            )
+            .await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "model {bad:?}");
+        }
+    }
+
+    fn fake_acp() -> String {
+        let (cmd, args) = crate::chat::acp::fake_agent();
+        format!("{cmd} {}", args.join(" "))
+    }
+
+    fn current_model(st: &AppState, id: &str) -> Option<String> {
+        st.chats
+            .config(id)?
+            .into_iter()
+            .find(|c| c.role == Some(crate::chat::models::Role::Model))
+            .map(|c| c.current)
+    }
+
+    #[tokio::test]
+    async fn a_ui_card_s_agent_starts_on_the_model_picked_in_new_card() {
+        let st = test_state();
+        let (_, body) = create(
+            &st,
+            serde_json::json!({"cwd": "/tmp", "mode": "ui", "model": "smart"}),
+        )
+        .await;
+        let id = body["id"].as_str().unwrap();
+        st.chats
+            .start(id, &fake_acp(), std::path::Path::new("/tmp"), None)
+            .await
+            .unwrap();
+        assert_eq!(current_model(&st, id).as_deref(), Some("smart"));
+        // Applied once: a later restart keeps whatever the chat picks.
+        assert_eq!(column(&st, &body["id"], "agent_model"), None);
+        st.chats.forget(id);
+    }
+
+    #[tokio::test]
+    async fn a_picked_model_the_agent_no_longer_offers_leaves_its_default() {
+        let st = test_state();
+        let (_, body) = create(
+            &st,
+            serde_json::json!({"cwd": "/tmp", "mode": "ui", "model": "retired"}),
+        )
+        .await;
+        let id = body["id"].as_str().unwrap();
+        st.chats
+            .start(id, &fake_acp(), std::path::Path::new("/tmp"), None)
+            .await
+            .unwrap();
+        assert_eq!(current_model(&st, id).as_deref(), Some("fast"));
+        st.chats.forget(id);
     }
 
     #[tokio::test]

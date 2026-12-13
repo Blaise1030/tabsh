@@ -2,7 +2,7 @@
 
 use super::{CardPr, Session, SessionInfo, pty::process_cwd};
 use crate::{AppState, error::BoxError};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -170,7 +170,6 @@ pub(crate) fn info_row(r: &rusqlite::Row) -> rusqlite::Result<SessionInfo> {
 
 /// One session as the tab strip and the board see it.
 pub(crate) fn info(db: &Connection, id: &str) -> rusqlite::Result<Option<SessionInfo>> {
-    use rusqlite::OptionalExtension;
     let Some(mut info) = db
         .query_row(
             &format!("SELECT {INFO_COLUMNS} FROM sessions WHERE id = ?1"),
@@ -274,6 +273,39 @@ pub(crate) fn insert_session(db: &Connection, cwd: Option<&str>) -> rusqlite::Re
             ..Default::default()
         },
     )
+}
+
+/// A model id safe to store and hand on: 1–128 of `[A-Za-z0-9._/:@+-]`.
+pub(crate) fn plain_model(model: &str) -> bool {
+    (1..=128).contains(&model.len())
+        && model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._/:@+-".contains(&b))
+}
+
+/// The model New card picked for a UI card, until its agent first starts.
+pub(crate) fn set_agent_model(conn: &Connection, id: &str, model: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE sessions SET agent_model = ?2 WHERE id = ?1",
+        params![id, model],
+    )?;
+    Ok(())
+}
+
+/// Takes the card's picked model, leaving none: it applies once.
+pub(crate) fn take_agent_model(conn: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
+    let model: Option<String> = conn
+        .query_row(
+            "SELECT agent_model FROM sessions WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    if model.is_some() {
+        conn.execute("UPDATE sessions SET agent_model = NULL WHERE id = ?1", [id])?;
+    }
+    Ok(model)
 }
 
 pub(crate) fn insert_card(db: &Connection, card: &NewCard) -> rusqlite::Result<SessionInfo> {
