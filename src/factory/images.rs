@@ -422,7 +422,12 @@ pub(in crate::factory) mod tests {
         );
         let other = stage(&parent, "Again", &images).unwrap();
         assert_ne!(other.dir(), staged.dir(), "a new name each time");
+        // A symlink that appears inside it is removed as a link, never followed.
+        let outside = crate::test_support::scratch();
+        std::fs::write(outside.join("keep"), "k").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("evil")).unwrap();
         drop(staged);
+        assert_eq!(listing(&outside), ["keep"]);
         assert!(!dir.exists());
         assert!(other.dir().exists(), "only its own folder");
         drop(other);
@@ -484,7 +489,8 @@ pub(in crate::factory) mod tests {
     }
 
     // F3.4: at start, the folders a crash left are removed; a symlink among them is neither
-    // followed nor removed, and nothing outside `request-images/` is touched.
+    // followed nor removed, one inside them is not followed, and nothing outside
+    // `request-images/` is touched.
     #[test]
     fn f3_4_start_up_cleanup_removes_leftover_folders_and_nothing_outside() {
         let root = crate::test_support::scratch();
@@ -497,6 +503,8 @@ pub(in crate::factory) mod tests {
         let outside = crate::test_support::scratch();
         std::fs::write(outside.join("keep"), "k").unwrap();
         std::os::unix::fs::symlink(&outside, parent.join("link")).unwrap();
+        // One inside a leftover folder too: removed as a link, never followed.
+        std::os::unix::fs::symlink(&outside, parent.join("aaaa/deeper/evil")).unwrap();
         std::fs::write(root.join("state.db"), "db").unwrap();
         clear_staging(&parent);
         assert_eq!(listing(&parent), ["link"]);

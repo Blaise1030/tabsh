@@ -171,9 +171,6 @@ fn check_text(title: &str, body: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A character that would make a title not one line of plain text: a control
-/// character, a Unicode line or paragraph separator, or a bidi control that
-/// would show it in another order than it was typed.
 /// How long the `gh issue create` with images may take: it uploads up to 10 MB
 /// (images F3.4). Other writes keep [`super::gh::GH_TIMEOUT`].
 const ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
@@ -241,6 +238,9 @@ fn issue_url(stdout: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A character that would make a title not one line of plain text: a control
+/// character, a Unicode line or paragraph separator, or a bidi control that
+/// would show it in another order than it was typed.
 pub(super) fn breaks_the_line(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}')
@@ -522,7 +522,8 @@ mod tests {
         assert!(gh.argv().is_empty());
     }
 
-    // F2.3: no images (or an empty list) makes no call besides `issue create`.
+    // F2.3: no images (or an empty list) makes no call besides `issue create`, in no working
+    // folder of its own.
     #[tokio::test]
     async fn f2_3_an_empty_image_list_makes_only_the_issue_create_call() {
         let gh = FakeGh::scripted(&[created()]);
@@ -542,6 +543,10 @@ mod tests {
                 "tabsh:factory:request",
             ]]
         );
+        assert_eq!(
+            gh.cwds(),
+            [std::env::current_dir().unwrap().canonicalize().unwrap()]
+        );
     }
 
     // F3.5: with images, the F12.3 and F12.4 checks still refuse first: gh never runs.
@@ -558,6 +563,15 @@ mod tests {
         assert_eq!(code, StatusCode::BAD_REQUEST);
         let (code, _) = ok_post(&st, req("acme/app", "Dark\nmode")).await;
         assert_eq!(code, StatusCode::BAD_REQUEST);
+        // With images that are refused too, the request's own checks still answer first.
+        let mut both = with_images("Dark\nmode", "Please", &[("a.png", PNG); 6]);
+        both["repo"] = "evil/repo".into();
+        let (code, msg) = ok_post(&st, both.clone()).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        assert!(msg.starts_with("no factory is polling that repo"), "{msg}");
+        both["repo"] = "acme/app".into();
+        let (_, msg) = ok_post(&st, both).await;
+        assert_eq!(msg, "the title must be one line of text");
         let (code, _) = post(&st, "t0k3n", None, req("acme/app", "Dark mode")).await;
         assert_eq!(code, StatusCode::FORBIDDEN);
         assert!(gh.argv().is_empty());
@@ -665,13 +679,6 @@ mod tests {
         a.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    /// The staging folders' parent of the tests' in-memory database, symlinks resolved.
-    fn staging() -> std::path::PathBuf {
-        let parent = images::staging_parent(":memory:").unwrap();
-        std::fs::create_dir_all(&parent).unwrap();
-        parent.canonicalize().unwrap()
-    }
-
     // F2.1, F2.2: one `gh issue create`, run in a new folder beside the database that holds the
     // images as `<k>-<name>` and body.md; `--body-file=./body.md` in place of `--body=`, one
     // `--attach` per image in order, the title, repo and label as today; the answer is the URL
@@ -710,7 +717,14 @@ mod tests {
             ])]
         );
         let cwd = &gh.cwds()[0];
-        assert_eq!(cwd.parent(), Some(staging().as_path()));
+        // A random name under `request-images/` (where that is: `staging_parent`'s own test).
+        let parent = cwd.parent().unwrap().file_name().unwrap().to_str().unwrap();
+        assert!(parent.ends_with("request-images"), "{cwd:?}");
+        let name = cwd.file_name().unwrap().to_str().unwrap();
+        assert!(
+            name.len() == 32 && name.chars().all(|c| c.is_ascii_hexdigit()),
+            "{name}"
+        );
         let seen = gh.seen(1);
         assert_eq!(
             seen.keys().collect::<Vec<_>>(),
@@ -738,6 +752,23 @@ mod tests {
         );
         assert_eq!(gh.argv().len(), 1);
         assert!(!gh.cwds()[0].exists(), "removed after a failure");
+    }
+
+    // F2.4: gh exits non-zero having printed something other than an issue URL on stdout: still
+    // 502 with gh's message, not a partial success.
+    #[tokio::test]
+    async fn f2_4_a_failure_with_other_text_on_stdout_is_502() {
+        let _gh = FakeGh::scripted(&[Answer::exit(
+            "Creating issue in acme/app\n\nhttps://github.com/acme/app/pull/3\n",
+            "HTTP 403: Resource not accessible\n",
+            1,
+        )]);
+        let st = polling();
+        let (code, msg) = ok_post(&st, with_images("Dark mode", "Please", &[("a.png", PNG)])).await;
+        assert_eq!(
+            (code, msg.as_str()),
+            (StatusCode::BAD_GATEWAY, "HTTP 403: Resource not accessible")
+        );
     }
 
     // F2.4, F2.1: the call stopped at its limit says the issue may have been filed, and the
