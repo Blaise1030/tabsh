@@ -185,6 +185,17 @@ impl Supervisor {
         std::thread::spawn(move || me.clone_repo(&repo, generation));
     }
 
+    /// Kills every clone under way, as the daemon shuts down: a clone's time
+    /// limit lives in the daemon, so a clone left running would have none (F1.5).
+    pub(crate) fn stop_clones(&self) {
+        for e in self.repos.lock().unwrap().values() {
+            if let (RepoState::Cloning, Some(group)) = (&e.state, e.group) {
+                // SAFETY: a plain kill(2) of the process group the clone started in.
+                unsafe { libc::kill(-group, libc::SIGKILL) };
+            }
+        }
+    }
+
     /// Clones `repo` and starts its loop, or marks it clone failed (F1.5, F1.8).
     /// Dropped, with its `.cloning` folder, when `generation` is no longer the repo's.
     fn clone_repo(&self, repo: &str, generation: u64) {
@@ -535,6 +546,34 @@ mod tests {
             "{state:?}"
         );
         assert!(!dir.join("data/repos/.cloning/acme/app").exists());
+    }
+
+    // F1.5: the daemon's shutdown kills a clone under way, whose limit would otherwise die with it.
+    #[test]
+    fn f1_5_stopping_the_clones_kills_a_clone_under_way() {
+        let dir = scratch();
+        let pid_file = dir.join("clone-pid");
+        let _gh = FakeGh::with(
+            false,
+            "",
+            &format!(
+                "mkdir -p \"$4\"; echo $$ > '{f}.tmp'; mv '{f}.tmp' '{f}'; exec sleep 30",
+                f = pid_file.display()
+            ),
+        );
+        let (sup, _) = supervisor(&dir);
+        sup.begin_clone("acme/app");
+        let pid: i32 = wait_for(&pid_file).trim().parse().unwrap();
+        sup.stop_clones();
+        let start = Instant::now();
+        // SAFETY: kill(2) with signal 0 only asks whether the process exists.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "the clone outlived stop_clones"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     // F1.8: a symlink at any level under the repos folder fails the clone, and nothing is written through it.

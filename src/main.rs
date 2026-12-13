@@ -153,6 +153,8 @@ async fn daemon() {
         res = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()) => res.unwrap(),
         _ = shutdown_signal() => {
             SHUTTING_DOWN.store(true, Ordering::SeqCst);
+            // A clone's time limit is a thread here: stop it rather than leave it unlimited.
+            state.repos.stop_clones();
             flush(&state);
             // `exit` runs no destructors: record chats' pending deltas.
             state.chats.flush_all();
