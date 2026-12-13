@@ -23,6 +23,11 @@ interface FakeIssue {
   labels: string[];
   comments: { body: string }[];
 }
+interface Feature {
+  issue: number;
+  stage: string;
+  gate?: { version: string };
+}
 interface Dump {
   labels: string[];
   issues: Record<string, FakeIssue>;
@@ -85,6 +90,13 @@ test('Approve at the spec gate adds the one label; the loop then starts the plan
   const dump = () => JSON.parse(admin('dump')) as Dump & { prs: Record<string, { headRefOid: string }> };
   const addLabelCalls = () => (JSON.parse(admin('calls')) as string[][]).filter((c) => c.includes('--add-label') && c.includes('tabsh:factory:approved'));
   const auth = { Authorization: `Bearer ${daemon.token}` };
+  // Issue 7 in the snapshot the daemon holds, which is what the page reads.
+  const feature7 = async (): Promise<Feature> => {
+    const res = await page.request.get(`${daemon.baseUrl}/api/factory`, { headers: auth });
+    if (!res.ok()) throw new Error(`GET /api/factory answered ${res.status()}`);
+    const body = (await res.json()) as { snapshots: { features: Feature[] }[] };
+    return body.snapshots[0]?.features.find((f) => f.issue === 7) ?? { issue: 7, stage: 'missing' };
+  };
   const approve = (headers: Record<string, string>, data: object) =>
     page.request.post(`${daemon.baseUrl}/api/factory/approve`, { headers: { ...headers, 'Content-Type': 'application/json' }, data });
 
@@ -99,26 +111,18 @@ test('Approve at the spec gate adds the one label; the loop then starts the plan
     await expect.poll(() => dump().issues['7'].labels, { timeout: 90_000 }).toContain('tabsh:factory:awaiting-approval');
     // The view shows the snapshot the loop publishes at the end of its tick, not the
     // label: wait for the daemon to hold the gate, which under load comes seconds later (#509).
-    const stage = async () => {
-      const body = (await (await page.request.get(`${daemon.baseUrl}/api/factory`, { headers: auth })).json()) as {
-        snapshots: { features: { issue: number; stage: string }[] }[];
-      };
-      return body.snapshots[0]?.features.find((f) => f.issue === 7)?.stage;
-    };
-    await expect.poll(stage, { timeout: 90_000 }).toBe('spec_gate');
+    await expect.poll(async () => (await feature7()).stage, { timeout: 90_000 }).toBe('spec_gate');
 
     await openApp(page, daemon);
     await page.locator('#settings-btn').click();
     await page.locator('#palette-input').fill('Open Factory');
     await page.keyboard.press('Enter');
-    // The page reads the snapshot again every 5 s; allow a missed read under load.
-    await expect(lane(page)).toHaveAttribute('data-stage', 'spec_gate', { timeout: 15_000 });
+    await expect(lane(page)).toHaveAttribute('data-stage', 'spec_gate');
     const button = lane(page).getByRole('button', { name: 'Approve spec' });
     await expect(button).toBeVisible({ timeout: 30_000 });
 
     // F8.5, F8.2, F8.3: refused before gh runs. No Origin; an issue that is not in the snapshot; a version the page did not show.
-    const snapshot = (await (await page.request.get(`${daemon.baseUrl}/api/factory`, { headers: auth })).json()).snapshots[0];
-    const version = snapshot.features[0].gate.version as string;
+    const version = (await feature7()).gate?.version as string;
     expect(version).not.toBe('');
     const ok = { ...auth, Origin: daemon.baseUrl };
     expect((await approve(auth, { repo: 'acme/app', issue: 7, version })).status()).toBe(403);
