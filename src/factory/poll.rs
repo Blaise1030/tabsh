@@ -231,14 +231,18 @@ pub(crate) trait Board {
     }
 }
 
-/// Polls once and returns a line for each write it made (or failed to).
+/// Polls once, with at most `max_builds` build cards live, and returns a line for each write it made (or failed to).
 /// Only an unreadable issue list or board fails the poll; a failure on one
 /// issue is a line, and the other issues go on.
-pub(crate) fn poll_once(gh: &dyn Gh, board: &dyn Board) -> Result<Vec<String>, String> {
+pub(crate) fn poll_once(
+    gh: &dyn Gh,
+    board: &dyn Board,
+    max_builds: u32,
+) -> Result<Vec<String>, String> {
     let issues = gh.issues()?;
     let cards = board.cards()?;
     // Slots free now; each build card this poll starts takes one.
-    let mut free = rules::MAX_BUILDS.saturating_sub(board.live_builds()?);
+    let mut free = max_builds.saturating_sub(board.live_builds()?);
     let mut log = Vec::new();
     for issue in issues {
         if let Err(e) = poll_issue(gh, board, &issue, &cards, &mut free, &mut log) {
@@ -932,7 +936,7 @@ mod tests {
     fn f11_1_a_card_starts_on_the_provider_read_at_that_start_with_its_prompt() {
         let gh = FakeGh::new(&["request"]);
         let board = board_on(Some(codex()));
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(*board.used.borrow(), [codex()]);
         assert_eq!(
             board.started.borrow()[0].3,
@@ -946,7 +950,7 @@ mod tests {
         let gh = FakeGh::new(&["request"]);
         let board = board_on(None);
         for _ in 0..3 {
-            poll_once(&gh, &board).unwrap();
+            poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         }
         assert!(board.started.borrow().is_empty(), "no card");
         assert!(board.fetched.borrow().is_empty());
@@ -973,7 +977,7 @@ mod tests {
         let gh = FakeGh::new(&["request"]);
         let board = board_on(Some(codex()));
         board.unreachable.set(true);
-        let log = poll_once(&gh, &board).unwrap();
+        let log = poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert!(
             log.iter().any(|l| l.contains("connection refused")),
             "{log:?}"
@@ -981,7 +985,7 @@ mod tests {
         assert_eq!(gh.roles(), ["request"]);
         assert!(gh.comments.borrow().is_empty());
         board.unreachable.set(false);
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(board.started.borrow().len(), 1, "next poll starts the card");
     }
 
@@ -991,9 +995,9 @@ mod tests {
         let gh = FakeGh::new(&["request"]);
         let board = board_on(None);
         *gh.fail_edit.borrow_mut() = true;
-        let _ = poll_once(&gh, &board).unwrap();
-        poll_once(&gh, &board).unwrap();
-        poll_once(&gh, &board).unwrap();
+        let _ = poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(gh.comments.borrow().len(), 1);
         assert_eq!(gh.roles(), ["request", "blocked"]);
     }
@@ -1004,7 +1008,7 @@ mod tests {
     fn f2_1_a_request_starts_one_card_after_a_fetch_and_swaps_the_label() {
         let gh = FakeGh::new(&["request"]);
         let board = board_on(Some(claude()));
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(*board.fetched.borrow(), ["main"]);
         let started = board.started.borrow();
         assert_eq!(started.len(), 1);
@@ -1020,7 +1024,7 @@ mod tests {
         let mut gh = FakeGh::new(&["request"]);
         gh.permission = "read";
         let board = board_on(Some(claude()));
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert!(board.started.borrow().is_empty());
         assert_eq!(gh.roles(), ["request"]);
     }
@@ -1041,7 +1045,7 @@ mod tests {
             ..Default::default()
         });
         for _ in 0..3 {
-            poll_once(&gh, &board).unwrap();
+            poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         }
         assert_eq!(gh.roles(), ["spec", "blocked"]);
         let comments = gh.comments.borrow().clone();
@@ -1053,8 +1057,8 @@ mod tests {
         );
 
         gh.roles.borrow_mut().retain(|r| r != "blocked");
-        poll_once(&gh, &board).unwrap();
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(board.started.borrow().len(), 1, "one new card, not two");
         assert_eq!(gh.comments.borrow().len(), 1);
         assert_eq!(gh.roles(), ["spec"]);
@@ -1066,7 +1070,7 @@ mod tests {
         let gh = FakeGh::new(&["request"]);
         let board = board_on(Some(claude()));
         for _ in 0..3 {
-            poll_once(&gh, &board).unwrap();
+            poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         }
         assert_eq!(board.started.borrow().len(), 1);
     }
@@ -1076,12 +1080,12 @@ mod tests {
         let gh = FakeGh::new(&["request"]);
         let board = board_on(Some(claude()));
         *gh.fail_edit.borrow_mut() = true;
-        let log = poll_once(&gh, &board).unwrap();
+        let log = poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert!(log.iter().any(|l| l.contains("gh failed")), "{log:?}");
         assert_eq!(gh.roles(), ["request"], "the swap did not happen");
         assert_eq!(board.started.borrow().len(), 1);
         // The loop restarts (a new poll sees the card, not the label change).
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(board.started.borrow().len(), 1, "no second card");
         assert_eq!(gh.roles(), ["spec"]);
     }
@@ -1100,8 +1104,8 @@ mod tests {
             pr: Some(PR.into()),
             ..Default::default()
         });
-        poll_once(&gh, &board).unwrap();
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(gh.roles(), ["spec", "awaiting-approval"]);
         let comments = gh.comments.borrow();
         assert_eq!(comments.len(), 1, "one marker comment: {comments:?}");
@@ -1123,10 +1127,10 @@ mod tests {
             ..Default::default()
         });
         *gh.fail_edit.borrow_mut() = true;
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(gh.comments.borrow().len(), 1);
         assert_eq!(gh.roles(), ["spec"]);
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(gh.comments.borrow().len(), 1);
         assert_eq!(gh.roles(), ["spec", "awaiting-approval"]);
     }
@@ -1146,7 +1150,7 @@ mod tests {
         };
         board.cards.borrow_mut().push(other(8, "spec"));
         board.cards.borrow_mut().push(other(7, "build"));
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(
             board.started.borrow().len(),
             1,
@@ -1168,7 +1172,7 @@ mod tests {
             pr: Some("https://github.com/other/repo/pull/9".into()),
             ..Default::default()
         });
-        let log = poll_once(&gh, &board).unwrap();
+        let log = poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert!(
             log.iter()
                 .any(|l| l.contains("not a pull request of acme/app")),
@@ -1200,7 +1204,7 @@ mod tests {
         let board = FakeBoard::default();
         board.cards.borrow_mut().push(spec_card("completed"));
         for _ in 0..3 {
-            poll_once(&gh, &board).unwrap();
+            poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         }
         assert_eq!(*board.fetched.borrow(), ["docs/issue-7-spec"]);
         let started = board.started.borrow();
@@ -1221,10 +1225,10 @@ mod tests {
         let board = FakeBoard::default();
         board.cards.borrow_mut().push(spec_card("completed"));
         *gh.fail_edit.borrow_mut() = true;
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(gh.roles(), ["spec", "awaiting-approval", "approved"]);
         *gh.head.borrow_mut() = "pushed-by-the-plan-card";
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(board.started.borrow().len(), 1);
         assert_eq!(gh.roles(), ["plan"]);
     }
@@ -1239,10 +1243,10 @@ mod tests {
             .push(rules::comment_body("awaiting sha=abc123", "x"));
         let board = FakeBoard::default();
         board.cards.borrow_mut().push(spec_card("completed"));
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(gh.roles(), ["spec", "awaiting-approval"]);
         gh.roles.borrow_mut().push("approved".into());
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         let comments = gh.comments.borrow();
         let own = comments
             .iter()
@@ -1262,7 +1266,7 @@ mod tests {
         *gh.head.borrow_mut() = "def456";
         let board = FakeBoard::default();
         board.cards.borrow_mut().push(spec_card("completed"));
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert!(board.started.borrow().is_empty());
         assert_eq!(gh.roles(), ["spec", "awaiting-approval"]);
         let comments = gh.comments.borrow();
@@ -1281,9 +1285,9 @@ mod tests {
         let gh = FakeGh::new(&["spec", "approved"]);
         let board = FakeBoard::default();
         board.cards.borrow_mut().push(spec_card("completed"));
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(gh.roles(), ["spec"]);
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(gh.roles(), ["spec", "awaiting-approval"]);
         assert!(board.started.borrow().is_empty());
     }
@@ -1292,7 +1296,7 @@ mod tests {
     fn an_issue_that_needs_no_lookup_costs_no_gh_call() {
         let gh = FakeGh::new(&["spec", "awaiting-approval"]);
         let board = board_on(Some(claude()));
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(*gh.asked_events.borrow(), 0);
     }
 
@@ -1323,7 +1327,7 @@ mod tests {
         let gh = plan_gh();
         let board = plan_board();
         for _ in 0..3 {
-            poll_once(&gh, &board).unwrap();
+            poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         }
         assert_eq!(*board.fetched.borrow(), [SPEC_BRANCH]);
         let started = board.started.borrow();
@@ -1366,7 +1370,7 @@ mod tests {
         gh.add_slice(11, &[], "Fourth.\nBlocked by: #8");
         let board = track_board();
         for _ in 0..3 {
-            poll_once(&gh, &board).unwrap();
+            poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         }
         assert_eq!(started_builds(&board), [8, 9, 10]);
         assert_eq!(
@@ -1393,10 +1397,10 @@ mod tests {
         gh.add_slice(9, &[], "B");
         let board = track_board();
         *board.elsewhere.borrow_mut() = 2;
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(started_builds(&board), [8]);
         assert_eq!(gh.slice_roles(9), ["ready"], "ready, waiting for a slot");
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(started_builds(&board), [8], "the slot is still taken");
     }
 
@@ -1414,7 +1418,7 @@ mod tests {
             pr: Some("https://github.com/acme/app/pull/20".into()),
             ..Default::default()
         });
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(gh.slice_roles(8), ["in-review"]);
         assert!(gh.closed.borrow().is_empty());
     }
@@ -1435,13 +1439,13 @@ mod tests {
             pr: Some(pr.into()),
             ..Default::default()
         });
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert!(gh.closed.borrow().is_empty(), "not merged yet");
         assert!(started_builds(&board).is_empty());
         gh.merged.borrow_mut().push(pr.into());
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(*gh.closed.borrow(), [8]);
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(started_builds(&board), [11]);
     }
 
@@ -1461,7 +1465,7 @@ mod tests {
             ..Default::default()
         });
         gh.merged.borrow_mut().push(odd.into());
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert!(gh.closed.borrow().is_empty());
     }
 
@@ -1473,7 +1477,7 @@ mod tests {
         gh.add_slice(9, &[], "Free");
         let board = track_board();
         *gh.fail_issue_view.borrow_mut() = true;
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(started_builds(&board), [9]);
         assert_eq!(gh.slice_roles(8), Vec::<String>::new());
     }
@@ -1500,7 +1504,7 @@ mod tests {
         gh.fail_merge_for
             .borrow_mut()
             .push("https://github.com/acme/app/pull/20".into());
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(*gh.closed.borrow(), [9]);
     }
 
@@ -1519,7 +1523,7 @@ mod tests {
             ..Default::default()
         });
         gh.merged.borrow_mut().push(other.into());
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert!(gh.closed.borrow().is_empty());
     }
 
@@ -1609,7 +1613,7 @@ mod tests {
             gh.add_slice(n, &[], "x");
         }
         let board = track_board();
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(started_builds(&board), [8, 9, 10]);
         assert_eq!(gh.slice_roles(11), ["ready"]);
 
@@ -1626,12 +1630,26 @@ mod tests {
             pr: None,
             ..Default::default()
         });
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(
             started_builds(&board),
             [8, 9],
             "the question holds its slot"
         );
+    }
+
+    // F1.1: a higher limit starts more build cards, and a lower one fewer.
+    #[test]
+    fn f1_1_the_limit_given_to_the_poll_sets_how_many_build_cards_start() {
+        for (limit, want) in [(5, vec![8, 9, 10, 11]), (2, vec![8, 9])] {
+            let gh = building_gh();
+            for n in 8..=11 {
+                gh.add_slice(n, &[], "x");
+            }
+            let board = track_board();
+            poll_once(&gh, &board, limit).unwrap();
+            assert_eq!(started_builds(&board), want, "limit {limit}");
+        }
     }
 
     // Slice 8: merged slices are verified and accepted.
@@ -1709,7 +1727,7 @@ mod tests {
         let gh = FakeGh::new(&["building"]);
         let board = FakeBoard::default();
         all_slices_merged(&gh, &board, &[8, 9]);
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         let started = board.started.borrow();
         let verify: Vec<_> = started.iter().filter(|s| s.1 == "verify").collect();
         assert_eq!(verify.len(), 1, "{started:?}");
@@ -1731,7 +1749,7 @@ mod tests {
         gh.add_slice(20, &["ready"], "A check failed.");
         verify_done(&board);
         report_comments(&gh, &[]);
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert!(
             gh.roles().contains(&"building".to_string()),
             "{:?}",
@@ -1778,7 +1796,7 @@ mod tests {
                 "Ready.",
             )],
         );
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(gh.closed.borrow().as_slice(), [7]);
         assert!(!gh.roles().contains(&"approved".to_string()));
     }
@@ -1797,7 +1815,7 @@ mod tests {
             )],
         );
         gh.edited.borrow_mut().push(2);
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert!(gh.closed.borrow().is_empty());
         assert!(!gh.roles().contains(&"approved".to_string()));
         let markers = rules::markers_in(gh.comments.borrow().iter().map(String::as_str));
@@ -1835,7 +1853,7 @@ mod tests {
             .borrow_mut()
             .iter_mut()
             .for_each(|s| s.open = false);
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert!(board.started.borrow().is_empty());
         assert!(
             gh.roles().contains(&"blocked".to_string()),
@@ -1864,7 +1882,7 @@ mod tests {
             status: "in_progress".into(),
             ..Default::default()
         });
-        poll_once(&gh, &board).unwrap();
+        poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert_eq!(*gh.asked_closing.borrow(), 0);
     }
 
@@ -1881,7 +1899,7 @@ mod tests {
             .iter_mut()
             .for_each(|s| s.open = false);
         *gh.fail_closing.borrow_mut() = true;
-        let log = poll_once(&gh, &board).unwrap();
+        let log = poll_once(&gh, &board, rules::DEFAULT_MAX_BUILDS).unwrap();
         assert!(
             !gh.roles().contains(&"blocked".to_string()),
             "{:?}",
