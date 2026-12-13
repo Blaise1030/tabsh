@@ -213,7 +213,9 @@ test('New request attaches images: picked, removed, uploaded by gh issue create 
       '--label',
       L('request'),
     ]);
-    const [, s3] = staged();
+    // The `fail-create` call was refused before it read anything, so this is the one entry.
+    expect(staged()).toHaveLength(1);
+    const [s3] = staged();
     // Beside the database, under a random name; not the shared temporary folder itself.
     expect(path.dirname(s3.cwd)).toBe(stagingParent);
     expect(path.basename(s3.cwd)).toMatch(/^[0-9a-f]{32}$/);
