@@ -1,4 +1,4 @@
-import { type KnownModel, type KnownModels, plainModel } from '../board/agent-models.ts';
+import { type KnownModel, type KnownModels, plainModel } from './agent-models.ts';
 // The settings stored on the daemon, and how a stored object is cleaned up.
 import { CARD_SOUNDS, FONT_SIZES, FONTS, THEMES, TYPING_SOUNDS } from './catalog.ts';
 import { comboProblem, type KeyId, keybindings } from './keys.ts';

@@ -2,7 +2,7 @@
 // command with the picked one, and the lists the chat's picker records.
 // A model id ends up typed into a shell (TUI) or sent to the daemon (GUI,
 // which checks the same rule), so only plain ids are ever kept or used.
-import type { AgentMode, Provider } from '../settings/schema.ts';
+import type { AgentMode, Provider } from './schema.ts';
 
 /** One model a provider's agent reported, as the chat's picker saw it. */
 export interface KnownModel {
@@ -17,9 +17,12 @@ export interface KnownModels {
   at: number;
 }
 
-const PLAIN = /^[A-Za-z0-9._/:@+-]{1,128}$/;
+const PLAIN = /^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,127}$/;
 
-/** An id safe to type into a shell: 1–128 of letters, digits and `. _ / : @ + -`. */
+/**
+ * An id safe to type into a shell: 1–128 of letters, digits and
+ * `. _ / : @ + -`, starting with a letter or digit (so never a flag).
+ */
 export function plainModel(id: string): boolean {
   return PLAIN.test(id);
 }
@@ -45,9 +48,30 @@ export function withModel(command: string, model: string | null): string {
       out.push(word);
       continue;
     }
-    if (word === '{model}' && out.at(-1)?.startsWith('-')) out.pop();
+    if (BARE.test(word) && out.at(-1)?.startsWith('-')) out.pop();
   }
   return out.join(' ');
+}
+
+// `{model}` as a word of its own, quoted or not: the value of the flag before it.
+const BARE = /^(["']?)\{model\}\1$/;
+
+/**
+ * The model `command` (as a card stored it) was made with from the provider's
+ * `template`: the id when it was filled in, null when it runs the default
+ * (`{model}` dropped, or the template itself, as an older card stored it),
+ * and undefined when `command` isn't this template's at all.
+ */
+export function modelIn(template: string, command: string): string | null | undefined {
+  const norm = (c: string) => c.split(/\s+/).filter(Boolean).join(' ');
+  const want = norm(command);
+  if (want === norm(template) || want === norm(withModel(template, null))) return null;
+  if (!takesModel(template)) return undefined;
+  const [before, ...rest] = norm(template).split('{model}');
+  const after = rest.join('{model}');
+  if (rest.length !== 1 || !want.startsWith(before) || !want.endsWith(after)) return undefined;
+  const id = want.slice(before.length, want.length - after.length);
+  return plainModel(id) ? id : undefined;
 }
 
 /** The provider a UI card runs, found by its ACP command. */

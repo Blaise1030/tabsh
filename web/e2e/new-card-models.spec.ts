@@ -9,6 +9,8 @@ import { dropSessions, expect, openApp, setOnboarded, TEST_PROVIDERS, test } fro
 import { openCompose, pickAgent } from './helpers/new-card.ts';
 
 const FAKE = { name: 'Fake ACP', command: 'true --model {model} {prompt}', resume: '', acp: 'fake-agent' };
+// Takes a model but has reported none yet.
+const FRESH = { name: 'Fresh ACP', command: 'true -m {model} {prompt}', resume: '', acp: 'fake-agent --profile models-only' };
 const REPORTED = [
   { id: 'fast', name: 'Fast' },
   { id: 'smart', name: 'Smart' },
@@ -47,8 +49,9 @@ async function session(page: Page, daemon: Daemon, name: string) {
 test.beforeEach(async ({ page, daemon }) => {
   await setOnboarded(page, daemon, true);
   await putSettings(page, daemon, {
-    providers: [...TEST_PROVIDERS, FAKE],
-    agentModels: { 'Fake ACP': { models: REPORTED, at: Date.now() - 3 * 60_000 } },
+    providers: [...TEST_PROVIDERS, FAKE, FRESH],
+    // 3.5 min: "3 min ago" for the next 30 s.
+    agentModels: { 'Fake ACP': { models: REPORTED, at: Date.now() - 210_000 } },
     agentModel: {},
   });
 });
@@ -65,12 +68,19 @@ test('the agent picker lists the agents, the models each reported and a TUI | GU
   await agentButton(page).click();
 
   const agents = picker(page).getByRole('radiogroup', { name: 'Agent' });
-  await expect(agents.getByRole('radio')).toHaveText(['true', 'touch launched', 'touch dragged', 'Fake ACP']);
+  await expect(agents.getByRole('radio')).toHaveText(['true', 'touch launched', 'touch dragged', 'Fake ACP', 'Fresh ACP']);
   await agents.getByRole('radio', { name: 'Fake ACP' }).click();
   await expect(picker(page).getByRole('option')).toHaveText([/^Default/, 'Fast', 'Smart']);
   await expect(picker(page)).toContainText('Models as Fake ACP reported them 3 min ago');
   const mode = picker(page).getByRole('radiogroup', { name: 'Mode' });
   await expect(mode.getByRole('radio', { name: 'GUI' })).toBeEnabled();
+
+  // An agent that takes a model but hasn't reported any yet offers only its
+  // default, and says how to get its list.
+  await agents.getByRole('radio', { name: 'Fresh ACP' }).click();
+  await expect(picker(page).getByRole('option')).toHaveText([/^Default/]);
+  await expect(picker(page)).toContainText('No models yet. Run a GUI card with Fresh ACP once');
+  await expect(picker(page)).not.toContainText('reported them');
 
   // An agent with no `{model}` in its command and no ACP command offers only
   // its default, and no GUI.
@@ -108,6 +118,11 @@ test("a TUI card's command carries the picked model, and Default leaves the flag
     .toEqual({ 'Fake ACP': 'smart' });
   await openCompose(page, project, 'Backlog');
   await expect(agentButton(page)).toContainText('Smart');
+  // Only for that agent: another opens on its own last pick, here Default.
+  await pickAgent(page, 'Fresh ACP');
+  await expect(agentButton(page)).toContainText('Default');
+  await pickAgent(page, 'Fake ACP');
+  await expect(agentButton(page)).toContainText('Smart');
 
   await dialog.locator('textarea[name="prompt"]').fill('Picked default');
   await agentButton(page).click();
@@ -118,6 +133,33 @@ test("a TUI card's command carries the picked model, and Default leaves the flag
   expect(command).toMatch(/^true /);
   expect(command).not.toContain('--model');
   expect(command).not.toContain('{model}');
+  // Picking Default forgets the last pick.
+  await expect.poll(async () => (await settings(page, daemon)).agentModel).toEqual({});
+});
+
+test('editing a card opens on the agent and model it was made with, and keeps them', async ({
+  page,
+  daemon,
+  project,
+}) => {
+  await openBoard(page, daemon);
+  await openCompose(page, project, 'Backlog');
+  const dialog = page.locator('#new-card');
+  await dialog.locator('textarea[name="prompt"]').fill('Edit me');
+  await pickAgent(page, 'Fake ACP', 'TUI');
+  await agentButton(page).click();
+  await picker(page).getByRole('option', { name: 'Smart' }).click();
+  await dialog.getByRole('button', { name: 'Create card' }).click();
+  await expect(card(page, 'Edit me')).toBeVisible();
+
+  await card(page, 'Edit me').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit card' }).click();
+  await expect(agentButton(page)).toContainText('Fake ACP');
+  await expect(agentButton(page)).toContainText('Smart');
+  await dialog.locator('textarea[name="prompt"]').fill('Edited');
+  await dialog.getByRole('button', { name: /^Save/ }).click();
+  await expect(card(page, 'Edited')).toBeVisible();
+  expect((await session(page, daemon, 'Edited'))?.agent_command).toContain('true --model smart');
 });
 
 test("a GUI card's agent starts on the model picked in New card", async ({ page, daemon, project }) => {
@@ -152,8 +194,8 @@ test("opening a GUI card's chat records the models its agent offers", async ({ p
     data: { status: 'in_progress', source: 'user' },
   });
   expect(moved.status()).toBe(200);
-  await openApp(page, daemon);
-  if (!(await card(page, 'Record models').isVisible())) await page.locator('#board-btn').click();
+  const opened = Date.now();
+  await openBoard(page, daemon);
   await card(page, 'Record models').click();
   await expect(page.getByRole('region', { name: 'Chat' }).getByRole('button', { name: 'Model' })).toContainText(
     'Fast',
@@ -165,4 +207,6 @@ test("opening a GUI card's chat records the models its agent offers", async ({ p
       return known['Fake ACP']?.models.map((m) => m.id);
     })
     .toEqual(['fast', 'smart', 'claude-sonnet-4-5', 'gpt-5']);
+  const known = (await settings(page, daemon)).agentModels as Record<string, { at: number }>;
+  expect(known['Fake ACP'].at).toBeGreaterThanOrEqual(opened);
 });

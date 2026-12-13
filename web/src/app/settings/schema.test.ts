@@ -194,12 +194,18 @@ test('a provider still on its old stock command picks up {model}; an edited one 
         { name: 'Claude Code', command: 'claude {prompt}', resume: 'claude --resume {session}' },
         { name: 'Codex', command: 'codex --full-auto {prompt}', resume: 'codex resume {session}' },
         { name: 'Mine', command: 'mine {prompt}', resume: '' },
+        {
+          name: 'OpenCode',
+          command: 'opencode --session ses_{session} --prompt {prompt}',
+          resume: 'opencode --session {session}',
+        },
       ],
     },
     true,
   );
   const byName = new Map(s.providers.map((p) => [p.name, p.command]));
   assert.equal(byName.get('Claude Code'), 'claude --model {model} {prompt}');
+  assert.equal(byName.get('OpenCode'), 'opencode --model {model} --session ses_{session} --prompt {prompt}');
   assert.equal(byName.get('Codex'), 'codex --full-auto {prompt}');
   assert.equal(byName.get('Mine'), 'mine {prompt}');
 });

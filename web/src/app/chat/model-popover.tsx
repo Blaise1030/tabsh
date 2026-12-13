@@ -19,7 +19,6 @@
 
 import type { JSX } from '@solidjs/web';
 import { createEffect, For, onCleanup, Show } from 'solid-js';
-import { providerForAcp, recordModels } from '../board/agent-models.ts';
 import { ApiError } from '../daemon/client.ts';
 import { Button } from '../kit/button.tsx';
 import { InputGroupButton } from '../kit/input-group.tsx';
@@ -27,6 +26,7 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '../kit/po
 import { SegmentedControl, SegmentedControlItem } from '../kit/segmented-control.tsx';
 import { Switch } from '../kit/switch.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
+import { providerForAcp, recordModels } from '../settings/agent-models.ts';
 import { current, saveSetting } from '../settings/settings.ts';
 import { narrow, phone } from '../ui/dom.ts';
 import { icons, providerIcon } from '../ui/icons.tsx';

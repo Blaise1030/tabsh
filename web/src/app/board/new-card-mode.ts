@@ -1,5 +1,5 @@
+import { plainModel, withModel } from '../settings/agent-models.ts';
 import type { AgentMode, Provider } from '../settings/schema.ts';
-import { withModel } from './agent-models.ts';
 
 export function canUseUi(provider: Provider | undefined): boolean {
   return !!provider?.acp?.trim();
@@ -28,7 +28,7 @@ export function openTabCreateBody(
   const body = { ...base, command: withModel(base.command, ui ? null : model), mode };
   if (ui) {
     const acp = provider?.acp?.trim();
-    if (acp) return { ...body, acp_command: acp, ...(model && { model }) };
+    if (acp) return { ...body, acp_command: acp, ...(model && plainModel(model) && { model }) };
   }
   return body;
 }

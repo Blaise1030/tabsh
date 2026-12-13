@@ -35,11 +35,11 @@ import { newTabGroup } from '../sessions/groups.tsx';
 import { openTab, type Session, type SessionInfo, store } from '../sessions/store.ts';
 import { setName } from '../sessions/tabs.ts';
 import { setTags, tagBadge } from '../sessions/tags.tsx';
+import { modelIn, modelsFor, reportedAgo, takesModel, withModel } from '../settings/agent-models.ts';
 import type { AgentMode, Project } from '../settings/schema.ts';
 import { current, saveSetting, saveSettings } from '../settings/settings.ts';
 import { isMac, narrow, phone } from '../ui/dom.ts';
 import { glyph, icons, providerIcon } from '../ui/icons.tsx';
-import { modelsFor, reportedAgo, takesModel, withModel } from './agent-models.ts';
 import { setEditCard } from './card-menu.ts';
 import { type FolderPicker, initFolderPicker } from './folder-picker.ts';
 import { STATUS_NAMES } from './glyph.ts';
@@ -97,7 +97,8 @@ function rememberedModel(name: string, mode: AgentMode): string | null {
 
 function pickProvider(name: string): void {
   setProvider(name);
-  const mode = agentMode() === 'ui' && !canUseUi(providerNamed(name)) ? 'tui' : agentMode();
+  // An edited card keeps the mode it was made with.
+  const mode = !editing() && agentMode() === 'ui' && !canUseUi(providerNamed(name)) ? 'tui' : agentMode();
   setAgentMode(mode);
   setModel(rememberedModel(name, mode));
 }
@@ -123,9 +124,10 @@ const [folderText, setFolderText] = syncSignal('');
 const [repoAnswer, setRepoAnswer] = syncSignal<RepoAnswer>(null);
 const [worktreeOn, setWorktreeOn] = syncSignal(false);
 const [pickedTags, setPickedTags] = syncSignal<string[]>([]);
-// The card being edited (null: a new one), and the agent it had.
+// The card being edited (null: a new one), and the agent and model it had.
 const [editing, setEditing] = syncSignal<Session | null>(null);
 let editedProvider = '';
+let editedModel: string | null = null;
 // New card steps: project list → optional folder search → compose.
 const [step, setStep] = syncSignal<Step>('compose');
 const [folderMode, setFolderMode] = syncSignal<FolderMode>('use');
@@ -276,11 +278,15 @@ export function openEditCard(s: Session): void {
   clearImages();
   setFolderText(s.card().cwd ?? '~');
   setProviders(current.saved.providers.map((p) => p.name));
-  // Its agent, when it's still one of the providers.
-  editedProvider = current.saved.providers.find((p) => p.command === s.card().command)?.name ?? '';
+  // Its agent, when it's still one of the providers, and the model its
+  // command was made with (a GUI card's is the chat's business).
+  const command = s.card().command ?? '';
+  const made = current.saved.providers.find((p) => modelIn(p.command, command) !== undefined);
+  editedProvider = made?.name ?? '';
+  editedModel = made && s.mode !== 'ui' ? (modelIn(made.command, command) ?? null) : null;
   setProvider(editedProvider);
   setAgentMode(s.mode === 'ui' ? 'ui' : 'tui');
-  setModel(null);
+  setModel(editedModel);
   setPickedTags([...s.tags()]);
   tagsPanel.field.value = '';
   promptEl.value = s.card().prompt ?? '';
@@ -289,9 +295,11 @@ export function openEditCard(s: Session): void {
 
 async function save(s: Session): Promise<void> {
   const picked = tagsPanel.withTyped(pickedTags());
-  // The agent changes when another provider or a model is picked; else the card keeps its command.
+  // The agent changes when another provider or model is picked; else the card keeps its command.
   const chosen =
-    provider() === editedProvider && !model() ? null : current.saved.providers.find((p) => p.name === provider());
+    provider() === editedProvider && model() === editedModel
+      ? null
+      : current.saved.providers.find((p) => p.name === provider());
   setBusy(true);
   setError(null);
   let info: SessionInfo | null;
@@ -376,15 +384,14 @@ async function submit(e: Event): Promise<void> {
   }
   // Exactly the chips: the group's tag, given on opening, goes if taken off.
   setTags(s, picked);
-  // The next card offers it first.
-  saveSetting('agentProvider', chosen.name);
-  saveSetting('agentMode', agentMode());
-  // The model offered first for this provider next time; Default forgets it.
+  // The next card offers it first, with the model last picked for this
+  // provider (Default forgets it). One save: each is a whole-settings PUT,
+  // and separate ones can land out of order.
   const models = { ...current.saved.agentModel };
   const pickedModel = model();
   if (pickedModel) models[chosen.name] = pickedModel;
   else delete models[chosen.name];
-  saveSetting('agentModel', models);
+  saveSettings({ agentProvider: chosen.name, agentMode: agentMode(), agentModel: models });
   if (more) {
     // Same project, agent, column and tags; a fresh prompt (F1.8).
     promptEl.value = '';
@@ -542,6 +549,9 @@ function AgentPicker(): JSX.Element {
         },
         mark: () => iconOf(provider())(),
         note: (c) => (c.id === DEFAULT_MODEL ? "agent's choice" : undefined),
+        // A GUI card's model goes to its agent when it starts; once made, it's the chat's to change.
+        disabled: !!editing() && agentMode() === 'ui',
+        title: editing() && agentMode() === 'ui' ? "Change a GUI card's model in its chat" : undefined,
         placeholder: 'Search models',
         footer: footer(),
         width: 'w-72',

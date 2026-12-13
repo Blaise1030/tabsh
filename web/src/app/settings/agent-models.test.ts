@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Provider } from '../settings/schema.ts';
 import {
   type KnownModels,
+  modelIn,
   modelsFor,
   plainModel,
   providerForAcp,
@@ -11,12 +11,25 @@ import {
   takesModel,
   withModel,
 } from './agent-models.ts';
+import type { Provider } from './schema.ts';
 
-test('plainModel takes ids made of letters, digits and . _ / : @ + -, up to 128', () => {
-  for (const id of ['opus', 'gpt-5-codex', 'anthropic/claude-sonnet-4.5', 'org:model@v2', 'a+b_c']) {
+test('plainModel takes ids made of letters, digits and . _ / : @ + -, up to 128, starting with a letter or digit', () => {
+  for (const id of ['opus', 'gpt-5-codex', 'anthropic/claude-sonnet-4.5', 'org:model@v2', 'a+b_c', 'm'.repeat(128)]) {
     assert.equal(plainModel(id), true, id);
   }
-  for (const id of ['', 'a b', 'x;rm -rf ~', '$(id)', '`id`', "o'p", 'sonnet[1m]', 'm'.repeat(129)]) {
+  for (const id of [
+    '',
+    'a b',
+    'x;rm -rf ~',
+    '$(id)',
+    '`id`',
+    "o'p",
+    'sonnet[1m]',
+    'm'.repeat(129),
+    '--dangerously-skip-permissions',
+    '-m',
+    '.hidden',
+  ]) {
     assert.equal(plainModel(id), false, id);
   }
 });
@@ -35,6 +48,22 @@ test('withModel fills {model}, or drops it and the flag before it for Default', 
   assert.equal(withModel('x --model={model} {prompt}', null), 'x {prompt}');
   assert.equal(withModel('x {model} {prompt}', null), 'x {prompt}');
   assert.equal(withModel('muse {prompt}', 'opus'), 'muse {prompt}');
+  // A quoted placeholder is still the flag's value.
+  assert.equal(withModel('claude --model "{model}" {prompt}', null), 'claude {prompt}');
+  assert.equal(withModel("claude --model '{model}' {prompt}", 'opus'), "claude --model 'opus' {prompt}");
+});
+
+test('modelIn finds the model a stored command was made with from its template', () => {
+  const t = 'claude --model {model} {prompt}';
+  assert.equal(modelIn(t, 'claude --model opus {prompt}'), 'opus');
+  assert.equal(modelIn(t, 'claude {prompt}'), null, 'Default dropped the flag');
+  assert.equal(modelIn(t, t), null, 'an older card stored the template itself');
+  assert.equal(modelIn('codex -m {model} {prompt}', 'codex {prompt}'), null);
+  assert.equal(modelIn('x --model={model} {prompt}', 'x --model=m1 {prompt}'), 'm1');
+  assert.equal(modelIn('muse {prompt}', 'muse {prompt}'), null);
+  assert.equal(modelIn(t, 'codex {prompt}'), undefined, 'another agent');
+  assert.equal(modelIn(t, 'claude --model x;id {prompt}'), undefined, 'not a plain id');
+  assert.equal(modelIn('muse {prompt}', 'muse --fast {prompt}'), undefined);
 });
 
 test('withModel never types an id that is not plain: it runs the default instead', () => {

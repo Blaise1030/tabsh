@@ -46,5 +46,11 @@ test('openTabCreateBody puts the picked model in a TUI command, and sends it for
     command: 'claude {prompt}',
     mode: 'ui',
     acp_command: 'npx acp',
+  }); // An id that isn't plain never reaches the daemon: the agent runs its default.
+  assert.deepEqual(openTabCreateBody(base, p, 'ui', 'x; rm -rf ~'), {
+    ...base,
+    command: 'claude {prompt}',
+    mode: 'ui',
+    acp_command: 'npx acp',
   });
 });
