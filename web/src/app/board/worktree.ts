@@ -8,14 +8,10 @@ export type RepoAnswer = { root: string; default_branch: string } | { repo: fals
 
 export interface WorktreeToggle {
   enabled: boolean;
-  // The branch a new card will get, as far as it is known before the card
-  // (and so its session id) exists.
-  branchLabel: string | null;
 }
 
 export function worktreeToggle(answer: RepoAnswer): WorktreeToggle {
-  if (!answer || 'repo' in answer) return { enabled: false, branchLabel: null };
-  return { enabled: true, branchLabel: 'tabsh/<new card>' };
+  return { enabled: !!answer && !('repo' in answer) };
 }
 
 // What the toggle contributes to the create payload: nothing when off, so a

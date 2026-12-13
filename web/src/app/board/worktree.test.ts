@@ -5,16 +5,13 @@ import { contrastRatio, hexRgb, mixSrgb, type Rgb } from '../ui/contrast.ts';
 import type { CardPr } from './model.ts';
 import { canCreatePr, createdPr, PR_BADGE, type PrState, prBadge, worktreeBody, worktreeToggle } from './worktree.ts';
 
-test('a repo answer enables the toggle and names the branch it will create', () => {
-  assert.deepEqual(worktreeToggle({ root: '/repo', default_branch: 'main' }), {
-    enabled: true,
-    branchLabel: 'tabsh/<new card>',
-  });
+test('a repo answer enables the toggle, with no branch label beside it', () => {
+  assert.deepEqual(worktreeToggle({ root: '/repo', default_branch: 'main' }), { enabled: true });
 });
 
 test('no repo, or no answer yet, disables the toggle', () => {
-  assert.deepEqual(worktreeToggle({ repo: false }), { enabled: false, branchLabel: null });
-  assert.deepEqual(worktreeToggle(null), { enabled: false, branchLabel: null });
+  assert.deepEqual(worktreeToggle({ repo: false }), { enabled: false });
+  assert.deepEqual(worktreeToggle(null), { enabled: false });
 });
 
 test('an off toggle adds nothing to the create payload', () => {
