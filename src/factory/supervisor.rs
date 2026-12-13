@@ -198,7 +198,7 @@ impl Supervisor {
 
     /// Clones `repo` and starts its loop, or marks it clone failed (F1.5, F1.8).
     /// Dropped, with its `.cloning` folder, when `generation` is no longer the repo's.
-    fn clone_repo(&self, repo: &str, generation: u64) {
+    fn clone_repo(self: &Arc<Self>, repo: &str, generation: u64) {
         let current = || {
             self.repos
                 .lock()
@@ -216,7 +216,7 @@ impl Supervisor {
             Err(why) => entry.state = RepoState::CloneFailed(why),
             Ok(clone) => {
                 drop(all);
-                if let Err(why) = self.start_loop(repo, &clone) {
+                if let Err(why) = self.start_loop(repo, generation, &clone) {
                     self.set_state(repo, generation, RepoState::Stopped(why));
                 }
             }
@@ -304,7 +304,18 @@ impl Supervisor {
 
     /// Starts `tabsh factory --supervised` in `clone`: its cwd, its own process
     /// group, the daemon's environment, and a stdin only this holds (F2.1, F2.5).
-    fn start_loop(&self, repo: &str, clone: &Path) -> Result<(), String> {
+    fn start_loop(
+        self: &Arc<Self>,
+        repo: &str,
+        generation: u64,
+        clone: &Path,
+    ) -> Result<(), String> {
+        // Under the lock from check to record: a repo removed or added again
+        // since its clone began gets no loop (and no entry back).
+        let mut all = self.repos.lock().unwrap();
+        let Some(entry) = all.get_mut(repo).filter(|e| e.generation == generation) else {
+            return Ok(());
+        };
         let mut cmd = Command::new(&self.program);
         cmd.args(["factory", "--supervised"])
             .current_dir(clone)
@@ -318,22 +329,29 @@ impl Supervisor {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("can't start tabsh factory: {e}"))?;
-        let stdin = child.stdin.take();
+        entry.state = RepoState::Running;
+        entry.stdin = child.stdin.take();
         let group = child.id() as i32;
-        // Reaped when it exits; it keeps its last state until slice 2's restart.
+        entry.group = Some(group);
+        // Reaped when it exits, and its group forgotten, since its id may be
+        // reused; it keeps its last state until slice 2's restart.
+        // Weak: the supervisor, and so the loop's stdin, must not outlive the daemon's hold on it.
+        let me = Arc::downgrade(self);
+        let repo = repo.to_owned();
         std::thread::spawn(move || {
             let _ = child.wait();
+            let Some(me) = me.upgrade() else { return };
+            if let Some(e) = me
+                .repos
+                .lock()
+                .unwrap()
+                .get_mut(&repo)
+                .filter(|e| e.generation == generation && e.group == Some(group))
+            {
+                e.group = None;
+                e.stdin = None;
+            }
         });
-        let mut all = self.repos.lock().unwrap();
-        let entry = all.entry(repo.to_owned()).or_insert_with(|| Entry {
-            state: RepoState::Running,
-            generation: 0,
-            stdin: None,
-            group: None,
-        });
-        entry.state = RepoState::Running;
-        entry.stdin = stdin;
-        entry.group = Some(group);
         Ok(())
     }
 }
@@ -634,6 +652,54 @@ mod tests {
         assert!(!repos.join(".cloning/acme/app").exists());
     }
 
+    // F1.5: a loop for a repo removed or added again since its clone began never starts.
+    #[test]
+    fn f1_5_a_loop_of_an_older_generation_never_starts() {
+        let dir = scratch();
+        let (sup, seen) = supervisor(&dir);
+        let clone = dir.join("clone");
+        std::fs::create_dir_all(&clone).unwrap();
+        sup.repos.lock().unwrap().insert(
+            "acme/app".into(),
+            Entry {
+                state: RepoState::Cloning,
+                generation: 7,
+                stdin: None,
+                group: None,
+            },
+        );
+        sup.start_loop("acme/app", 6, &clone).unwrap();
+        sup.start_loop("acme/gone", 6, &clone).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!seen.exists(), "a loop started");
+        assert_eq!(sup.state("acme/app"), Some(RepoState::Cloning));
+        assert_eq!(sup.state("acme/gone"), None, "a removed repo came back");
+    }
+
+    // F2.5: once the loop exits, its process group is forgotten: its id may be reused.
+    #[test]
+    fn f2_5_a_loop_that_exits_lets_go_of_its_group() {
+        let dir = scratch();
+        let (sup, seen) = supervisor(&dir);
+        let clone = dir.join("clone");
+        std::fs::create_dir_all(&clone).unwrap();
+        sup.set("acme/app", RepoState::Cloning);
+        sup.start_loop("acme/app", 0, &clone).unwrap();
+        wait_for(&seen);
+        let group = || sup.repos.lock().unwrap()["acme/app"].group;
+        assert!(group().is_some());
+        // The loop's stdin ends, so it exits.
+        sup.repos.lock().unwrap().get_mut("acme/app").unwrap().stdin = None;
+        let start = Instant::now();
+        while group().is_some() {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "the exited loop's group is still held"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     // F2.1: the loop is `<program> factory --supervised`, in the clone, in its own process group,
     // with the daemon's address and database; F2.5: dropping the daemon's end of stdin ends it.
     #[test]
@@ -642,7 +708,8 @@ mod tests {
         let (sup, seen) = supervisor(&dir);
         let clone = dir.join("clone");
         std::fs::create_dir_all(&clone).unwrap();
-        sup.start_loop("acme/app", &clone).unwrap();
+        sup.set("acme/app", RepoState::Cloning);
+        sup.start_loop("acme/app", 0, &clone).unwrap();
         let seen = wait_for(&seen);
         let lines: Vec<&str> = seen.lines().map(str::trim).collect();
         assert_eq!(
