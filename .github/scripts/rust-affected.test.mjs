@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { filterFor, selectRust } from './rust-affected.mjs';
 
@@ -45,13 +46,19 @@ test('files the tests embed select the module that reads them', () => {
   }
 });
 
-test('those embedded files are the ones the source reads', () => {
-  const main = readFileSync(new URL('src/main.rs', root), 'utf8');
-  assert.match(main, /mod architecture_doc_tests \{[^]*include_str!\("\.\.\/docs\/architecture\.md"\)/);
-  const pages = readFileSync(new URL('src/web/pages.rs', root), 'utf8');
-  for (const p of ['web/public/_headers', 'web/src/components/AppPage.astro', 'web/src/pages/demo/index.astro']) {
-    assert.ok(pages.includes(`include_str!("../../${p}")`), p);
+test('every file a test embeds from outside its module selects some tests', () => {
+  // A new include_str! of a file outside src/<module>/ needs an entry in `inputs`.
+  const rustFiles = readdirSync(new URL('src/', root), { recursive: true }).filter((f) => f.endsWith('.rs'));
+  let embedded = 0;
+  for (const file of rustFiles) {
+    const source = readFileSync(new URL(`src/${file}`, root), 'utf8');
+    for (const [, target] of source.matchAll(/include_str!\("([^"]+)"\)/g)) {
+      const repoPath = path.posix.normalize(path.posix.join('src', path.posix.dirname(file), target));
+      assert.notDeepEqual(selectRust([repoPath]), none, `${file} embeds ${repoPath}`);
+      embedded++;
+    }
   }
+  assert.ok(embedded >= 5);
 });
 
 test('every module main.rs declares maps to itself', () => {
@@ -60,8 +67,8 @@ test('every module main.rs declares maps to itself', () => {
   assert.ok(modules.length > 10);
   for (const m of modules) {
     const file = existsSync(new URL(`src/${m}.rs`, root)) ? `src/${m}.rs` : `src/${m}/mod.rs`;
-    const result = selectRust([file]);
-    if (result.mode !== 'full') assert.deepEqual(result, { mode: 'selected', modules: [m] }, file);
+    const expected = ['error', 'state', 'test_support'].includes(m) ? full : { mode: 'selected', modules: [m] };
+    assert.deepEqual(selectRust([file]), expected, file);
   }
 });
 

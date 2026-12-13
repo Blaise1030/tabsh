@@ -34,6 +34,8 @@ const inputs = [
 ];
 
 // The built app build.rs embeds; generated, so not a change of the branch's.
+// The web:: bundle tests read it: after a web/src change, rebuild the app and
+// run `cargo nextest run -E 'test(/^web::/)'`.
 const generatedApp = (p) => p === 'src/app.html' || p === 'src/factory.html' || p.startsWith('src/app-assets/');
 
 // Maps changed paths to `{ mode: 'full' | 'selected' | 'none', modules }`.
@@ -97,7 +99,8 @@ function run() {
   if (spawnSync('cargo', ['nextest', '--version'], { cwd: root, stdio: 'ignore' }).status !== 0) {
     console.error('cargo-nextest is not installed: `cargo install cargo-nextest --locked`.');
     const libtest = selection.mode === 'full' ? '' : ` -- ${selection.modules.map((m) => `${m}::`).join(' ')}`;
-    console.error(`Or run the same tests with cargo test: cargo test --locked${libtest}`);
+    // libtest filters match substrings, so this can also run e.g. cli::factory:: for factory::.
+    console.error(`Or run them (and a few more) with cargo test: cargo test --locked${libtest}`);
     process.exit(2);
   }
   const command = ['nextest', 'run', '--locked', ...filter, ...nextestArgs];
