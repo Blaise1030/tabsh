@@ -55,6 +55,7 @@ import {
   readReport,
   receivedAt,
   removeRepo,
+  removing,
   repoFilter,
   requestDone,
   retrying,
@@ -433,7 +434,9 @@ function Factories(): JSX.Element {
                         size="xs"
                         variant="ghost"
                         class="factory-row-remove cursor-pointer"
+                        disabled={removing()[row().repo] === true}
                         onClick={() => {
+                          if (removing()[row().repo]) return;
                           if (!confirm(removeQuestion(row().repo, row().path ?? ''))) return;
                           void removeRepo(row().repo);
                         }}

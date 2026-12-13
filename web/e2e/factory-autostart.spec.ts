@@ -390,6 +390,16 @@ test('Remove stops a repo and keeps its clone, cards and issues; adding it again
     await expect(stateOf('acme/lib')).toHaveText(/^clone failed/, { timeout: 20_000 });
     await expect(button('acme/lib', 'Retry')).toBeVisible();
     await expect(button('acme/lib', 'Remove')).toBeVisible();
+
+    // F3.1: Remove sends once, however fast it is clicked again while it stops the repo.
+    const deletes: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'DELETE' && r.url().includes('/api/factory/repos')) deletes.push(r.url());
+    });
+    page.on('dialog', (d) => void d.accept());
+    await button('acme/lib', 'Remove').dblclick();
+    await expect(row('acme/lib')).toHaveCount(0);
+    expect(deletes).toHaveLength(1);
   } finally {
     await daemon.cleanup();
     rmSync(w.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });

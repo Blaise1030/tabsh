@@ -170,7 +170,10 @@ export async function retryRepo(repo: string): Promise<void> {
 }
 
 /** Removes `repo` (F3.1): the daemon stops its loop or clone and forgets it; the clone stays. */
+export const [removing, setRemoving] = syncSignal<Record<string, boolean>>({});
 export async function removeRepo(repo: string): Promise<void> {
+  if (removing()[repo]) return;
+  setRemoving({ ...removing(), [repo]: true });
   const res = await daemonFetch(`/api/factory/repos?repo=${encodeURIComponent(repo)}`, { method: 'DELETE' }).catch(
     () => null,
   );
@@ -179,6 +182,7 @@ export async function removeRepo(repo: string): Promise<void> {
     : res.ok
       ? ''
       : (await res.text().catch(() => '')).trim() || `failed (${res.status})`;
+  setRemoving({ ...removing(), [repo]: false });
   setRetryNotes({ ...retryNotes(), [repo]: refused });
   void refreshFactory();
 }
