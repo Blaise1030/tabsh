@@ -491,10 +491,14 @@ export const pickRows = (list: GithubRepo[], added: string[], filter: string): P
 };
 /** What the dialog says under a list cut at 1000 (F1.1). */
 export const listNote = (cut: boolean): string | null => (cut ? 'Showing the first 1000 repos.' : null);
-/** What the dialog says when `gh` could not list the repos (F1.2): its words, and how to sign in. */
-export const listFailure = (text: string): { message: string; hint: string } => ({
+/**
+ * What the dialog says when the repos could not be listed (F1.2): the words it got, and, when `gh`
+ * itself failed (the route's 502: signed out, or no `gh`), how to sign in. `status` is null when
+ * the daemon gave no answer.
+ */
+export const listFailure = (text: string, status: number | null): { message: string; hint: string | null } => ({
   message: text.trim() || 'gh could not list your repos.',
-  hint: 'Run gh auth login in a terminal, then open Add repo again.',
+  hint: status === 502 ? 'Run gh auth login in a terminal, then open Add repo again.' : null,
 });
 /** What the dialog says of a picked repo's labels: all there (F1.3), or that tabsh creates the rest (F1.4). */
 export const labelsText = (repo: string, missing: string[]): string =>

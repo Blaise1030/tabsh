@@ -301,7 +301,8 @@ test('signed out, the dialog says to sign in; missing labels are named and creat
     // F1.5, F1.6: confirmed, the three labels are created with `tabsh factory labels`' colours and descriptions.
     await pickWeb();
     await dialog.getByRole('button', { name: 'Create labels and add' }).click();
-    await expect(dialog).toBeHidden();
+    // The dialog closes once the daemon answers, after four `gh` calls.
+    await expect(dialog).toBeHidden({ timeout: 20_000 });
     await expect(row('acme/web').locator('.factory-row-state')).toHaveText('running', { timeout: 20_000 });
     const web = labelsOf(w, 'acme/web');
     expect(web.names).toEqual(expect.arrayContaining(LABELS));
@@ -335,6 +336,16 @@ test('signed out, the dialog says to sign in; missing labels are named and creat
     await expect(row('acme/lib')).toHaveCount(0);
     expect(await addedNames()).toEqual(['acme/web']);
     expect(labelsOf(w, 'acme/lib').names).toEqual(['bug', ...LABELS.slice(0, -3), lacking[0]]);
+    // The dialog reads the labels again: only the two still missing are named.
+    await expect(dialog.getByRole('list', { name: 'Missing labels' }).getByRole('listitem')).toHaveText(lacking.slice(1));
+
+    // F1.4: while the add runs (its gh calls write to GitHub), Cancel can't close the dialog as if nothing were written.
+    w.admin('acme/lib', 'slow-label-create', '5');
+    await dialog.getByRole('button', { name: 'Create labels and add' }).click();
+    await expect(dialog.getByRole('button', { name: 'Adding…' })).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
   } finally {
     await daemon.cleanup();
     rmSync(w.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });

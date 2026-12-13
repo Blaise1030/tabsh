@@ -39,6 +39,7 @@ A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   set-labels NAME...           (the repo's labels)
   fail-clone N                 (the repo's next N clones fail)
   fail-label-create K          (the repo's K-th next `label create` fails; the ones before it run)
+  slow-label-create SECS       (the repo's `label create` calls wait SECS first)
   sign-out | sign-in           (signed out, every call fails as a signed-out `gh` does)
   slow-clone SECS              (the repo's clones wait SECS first)
 """
@@ -207,6 +208,8 @@ def admin(st, args):
         w["fail_clone"] = int(rest[0])
     elif op == "fail-label-create":
         w["fail_label_create"] = int(rest[0])
+    elif op == "slow-label-create":
+        w["label_create_delay"] = float(rest[0])
     elif op == "sign-out":
         st["signed_out"] = True
     elif op == "sign-in":
@@ -253,6 +256,10 @@ def main():
             save(f, st)
             if not isinstance(code, tuple):
                 return code
+    if isinstance(code, tuple) and code[0] == "sleep":
+        # A slow call waits outside the lock, so it holds up no other call.
+        time.sleep(code[1])
+        return code[2]
     if isinstance(code, tuple):
         # A clone runs outside the lock, so a slow one holds up no other call.
         _, delay, src, dest = code
@@ -295,7 +302,7 @@ def run(st, args):
                 "description": (flag_values(args, "--description") or [""])[0]}
         w.setdefault("label_meta", {})[args[2]] = meta
         print(args[2])
-        return 0
+        return ("sleep", w["label_create_delay"], 0) if w.get("label_create_delay") else 0
     if cmd == ["label", "delete"]:
         w["labels"] = [l for l in w["labels"] if l != args[2]]
         return 0

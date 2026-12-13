@@ -128,19 +128,21 @@ export async function sendRequest(repo: string, title: string, body: string): Pr
 export const [addOpen, setAddOpen] = syncSignal(false);
 
 /** A POST to one of the daemon's factory routes, answering its JSON or the daemon's or `gh`'s words. */
-async function post<T>(path: string, body: object): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
+/** A refusal's words, and its HTTP status (null when the daemon gave no answer). */
+type Posted<T> = { ok: true; value: T } | { ok: false; error: string; status: number | null };
+async function post<T>(path: string, body: object): Promise<Posted<T>> {
   const res = await daemonFetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   }).catch(() => null);
-  if (!res) return { ok: false, error: 'could not reach the daemon' };
+  if (!res) return { ok: false, error: 'could not reach the daemon', status: null };
   const text = await res.text().catch(() => '');
-  if (!res.ok) return { ok: false, error: text.trim() || `failed (${res.status})` };
+  if (!res.ok) return { ok: false, error: text.trim() || `failed (${res.status})`, status: res.status };
   try {
     return { ok: true, value: (text ? JSON.parse(text) : null) as T };
   } catch {
-    return { ok: false, error: 'the daemon answered something odd' };
+    return { ok: false, error: 'the daemon answered something odd', status: res.status };
   }
 }
 

@@ -773,15 +773,23 @@ test('F1.4: missing labels are named, tabsh says it will create them, and the bu
 
 test('F1.2: a list gh could not read shows its words and says to run gh auth login', () => {
   const said = 'To get started with GitHub CLI, please run:  gh auth login\n';
-  assert.deepEqual(listFailure(said), {
+  assert.deepEqual(listFailure(said, 502), {
     message: 'To get started with GitHub CLI, please run:  gh auth login',
     hint: 'Run gh auth login in a terminal, then open Add repo again.',
   });
   // No `gh` at all, or no words from it: still a message, and the same way out.
-  assert.deepEqual(listFailure('  '), {
+  assert.deepEqual(listFailure('  ', 502), {
     message: 'gh could not list your repos.',
     hint: 'Run gh auth login in a terminal, then open Add repo again.',
   });
+});
+
+test("F1.2: a failure that is not gh's (no daemon, a refusal) shows its words and no sign-in hint", () => {
+  assert.deepEqual(listFailure('could not reach the daemon', null), {
+    message: 'could not reach the daemon',
+    hint: null,
+  });
+  assert.equal(listFailure('a browser Origin is required', 403).hint, null);
 });
 
 test("F4.1: the envelope's repos, or none from a daemon without them", () => {
