@@ -204,9 +204,14 @@ test('a failed clone can be retried, a hand-run loop shows as today, and loops e
     const state = row('acme/lib').locator('.factory-row-state');
     await expect(state).toHaveText(/^clone failed: GraphQL: Could not resolve to a Repository/, { timeout: 20_000 });
     expect(existsSync(path.join(daemon.dir, 'repos/.cloning'))).toBe(false);
-    // Retry sends the same POST again, which clones again.
-    await row('acme/lib').getByRole('button', { name: 'Retry' }).click();
+    // Retry sends the same POST again, which clones again; a double click sends it once.
+    const posts: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/factory/repos') posts.push(r.url());
+    });
+    await row('acme/lib').getByRole('button', { name: 'Retry' }).dblclick();
     await expect(state).toHaveText('running', { timeout: 20_000 });
+    expect(posts).toHaveLength(1);
 
     // F2.7, F4.2: a hand-run `tabsh factory` in a clone of acme/web shows as today: polled, no state, no buttons.
     const clone = path.join(w.root, 'hand/web');

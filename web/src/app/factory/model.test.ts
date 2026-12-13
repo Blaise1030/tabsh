@@ -21,6 +21,7 @@ import {
   gateNoun,
   labelsText,
   laneId,
+  latestOnly,
   listNote,
   newestSnapshot,
   nextPoll,
@@ -803,4 +804,16 @@ test('F4.2: one row per added repo or snapshot, by name, with its state, reason 
 
 test('F4.4: with no repo added and no snapshot, the list says to add one', () => {
   assert.equal(EMPTY_FACTORIES, 'No factory yet. Add a repo to start one.');
+});
+
+test('F1.1: only the newest open of the dialog may show its list', () => {
+  const open = latestOnly();
+  const first = open();
+  assert.equal(first(), true);
+  const second = open();
+  assert.equal(first(), false, 'an earlier open is dropped');
+  assert.equal(second(), true);
+  const other = latestOnly()();
+  assert.equal(second(), true, 'another sequence is its own');
+  assert.equal(other(), true);
 });

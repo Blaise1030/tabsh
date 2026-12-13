@@ -55,6 +55,7 @@ import {
   receivedAt,
   repoFilter,
   requestDone,
+  retrying,
   retryNotes,
   retryRepo,
   setRepoFilter,
@@ -416,6 +417,7 @@ function Factories(): JSX.Element {
                       size="xs"
                       variant="outline"
                       class="factory-row-retry cursor-pointer"
+                      disabled={retrying()[row().repo] === true}
                       onClick={() => void retryRepo(row().repo)}
                     >
                       Retry

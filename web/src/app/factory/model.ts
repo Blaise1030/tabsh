@@ -78,6 +78,7 @@ export interface AddedRepo {
   path: string;
   state: 'cloning' | 'clone_failed' | 'running' | 'stopped';
   reason?: string;
+  /** When a stopped loop starts again: slice 2 sends it; nothing reads it yet. */
   retry_at?: number;
 }
 /** The added repos an answer holds; none from a daemon from before Add repo. */
@@ -462,7 +463,19 @@ export const requestFailure = (status: number, text: string): string => text.tri
 /** What the Factories list says with no repo added and no snapshot (F4.4). */
 export const EMPTY_FACTORIES = 'No factory yet. Add a repo to start one.';
 
-/** A repo the account can push to, as `GET /api/factory/github-repos` lists it. */
+/**
+ * Only the newest of several calls holds (F1.1): each call to the returned function gives a check that
+ * stays true until the next call, so a slow answer to an earlier open of a dialog is dropped.
+ */
+export const latestOnly = (): (() => () => boolean) => {
+  let n = 0;
+  return () => {
+    const mine = ++n;
+    return () => mine === n;
+  };
+};
+
+/** A repo the account can push to, as `POST /api/factory/github-repos` lists it. */
 export interface GithubRepo {
   repo: string;
   private: boolean;

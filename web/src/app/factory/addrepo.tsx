@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../kit/di
 import { Input } from '../kit/input.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { cn } from '../kit/utils.ts';
-import { addTarget, type GithubRepo, listNote, pickRows } from './model.ts';
+import { addTarget, type GithubRepo, latestOnly, listNote, pickRows } from './model.ts';
 import { addedRepos, addOpen, addRepo, listGithubRepos, repoLabels, setAddOpen } from './state.ts';
 
 /** The account's list: not asked yet, loading, the repos, or `gh`'s words. */
@@ -26,8 +26,11 @@ const [labels, setLabels] = syncSignal<Labels | null>(null);
 const [sending, setSending] = syncSignal(false);
 const [failure, setFailure] = syncSignal<string | null>(null);
 
+/** Each open of the dialog: an earlier open's slower answer is dropped. */
+const opening = latestOnly();
 /** Opens the dialog and reads the account's repos afresh. */
 export async function openAddRepo(): Promise<void> {
+  const current = opening();
   setFilter('');
   setPicked(null);
   setLabels(null);
@@ -35,6 +38,7 @@ export async function openAddRepo(): Promise<void> {
   setListing({ kind: 'loading' });
   setAddOpen(true);
   const r = await listGithubRepos();
+  if (!current()) return;
   setListing(r.ok ? { kind: 'repos', repos: r.value.repos, cut: r.value.cut } : { kind: 'error', text: r.error });
 }
 

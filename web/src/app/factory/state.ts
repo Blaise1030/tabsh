@@ -159,7 +159,12 @@ export async function addRepo(repo: string): Promise<string | null> {
 
 /** What each row's Retry last said, by repo (F1.8). */
 export const [retryNotes, setRetryNotes] = syncSignal<Record<string, string>>({});
+/** The repos whose Retry is on its way: a second click waits for the first. */
+export const [retrying, setRetrying] = syncSignal<Record<string, boolean>>({});
 export async function retryRepo(repo: string): Promise<void> {
+  if (retrying()[repo]) return;
+  setRetrying({ ...retrying(), [repo]: true });
   const refused = await addRepo(repo);
+  setRetrying({ ...retrying(), [repo]: false });
   setRetryNotes({ ...retryNotes(), [repo]: refused ?? '' });
 }
