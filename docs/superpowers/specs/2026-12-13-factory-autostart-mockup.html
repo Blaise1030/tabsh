@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>tabsh Factory: add a repo, daemon-run loops (mockup, #475)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:oklch(.985 0 0);--panel:oklch(1 0 0);--fg:oklch(.145 0 0);--mut:oklch(.556 0 0);--line:oklch(.9 0 0);--soft:oklch(.965 0 0);
+--amber:#d97706;--green:#16a34a;--blue:#2563eb;--red:#dc2626;--ink:oklch(.205 0 0);--inkfg:oklch(.985 0 0);--shade:oklch(0 0 0/38%)}
+:root.dark{--bg:oklch(.12 0 0);--panel:oklch(.17 0 0);--fg:oklch(.97 0 0);--mut:oklch(.7 0 0);--line:oklch(1 0 0/11%);--soft:oklch(.21 0 0);
+--amber:#fbbf24;--green:#4ade80;--blue:#60a5fa;--red:#f87171;--ink:oklch(.93 0 0);--inkfg:oklch(.2 0 0);--shade:oklch(0 0 0/60%)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.4 Geist,ui-sans-serif,system-ui,sans-serif}
+button{font:inherit;color:inherit;border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:3px 10px;cursor:pointer}
+button.primary{background:var(--ink);color:var(--inkfg);border-color:var(--ink)}
+button.danger{background:var(--red);color:#fff;border-color:var(--red)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.top{display:flex;gap:10px;align-items:center;padding:10px 16px;flex-wrap:wrap}
+.top h1{font-size:14px;margin:0 8px 0 0}
+.tabs{display:flex;gap:4px;flex-wrap:wrap}.tabs button.on{background:var(--ink);color:var(--inkfg);border-color:var(--ink)}
+.cap{padding:0 16px 10px;color:var(--mut);font-size:12px;max-width:980px}
+.cap b{color:var(--fg)}
+.app{position:relative;display:grid;grid-template-columns:260px 1fr;grid-template-rows:44px 1fr;height:600px;border:1px solid var(--line);margin:0 16px 16px;border-radius:12px;overflow:hidden;background:var(--panel)}
+.bar{grid-column:1/3;display:flex;align-items:center;gap:14px;padding:0 14px;border-bottom:1px solid var(--line)}
+.bar b{font-size:14px}.sp{flex:1}.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.side{border-right:1px solid var(--line);padding:10px;overflow:auto;background:var(--bg);display:flex;flex-direction:column;gap:12px}
+.side h2{margin:0;padding:2px 6px;font-size:11.5px;font-weight:500;color:var(--mut)}
+.side .btns{display:flex;flex-direction:column;gap:6px}
+.side .btns button{text-align:left;padding:6px 10px}
+.hint{font-size:11.5px;color:var(--mut);padding:0 6px}
+.row{border-radius:8px;padding:6px 8px;display:flex;flex-direction:column;gap:2px}
+.row:hover{background:var(--soft)}
+.row .l1{display:flex;align-items:center;gap:6px}.row .repo{font-weight:500;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row small{color:var(--mut);font-size:11.5px;display:block}
+.row small.bad{color:var(--red)}
+.row .acts{display:flex;gap:6px;margin-top:3px}.row .acts button{font-size:11.5px;padding:1px 8px}
+.st{font-size:11px;border:1px solid var(--line);border-radius:99px;padding:0 7px;white-space:nowrap}
+.st.run{color:var(--green);border-color:color-mix(in srgb,var(--green) 45%,transparent)}
+.st.clone{color:var(--blue);border-color:color-mix(in srgb,var(--blue) 45%,transparent)}
+.st.stop{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 50%,transparent)}
+.st.fail{color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,transparent)}
+.st.hand{color:var(--mut)}
+.spin{display:inline-block;width:9px;height:9px;border:1.5px solid currentColor;border-right-color:transparent;border-radius:50%;animation:s 1s linear infinite;vertical-align:-1px}
+@keyframes s{to{transform:rotate(360deg)}}
+.canvas{overflow:auto;padding:22px;background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:18px 18px}
+.empty{max-width:420px;margin:70px auto;text-align:center;color:var(--mut)}
+.empty b{display:block;color:var(--fg);font-size:15px;margin-bottom:6px}
+.lane{display:flex;align-items:center;gap:8px;margin-bottom:16px}
+.node{padding:6px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--panel);font-size:12px}
+.node.done{background:var(--soft)}.node.run{border-color:var(--blue)}.edge{width:22px;height:1px;background:var(--mut)}
+.gh{font-weight:600;margin:4px 0 10px;display:flex;align-items:center;gap:8px}.gh:after{content:"";flex:1;height:1px;background:var(--line)}
+.shade{position:absolute;inset:0;background:var(--shade);display:flex;align-items:center;justify-content:center}
+.dlg{width:460px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 20px 50px oklch(0 0 0/30%);padding:16px;display:flex;flex-direction:column;gap:10px}
+.dlg h3{margin:0;font-size:15px}.dlg p{margin:0;color:var(--mut)}
+.dlg input{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 9px;width:100%}
+.list{border:1px solid var(--line);border-radius:8px;max-height:230px;overflow:auto}
+.opt{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.opt:last-child{border-bottom:0}.opt:hover{background:var(--soft)}
+.opt.sel{background:color-mix(in srgb,var(--blue) 12%,var(--panel))}
+.opt.off{color:var(--mut);cursor:default}.opt .tag{font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:99px;padding:0 7px}
+.foot{display:flex;justify-content:flex-end;gap:8px;align-items:center}.foot .sp{flex:1}
+.box{border:1px solid color-mix(in srgb,var(--amber) 55%,transparent);background:color-mix(in srgb,var(--amber) 9%,var(--panel));border-radius:8px;padding:9px 11px}
+.box ul{margin:6px 0 0;padding-left:18px;font-family:ui-monospace,Menlo,monospace;font-size:11.5px}
+.ok{border:1px solid color-mix(in srgb,var(--green) 45%,transparent);background:color-mix(in srgb,var(--green) 8%,var(--panel));border-radius:8px;padding:9px 11px}
+.err{border:1px solid color-mix(in srgb,var(--red) 45%,transparent);background:color-mix(in srgb,var(--red) 8%,var(--panel));border-radius:8px;padding:9px 11px}
+.err code,.box code,.ok code{font-family:ui-monospace,Menlo,monospace;font-size:11.5px}
+.where{font-size:11.5px;color:var(--mut)}
+.scene{display:none}.scene.on{display:block}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Factory: add a repo (#475) · mockup</h1>
+  <div class="tabs" id="tabs"></div>
+  <span class="sp"></span>
+  <button id="theme">Dark / light</button>
+</div>
+
+<!-- 1 -->
+<section class="scene" data-name="1 · First visit" data-cap="<b>F4.4.</b> No repo is added and no factory runs. The sidebar no longer says to run <code>tabsh factory</code>: it offers Add repo. New request stays disabled until a factory has polled once.">
+<div class="app">
+  <div class="bar"><b>Factory</b><span class="sp"></span><button>Board</button></div>
+  <aside class="side">
+    <div class="btns"><button class="primary" onclick="go(1)">＋ Add repo</button><button disabled>New request</button></div>
+    <p class="hint">New request needs a running factory.</p>
+    <div><h2>Factories</h2><p class="hint">No factory yet. Add a repo to start one.</p></div>
+  </aside>
+  <main class="canvas"><div class="empty"><b>Nothing in the factory yet</b>Add a GitHub repo and tabsh clones it, asks before it creates the factory's labels, and keeps its factory running.<br><br><button class="primary" onclick="go(1)">＋ Add repo</button></div></main>
+</div>
+</section>
+
+<!-- 2 -->
+<section class="scene" data-name="2 · Pick a repo" data-cap="<b>F1.1.</b> The list is every repo your <code>gh</code> login can push to (your own, collaborator and organization repos). Type to filter. A repo already added is marked and can't be picked. <b>F1.2:</b> signed out, the list is replaced by <code>gh</code>'s message and “run gh auth login”.">
+<div class="app">
+  <div class="bar"><b>Factory</b><span class="sp"></span><button>Board</button></div>
+  <aside class="side"><div class="btns"><button class="primary">＋ Add repo</button><button disabled>New request</button></div></aside>
+  <main class="canvas"></main>
+  <div class="shade"><div class="dlg">
+    <h3>Add a repo</h3>
+    <p>Repos your GitHub account (<span class="mono">gh</span>) can push to. tabsh clones the one you pick and runs its factory.</p>
+    <input value="acme" aria-label="Filter repos">
+    <div class="list">
+      <div class="opt sel">acme/web<span class="sp"></span><span class="tag">private</span></div>
+      <div class="opt">acme/api<span class="sp"></span><span class="tag">private</span></div>
+      <div class="opt">acme/docs<span class="sp"></span><span class="tag">public</span></div>
+      <div class="opt off">acme/app<span class="sp"></span><span class="tag">added</span></div>
+      <div class="opt">acme-labs/sandbox<span class="sp"></span><span class="tag">public</span></div>
+    </div>
+    <div class="foot"><span class="where">Clones to <span class="mono">~/.tabsh/repos/acme/web</span></span><span class="sp"></span><button>Cancel</button><button class="primary" onclick="go(2)">Next</button></div>
+  </div></div>
+</div>
+</section>
+
+<!-- 3 -->
+<section class="scene" data-name="3 · Labels: ask first" data-cap="<b>F1.3–F1.6.</b> After you pick, tabsh reads the repo's labels. Missing ones are named and created only if you press <b>Create labels and add</b>. Cancel writes nothing on disk or on GitHub. If every label already exists, the green note shows instead and the button just reads Add.">
+<div class="app">
+  <div class="bar"><b>Factory</b><span class="sp"></span><button>Board</button></div>
+  <aside class="side"><div class="btns"><button class="primary">＋ Add repo</button><button disabled>New request</button></div></aside>
+  <main class="canvas"></main>
+  <div class="shade"><div class="dlg">
+    <h3>Add acme/web</h3>
+    <div class="box"><b>acme/web is missing 7 of the factory's 10 labels.</b> tabsh will create these on GitHub:
+      <ul><li>tabsh:factory:request</li><li>tabsh:factory:spec</li><li>tabsh:factory:plan</li><li>tabsh:factory:building</li><li>tabsh:factory:verifying</li><li>tabsh:factory:awaiting-approval</li><li>tabsh:factory:approved</li></ul></div>
+    <div class="ok">Or, when all ten exist: <b>acme/web has all of the factory's labels.</b></div>
+    <p>Then tabsh clones it to <span class="mono">~/.tabsh/repos/acme/web</span> and starts its factory. It keeps running after a restart.</p>
+    <div class="foot"><button onclick="go(1)">Back</button><span class="sp"></span><button>Cancel</button><button class="primary" onclick="go(3)">Create labels and add</button></div>
+  </div></div>
+</div>
+</section>
+
+<!-- 4 -->
+<section class="scene" data-name="4 · Repos running" data-cap="<b>F4.1–F4.3, F2.4.</b> One row per repo. <b>cloning</b> while <code>gh repo clone</code> runs. <b>running</b> with when it last polled. <b>stopped</b> with the loop's last error line and when it retries (5 s doubling to 5 min). Here a hand-run <code>tabsh factory</code> holds the lock. <b>clone failed</b> with Retry. A repo run by hand and never added shows as today, with no buttons. A new request starts on the next poll: nobody runs a command.">
+<div class="app">
+  <div class="bar"><b>Factory</b><span class="sp"></span><button>Board</button></div>
+  <aside class="side">
+    <div class="btns"><button class="primary" onclick="go(1)">＋ Add repo</button><button>New request</button></div>
+    <div><h2>Factories</h2>
+      <div class="row"><div class="l1"><span class="repo">acme/web</span><span class="st clone"><span class="spin"></span> cloning</span></div><small>~/.tabsh/repos/acme/web</small><div class="acts"><button onclick="go(4)">Remove</button></div></div>
+      <div class="row"><div class="l1"><span class="repo">acme/app</span><span class="st run">● running</span></div><small>last polled 12 s ago · 1 waits on you</small><div class="acts"><button onclick="go(4)">Remove</button></div></div>
+      <div class="row"><div class="l1"><span class="repo">acme/api</span><span class="st stop">stopped</span></div><small class="bad">another tabsh factory already runs for acme/api (pid 4127)</small><small>retries in 2 min · last polled 40 s ago</small><div class="acts"><button onclick="go(4)">Remove</button></div></div>
+      <div class="row"><div class="l1"><span class="repo">acme/docs</span><span class="st fail">clone failed</span></div><small class="bad">gh: Could not resolve to a Repository</small><div class="acts"><button>Retry</button><button onclick="go(4)">Remove</button></div></div>
+      <div class="row"><div class="l1"><span class="repo">me/side-project</span><span class="st hand">run by hand</span></div><small>last polled 31 s ago</small></div>
+    </div>
+    <div><h2>Needs you first</h2><div class="row"><div class="l1"><span class="repo">◆ #482 spec gate</span></div><small>acme/app · Read and approve</small></div></div>
+  </aside>
+  <main class="canvas">
+    <div class="gh">acme/app</div>
+    <div class="lane"><span class="mono">#482</span><span class="node done">request</span><span class="edge"></span><span class="node run">◆ spec gate</span><span class="edge"></span><span class="node">plan</span><span class="edge"></span><span class="node">build</span></div>
+    <div class="lane"><span class="mono">#484</span><span class="node run">request → spec card starting</span></div>
+    <div class="gh">acme/api</div>
+    <div class="lane"><span class="mono">#77</span><span class="node done">spec</span><span class="edge"></span><span class="node done">plan</span><span class="edge"></span><span class="node run">build · 2/4 merged</span></div>
+  </main>
+</div>
+</section>
+
+<!-- 5 -->
+<section class="scene" data-name="5 · Remove" data-cap="<b>F3.</b> Remove stops the repo's loop (or its clone) and forgets it. It deletes nothing else: the clone, worktrees, cards (live ones keep running), labels and issues stay. Adding the repo again reuses the clone.">
+<div class="app">
+  <div class="bar"><b>Factory</b><span class="sp"></span><button>Board</button></div>
+  <aside class="side"><div class="btns"><button class="primary">＋ Add repo</button><button>New request</button></div>
+    <div><h2>Factories</h2><div class="row"><div class="l1"><span class="repo">acme/app</span><span class="st run">● running</span></div><small>last polled 12 s ago</small></div></div></aside>
+  <main class="canvas"></main>
+  <div class="shade"><div class="dlg">
+    <h3>Stop the factory for acme/app?</h3>
+    <p>Its clone at <span class="mono">~/.tabsh/repos/acme/app</span> stays on disk. Cards already running keep running; labels and issues on GitHub are not touched.</p>
+    <div class="foot"><span class="sp"></span><button onclick="go(3)">Cancel</button><button class="danger" onclick="go(0)">Remove</button></div>
+  </div></div>
+</div>
+</section>
+
+<p class="cap" id="cap"></p>
+<script>
+const scenes=[...document.querySelectorAll('.scene')],tabs=document.getElementById('tabs'),cap=document.getElementById('cap');
+function go(i){scenes.forEach((s,j)=>s.classList.toggle('on',i===j));[...tabs.children].forEach((b,j)=>b.classList.toggle('on',i===j));cap.innerHTML=scenes[i].dataset.cap;history.replaceState(null,'','#'+(i+1))}
+scenes.forEach((s,i)=>{const b=document.createElement('button');b.textContent=s.dataset.name;b.onclick=()=>go(i);tabs.appendChild(b)});
+document.getElementById('theme').onclick=()=>document.documentElement.classList.toggle('dark');
+if(location.search.includes('dark'))document.documentElement.classList.add('dark');
+go(Math.max(0,Math.min(scenes.length-1,(parseInt(location.hash.slice(1))||1)-1)));
+</script>
+</body>
+</html>
