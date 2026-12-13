@@ -1,16 +1,11 @@
 //! Images in New request: checked before any `gh` call (F3.1, F3.2), then
-//! stored in one commit on the repo's own `tabsh-factory-attachments` branch
-//! through GitHub's Git Data API (F2.1), and linked from the issue by that
-//! commit's SHA (F2.2). Every call is a fixed argv; each JSON body goes to
-//! `gh` on its standard input (F3.4).
+//! written with the body to a staging folder beside the database for the one
+//! `gh issue create --attach` that uploads them (F2.1).
 
-use super::gh::{Refusal, gh_write, gh_write_with_input, refuse};
+use super::gh::{Refusal, refuse};
 use axum::http::StatusCode;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
-
-/// The one branch the daemon creates or moves (F3.4).
-pub(crate) const BRANCH: &str = "tabsh-factory-attachments";
 
 /// An image as the page sends it (F3.1).
 #[derive(Deserialize)]
@@ -106,126 +101,131 @@ fn stored_name(sent: &str, ext: &str) -> String {
     format!("{stem}.{ext}")
 }
 
-/// F2.1: one commit of every image on [`BRANCH`] in `repo` (the snapshot's
-/// key), its folder named for `now` (seconds since the epoch, UTC). Answers
-/// each image's line for the issue body (F2.2), or `gh`'s own message.
-pub(crate) async fn commit(
-    repo: &str,
-    images: Vec<Checked>,
-    now: u64,
-) -> Result<Vec<String>, String> {
-    let git = |path: &str| format!("repos/{repo}/git/{path}");
-    let ref_path = git(&format!("ref/heads/{BRANCH}"));
-    // The tip, or None when the branch does not exist yet; then its tree.
-    let tip = match gh_write(vec!["api".into(), ref_path]).await {
-        Ok(out) => Some(sha_at(&out, &["object", "sha"])?),
-        Err(msg) if msg.contains("HTTP 404") => None,
-        Err(msg) => return Err(msg),
-    };
-    let base_tree = match &tip {
-        Some(tip) => {
-            let out = gh_write(vec!["api".into(), git(&format!("commits/{tip}"))]).await?;
-            Some(sha_at(&out, &["tree", "sha"])?)
-        }
-        None => None,
-    };
-    let folder = format!("requests/{}", folder_time(now));
-    let mut entries = Vec::with_capacity(images.len());
-    let mut lines = Vec::with_capacity(images.len());
-    for (k, image) in images.into_iter().enumerate() {
-        let body =
-            serde_json::json!({"content": STANDARD.encode(&image.bytes), "encoding": "base64"});
-        let blob = sha_at(&send("POST", git("blobs"), &body).await?, &["sha"])?;
-        let path = format!("{folder}/{}-{}", k + 1, image.name);
-        entries
-            .push(serde_json::json!({"path": path, "mode": "100644", "type": "blob", "sha": blob}));
-        lines.push((image.name, path));
+/// F2.1: a request's staging folder, holding its images as `<k>-<name>` and its
+/// `body.md`, for the length of one `gh issue create`. Dropping it removes the folder.
+pub(crate) struct Staged {
+    dir: std::path::PathBuf,
+    /// `./<k>-<name>`, one per image, in order: each one `--attach` argument.
+    files: Vec<String>,
+}
+
+impl Staged {
+    pub(crate) fn dir(&self) -> &std::path::Path {
+        &self.dir
     }
-    let mut tree = serde_json::json!({"tree": entries});
-    if let Some(base) = base_tree {
-        tree["base_tree"] = base.into();
+    pub(crate) fn files(&self) -> &[String] {
+        &self.files
     }
-    let tree = sha_at(&send("POST", git("trees"), &tree).await?, &["sha"])?;
-    let parents: Vec<&String> = tip.iter().collect();
-    let commit = serde_json::json!({
-        "message": "Images for a factory request [skip ci]",
-        "tree": tree,
-        "parents": parents,
-    });
-    let sha = sha_at(&send("POST", git("commits"), &commit).await?, &["sha"])?;
-    match tip {
-        // Moved, never forced: a tip that moved meanwhile is refused, not overwritten.
-        Some(_) => {
-            let body = serde_json::json!({"sha": sha, "force": false});
-            send("PATCH", git(&format!("refs/heads/{BRANCH}")), &body).await?
-        }
-        None => {
-            let body = serde_json::json!({"ref": format!("refs/heads/{BRANCH}"), "sha": sha});
-            send("POST", git("refs"), &body).await?
-        }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        remove_folder(&self.dir);
+    }
+}
+
+/// Where the staging folders go: `request-images/` beside the database, as an
+/// absolute path, as `/api/uploads` keeps its files (never the shared `/tmp`).
+pub(crate) fn staging_parent(db_path: &str) -> std::io::Result<std::path::PathBuf> {
+    // An in-memory database (tests) has no folder: never write into the cwd (#270).
+    if db_path == ":memory:" {
+        return Ok(std::env::temp_dir().join("tabsh-memory-request-images"));
+    }
+    let dir = std::path::Path::new(db_path)
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join("request-images");
+    std::path::absolute(dir)
+}
+
+/// F2.1, F3.4: a new staging folder under `parent` (made `0700` if it is not
+/// there yet), with a random name, holding the images as `<k>-<name>` and
+/// `body.md`: the description, a blank line, and `![<name>](./<k>-<name>)` per
+/// image. A symlink at `parent` or at the new folder's name is never followed:
+/// staging fails instead, and leaves it there.
+pub(crate) fn stage(
+    parent: &std::path::Path,
+    body: &str,
+    images: &[Checked],
+) -> std::io::Result<Staged> {
+    stage_named(parent, &crate::auth::random_hex(16)?, body, images)
+}
+
+fn stage_named(
+    parent: &std::path::Path,
+    name: &str,
+    body: &str,
+    images: &[Checked],
+) -> std::io::Result<Staged> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    match std::fs::DirBuilder::new().mode(0o700).create(parent) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        other => other?,
+    }
+    if !real_folder(parent) {
+        return Err(std::io::Error::other(format!(
+            "{} is not a folder",
+            parent.display()
+        )));
+    }
+    // mkdir(2) makes it new, or fails on anything already there, a symlink included.
+    let dir = parent.join(name);
+    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    // From here, dropping it removes the folder.
+    let mut staged = Staged { dir, files: vec![] };
+    let write = |file: &str, bytes: &[u8]| {
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(staged.dir.join(file))?
+            .write_all(bytes)
     };
-    Ok(lines
-        .into_iter()
-        .map(|(name, path)| {
-            format!("![{name}](https://github.com/{repo}/blob/{sha}/{path}?raw=true)")
-        })
-        .collect())
+    let mut text = format!("{body}\n");
+    for (k, image) in images.iter().enumerate() {
+        let file = format!("{}-{}", k + 1, image.name);
+        write(&file, &image.bytes)?;
+        text.push_str(&format!("\n![{}](./{file})", image.name));
+    }
+    write("body.md", text.as_bytes())?;
+    staged.files = (1..=images.len())
+        .zip(images)
+        .map(|(k, image)| format!("./{k}-{}", image.name))
+        .collect();
+    Ok(staged)
 }
 
-/// `gh api -X <method> <path> --input -`, with `body` on its standard input.
-async fn send(method: &str, path: String, body: &serde_json::Value) -> Result<String, String> {
-    let args = ["api", "-X", method, &path, "--input", "-"]
-        .map(String::from)
-        .to_vec();
-    gh_write_with_input(args, body.to_string().into_bytes()).await
+/// Whether `path` is a folder itself, not a symlink to one.
+fn real_folder(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
 }
 
-/// The SHA at `at` in `gh`'s JSON answer: hex only, as it goes into later paths and links.
-fn sha_at(out: &str, at: &[&str]) -> Result<String, String> {
-    let v: serde_json::Value = serde_json::from_str(out)
-        .map_err(|e| format!("gh answered something other than JSON: {e}"))?;
-    let sha = at
-        .iter()
-        .try_fold(&v, |v, k| v.get(k))
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit()))
-        .ok_or_else(|| format!("gh's answer has no SHA at {}", at.join(".")))?;
-    Ok(sha.to_owned())
+/// Removes `dir` and what it holds when it is a folder itself; a symlink is left
+/// alone. `remove_dir_all` follows no symlink inside it.
+fn remove_folder(dir: &std::path::Path) {
+    if real_folder(dir) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
-/// `YYYY-MM-DD-HHMMSS` in UTC for `secs` since the epoch.
-fn folder_time(secs: u64) -> String {
-    let (days, rest) = (secs / 86_400, secs % 86_400);
-    // Days to a civil date (Howard Hinnant's algorithm).
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}-{:02}{:02}{:02}",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
+/// F3.4, at start: removes the staging folders a crash left under `parent`.
+/// A symlink, at `parent` or among its children, is neither followed nor removed.
+pub(crate) fn clear_staging(parent: &std::path::Path) {
+    if !real_folder(parent) {
+        return;
+    }
+    for entry in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+        remove_folder(&entry.path());
+    }
 }
 
 #[cfg(test)]
 pub(in crate::factory) mod tests {
     use super::*;
-    use crate::factory::gh::tests::{Answer, FakeGh};
 
     pub(in crate::factory) const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
-    /// 2026-12-13 09:05:07 UTC.
-    const NOW: u64 = 1_797_152_707;
-    pub(in crate::factory) const TIP: &str = "1111111111111111111111111111111111111111";
-    const TIP_TREE: &str = "2222222222222222222222222222222222222222";
-    pub(in crate::factory) const COMMIT: &str = "cccccccccccccccccccccccccccccccccccccccc";
-
     fn image(name: &str, bytes: &[u8]) -> Image {
         Image {
             name: name.to_owned(),
@@ -238,14 +238,6 @@ pub(in crate::factory) mod tests {
             Ok(c) => c.into_iter().map(|c| c.name).collect(),
             Err((_, msg)) => panic!("refused: {msg}"),
         }
-    }
-
-    fn args(a: &[&str]) -> Vec<String> {
-        a.iter().map(|s| (*s).to_owned()).collect()
-    }
-
-    fn json(s: &str) -> serde_json::Value {
-        serde_json::from_str(s).unwrap_or_else(|e| panic!("{e}: {s}"))
     }
 
     // F3.2: the last path part, other characters as `_`, its own extension dropped, cut to
@@ -382,212 +374,160 @@ pub(in crate::factory) mod tests {
         assert_eq!(msg, "short.png is not a PNG, JPEG, GIF or WebP image");
     }
 
-    /// The answers of a full run, on a branch that does not exist yet.
-    pub(in crate::factory) fn new_branch(blobs: usize) -> Vec<Answer> {
-        let mut a = vec![Answer::api_fail("Not Found", 404)];
-        for i in 0..blobs {
-            a.push(Answer::ok(&format!(r#"{{"sha":"b{i:039}"}}"#)));
-        }
-        a.push(Answer::ok(
-            r#"{"sha":"dddddddddddddddddddddddddddddddddddddddd"}"#,
-        ));
-        a.push(Answer::ok(&format!(r#"{{"sha":"{COMMIT}"}}"#)));
-        a.push(Answer::ok(
-            r#"{"ref":"refs/heads/tabsh-factory-attachments"}"#,
-        ));
-        a
-    }
+    const GIF: &[u8] = b"GIF89a....";
 
-    // F2.1, F3.4: the first images make the branch: a commit with no parent, then a ref create.
-    #[tokio::test]
-    async fn f2_1_on_a_new_branch_one_commit_with_no_parent_creates_it() {
-        let gh = FakeGh::scripted(&new_branch(2));
-        let checked = check(vec![image("one.png", PNG), image("../two.png", PNG)])
+    fn checked(images: &[(&str, &[u8])]) -> Vec<Checked> {
+        check(images.iter().map(|(n, b)| image(n, b)).collect())
             .ok()
-            .unwrap();
-        let lines = commit("acme/app", checked, NOW).await.unwrap();
-        let dir = "requests/2026-12-13-090507";
-        assert_eq!(
-            lines,
-            [
-                format!(
-                    "![one.png](https://github.com/acme/app/blob/{COMMIT}/{dir}/1-one.png?raw=true)"
-                ),
-                format!(
-                    "![two.png](https://github.com/acme/app/blob/{COMMIT}/{dir}/2-two.png?raw=true)"
-                ),
-            ]
+            .unwrap()
+    }
+
+    fn listing(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn mode(path: &std::path::Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    // F2.1: a new folder, mode 0700 under a 0700 `request-images/`, with a random name, holding
+    // the images as `<k>-<name>` and body.md: the description, a blank line, one line per image.
+    // Dropping it removes the folder, and only it.
+    #[test]
+    fn f2_1_stage_writes_the_images_and_the_body_in_a_new_private_folder() {
+        let parent = crate::test_support::scratch().join("request-images");
+        let images = checked(&[("shot.png", PNG), ("../anim.gif", GIF)]);
+        let staged = stage(&parent, "See below", &images).unwrap();
+        let dir = staged.dir().to_owned();
+        assert_eq!(dir.parent(), Some(parent.as_path()));
+        let name = dir.file_name().unwrap().to_str().unwrap().to_owned();
+        assert!(
+            name.len() == 32 && name.chars().all(|c| c.is_ascii_hexdigit()),
+            "{name}"
         );
-        let post = |path: &str| args(&["api", "-X", "POST", path, "--input", "-"]);
+        assert_eq!((mode(&parent), mode(&dir)), (0o700, 0o700));
+        assert_eq!(staged.files(), ["./1-shot.png", "./2-anim.gif"]);
+        assert_eq!(listing(&dir), ["1-shot.png", "2-anim.gif", "body.md"]);
+        assert_eq!(std::fs::read(dir.join("1-shot.png")).unwrap(), PNG);
+        assert_eq!(std::fs::read(dir.join("2-anim.gif")).unwrap(), GIF);
         assert_eq!(
-            gh.argv(),
-            [
-                args(&[
-                    "api",
-                    "repos/acme/app/git/ref/heads/tabsh-factory-attachments"
-                ]),
-                post("repos/acme/app/git/blobs"),
-                post("repos/acme/app/git/blobs"),
-                post("repos/acme/app/git/trees"),
-                post("repos/acme/app/git/commits"),
-                post("repos/acme/app/git/refs"),
-            ]
+            std::fs::read_to_string(dir.join("body.md")).unwrap(),
+            "See below\n\n![shot.png](./1-shot.png)\n![anim.gif](./2-anim.gif)"
         );
-        let stdin = gh.stdin();
-        assert_eq!(stdin[0], "");
-        let b64 = STANDARD.encode(PNG);
+        let other = stage(&parent, "Again", &images).unwrap();
+        assert_ne!(other.dir(), staged.dir(), "a new name each time");
+        drop(staged);
+        assert!(!dir.exists());
+        assert!(other.dir().exists(), "only its own folder");
+        drop(other);
+        assert!(parent.is_dir());
+        assert_eq!(listing(&parent), Vec::<String>::new());
+    }
+
+    // F3.4: a name holding `../`, `#` or a ref still stages only `<k>-<name>` files.
+    #[test]
+    fn f3_4_odd_names_stage_only_k_name_files() {
+        let parent = crate::test_support::scratch().join("request-images");
+        let images = checked(&[
+            ("../../.github/workflows/x#y.png", PNG),
+            ("refs/heads/main", PNG),
+            ("--repo=evil/repo", PNG),
+        ]);
+        let staged = stage(&parent, "b", &images).unwrap();
         assert_eq!(
-            json(&stdin[1]),
-            serde_json::json!({"content": b64, "encoding": "base64"})
+            listing(staged.dir()),
+            ["1-x_y.png", "2-main.png", "3-repo.png", "body.md"]
         );
-        assert_eq!(
-            json(&stdin[2]),
-            serde_json::json!({"content": b64, "encoding": "base64"})
-        );
-        assert_eq!(
-            json(&stdin[3]),
-            serde_json::json!({"tree": [
-                {"path": format!("{dir}/1-one.png"), "mode": "100644", "type": "blob", "sha": format!("b{:039}", 0)},
-                {"path": format!("{dir}/2-two.png"), "mode": "100644", "type": "blob", "sha": format!("b{:039}", 1)},
-            ]})
-        );
-        let c = json(&stdin[4]);
-        assert_eq!(c["tree"], "dddddddddddddddddddddddddddddddddddddddd");
-        assert_eq!(c["parents"], serde_json::json!([]));
-        assert!(c["message"].as_str().unwrap().ends_with("[skip ci]"), "{c}");
-        assert_eq!(
-            json(&stdin[5]),
-            serde_json::json!({"ref": "refs/heads/tabsh-factory-attachments", "sha": COMMIT})
+        assert_eq!(listing(&parent).len(), 1, "nothing beside its folder");
+    }
+
+    // F3.4: a symlink planted at the staging folder's name is neither followed nor removed:
+    // staging fails instead.
+    #[test]
+    fn f3_4_a_symlink_at_the_folder_s_name_is_not_followed_and_staging_fails() {
+        let parent = crate::test_support::scratch();
+        let outside = crate::test_support::scratch();
+        std::os::unix::fs::symlink(&outside, parent.join("fixed")).unwrap();
+        let images = checked(&[("a.png", PNG)]);
+        assert!(stage_named(&parent, "fixed", "b", &images).is_err());
+        assert_eq!(listing(&outside), Vec::<String>::new(), "not followed");
+        assert!(
+            std::fs::symlink_metadata(parent.join("fixed"))
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "not removed"
         );
     }
 
-    /// The answers of a full run on a branch whose tip is [`TIP`].
-    pub(in crate::factory) fn existing_branch(blobs: usize) -> Vec<Answer> {
-        let mut a = vec![
-            Answer::ok(&format!(
-                r#"{{"ref":"refs/heads/tabsh-factory-attachments","object":{{"sha":"{TIP}","type":"commit"}}}}"#
-            )),
-            Answer::ok(&format!(
-                r#"{{"sha":"{TIP}","tree":{{"sha":"{TIP_TREE}"}},"parents":[]}}"#
-            )),
-        ];
-        for i in 0..blobs {
-            a.push(Answer::ok(&format!(r#"{{"sha":"b{i:039}"}}"#)));
-        }
-        a.push(Answer::ok(
-            r#"{"sha":"dddddddddddddddddddddddddddddddddddddddd"}"#,
-        ));
-        a.push(Answer::ok(&format!(r#"{{"sha":"{COMMIT}"}}"#)));
-        a.push(Answer::ok(
-            r#"{"ref":"refs/heads/tabsh-factory-attachments"}"#,
-        ));
-        a
-    }
-
-    // F2.1, F3.4: on an existing branch the commit's parent is its tip, its tree is on the
-    // tip's tree, and the ref moves without force.
-    #[tokio::test]
-    async fn f2_1_on_an_existing_branch_the_tip_is_the_parent_and_the_ref_moves_without_force() {
-        let gh = FakeGh::scripted(&existing_branch(1));
-        let checked = check(vec![image("one.png", PNG)]).ok().unwrap();
-        commit("acme/app", checked, NOW).await.unwrap();
-        let post = |path: &str| args(&["api", "-X", "POST", path, "--input", "-"]);
-        assert_eq!(
-            gh.argv(),
-            [
-                args(&[
-                    "api",
-                    "repos/acme/app/git/ref/heads/tabsh-factory-attachments"
-                ]),
-                args(&["api", &format!("repos/acme/app/git/commits/{TIP}")]),
-                post("repos/acme/app/git/blobs"),
-                post("repos/acme/app/git/trees"),
-                post("repos/acme/app/git/commits"),
-                args(&[
-                    "api",
-                    "-X",
-                    "PATCH",
-                    "repos/acme/app/git/refs/heads/tabsh-factory-attachments",
-                    "--input",
-                    "-",
-                ]),
-            ]
-        );
-        let stdin = gh.stdin();
-        assert_eq!(json(&stdin[3])["base_tree"], TIP_TREE);
-        assert_eq!(json(&stdin[4])["parents"], serde_json::json!([TIP]));
-        assert_eq!(
-            json(&stdin[5]),
-            serde_json::json!({"sha": COMMIT, "force": false})
+    // F3.4: a symlink planted as `request-images/` itself is not followed: staging fails.
+    #[test]
+    fn f3_4_a_symlinked_parent_is_not_followed_and_staging_fails() {
+        let root = crate::test_support::scratch();
+        let outside = crate::test_support::scratch();
+        let parent = root.join("request-images");
+        std::os::unix::fs::symlink(&outside, &parent).unwrap();
+        assert!(stage(&parent, "b", &checked(&[("a.png", PNG)])).is_err());
+        assert_eq!(listing(&outside), Vec::<String>::new());
+        assert!(
+            std::fs::symlink_metadata(&parent)
+                .unwrap()
+                .file_type()
+                .is_symlink()
         );
     }
 
-    // F2.4: a failure at any step answers gh's own message and makes no later call;
-    // a refused ref update (the tip moved) is not retried.
-    #[tokio::test]
-    async fn f2_4_a_failure_at_any_step_stops_there_with_gh_s_message() {
-        for (script, steps) in [(new_branch(2), 6), (existing_branch(2), 7)] {
-            // The new branch's first answer is its 404, which is not a failure.
-            let first = if steps == 6 { 2 } else { 1 };
-            for n in first..=steps {
-                let mut answers = script.clone();
-                answers[n - 1] = Answer::api_fail(&format!("step {n} refused"), 422);
-                let msg = format!("gh: step {n} refused (HTTP 422)");
-                let gh = FakeGh::scripted(&answers);
-                let checked = check(vec![image("a.png", PNG), image("b.png", PNG)])
-                    .ok()
-                    .unwrap();
-                let err = commit("acme/app", checked, NOW).await.unwrap_err();
-                assert_eq!(err, msg);
-                assert_eq!(gh.argv().len(), n, "step {n} of {steps}: no later call");
-            }
-        }
+    // F3.4: at start, the folders a crash left are removed; a symlink among them is neither
+    // followed nor removed, and nothing outside `request-images/` is touched.
+    #[test]
+    fn f3_4_start_up_cleanup_removes_leftover_folders_and_nothing_outside() {
+        let root = crate::test_support::scratch();
+        let parent = root.join("request-images");
+        std::fs::create_dir_all(parent.join("aaaa/deeper")).unwrap();
+        std::fs::write(parent.join("aaaa/1-a.png"), PNG).unwrap();
+        std::fs::write(parent.join("aaaa/deeper/x"), "x").unwrap();
+        std::fs::create_dir(parent.join("bbbb")).unwrap();
+        std::fs::write(parent.join("bbbb/body.md"), "b").unwrap();
+        let outside = crate::test_support::scratch();
+        std::fs::write(outside.join("keep"), "k").unwrap();
+        std::os::unix::fs::symlink(&outside, parent.join("link")).unwrap();
+        std::fs::write(root.join("state.db"), "db").unwrap();
+        clear_staging(&parent);
+        assert_eq!(listing(&parent), ["link"]);
+        assert_eq!(listing(&outside), ["keep"]);
+        assert_eq!(listing(&root), ["request-images", "state.db"]);
+        // A symlinked `request-images/` is not followed either.
+        let other = crate::test_support::scratch();
+        std::fs::create_dir(other.join("cccc")).unwrap();
+        let linked = crate::test_support::scratch().join("request-images");
+        std::os::unix::fs::symlink(&other, &linked).unwrap();
+        clear_staging(&linked);
+        assert_eq!(listing(&other), ["cccc"]);
+        // No folder yet: nothing to do.
+        clear_staging(&root.join("missing"));
     }
 
-    // F3.4: only `refs/heads/tabsh-factory-attachments`, in the given repo, whatever the names hold.
-    #[tokio::test]
-    async fn f3_4_only_the_attachments_ref_in_the_given_repo_is_named() {
-        for script in [new_branch(2), existing_branch(2)] {
-            let gh = FakeGh::scripted(&script);
-            let checked = check(vec![
-                image("refs/heads/main", PNG),
-                image("--repo=evil/repo", PNG),
-            ])
-            .ok()
-            .unwrap();
-            commit("acme/app", checked, NOW).await.unwrap();
-            for call in gh.argv() {
-                let path = call.iter().find(|a| a.starts_with("repos/")).unwrap();
-                assert!(path.starts_with("repos/acme/app/git/"), "{call:?}");
-                assert!(
-                    !call.iter().any(|a| a.contains('{')),
-                    "a body in argv: {call:?}"
-                );
-                if path.contains("/git/ref") {
-                    assert!(
-                        path.ends_with("/git/ref/heads/tabsh-factory-attachments")
-                            || path.ends_with("/git/refs/heads/tabsh-factory-attachments")
-                            || path.ends_with("/git/refs"),
-                        "{call:?}"
-                    );
-                }
-            }
-            let bodies: Vec<serde_json::Value> = gh
-                .stdin()
-                .iter()
-                .filter(|s| !s.is_empty())
-                .map(|s| json(s))
-                .collect();
-            let last = bodies.last().unwrap();
-            match last.get("ref") {
-                Some(r) => assert_eq!(r, "refs/heads/tabsh-factory-attachments"),
-                None => assert_eq!(last["force"], false, "{last}"),
-            }
-            assert!(
-                bodies
-                    .iter()
-                    .all(|b| b.get("force") != Some(&serde_json::json!(true)))
-            );
-        }
+    // F2.1: the staging folders go beside the database, by an absolute path; an in-memory
+    // database (tests) never puts them in the working folder (#270).
+    #[test]
+    fn f2_1_the_staging_folders_go_beside_the_database() {
+        assert_eq!(
+            staging_parent("/home/me/.tabsh/state.db").unwrap(),
+            std::path::Path::new("/home/me/.tabsh/request-images")
+        );
+        let rel = staging_parent("target/dev/state.db").unwrap();
+        assert!(
+            rel.is_absolute() && rel.ends_with("target/dev/request-images"),
+            "{rel:?}"
+        );
+        let mem = staging_parent(":memory:").unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        assert!(mem.is_absolute() && !mem.starts_with(&cwd), "{mem:?}");
     }
 }

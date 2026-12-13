@@ -54,42 +54,72 @@ pub(crate) fn gh_command(args: &[String]) -> std::process::Command {
 /// as the error. Named for the writes it was made for; the page's reads
 /// (Add repo's list and labels) run through it too.
 pub(super) async fn gh_write(args: Vec<String>) -> Result<String, String> {
-    gh_write_within(args, GH_TIMEOUT).await
+    gh_write_within(args, None, GH_TIMEOUT)
+        .await
+        .map_err(|e| e.message(GH_TIMEOUT))
 }
 
-/// As [`gh_write`], with `stdin` on `gh`'s standard input: a JSON body for
-/// `gh api … --input -`, so it never goes through argv, a shell or a file (F3.4).
-pub(super) async fn gh_write_with_input(
-    args: Vec<String>,
-    stdin: Vec<u8>,
-) -> Result<String, String> {
-    gh_run(args, Some(stdin), GH_TIMEOUT).await
+/// Why a write failed: `gh`'s own message, with what it printed on stdout (a
+/// non-zero exit may still have printed an issue URL, images F2.5), or its limit.
+#[derive(Debug, PartialEq)]
+pub(crate) enum WriteError {
+    Failed { message: String, stdout: String },
+    TimedOut,
 }
 
-async fn gh_run(
+impl WriteError {
+    /// The failure in `gh`'s words, or `gh: timed out after <limit> s`.
+    pub(crate) fn message(self, limit: Duration) -> String {
+        match self {
+            WriteError::Failed { message, .. } => message,
+            WriteError::TimedOut => format!("gh: timed out after {} s", limit.as_secs().max(1)),
+        }
+    }
+}
+
+/// As [`gh_write`], stopped after `limit`, and run in `cwd` when given (images
+/// F2.1: the staging folder its relative paths name). On a non-zero exit the
+/// error keeps what `gh` printed on stdout beside its message (images F2.5).
+pub(crate) async fn gh_write_within(
     args: Vec<String>,
-    stdin: Option<Vec<u8>>,
+    cwd: Option<&std::path::Path>,
     limit: Duration,
-) -> Result<String, String> {
+) -> Result<String, WriteError> {
+    let failed = |message: String| WriteError::Failed {
+        message,
+        stdout: String::new(),
+    };
+    let cwd = cwd.map(std::path::Path::to_owned);
     let out = tokio::task::spawn_blocking(move || {
-        super::wait::run_with_input(gh_command(&args), stdin, limit)
+        let mut cmd = gh_command(&args);
+        if let Some(dir) = cwd {
+            cmd.current_dir(dir);
+        }
+        super::wait::run_with_timeout(cmd, limit)
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| format!("gh: {e}"))?;
+    .map_err(|e| failed(e.to_string()))?
+    .map_err(|e| {
+        // `run_with_timeout`'s own words for a call it stopped at the limit.
+        if e.starts_with("timed out") {
+            WriteError::TimedOut
+        } else {
+            failed(format!("gh: {e}"))
+        }
+    })?;
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+        return Ok(stdout);
     }
     let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-    Err(if msg.is_empty() {
-        "gh failed".to_owned()
-    } else {
-        msg
+    Err(WriteError::Failed {
+        message: if msg.is_empty() {
+            "gh failed".to_owned()
+        } else {
+            msg
+        },
+        stdout,
     })
-}
-
-pub(crate) async fn gh_write_within(args: Vec<String>, limit: Duration) -> Result<String, String> {
-    gh_run(args, None, limit).await
 }
 
 /// `gh`'s answer as JSON, or an error that says it was not.
@@ -152,20 +182,19 @@ pub(super) mod tests {
                 code: 1,
             }
         }
-        /// A failed `gh api` call as `gh` makes it: GitHub's JSON error on stdout,
-        /// `gh: <message> (HTTP <status>)` on stderr.
-        pub(in crate::factory) fn api_fail(message: &str, status: u16) -> Self {
+        /// Prints `out` and `err` and exits with `code`: a non-zero exit that still
+        /// printed an issue URL, say (some uploads failed, F2.5).
+        pub(in crate::factory) fn exit(out: &str, err: &str, code: i32) -> Self {
             Answer {
-                out: format!(
-                    r#"{{"message":"{message}","documentation_url":"https://docs.github.com/rest","status":"{status}"}}"#
-                ),
-                err: format!("gh: {message} (HTTP {status})"),
-                code: 1,
+                out: out.to_owned(),
+                err: err.to_owned(),
+                code,
             }
         }
     }
 
-    /// The scripted `gh`: the `n`th call gets the `n`th answer's files.
+    /// The scripted `gh`: the `n`th call gets the `n`th answer's files. It records each
+    /// call's working folder, and copies that folder as `seen.<n>` when it holds a `body.md`.
     const SCRIPTED: &str = r#"#!/bin/sh
 d="$(dirname "$0")"
 n=$(( $(cat "$d/count" 2>/dev/null || echo 0) + 1 ))
@@ -173,7 +202,8 @@ echo $n > "$d/count"
 echo "$@" >> "$d/calls"
 for a in "$@"; do printf '%s\0' "$a" >> "$d/argv"; done
 printf '\1\0' >> "$d/argv"
-cat > "$d/stdin.$n"
+pwd -P >> "$d/cwd"
+if [ -f body.md ]; then mkdir "$d/seen.$n" && cp -p ./* "$d/seen.$n/"; fi
 if [ ! -f "$d/code.$n" ]; then echo "unscripted call $n" >&2; exit 97; fi
 cat "$d/out.$n"
 cat "$d/err.$n" >&2
@@ -245,11 +275,27 @@ exit $(cat "$d/code.$n")
                 dir,
             }
         }
-        /// Each scripted call's standard input, in order.
-        pub(in crate::factory) fn stdin(&self) -> Vec<String> {
-            (1..=self.argv().len())
-                .map(|n| {
-                    std::fs::read_to_string(self.dir.join(format!("stdin.{n}"))).unwrap_or_default()
+        /// Each scripted call's working folder, symlinks resolved, in order.
+        pub(in crate::factory) fn cwds(&self) -> Vec<std::path::PathBuf> {
+            std::fs::read_to_string(self.dir.join("cwd"))
+                .unwrap_or_default()
+                .lines()
+                .map(std::path::PathBuf::from)
+                .collect()
+        }
+        /// The files the `n`th call (from 1) found in its working folder, by name, when it
+        /// held a `body.md`; empty otherwise.
+        pub(in crate::factory) fn seen(
+            &self,
+            n: usize,
+        ) -> std::collections::BTreeMap<String, Vec<u8>> {
+            std::fs::read_dir(self.dir.join(format!("seen.{n}")))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    (name, std::fs::read(e.path()).unwrap())
                 })
                 .collect()
         }
@@ -314,54 +360,57 @@ exit $(cat "$d/code.$n")
         (code, String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    // F3.4: a JSON body goes to `gh` on its standard input, never in its argv.
-    #[tokio::test]
-    async fn f3_4_a_write_s_json_body_goes_on_standard_input() {
-        let gh = FakeGh::scripted(&[Answer::ok(r#"{"sha":"b1"}"#)]);
-        let args: Vec<String> = [
-            "api",
-            "-X",
-            "POST",
-            "repos/acme/app/git/blobs",
-            "--input",
-            "-",
-        ]
-        .map(String::from)
-        .to_vec();
-        let json = r#"{"content":"eA==","encoding":"base64"}"#;
-        let out = gh_write_with_input(args.clone(), json.as_bytes().to_vec())
-            .await
-            .unwrap();
-        assert_eq!(out, r#"{"sha":"b1"}"#);
-        assert_eq!(gh.argv(), [args]);
-        assert_eq!(gh.stdin(), [json]);
-    }
-
-    // F3.4: a `gh` that never reads its standard input is still stopped at the limit.
-    #[tokio::test]
-    async fn f3_4_a_gh_that_never_reads_its_stdin_is_still_stopped_at_the_limit() {
-        let _gh = FakeGh::with(false, "", "sleep 5");
-        let started = std::time::Instant::now();
-        let err = gh_run(
-            vec!["api".into()],
-            Some(vec![b'x'; 1 << 20]),
-            Duration::from_millis(300),
-        )
-        .await
-        .unwrap_err();
-        assert!(err.contains("timed out"), "{err}");
-        assert!(started.elapsed() < Duration::from_secs(4));
-    }
-
     // F12.2 (and F8.4): a `gh` that hangs is stopped, and its write fails with a message.
     #[tokio::test]
     async fn a_hung_gh_is_stopped_after_the_limit() {
         let _gh = FakeGh::with(false, "", "sleep 5");
         let started = std::time::Instant::now();
-        let err = gh_write_within(vec!["issue".into()], Duration::from_millis(300))
+        let err = gh_write_within(vec!["issue".into()], None, Duration::from_millis(300))
             .await
             .unwrap_err();
-        assert!(err.contains("timed out"), "{err}");
+        assert_eq!(err, WriteError::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
+    // Images F2.5: a non-zero exit keeps what gh printed on stdout (an issue URL, say)
+    // beside its own message.
+    #[tokio::test]
+    async fn f2_5_a_failed_write_keeps_gh_s_stdout() {
+        let _gh = FakeGh::scripted(&[Answer::exit(
+            "https://github.com/acme/app/issues/12\n",
+            "failed to upload ./2-b.png: HTTP 502\n",
+            1,
+        )]);
+        let err = gh_write_within(vec!["issue".into()], None, GH_TIMEOUT)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err,
+            WriteError::Failed {
+                message: "failed to upload ./2-b.png: HTTP 502".into(),
+                stdout: "https://github.com/acme/app/issues/12\n".into(),
+            }
+        );
+    }
+
+    // Images F2.1: a write runs in the working folder it is given; without one, in the daemon's.
+    #[tokio::test]
+    async fn f2_1_a_write_runs_in_the_given_working_folder() {
+        let gh = FakeGh::scripted(&[Answer::ok("a"), Answer::ok("b")]);
+        let dir = crate::test_support::scratch();
+        let out = gh_write_within(vec!["issue".into()], Some(&dir), GH_TIMEOUT)
+            .await
+            .unwrap();
+        assert_eq!(out, "a");
+        gh_write_within(vec!["issue".into()], None, GH_TIMEOUT)
+            .await
+            .unwrap();
+        assert_eq!(
+            gh.cwds(),
+            [
+                dir.canonicalize().unwrap(),
+                std::env::current_dir().unwrap().canonicalize().unwrap()
+            ]
+        );
     }
 }
