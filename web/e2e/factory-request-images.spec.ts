@@ -418,17 +418,39 @@ test('New request takes pasted and dropped images, leaves out other files, and n
     await pasteKey();
     await expect(description).toHaveValue('See: pasted words');
     await expect(removes).toHaveCount(1);
+    // F1.3: pasted anywhere in the dialog, the title too, an image is attached.
+    const titleField = page.locator('#factory-request-title');
+    await page.evaluate(async (png) => {
+      const blob = new Blob([new Uint8Array(png)], { type: 'image/png' });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    }, [...PNG]);
+    await titleField.focus();
+    await page.keyboard.press('ControlOrMeta+V');
+    await expect(removes).toHaveCount(2);
+    await expect(titleField).toHaveValue('Shots');
+    await dialog.getByRole('button', { name: /^Remove / }).last().click();
+    await expect(removes).toHaveCount(1);
+    // F1.2: text copied from a spreadsheet or document also carries a picture of it: the text is typed.
+    await page.evaluate(async (png) => {
+      const blob = new Blob([new Uint8Array(png)], { type: 'image/png' });
+      const text = new Blob([' and a table'], { type: 'text/plain' });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob, 'text/plain': text })]);
+    }, [...PNG]);
+    await pasteKey();
+    await expect(description).toHaveValue('See: pasted words and a table');
+    await expect(removes).toHaveCount(1);
     // F1.3: a pasted file of another type is left out, with the hint.
     await description.focus();
     expect(await send('#factory-request-body', 'paste', [{ name: 'logo.svg', type: 'image/svg+xml' }])).toBe(true);
     await expect(hint).toHaveText('Only PNG, JPEG, GIF and WebP images can be attached.');
     await expect(removes).toHaveCount(1);
-    await expect(description).toHaveValue('See: pasted words');
+    await expect(description).toHaveValue('See: pasted words and a table');
+    // The hint stays until the next paste or drop, not cleared by a Remove.
     await dialog.getByRole('button', { name: /^Remove / }).click();
     await expect(removes).toHaveCount(0);
+    await expect(hint).toHaveText('Only PNG, JPEG, GIF and WebP images can be attached.');
 
     // 2. F1.3: a PNG, an SVG and a PDF dropped on the dialog: the PNG only, and the type hint.
-    await expect(hint).toBeHidden();
     const dropped = await send('#factory-request', 'drop', [
       { name: 'drop.png', type: 'image/png' },
       { name: 'logo.svg', type: 'image/svg+xml' },

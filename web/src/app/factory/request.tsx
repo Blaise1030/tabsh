@@ -4,7 +4,7 @@
 // first page load. The text goes to GitHub only, as a child string or a field's value.
 // Images picked with Attach images wait under the description, each with its thumbnail
 // and a Remove action; Create sends them with the text (images F1.1, F1.4, F1.6). Images
-// pasted into the description or dropped on the dialog join them; other files are left out
+// pasted or dropped anywhere on the dialog join them; other files are left out
 // with a hint, and a passed image limit disables Create (F1.2, F1.3, F1.5).
 import type { JSX } from '@solidjs/web';
 import { createMemo, For, Show } from 'solid-js';
@@ -63,7 +63,6 @@ export function RequestDialog(): JSX.Element {
     setImages([...images(), ...kept.map((file) => ({ file, url: URL.createObjectURL(file) }))]);
   };
   const removeImage = (image: PendingImage) => {
-    setLeftOut(false);
     revokeImages([image]);
     setImages(images().filter((x) => x !== image));
   };
@@ -104,11 +103,20 @@ export function RequestDialog(): JSX.Element {
         id="factory-request"
         initialFocus={() => titleEl}
         class="sm:max-w-md"
-        // Files dropped anywhere on the dialog are its own, never the terminal's behind it (ui/drop.ts).
+        // Files dropped anywhere on the dialog are its own, never the terminal's behind it (ui/drop.ts);
+        // while sending, they are taken and dropped.
         onDragOver={(e: DragEvent) => {
-          if (!e.dataTransfer?.types.includes('Files') || sending()) return;
+          if (!e.dataTransfer?.types.includes('Files')) return;
           e.preventDefault();
           e.dataTransfer.dropEffect = 'copy';
+        }}
+        onPaste={(e: ClipboardEvent) => {
+          // Pasted files are attached, never typed. Text goes in as the browser types it, even with
+          // the picture of itself Excel, Word or Docs put beside it on the clipboard.
+          const files = e.clipboardData?.files;
+          if (!files?.length || e.clipboardData?.types.includes('text/plain') || sending()) return;
+          e.preventDefault();
+          addImages(files);
         }}
         onDrop={(e: DragEvent) => {
           if (!e.dataTransfer?.types.includes('Files')) return;
@@ -166,13 +174,6 @@ export function RequestDialog(): JSX.Element {
               class="resize-y font-normal"
               value={body()}
               onInput={(e) => setBody(e.currentTarget.value)}
-              onPaste={(e: ClipboardEvent) => {
-                // Pasted files are attached, never typed; pasted text goes in as the browser types it.
-                const files = e.clipboardData?.files;
-                if (!files?.length || sending()) return;
-                e.preventDefault();
-                addImages(files);
-              }}
             />
             <div class="flex flex-wrap items-center gap-1.5">
               <Show when={images().length}>
