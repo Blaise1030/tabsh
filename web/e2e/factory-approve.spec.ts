@@ -122,7 +122,7 @@ test('Approve at the spec gate adds the one label; the loop then starts the plan
     await expect(button).toBeVisible({ timeout: 30_000 });
 
     // F8.5, F8.2, F8.3: refused before gh runs. No Origin; an issue that is not in the snapshot; a version the page did not show.
-    const version = (await feature7()).gate?.version as string;
+    const version = (await feature7()).gate?.version ?? '';
     expect(version).not.toBe('');
     const ok = { ...auth, Origin: daemon.baseUrl };
     expect((await approve(auth, { repo: 'acme/app', issue: 7, version })).status()).toBe(403);
