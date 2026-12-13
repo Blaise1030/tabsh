@@ -30,7 +30,7 @@ function installFakeAgent(): string {
 
 // A Solid dev diagnostic: `[STRICT_READ_UNTRACKED] …`, `[REACTIVE_WRITE_IN_OWNED_SCOPE] …`,
 // each code's guide under docs.solidjs.com. Only a development build prints
-// them (`npm run build:dev`); the committed production build is silent.
+// them (`npm run build:dev`); the production build (`npm run build`, what releases embed) is silent.
 export function isSolidDiagnostic(text: string): boolean {
   return /^\[[A-Z][A-Z0-9_]{3,}\]/.test(text.trimStart()) || text.includes('docs.solidjs.com/reference/solid-js/diagnostics');
 }
