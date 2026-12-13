@@ -440,7 +440,8 @@ impl ChatManager {
     }
 
     /// The card's model picked in New card, taken so it applies once.
-    fn take_picked_model(&self, session_id: &str) -> Option<String> {
+    /// Runs `f` on the board's database, when there is one.
+    fn with_board_db<T>(&self, f: impl FnOnce(&rusqlite::Connection) -> T) -> Option<T> {
         let db = self
             .inner
             .board
@@ -449,9 +450,22 @@ impl ChatManager {
             .as_ref()
             .map(|b| b.db.clone())?;
         let conn = db.lock().unwrap_or_else(|e| e.into_inner());
-        crate::sessions::store::take_agent_model(&conn, session_id)
-            .ok()
+        Some(f(&conn))
+    }
+
+    /// The model New card picked for the card, while its agent hasn't started on it.
+    fn picked_model(&self, session_id: &str) -> Option<String> {
+        self.with_board_db(|c| crate::sessions::store::agent_model(c, session_id))
+            .and_then(Result::ok)
             .flatten()
+    }
+
+    fn clear_picked_model(&self, session_id: &str) {
+        if let Some(Err(e)) =
+            self.with_board_db(|c| crate::sessions::store::clear_agent_model(c, session_id))
+        {
+            eprintln!("chat: could not clear {session_id}'s picked model: {e}");
+        }
     }
 
     pub(crate) fn is_live(&self, session_id: &str) -> bool {
@@ -645,8 +659,11 @@ impl ChatManager {
                 .await
                 .map_err(|e| ChatError::Failed(e.to_string()))?;
             // The model picked in New card, before the first prompt: only one
-            // the agent offers, and once (a restart keeps the chat's choice).
-            if let Some(model) = self.take_picked_model(session_id) {
+            // the agent offers. It applies once: it is forgotten once the agent
+            // is on it (or doesn't offer it), and a later start, like a chat
+            // that was never given one, opens on the agent's default. A
+            // failed set leaves it for the next start.
+            if let Some(model) = self.picked_model(session_id) {
                 let config_id = created
                     .config
                     .by_role(Role::Model)
@@ -657,7 +674,10 @@ impl ChatManager {
                         .set_config_option(&created.session_id, &config_id, &model)
                         .await
                     {
-                        Ok(Some(next)) => created.config = next,
+                        Ok(Some(next)) => {
+                            created.config = next;
+                            self.clear_picked_model(session_id);
+                        }
                         Ok(None) => {
                             if let Some(c) = created
                                 .config
@@ -667,11 +687,14 @@ impl ChatManager {
                             {
                                 c.current = model;
                             }
+                            self.clear_picked_model(session_id);
                         }
                         Err(e) => {
                             eprintln!("chat: could not start {session_id} on its picked model: {e}")
                         }
                     }
+                } else {
+                    self.clear_picked_model(session_id);
                 }
             }
             // OpenCode (and similar) can resume a backend session that still

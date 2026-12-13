@@ -536,6 +536,7 @@ fn create_card(st: &AppState, mut body: NewSession) -> Result<SessionInfo, ApiEr
         parent: None,
         mode,
         acp_command,
+        agent_model: model.filter(|_| mode == "ui"),
         factory_repo: body.factory_repo.as_deref(),
         factory_issue: body.factory_issue,
         factory_stage: body.factory_stage.as_deref(),
@@ -543,12 +544,6 @@ fn create_card(st: &AppState, mut body: NewSession) -> Result<SessionInfo, ApiEr
     };
     let card = store::insert_card(&st.db.lock().unwrap(), &card)
         .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    if mode == "ui"
-        && let Some(model) = model
-    {
-        store::set_agent_model(&st.db.lock().unwrap(), &card.id, model)
-            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    }
     // Worktree: insert first (real id), then create, then point cwd at it.
     // On failure the row and any partial worktree go: no half-made card.
     let card = if let Some(repo) = repo {
@@ -1637,12 +1632,32 @@ mod tests {
         );
         let (_, none) = create(&st, serde_json::json!({"cwd": "/tmp", "mode": "ui"})).await;
         assert_eq!(column(&st, &none["id"], "agent_model"), None);
+        // The same rule as the page's: these are plain too.
+        let longest = "m".repeat(128);
+        for good in ["org:model@v2", "a+b_c", &longest] {
+            let (code, _) = create(
+                &st,
+                serde_json::json!({"cwd": "/tmp", "mode": "ui", "model": good}),
+            )
+            .await;
+            assert_eq!(code, StatusCode::OK, "model {good:?}");
+        }
     }
 
     #[tokio::test]
     async fn a_model_that_is_not_a_plain_id_is_refused() {
         let st = test_state();
-        for bad in ["a b", "x;rm -rf ~", "$(id)", "", &"m".repeat(129)] {
+        let long = "m".repeat(129);
+        for bad in [
+            "a b",
+            "x;rm -rf ~",
+            "$(id)",
+            "",
+            &long,
+            "--yolo",
+            "-m",
+            ".x",
+        ] {
             let (code, _) = create(
                 &st,
                 serde_json::json!({"cwd": "/tmp", "mode": "ui", "model": bad}),
@@ -1679,8 +1694,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(current_model(&st, id).as_deref(), Some("smart"));
-        // Applied once: a later restart keeps whatever the chat picks.
+        // Applied once: a later start opens on the agent's default, like any chat.
         assert_eq!(column(&st, &body["id"], "agent_model"), None);
+        st.chats.forget(id);
+        st.chats
+            .start(id, &fake_acp(), std::path::Path::new("/tmp"), None)
+            .await
+            .unwrap();
+        assert_eq!(current_model(&st, id).as_deref(), Some("fast"));
         st.chats.forget(id);
     }
 
@@ -1698,6 +1719,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(current_model(&st, id).as_deref(), Some("fast"));
+        assert_eq!(
+            column(&st, &body["id"], "agent_model"),
+            None,
+            "nothing left to apply"
+        );
         st.chats.forget(id);
     }
 

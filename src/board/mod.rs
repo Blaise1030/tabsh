@@ -31,7 +31,7 @@ pub(crate) const DEFAULT_COMMAND: &str = "claude {prompt}";
 /// submit early) and free of control characters (which the PTY would take as
 /// keystrokes), then Enter.
 pub(crate) fn launch_line(command: &str) -> String {
-    let command = one_line(command);
+    let command = without_model(&one_line(command));
     let command = if command.is_empty() {
         DEFAULT_COMMAND.to_owned()
     } else {
@@ -46,6 +46,29 @@ pub(crate) fn launch_line(command: &str) -> String {
 }
 
 const PROMPT_ARG: &str = "\"$TABSH_PROMPT\"";
+
+/// `command` with an unfilled `{model}` dropped, and the flag before it
+/// (`--model {model}`, `-m {model}`; `--model={model}` is one word), so the
+/// agent runs its default model. New card fills `{model}` itself; the other
+/// ways in (the welcome's Set up card, the factory, `tabsh new --command`)
+/// send a provider's command as it is. `command` is already one line.
+fn without_model(command: &str) -> String {
+    if !command.contains("{model}") {
+        return command.to_owned();
+    }
+    let mut words: Vec<&str> = Vec::new();
+    for word in command.split(' ') {
+        if !word.contains("{model}") {
+            words.push(word);
+            continue;
+        }
+        let bare = ["{model}", "\"{model}\"", "'{model}'"].contains(&word);
+        if bare && words.last().is_some_and(|w| w.starts_with('-')) {
+            words.pop();
+        }
+    }
+    words.join(" ")
+}
 
 /// A first prompt as stored: no NUL bytes, trimmed, and `None` when blank.
 pub(crate) fn clean_prompt(raw: &str) -> Option<String> {
@@ -1593,6 +1616,43 @@ mod tests {
         assert_eq!(
             launch_line("a {prompt} b {prompt}"),
             "a \"$TABSH_PROMPT\" b \"$TABSH_PROMPT\"\r"
+        );
+    }
+
+    /// A command whose `{model}` nobody filled (the welcome's Set up card,
+    /// the factory, `tabsh new --command`) runs the agent's default model.
+    #[test]
+    fn an_unfilled_model_placeholder_and_its_flag_are_dropped() {
+        assert_eq!(
+            launch_line("claude --model {model} {prompt}"),
+            "claude \"$TABSH_PROMPT\"\r"
+        );
+        assert_eq!(
+            launch_line("codex -m {model} {prompt}"),
+            "codex \"$TABSH_PROMPT\"\r"
+        );
+        assert_eq!(
+            launch_line("agent --model={model} {prompt}"),
+            "agent \"$TABSH_PROMPT\"\r"
+        );
+        assert_eq!(
+            launch_line("opencode --model {model} --session ses_x --prompt {prompt}"),
+            "opencode --session ses_x --prompt \"$TABSH_PROMPT\"\r"
+        );
+        assert_eq!(
+            launch_line("claude --model \"{model}\" {prompt}"),
+            "claude \"$TABSH_PROMPT\"\r",
+            "a quoted placeholder is still the flag's value"
+        );
+        assert_eq!(
+            launch_line("mycli {model}"),
+            "mycli \"$TABSH_PROMPT\"\r",
+            "no flag before it: only the placeholder goes"
+        );
+        assert_eq!(
+            launch_line("claude --model opus {prompt}"),
+            "claude --model opus \"$TABSH_PROMPT\"\r",
+            "a filled model stays"
         );
     }
 
