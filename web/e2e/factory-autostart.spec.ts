@@ -367,3 +367,109 @@ test('a loop that exits is restarted, says why, keeps a log, and starts again wi
     rmSync(w.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
 });
+
+// The labels `repo`'s fake world holds, with the colour and description each was created with.
+const labelsOf = (w: World, repo: string) => {
+  const dump = JSON.parse(w.admin(repo, 'dump')) as { labels: string[]; label_meta?: Record<string, { color: string; description: string }> };
+  return { names: dump.labels, meta: dump.label_meta ?? {} };
+};
+// Every `gh label create` the fake ran, for any repo.
+const labelCreates = (w: World) =>
+  (JSON.parse(w.admin('acme/app', 'calls')) as string[][]).filter((a) => a[0] === 'label' && a[1] === 'create');
+
+test('signed out, the dialog says to sign in; missing labels are named and created only once confirmed', async ({ page }) => {
+  test.setTimeout(120_000);
+  const w = makeWorld();
+  const daemon = await startDaemon({ env: w.env });
+  const row = (repo: string) => page.locator(`#factory-list .factory-item[data-repo="${repo}"]`);
+  const dialog = page.locator('#factory-add-repo');
+  // The repos the daemon saved, as `GET /api/factory` lists them.
+  const addedNames = async () =>
+    (
+      (await (
+        await page.request.get(`${daemon.baseUrl}/api/factory`, { headers: { Authorization: `Bearer ${daemon.token}` } })
+      ).json()) as { repos: Array<{ repo: string }> }
+    ).repos.map((r) => r.repo);
+  try {
+    await openFactory(page, daemon);
+
+    // F1.2: `gh` is signed out: the dialog lists nothing, shows gh's message and says to run gh auth login.
+    w.admin('acme/app', 'sign-out');
+    await page.getByRole('button', { name: 'Add repo' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('To get started with GitHub CLI');
+    await expect(dialog.getByText('Run gh auth login in a terminal, then open Add repo again.')).toBeVisible();
+    await expect(dialog.getByRole('option')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    w.admin('acme/app', 'sign-in');
+
+    // F1.4: acme/web lacks three labels: the dialog names them, says tabsh will create them, and asks to.
+    const lacking = LABELS.slice(-3);
+    w.admin('acme/web', 'set-labels', 'bug', ...LABELS.slice(0, -3));
+    const pickWeb = async () => {
+      await page.getByRole('button', { name: 'Add repo' }).click();
+      await dialog.getByRole('option', { name: /^acme\/web/ }).click();
+      await expect(dialog.getByRole('list', { name: 'Missing labels' }).getByRole('listitem')).toHaveText(lacking);
+      await expect(dialog.locator('#factory-add-repo-labels')).toHaveText('tabsh will create these on acme/web.');
+    };
+    await pickWeb();
+    await expect(dialog.getByRole('button', { name: 'Create labels and add' })).toBeEnabled();
+    // Cancel writes nothing: no label created on GitHub, no row.
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    expect(labelCreates(w)).toEqual([]);
+    await expect(row('acme/web')).toHaveCount(0);
+    expect(await addedNames()).toEqual([]);
+
+    // F1.5, F1.6: confirmed, the three labels are created with `tabsh factory labels`' colours and descriptions.
+    await pickWeb();
+    await dialog.getByRole('button', { name: 'Create labels and add' }).click();
+    // The dialog closes once the daemon answers, after four `gh` calls.
+    await expect(dialog).toBeHidden({ timeout: 20_000 });
+    await expect(row('acme/web').locator('.factory-row-state')).toHaveText('running', { timeout: 20_000 });
+    const web = labelsOf(w, 'acme/web');
+    expect(web.names).toEqual(expect.arrayContaining(LABELS));
+    // What `tabsh factory labels` gives the same three, in a clone of a repo that has none of them.
+    remote(w.remotes, 'acme/ref');
+    const ref = path.join(w.root, 'hand/ref');
+    git(w.root, 'clone', '-q', path.join(w.remotes, 'acme/ref.git'), ref);
+    const env: Record<string, string | undefined> = {
+      ...process.env,
+      ...w.env,
+      TABSH_URL: daemon.baseUrl,
+      TABSH_DB: path.join(daemon.dir, 'state.db'),
+    };
+    delete env.TABSH_SESSION_ID;
+    delete env.FAKE_GH_REPO;
+    execFileSync(BIN, ['factory', 'labels'], { cwd: ref, env });
+    const cli = labelsOf(w, 'acme/ref').meta;
+    for (const name of lacking) {
+      expect(web.meta[name], name).toEqual(cli[name]);
+      expect(web.meta[name]?.color, name).toMatch(/^[0-9a-f]{6}$/);
+    }
+
+    // F1.6: the second `label create` fails on acme/lib: gh's message, no row, and the first label stays.
+    w.admin('acme/lib', 'set-labels', 'bug', ...LABELS.slice(0, -3));
+    w.admin('acme/lib', 'fail-label-create', '2');
+    await page.getByRole('button', { name: 'Add repo' }).click();
+    await dialog.getByRole('option', { name: /^acme\/lib/ }).click();
+    await dialog.getByRole('button', { name: 'Create labels and add' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('HTTP 422: Validation Failed');
+    await expect(dialog).toBeVisible();
+    await expect(row('acme/lib')).toHaveCount(0);
+    expect(await addedNames()).toEqual(['acme/web']);
+    expect(labelsOf(w, 'acme/lib').names).toEqual(['bug', ...LABELS.slice(0, -3), lacking[0]]);
+    // The dialog reads the labels again: only the two still missing are named.
+    await expect(dialog.getByRole('list', { name: 'Missing labels' }).getByRole('listitem')).toHaveText(lacking.slice(1));
+
+    // F1.4: while the add runs (its gh calls write to GitHub), Cancel can't close the dialog as if nothing were written.
+    w.admin('acme/lib', 'slow-label-create', '5');
+    await dialog.getByRole('button', { name: 'Create labels and add' }).click();
+    await expect(dialog.getByRole('button', { name: 'Adding…' })).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+  } finally {
+    await daemon.cleanup();
+    rmSync(w.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+});

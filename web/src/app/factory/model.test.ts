@@ -22,6 +22,7 @@ import {
   labelsText,
   laneId,
   latestOnly,
+  listFailure,
   listNote,
   newestSnapshot,
   nextPoll,
@@ -750,12 +751,45 @@ test('F1.1: the dialog filters by name, marks added repos, and says when the lis
   assert.equal(listNote(false), null);
 });
 
-test('F1.3: all ten labels found enables Add; a missing one names it and does not', () => {
-  assert.deepEqual(addTarget('acme/app', []), { ok: true, text: 'All labels exist on acme/app.' });
-  const lacks = addTarget('acme/app', ['tabsh:factory:ready', 'tabsh:factory:blocked']);
-  assert.equal(lacks.ok, false);
-  assert.match(lacks.text, /tabsh:factory:ready, tabsh:factory:blocked/);
+test('F1.3: all ten labels found says so and enables Add, creating none', () => {
+  assert.deepEqual(addTarget('acme/app', []), {
+    missing: [],
+    text: 'All labels exist on acme/app.',
+    button: 'Add',
+    create: false,
+  });
   assert.equal(labelsText('acme/app', []), 'All labels exist on acme/app.');
+});
+
+test('F1.4: missing labels are named, tabsh says it will create them, and the button says so', () => {
+  const lacks = addTarget('acme/app', ['tabsh:factory:ready', 'tabsh:factory:blocked']);
+  assert.deepEqual(lacks, {
+    missing: ['tabsh:factory:ready', 'tabsh:factory:blocked'],
+    text: 'tabsh will create these on acme/app.',
+    button: 'Create labels and add',
+    create: true,
+  });
+});
+
+test('F1.2: a list gh could not read shows its words and says to run gh auth login', () => {
+  const said = 'To get started with GitHub CLI, please run:  gh auth login\n';
+  assert.deepEqual(listFailure(said, 502), {
+    message: 'To get started with GitHub CLI, please run:  gh auth login',
+    hint: 'Run gh auth login in a terminal, then open Add repo again.',
+  });
+  // No `gh` at all, or no words from it: still a message, and the same way out.
+  assert.deepEqual(listFailure('  ', 502), {
+    message: 'gh could not list your repos.',
+    hint: 'Run gh auth login in a terminal, then open Add repo again.',
+  });
+});
+
+test("F1.2: a failure that is not gh's (no daemon, a refusal) shows its words and no sign-in hint", () => {
+  assert.deepEqual(listFailure('could not reach the daemon', null), {
+    message: 'could not reach the daemon',
+    hint: null,
+  });
+  assert.equal(listFailure('a browser Origin is required', 403).hint, null);
 });
 
 test("F4.1: the envelope's repos, or none from a daemon without them", () => {
