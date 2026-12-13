@@ -1,54 +1,65 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { featureRules, fullSuiteOnly, selectE2e } from './select-e2e.mjs';
+import { featureRules, selectE2e } from './select-e2e.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const specs = (...names) => names.map((name) => `e2e/${name}.spec.ts`).sort();
+const full = { mode: 'full', specs: [] };
 
-test('a feature change runs that feature’s specs, and always smoke', () => {
-  assert.deepEqual(selectE2e(['web/src/app/remote/view.ts']), {
-    mode: 'selected',
-    specs: specs('pairing', 'remote', 'smoke'),
-  });
+test('a mapped feature runs its specs, and always smoke', () => {
+  const result = selectE2e(['web/src/app/remote/view.ts']);
+  assert.equal(result.mode, 'selected');
+  for (const spec of specs('pairing', 'remote', 'smoke')) assert.ok(result.specs.includes(spec), spec);
 });
 
 test('daemon and web sides of a feature select the same specs', () => {
-  for (const [daemon, web] of [
-    ['src/chat/routes.rs', 'web/src/app/chat/client.ts'],
-    ['src/board/mod.rs', 'web/src/app/board/model.ts'],
-    ['src/factory/supervisor.rs', 'web/src/app/factory/view.tsx'],
-    ['src/sessions/pty.rs', 'web/src/app/sessions/store.ts'],
-  ]) {
-    assert.deepEqual(selectE2e([daemon]), selectE2e([web]), `${daemon} vs ${web}`);
-  }
+  assert.deepEqual(selectE2e(['src/remote/listen.rs']), selectE2e(['web/src/app/remote/view.ts']));
+  assert.deepEqual(selectE2e(['src/factory/request.rs']), selectE2e(['web/src/app/factory/view.tsx']));
 });
 
-test('chat changes run every chat spec', () => {
-  const result = selectE2e(['src/chat/acp.rs']);
-  for (const name of ['chat-ui', 'chat-resume', 'chat-long-thread', 'chat-tool-output']) {
-    assert.ok(result.specs.includes(`e2e/${name}.spec.ts`), name);
-  }
-});
-
-test('factory changes run every factory spec', () => {
+test('factory changes run every factory spec, new ones included by name', () => {
   const factory = readdirSync(path.join(root, 'web/e2e')).filter((f) => /^factory-.*\.spec\.ts$/.test(f));
   assert.ok(factory.length > 5);
   const result = selectE2e(['web/src/app/factory/view.tsx']);
   for (const file of factory) assert.ok(result.specs.includes(`e2e/${file}`), file);
 });
 
-test('git changes run the worktree and PR specs', () => {
-  const result = selectE2e(['src/git/ops.rs']);
-  assert.ok(result.specs.includes('e2e/worktree.spec.ts'));
-  assert.ok(result.specs.includes('e2e/card-prs.spec.ts'));
+test("factory's mod.rs, which card creation calls, runs the full suite", () => {
+  assert.deepEqual(selectE2e(['src/factory/mod.rs']), full);
+});
+
+test('a feature that others import runs the specs of its importers too', () => {
+  // The palette imports remote's share flow, and factory reuses upload's safe_name.
+  assert.ok(selectE2e(['src/remote/listen.rs']).specs.includes('e2e/palette.spec.ts'));
+  assert.ok(selectE2e(['src/upload.rs']).specs.includes('e2e/factory-request-images.spec.ts'));
+});
+
+test('features imported across the app run the full suite', () => {
+  for (const changed of [
+    'web/src/app/board/model.ts',
+    'src/board/mod.rs',
+    'web/src/app/chat/composer.tsx',
+    'src/chat/routes.rs',
+    'web/src/app/sessions/store.ts',
+    'src/sessions/mod.rs',
+    'src/git/ops.rs',
+    'web/src/app/explorer/view.ts',
+    'web/src/app/files/pane.ts',
+    'web/src/app/voice/mic.ts',
+    'web/src/app/sound/chime.ts',
+  ]) {
+    assert.deepEqual(selectE2e([changed]), full, changed);
+  }
 });
 
 test('selections combine without duplicates', () => {
-  const both = selectE2e(['web/src/app/remote/view.ts', 'web/src/app/sound/typing.ts']);
-  assert.deepEqual(both, { mode: 'selected', specs: specs('pairing', 'remote', 'smoke', 'typing-sound') });
+  const both = selectE2e(['web/src/app/remote/view.ts', 'web/src/app/welcome/steps.ts']);
+  assert.equal(both.mode, 'selected');
+  assert.equal(new Set(both.specs).size, both.specs.length);
+  assert.ok(both.specs.includes('e2e/remote.spec.ts') && both.specs.includes('e2e/welcome.spec.ts'));
 });
 
 test('a changed spec runs itself', () => {
@@ -73,7 +84,7 @@ test('release metadata alone runs smoke; the release workflow runs the full suit
     mode: 'selected',
     specs: specs('smoke'),
   });
-  assert.equal(selectE2e(['Cargo.toml']).mode, 'full');
+  assert.deepEqual(selectE2e(['Cargo.toml']), full);
 });
 
 test('shared code, the e2e harness, unknown paths and empty diffs run the full suite', () => {
@@ -91,16 +102,16 @@ test('shared code, the e2e harness, unknown paths and empty diffs run the full s
     ['src/brand-new.rs'],
     [],
   ]) {
-    assert.deepEqual(selectE2e(changed), { mode: 'full', specs: [] }, changed.join(', ') || '(empty)');
+    assert.deepEqual(selectE2e(changed), full, changed.join(', ') || '(empty)');
   }
 });
 
 test('a generated bundle with mapped source keeps the selection; on its own it runs the full suite', () => {
   assert.deepEqual(
-    selectE2e(['web/src/app/sound/typing.ts', 'src/app.html', 'src/factory.html', 'src/app-assets/a.js']),
-    selectE2e(['web/src/app/sound/typing.ts']),
+    selectE2e(['web/src/app/remote/view.ts', 'src/app.html', 'src/factory.html', 'src/app-assets/a.js']),
+    selectE2e(['web/src/app/remote/view.ts']),
   );
-  assert.equal(selectE2e(['src/app-assets/a.js']).mode, 'full');
+  assert.deepEqual(selectE2e(['src/app-assets/a.js']), full);
 });
 
 test('every mapped spec exists', () => {
@@ -109,20 +120,94 @@ test('every mapped spec exists', () => {
       assert.ok(existsSync(path.join(root, 'web/e2e', `${name}.spec.ts`)), `rule maps to missing ${name}.spec.ts`);
     }
   }
-  for (const name of fullSuiteOnly) {
-    assert.ok(existsSync(path.join(root, 'web/e2e', `${name}.spec.ts`)), `fullSuiteOnly lists missing ${name}`);
-  }
 });
 
-test('every spec is mapped from a feature, or listed as full-suite only', () => {
-  const mapped = new Set([...featureRules.flatMap((rule) => rule.specs), ...fullSuiteOnly, 'smoke']);
-  const unmapped = readdirSync(path.join(root, 'web/e2e'))
-    .filter((f) => f.endsWith('.spec.ts'))
-    .map((f) => f.slice(0, -'.spec.ts'.length))
-    .filter((name) => !mapped.has(name));
-  assert.deepEqual(
-    unmapped,
-    [],
-    'add each new spec to a rule in .github/scripts/select-e2e.mjs (or to fullSuiteOnly), or PRs never run it',
-  );
+// The import graph between feature folders: `web:<folder>` for web/src/app/<folder>/,
+// `rs:<module>` for src/<module>/ or src/<module>.rs. Test code is left out.
+const walk = (dir) =>
+  readdirSync(dir).flatMap((f) => {
+    const p = path.join(dir, f);
+    return statSync(p).isDirectory() ? walk(p) : [p];
+  });
+
+function importEdges() {
+  const edges = []; // { from, to, file, names }
+  const app = path.join(root, 'web/src/app');
+  for (const file of walk(app).filter((f) => /\.tsx?$/.test(f) && !/\.test\.ts$/.test(f))) {
+    const from = path.relative(app, file).split(path.sep)[0];
+    if (from.includes('.')) continue; // a file at the app root: shared
+    for (const m of readFileSync(file, 'utf8').matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) {
+      let to;
+      if (m[1].startsWith('~/app/')) to = m[1].split('/')[2];
+      else if (m[1].startsWith('.')) {
+        const rel = path.relative(app, path.resolve(path.dirname(file), m[1]));
+        if (!rel.startsWith('..')) to = rel.split(path.sep)[0];
+      }
+      if (to && to !== from && !to.includes('.')) edges.push({ from: `web:${from}`, to: `web:${to}`, file });
+    }
+  }
+  const src = path.join(root, 'src');
+  for (const file of walk(src).filter((f) => f.endsWith('.rs'))) {
+    const parts = path.relative(src, file).split(path.sep);
+    const from = parts.length > 1 ? parts[0] : parts[0].replace(/\.rs$/, '');
+    // Drop the test module (`#[cfg(test)] mod tests { … }`, at the end of a file).
+    const text = readFileSync(file, 'utf8');
+    const testModule = text.search(/#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/);
+    const code = testModule === -1 ? text : text.slice(0, testModule);
+    const byModule = new Map();
+    for (const m of code.matchAll(/crate::(\w+)(?:::(\w+))?/g)) {
+      if (m[1] === from) continue;
+      if (!byModule.has(m[1])) byModule.set(m[1], new Set());
+      if (m[2]) byModule.get(m[1]).add(m[2]);
+    }
+    for (const [to, names] of byModule) edges.push({ from: `rs:${from}`, to: `rs:${to}`, file, names });
+  }
+  return edges;
+}
+
+// A sample path for a graph node, to find the rule that maps it.
+const samplePath = (node) => {
+  const [side, name] = node.split(':');
+  if (side === 'web') return `web/src/app/${name}/x.ts`;
+  return existsSync(path.join(root, 'src', name)) ? `src/${name}/x.rs` : `src/${name}.rs`;
+};
+const ruleFor = (node) => featureRules.find((rule) => rule.paths.some((p) => p.test(samplePath(node))));
+
+// The app's composition roots and shared plumbing: they import every feature,
+// and a change to them runs the full suite anyway.
+const roots = new Set([
+  'web:ui', 'web:daemon', 'web:nav', 'web:kit', 'web:settings', 'web:links', 'web:pwa',
+  'rs:main', 'rs:state', 'rs:cli', 'rs:web', 'rs:test_support', 'rs:perf', 'rs:error', 'rs:auth', 'rs:settings',
+]);
+
+// Imports of a mapped feature by an unmapped one that touch only files sent to
+// the full suite. Each is checked: the importer may name only items defined there.
+const narrow = [{ from: 'rs:sessions', to: 'rs:factory', files: ['src/factory/mod.rs'] }];
+
+test('each rule covers every feature that imports it (the real import graph)', () => {
+  const problems = [];
+  for (const edge of importEdges()) {
+    const imported = ruleFor(edge.to);
+    if (!imported || roots.has(edge.from)) continue;
+    const importer = ruleFor(edge.from);
+    if (importer) {
+      const missing = importer.specs.filter((s) => !imported.specs.includes(s));
+      if (missing.length) problems.push(`${edge.from} imports ${edge.to} but its rule lacks ${missing.join(', ')}`);
+      continue;
+    }
+    const allowed = narrow.find((n) => n.from === edge.from && n.to === edge.to);
+    if (!allowed) {
+      problems.push(`${edge.from} (full suite) imports mapped ${edge.to} in ${path.relative(root, edge.file)}`);
+      continue;
+    }
+    const defined = allowed.files.map((f) => readFileSync(path.join(root, f), 'utf8')).join('\n');
+    for (const name of edge.names ?? []) {
+      const re = new RegExp(`\\b(fn|struct|enum|type|const|static|trait|mod)\\s+${name}\\b`);
+      if (!re.test(defined)) problems.push(`${edge.from} uses ${edge.to}::${name}, not defined in ${allowed.files}`);
+    }
+    for (const f of allowed.files) {
+      if (featureRules.some((rule) => rule.paths.some((p) => p.test(f)))) problems.push(`${f} must run the full suite`);
+    }
+  }
+  assert.deepEqual(problems, [], 'widen the rule, add a narrow exception, or drop the rule (full suite)');
 });

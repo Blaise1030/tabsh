@@ -20,14 +20,21 @@ npm run test:e2e                     # or: TABSH_BIN=/path/to/tabsh npm run test
 ## When it runs
 
 PR CI runs the specs the changed paths map to
-(`.github/scripts/select-e2e.mjs`): a feature's daemon or web source runs
-that feature's specs, a changed spec runs itself, docs run only smoke, and
-any path no rule maps (shared code, this harness, config) runs the full suite.
+(`.github/scripts/select-e2e.mjs`), except `@timing` specs, which run at
+release. Only features little else imports have a rule (factory, palette,
+panel, welcome, remote, the daemon's file routes, upload); a rule also runs
+the specs of the features that import it. A change to board, chat, sessions,
+git, explorer, files, voice, sound, shared code, this harness or config runs
+the full suite; a changed spec runs itself; docs run only smoke. A test checks
+the rules against the real import graph, so an import that crosses features
+fails it until the rules catch up.
+
 Locally, `npm run test:e2e:affected` runs the same selection for your branch
-against `origin/main`, uncommitted files included; extra arguments go to
-Playwright (`npm run test:e2e:affected -- --workers=1`). A new spec must be
-added to a rule in `select-e2e.mjs` (or to `fullSuiteOnly`); its test fails
-until it is. The
+against `origin/main`, uncommitted files included (the rebuilt embedded app
+is ignored). When the change maps to the full suite it runs only the specs
+you changed, plus smoke, and leaves the rest to CI; `-- --all` runs
+everything. Other arguments go to Playwright
+(`npm run test:e2e:affected -- --workers=1`). The
 release workflow runs the full suite before publishing, and publishing waits
 on it, so a failure stops the release. Because e2e uses the daemon's embedded
 app, run it against the committed `src/app.html` / `src/app-assets/` (or a

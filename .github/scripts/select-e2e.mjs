@@ -2,94 +2,73 @@
 // (`node select-e2e.mjs` with E2E_BASE/E2E_HEAD) and locally by
 // `npm run test:e2e:affected` (web/scripts/e2e-affected.mjs).
 //
-// Conservative: a path no rule maps (shared code, the e2e harness, config,
-// anything new) runs the full suite. `smoke` always runs. When you add a spec,
-// add it to the rule for the feature it covers, or to `fullSuiteOnly`;
-// select-e2e.test.mjs fails until you do. `kit` scans every screen for
-// controls off the kit, so UI features run it.
+// Conservative: a path no rule maps runs the full suite. Only features that
+// little else imports have a rule; board, chat, sessions, git, explorer, files,
+// voice, sound and the shared code are imported across the app, so a change
+// to them runs everything. A rule's specs include the specs of every mapped
+// feature that imports it; select-e2e.test.mjs checks that against the real
+// import graph, so a new import that crosses features fails it until the
+// rules catch up. `smoke` always runs; `kit` scans every screen for controls
+// off the kit, so UI features run it.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const smoke = 'e2e/smoke.spec.ts';
 
-const factorySpecs = [
-  'factory-approve', 'factory-autostart', 'factory-build-stage', 'factory-hardening', 'factory-multi-repo',
-  'factory-page', 'factory-plan-stage', 'factory-provider', 'factory-read', 'factory-request-images',
-  'factory-scope', 'factory-sidebar', 'factory-spec-stage', 'factory-verify', 'factory-view',
+// Every spec in web/e2e, by name: a rule also picks up new specs named after
+// its feature (`factory-*.spec.ts` for factory) without an edit here.
+const specNames = readdirSync(new URL('../../web/e2e/', import.meta.url))
+  .filter((file) => file.endsWith('.spec.ts'))
+  .map((file) => file.slice(0, -'.spec.ts'.length));
+const named = (prefix) => specNames.filter((name) => name === prefix || name.startsWith(`${prefix}-`));
+
+const explorerSpecs = named('explorer').concat('editor-comments');
+const paletteSpecs = [
+  ...named('palette'), 'board', 'dialogs', 'kit', 'navigation', 'providers', 'tab-groups', 'tooltips',
+  'typing-sound', 'welcome',
 ];
-const explorerSpecs = [
-  'editor-comments', 'explorer', 'explorer-actions', 'explorer-chrome', 'explorer-follow', 'explorer-live',
-  'explorer-search',
-];
+const factorySpecs = [...named('factory'), 'kit'];
 
 export const featureRules = [
   {
-    paths: [/^web\/src\/app\/board\//, /^src\/board\//],
-    specs: [
-      'board', 'board-motion', 'card-prs', 'dialogs', 'kit', 'navigation', 'new-card-models',
-      'new-card-projects', 'providers', 'tab-groups', 'tabs', 'worktree',
-    ],
-  },
-  {
-    paths: [/^src\/git\//],
-    specs: ['board', 'card-prs', 'new-card-projects', 'panel', 'worktree'],
-  },
-  {
-    paths: [/^web\/src\/app\/explorer\//, /^src\/files\//],
-    specs: [...explorerSpecs, 'board', 'kit', 'navigation', 'pane', 'panel', 'touch'],
-  },
-  {
-    paths: [/^web\/src\/app\/files\//, /^src\/upload\.rs$/],
-    specs: ['editor-comments', 'explorer', 'kit', 'navigation', 'pane'],
-  },
-  {
-    paths: [/^web\/src\/app\/panel\//],
-    specs: [...explorerSpecs, 'card-prs', 'kit', 'navigation', 'pane', 'panel', 'side-terminals', 'tabs', 'touch'],
+    // src/factory/mod.rs is left out: sessions calls its check_keys and Scope
+    // when it creates a card, so a change there runs the full suite.
+    paths: [/^web\/src\/app\/factory\//, /^web\/src\/pages\/app\/factory\.astro$/, /^src\/factory\/(?!mod\.rs$)/],
+    specs: factorySpecs,
   },
   {
     paths: [/^web\/src\/app\/palette\//],
+    specs: paletteSpecs,
+  },
+  {
+    // The palette imports the panel.
+    paths: [/^web\/src\/app\/panel\//],
     specs: [
-      'board', 'dialogs', 'kit', 'navigation', 'palette', 'providers', 'tab-groups', 'tooltips', 'typing-sound',
-      'welcome',
+      ...named('panel'), ...explorerSpecs, ...paletteSpecs, 'card-prs', 'pane', 'side-terminals', 'tabs', 'touch',
     ],
   },
   {
+    // The palette imports the welcome steps.
     paths: [/^web\/src\/app\/welcome\//],
-    specs: ['board', 'kit', 'palette', 'welcome'],
+    specs: [...named('welcome'), ...paletteSpecs],
   },
   {
-    paths: [/^src\/remote\//, /^web\/src\/app\/remote\//],
-    specs: ['pairing', 'remote'],
+    // The palette imports remote's share flow.
+    paths: [/^web\/src\/app\/remote\//, /^src\/remote\//],
+    specs: [...named('remote'), 'pairing', ...paletteSpecs],
   },
   {
-    paths: [/^web\/src\/app\/sound\//],
-    specs: ['typing-sound'],
+    // The daemon's file routes; no other daemon module imports them.
+    paths: [/^src\/files\//],
+    specs: [...explorerSpecs, 'board', 'kit', 'navigation', 'pane', 'panel', 'touch'],
   },
   {
-    paths: [/^web\/src\/app\/voice\//],
-    specs: ['kit', 'voice'],
+    // Factory's request images reuse upload's safe_name.
+    paths: [/^src\/upload\.rs$/],
+    specs: ['editor-comments', 'explorer', 'kit', 'navigation', 'pane', ...factorySpecs],
   },
-  {
-    paths: [/^web\/src\/app\/chat\//, /^src\/chat\//],
-    specs: ['chat-long-thread', 'chat-resume', 'chat-tool-output', 'chat-ui', 'kit', 'new-card-models'],
-  },
-  {
-    paths: [/^web\/src\/app\/factory\//, /^src\/factory\//, /^web\/src\/pages\/app\/factory\//],
-    specs: [...factorySpecs, 'kit'],
-  },
-  {
-    paths: [/^web\/src\/app\/sessions\//, /^src\/sessions\//],
-    specs: [
-      'active-terminal-coalesce', 'attach-under-load', 'flush-under-load', 'inactive-terminal-pause', 'pane',
-      'replay', 'resume', 'side-terminals', 'spawn-under-load', 'tab-groups', 'tabs', 'touch',
-    ],
-  },
-];
-
-// Specs no feature rule maps: they cover shared surfaces, whose changes run the
-// full suite anyway.
-export const fullSuiteOnly = ['icons', 'theme'];
+].map((rule) => ({ ...rule, specs: [...new Set(rule.specs)].sort() }));
 
 // The built app the daemon embeds. CI rebuilds it before e2e, so on its own it
 // says nothing about which feature changed.
