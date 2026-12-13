@@ -34,5 +34,6 @@ A slice may treat a failure listed here as unrelated when the same spec also fai
 | `cargo test` › `chat::routes::tests` (a different one each run: `a_follow_up_message…`, `approve_…`, `stop_during_start_…`) | #503 | fails on a clean `main` (93d9653f) in 3 of 3 runs at load averages 22–65: a fixed 3 s deadline passes before the fake agent answers |
 | `factory-page.spec.ts` › the Factory is a page of its own: … | #494 | fails on a clean `main` (eab62f0b) in 3 of 4 local runs under load: after the Board link, the URL is `/app/?tab=<id>`, not `/app/` |
 | `chat-long-thread.spec.ts` › a streamed reply costs as much per flush at 500 turns as at 20 @timing | #312 | fails on a clean `main` (eab62f0b) in 2 of 2 local runs: 500 turns cost about 3.2× 20 turns, over the 3× bound |
+| `cargo test` › `remote::listen::tests::start_serves_and_stop_stops` | #518 | failed on CI (macos-latest) in 1 of 3 runs of `main`'s Rust code (`c8401fb5`, on #516): "Address already in use", because `free_port()` releases the port before the test binds it |
 
 #265, #266 and #268 stopped reproducing (40–75 runs each, plus 6 full suites) once the `crowd` fixture stopped flooding macOS file events (#263); reopen the issue and add a row if one comes back.
