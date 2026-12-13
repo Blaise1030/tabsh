@@ -344,3 +344,113 @@ test('New request attaches images: picked, removed, uploaded by gh issue create 
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
 });
+
+// Slice 2 (#481): paste into the description, drop on the dialog, and the hints for left-out
+// files and passed limits. No `gh` call is made: a snapshot put by hand offers New request.
+test('New request takes pasted and dropped images, leaves out other files, and names a passed limit', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(90_000);
+  const daemon = await startDaemon({});
+  const auth = { Authorization: `Bearer ${daemon.token}` };
+  try {
+    await openApp(page, daemon);
+    const put = await page.request.put(`${daemon.baseUrl}/api/factory/snapshot`, {
+      headers: auth,
+      data: { repo: REPO, polled_at: Date.now(), interval_secs: 60, features: [] },
+    });
+    expect(put.status()).toBe(204);
+    await page.goto(`${daemon.baseUrl}/app/factory/`);
+    await expect(page.locator('#factory')).toBeVisible();
+    await page.locator('#factory-new-request').click();
+    const dialog = page.locator('#factory-request');
+    await expect(dialog).toBeVisible();
+    const description = page.locator('#factory-request-body');
+    const removes = dialog.getByRole('button', { name: /^Remove / });
+    const hint = dialog.getByRole('status');
+    const create = page.locator('#factory-request-create');
+    await page.locator('#factory-request-title').fill('Shots');
+    await description.fill('See: ');
+    await expect(create).toBeEnabled();
+
+    type Spec = { name: string; type: string; size?: number };
+    // A synthetic event carrying files: `paste` on the description or `drop` on the dialog.
+    // Answers whether the page cancelled it (took the files instead of the browser).
+    const send = (target: string, kind: 'paste' | 'drop', files: Spec[]) =>
+      page.evaluate(
+        ({ target, kind, files, png }) => {
+          const dt = new DataTransfer();
+          for (const f of files) {
+            const bytes = new Uint8Array(f.size ?? png.length);
+            bytes.set(png.slice(0, bytes.length));
+            dt.items.add(new File([bytes], f.name, { type: f.type }));
+          }
+          const el = document.querySelector(target)!;
+          if (kind === 'paste') {
+            return !el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+          }
+          el.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+          return !el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+        },
+        { target, kind, files, png: [...PNG] },
+      );
+    const labels = async () => removes.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+    const pngs = (n: number, size?: number) =>
+      Array.from({ length: n }, (_, i) => ({ name: `s${i + 1}.png`, type: 'image/png', size }));
+
+    // 1. F1.2: a pasted image is attached and the text is unchanged; pasted text is typed.
+    expect(await send('#factory-request-body', 'paste', [{ name: 'shot.png', type: 'image/png' }])).toBe(true);
+    await expect(removes).toHaveCount(1);
+    expect(await labels()).toEqual(['Remove shot.png']);
+    await expect(description).toHaveValue('See: ');
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.evaluate(() => navigator.clipboard.writeText('pasted words'));
+    await description.focus();
+    await page.keyboard.press('End');
+    await page.keyboard.press('ControlOrMeta+V');
+    await expect(description).toHaveValue('See: pasted words');
+    await expect(removes).toHaveCount(1);
+
+    // 2. F1.3: a PNG, an SVG and a PDF dropped on the dialog: the PNG only, and the type hint.
+    await expect(hint).toBeHidden();
+    const dropped = await send('#factory-request', 'drop', [
+      { name: 'drop.png', type: 'image/png' },
+      { name: 'logo.svg', type: 'image/svg+xml' },
+      { name: 'spec.pdf', type: 'application/pdf' },
+    ]);
+    // Cancelled, so taken by the dialog: the terminal behind it gets nothing (ui/drop.ts skips it).
+    expect(dropped).toBe(true);
+    expect(await labels()).toEqual(['Remove shot.png', 'Remove drop.png']);
+    await expect(hint).toHaveText('Only PNG, JPEG, GIF and WebP images can be attached.');
+    await expect(create).toBeEnabled();
+    for (const name of ['shot.png', 'drop.png']) await dialog.getByRole('button', { name: `Remove ${name}` }).click();
+    await expect(removes).toHaveCount(0);
+
+    // 3. F1.5: six images: at most 5, and Create disabled. Remove one: Create enabled.
+    await send('#factory-request', 'drop', pngs(6));
+    await expect(removes).toHaveCount(6);
+    await expect(hint).toHaveText('at most 5 images');
+    await expect(create).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Remove s6.png' }).click();
+    await expect(hint).toBeHidden();
+    await expect(create).toBeEnabled();
+    for (let i = 1; i <= 5; i++) await dialog.getByRole('button', { name: `Remove s${i}.png` }).click();
+
+    // 4. F1.5: one image over 5 MB, then three of 4 MB (12 MB in all).
+    const MB = 1024 * 1024;
+    await send('#factory-request', 'drop', [{ name: 'big.png', type: 'image/png', size: 6 * MB }]);
+    await expect(hint).toHaveText('big.png is over 5 MB');
+    await expect(create).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Remove big.png' }).click();
+    await expect(create).toBeEnabled();
+    await send('#factory-request', 'drop', pngs(3, 4 * MB));
+    await expect(hint).toHaveText('the images are over 10 MB in total');
+    await expect(create).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Remove s3.png' }).click();
+    await expect(hint).toBeHidden();
+    await expect(create).toBeEnabled();
+  } finally {
+    await daemon.cleanup();
+  }
+});

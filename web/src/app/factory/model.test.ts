@@ -19,6 +19,7 @@ import {
   factoryRows,
   type Gate,
   gateNoun,
+  imageProblem,
   labelsText,
   laneId,
   latestOnly,
@@ -39,6 +40,7 @@ import {
   reportLink,
   requestFailure,
   requestHint,
+  requestImages,
   requestNote,
   requestProblem,
   requestRepo,
@@ -939,5 +941,43 @@ test('F3.1: Remove asks first, naming the repo and the clone that stays', () => 
   assert.equal(
     removeQuestion('acme/app', '/Users/me/.tabsh/repos/acme/app'),
     'Stop the factory for acme/app? Its clone at /Users/me/.tabsh/repos/acme/app stays on disk.',
+  );
+});
+
+test('F1.3: pasted or dropped files keep PNG, JPEG, GIF and WebP, in order, and leave out the rest', () => {
+  const f = (name: string, type: string) => ({ name, type });
+  const files = [
+    f('a.png', 'image/png'),
+    f('logo.svg', 'image/svg+xml'),
+    f('b.jpg', 'image/jpeg'),
+    f('spec.pdf', 'application/pdf'),
+    f('c.gif', 'image/gif'),
+    f('phone.heic', 'image/heic'),
+    f('d.webp', 'image/webp'),
+  ];
+  const { kept, left } = requestImages(files);
+  assert.deepEqual(
+    kept.map((x) => x.name),
+    ['a.png', 'b.jpg', 'c.gif', 'd.webp'],
+  );
+  assert.deepEqual(
+    left.map((x) => x.name),
+    ['logo.svg', 'spec.pdf', 'phone.heic'],
+  );
+});
+
+test('F1.5: each image limit is named one past it, and null at it', () => {
+  const MB = 1024 * 1024;
+  const img = (name: string, size: number) => ({ name, size });
+  const small = (n: number) => Array.from({ length: n }, (_, i) => img(`s${i}.png`, 1));
+  assert.equal(imageProblem([]), null);
+  assert.equal(imageProblem(small(5)), null);
+  assert.equal(imageProblem(small(6)), 'at most 5 images');
+  assert.equal(imageProblem([img('a.png', 5 * MB)]), null);
+  assert.equal(imageProblem([img('a.png', 1), img('big shot.png', 5 * MB + 1)]), 'big shot.png is over 5 MB');
+  assert.equal(imageProblem([img('a.png', 5 * MB), img('b.png', 5 * MB)]), null);
+  assert.equal(
+    imageProblem([img('a.png', 5 * MB), img('b.png', 5 * MB), img('c.png', 1)]),
+    'the images are over 10 MB in total',
   );
 });

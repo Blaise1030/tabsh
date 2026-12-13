@@ -445,6 +445,23 @@ export const REQUEST_BODY_LIMIT = 16 * 1024;
 /** The image types New request takes: the daemon refuses any other bytes (images F3.1). */
 export const REQUEST_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 
+/** F1.3: the files New request takes, in order, and the ones it leaves out. */
+export const requestImages = <F extends { type: string }>(files: F[]): { kept: F[]; left: F[] } => ({
+  kept: files.filter((f) => REQUEST_IMAGE_TYPES.includes(f.type)),
+  left: files.filter((f) => !REQUEST_IMAGE_TYPES.includes(f.type)),
+});
+
+const MB = 1024 * 1024;
+
+/** F1.5: the limit the attached images pass, in the hint's words, or null (the daemon's limits, images F3.1). */
+export const imageProblem = (images: { name: string; size: number }[]): string | null => {
+  if (images.length > 5) return 'at most 5 images';
+  const big = images.find((x) => x.size > 5 * MB);
+  if (big) return `${big.name} is over 5 MB`;
+  if (images.reduce((sum, x) => sum + x.size, 0) > 10 * MB) return 'the images are over 10 MB in total';
+  return null;
+};
+
 /** Why Create is not offered yet, in the daemon's words (F12.1, F12.3); null when the form may be sent. */
 export const requestProblem = (title: string, body: string): string | null => {
   if (!title.trim()) return 'a title is required';
