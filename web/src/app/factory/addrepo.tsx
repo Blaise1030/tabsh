@@ -109,9 +109,7 @@ export function AddRepoDialog(): JSX.Element {
             <p class="factory-add-repo-error text-[.75rem] whitespace-pre-line text-destructive" role="alert">
               {listFailure((listing() as Extract<Listing, { kind: 'error' }>).text).message}
             </p>
-            <p class="factory-add-repo-signin text-[.75rem] text-muted-foreground">
-              {listFailure('').hint}
-            </p>
+            <p class="factory-add-repo-signin text-[.75rem] text-muted-foreground">{listFailure('').hint}</p>
           </Show>
           <Show when={listing().kind === 'repos'}>
             <div
@@ -150,9 +148,7 @@ export function AddRepoDialog(): JSX.Element {
           </Show>
           <Show when={(target()?.missing.length ?? 0) > 0}>
             <ul id="factory-add-repo-missing" aria-label="Missing labels" class="flex flex-col gap-0.5 pl-1">
-              <For each={target()?.missing ?? []}>
-                {(name) => <li class="font-mono text-[.75rem]">{name}</li>}
-              </For>
+              <For each={target()?.missing ?? []}>{(name) => <li class="font-mono text-[.75rem]">{name}</li>}</For>
             </ul>
           </Show>
           <p
