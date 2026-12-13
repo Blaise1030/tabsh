@@ -917,6 +917,7 @@ pub(crate) mod tests {
     /// A fake `gh` whose clone makes the folder it is given and a README in it.
     const CLONES: &str = "mkdir -p \"$4\" && echo hi > \"$4/README.md\"";
 
+    // Returns once the file exists, so a writer must publish it whole (write a .tmp, then mv).
     fn wait_for(path: &Path) -> String {
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(5) {
@@ -1404,7 +1405,7 @@ pub(crate) mod tests {
         let dir = scratch();
         let sup = quick(
             &dir,
-            "echo 'tabsh factory: poll failed: HTTP 502' >&2\necho $$ > \"$PWD/pid\"\nexec cat",
+            "echo 'tabsh factory: poll failed: HTTP 502' >&2\necho $$ > \"$PWD/pid.tmp\"; mv \"$PWD/pid.tmp\" \"$PWD/pid\"\nexec cat",
         );
         let clone = run_in_clone(&sup, &dir, "acme/app");
         let pid: i32 = wait_for(&clone.join("pid")).trim().parse().unwrap();
@@ -1469,7 +1470,10 @@ pub(crate) mod tests {
     #[test]
     fn f2_4_a_loop_killed_without_a_word_reads_how_it_ended() {
         let dir = scratch();
-        let sup = quick(&dir, "echo $$ > \"$PWD/pid\"\nexec cat");
+        let sup = quick(
+            &dir,
+            "echo $$ > \"$PWD/pid.tmp\"; mv \"$PWD/pid.tmp\" \"$PWD/pid\"\nexec cat",
+        );
         let clone = run_in_clone(&sup, &dir, "acme/app");
         let pid_file = clone.join("pid");
         until("its pid", Duration::from_secs(5), || pid_file.is_file());
@@ -1606,7 +1610,11 @@ pub(crate) mod tests {
     fn f2_2_start_up_starts_ready_repos_deletes_cloning_and_marks_a_missing_clone() {
         let dir = scratch();
         let seen = dir.join("seen");
-        let sup = quick(&dir, &format!("pwd -P >> '{}'\nexec cat", seen.display()));
+        // The sleep holds `seen` open and empty, as a loaded machine can: the test must not read it then.
+        let sup = quick(
+            &dir,
+            &format!("{{ sleep 0.3; pwd -P; }} >> '{}'\nexec cat", seen.display()),
+        );
         let repos = dir.join("data/repos");
         std::fs::create_dir_all(repos.join("acme/app")).unwrap();
         std::fs::create_dir_all(repos.join(".cloning/acme/old")).unwrap();
@@ -1617,7 +1625,11 @@ pub(crate) mod tests {
         symlink(&outside, repos.join("acme/linked")).unwrap();
         sup.start_all(&["acme/app".into(), "acme/gone".into(), "acme/linked".into()]);
         assert_eq!(sup.state("acme/app"), Some(RepoState::Running));
-        let seen = wait_for(&seen);
+        // `>>` creates the file before the line lands, so wait for the line, not the file.
+        until("the loop's line", Duration::from_secs(5), || {
+            std::fs::read_to_string(&seen).is_ok_and(|s| s.ends_with('\n'))
+        });
+        let seen = std::fs::read_to_string(&seen).unwrap();
         assert_eq!(
             seen.lines().collect::<Vec<_>>(),
             [std::fs::canonicalize(repos.join("acme/app"))
