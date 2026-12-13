@@ -4,7 +4,8 @@
 //
 // Conservative: a path no rule maps runs the full suite. Only features that
 // little else imports have a rule; board, chat, sessions, git, explorer, files,
-// voice, sound and the shared code are imported across the app, so a change
+// remote (its admit() gates every websocket), voice, sound and the shared code
+// are imported across the app, so a change
 // to them runs everything. A rule's specs include the specs of every mapped
 // feature that imports it; select-e2e.test.mjs checks that against the real
 // import graph, so a new import that crosses features fails it until the
@@ -52,11 +53,6 @@ export const featureRules = [
     // The palette imports the welcome steps.
     paths: [/^web\/src\/app\/welcome\//],
     specs: [...named('welcome'), ...paletteSpecs],
-  },
-  {
-    // The palette imports remote's share flow.
-    paths: [/^web\/src\/app\/remote\//, /^src\/remote\//],
-    specs: [...named('remote'), 'pairing', ...paletteSpecs],
   },
   {
     // The daemon's file routes; no other daemon module imports them.

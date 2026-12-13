@@ -22,9 +22,9 @@ npm run test:e2e                     # or: TABSH_BIN=/path/to/tabsh npm run test
 PR CI runs the specs the changed paths map to
 (`.github/scripts/select-e2e.mjs`), except `@timing` specs, which run at
 release. Only features little else imports have a rule (factory, palette,
-panel, welcome, remote, the daemon's file routes, upload); a rule also runs
+panel, welcome, the daemon's file routes, upload); a rule also runs
 the specs of the features that import it. A change to board, chat, sessions,
-git, explorer, files, voice, sound, shared code, this harness or config runs
+git, remote, explorer, files, voice, sound, shared code, this harness or config runs
 the full suite; a changed spec runs itself; docs run only smoke. A test checks
 the rules against the real import graph, so an import that crosses features
 fails it until the rules catch up.
