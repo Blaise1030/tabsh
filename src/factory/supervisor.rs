@@ -77,6 +77,8 @@ pub(crate) struct Supervisor {
     repos: Mutex<HashMap<String, Entry>>,
     /// The repos a `POST /api/factory/repos` is adding now.
     in_flight: Mutex<HashSet<String>>,
+    /// How many clones are under way: only the last one out clears `.cloning`.
+    cloning: Mutex<usize>,
 }
 
 impl Supervisor {
@@ -94,6 +96,7 @@ impl Supervisor {
             generations: AtomicU64::new(0),
             repos: Mutex::default(),
             in_flight: Mutex::default(),
+            cloning: Mutex::default(),
         }
     }
 
@@ -251,8 +254,14 @@ impl Supervisor {
             .map_err(|e| format!("can't make {}: {e}", self.repos_dir.display()))?;
         let cloning = self.repos_dir.join(".cloning");
         let staging = cloning.join(owner).join(name);
-        plain_dir(&cloning)?;
-        plain_dir(&cloning.join(owner))?;
+        let _under_way = {
+            // Made and counted under one lock, so a clone that ends meanwhile keeps them.
+            let mut n = self.cloning.lock().unwrap();
+            plain_dir(&cloning)?;
+            plain_dir(&cloning.join(owner))?;
+            *n += 1;
+            UnderWay(self)
+        };
         // A clone the daemon left behind: only ever under `.cloning`.
         remove_staging(&staging)?;
         let out = super::wait::run_with_timeout_in(
@@ -284,9 +293,6 @@ impl Supervisor {
             Ok(_) => self.move_into_place(owner, name, &staging),
         };
         let _ = remove_staging(&staging);
-        // Empty ones only: another repo's clone may be under way.
-        let _ = std::fs::remove_dir(cloning.join(owner));
-        let _ = std::fs::remove_dir(&cloning);
         landed
     }
 
@@ -353,6 +359,28 @@ impl Supervisor {
             }
         });
         Ok(())
+    }
+}
+
+/// A clone under way; the last one to end clears the empty `.cloning` folders.
+struct UnderWay<'a>(&'a Supervisor);
+
+impl Drop for UnderWay<'_> {
+    fn drop(&mut self) {
+        let mut n = self.0.cloning.lock().unwrap();
+        *n -= 1;
+        if *n > 0 {
+            return;
+        }
+        let cloning = self.0.repos_dir.join(".cloning");
+        if not_a_link(&cloning).is_err() {
+            return;
+        }
+        // Empty folders only: `remove_dir` neither follows a symlink nor deletes what holds files.
+        for owner in std::fs::read_dir(&cloning).into_iter().flatten().flatten() {
+            let _ = std::fs::remove_dir(owner.path());
+        }
+        let _ = std::fs::remove_dir(&cloning);
     }
 }
 
@@ -592,6 +620,48 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    // F1.8: a clone that ends leaves the `.cloning` folders another clone under way made;
+    // the last one out clears them.
+    #[test]
+    fn f1_8_a_clone_that_ends_leaves_the_folders_of_one_under_way() {
+        let dir = scratch();
+        let started = dir.join("started");
+        let _gh = FakeGh::with(
+            false,
+            "",
+            &format!(
+                "if [ \"$3\" = acme/slow ]; then touch '{}'; sleep 1; {CLONES}; else echo nope >&2; exit 1; fi",
+                started.display()
+            ),
+        );
+        let (sup, _) = supervisor(&dir);
+        let repos = dir.join("data/repos");
+        sup.begin_clone("acme/slow");
+        wait_for(&started);
+        assert_eq!(
+            clone_now(&sup, "acme/app"),
+            RepoState::CloneFailed("nope".into())
+        );
+        assert!(
+            repos
+                .join(".cloning/acme")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir()),
+            "the clone under way lost its folder"
+        );
+        let start = Instant::now();
+        while sup.state("acme/slow") == Some(RepoState::Cloning) {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(sup.state("acme/slow"), Some(RepoState::Running));
+        assert!(repos.join("acme/slow/README.md").is_file());
+        assert!(
+            !repos.join(".cloning").exists(),
+            "the last one out clears them"
+        );
     }
 
     // F1.8: a symlink at any level under the repos folder fails the clone, and nothing is written through it.
