@@ -97,12 +97,22 @@ test('Approve at the spec gate adds the one label; the loop then starts the plan
     loop.stderr?.resume();
     admin('label', '7', 'tabsh:factory:request', 'owner');
     await expect.poll(() => dump().issues['7'].labels, { timeout: 90_000 }).toContain('tabsh:factory:awaiting-approval');
+    // The view shows the snapshot the loop publishes at the end of its tick, not the
+    // label: wait for the daemon to hold the gate, which under load comes seconds later (#509).
+    const stage = async () => {
+      const body = (await (await page.request.get(`${daemon.baseUrl}/api/factory`, { headers: auth })).json()) as {
+        snapshots: { features: { issue: number; stage: string }[] }[];
+      };
+      return body.snapshots[0]?.features.find((f) => f.issue === 7)?.stage;
+    };
+    await expect.poll(stage, { timeout: 90_000 }).toBe('spec_gate');
 
     await openApp(page, daemon);
     await page.locator('#settings-btn').click();
     await page.locator('#palette-input').fill('Open Factory');
     await page.keyboard.press('Enter');
-    await expect(lane(page)).toHaveAttribute('data-stage', 'spec_gate');
+    // The page reads the snapshot again every 5 s; allow a missed read under load.
+    await expect(lane(page)).toHaveAttribute('data-stage', 'spec_gate', { timeout: 15_000 });
     const button = lane(page).getByRole('button', { name: 'Approve spec' });
     await expect(button).toBeVisible({ timeout: 30_000 });
 
