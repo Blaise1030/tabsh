@@ -57,11 +57,16 @@ test('several repos share one Factory view: groups, a filter, a stale repo alone
   const auth = { Authorization: `Bearer ${daemon.token}` };
   const repos = ['acme/api', 'acme/web', 'acme/extra'] as const;
   const worlds = Object.fromEntries(repos.map((r) => [r, world(path.join(root, r.replace('/', '-')), r)]));
+  // A snapshot is stale after 3 poll intervals, and one acme/web cycle (several fake `gh` runs)
+  // took up to 8.5 s under load (#510): at 1 s it went stale while its loop still ran. At 10 s it
+  // stays fresh; acme/api keeps 1 s, so its stopped loop goes stale in seconds.
+  const pollSecs = (repo: string) => (repo === 'acme/web' ? '10' : base.TABSH_FACTORY_POLL_SECS);
   const envOf = (repo: string) => {
     const w = worlds[repo];
     const e: Record<string, string | undefined> = {
       ...process.env,
       ...base,
+      TABSH_FACTORY_POLL_SECS: pollSecs(repo),
       FAKE_GH_STATE: w.state,
       FAKE_GH_REPO: repo,
       HOME: w.home,
@@ -90,6 +95,7 @@ test('several repos share one Factory view: groups, a filter, a stale repo alone
     (await (await page.request.get(`${daemon.baseUrl}/api/factory`, { headers: auth })).json()) as {
       snapshots: { repo: string; polled_at: number }[];
     };
+  const polledAt = async (repo: string) => (await factory()).snapshots.find((s) => s.repo === repo)?.polled_at ?? 0;
   const cards = async () =>
     (await (await page.request.get(`${daemon.baseUrl}/api/sessions?scope=factory`, { headers: auth })).json()) as Array<
       Record<string, any>
@@ -122,7 +128,9 @@ test('several repos share one Factory view: groups, a filter, a stale repo alone
     startLoop('acme/api');
     startLoop('acme/web');
     await expect.poll(async () => (await factory()).snapshots.map((s) => s.repo).sort(), { timeout: 60_000 }).toEqual(['acme/api', 'acme/web']);
-    await new Promise((r) => setTimeout(r, 4_000));
+    // acme/web polls once more with the three still held (a loop publishes after it acts): its slice still waits.
+    const first = await polledAt('acme/web');
+    await expect.poll(() => polledAt('acme/web'), { timeout: 60_000 }).toBeGreaterThan(first);
     expect(await buildsOf('acme/web')).toEqual([]);
     expect(labelsOf('acme/web', 8)).not.toContain(L('building'));
     // One of the three finishes: a slot frees, and acme/web's slice takes it.
@@ -162,11 +170,22 @@ test('several repos share one Factory view: groups, a filter, a stale repo alone
 
     // F9.2: stop acme/api's loop: its group goes stale, acme/web's does not.
     loops['acme/api'].kill('SIGKILL');
+    const killedAt = Date.now();
     await expect(page.locator('.factory-repo[data-repo="acme/api"] .factory-repo-polled')).toHaveAttribute('data-state', 'stale', {
       timeout: 60_000,
     });
-    await expect(page.locator('.factory-repo[data-repo="acme/web"] .factory-repo-polled')).toHaveAttribute('data-state', 'fresh');
-    await expect(page.locator('#factory-polled')).toHaveAttribute('data-state', 'fresh');
+    // acme/web's loop still runs: it publishes a poll newer than the kill. The top bar follows the
+    // newest poll, then acme/web's (before it, acme/api's last poll can be newer, as acme/web polls
+    // less often). The three marks are read from one render: read one after another, acme/web's
+    // snapshot could age out between them under load (#510).
+    await expect.poll(() => polledAt('acme/web'), { timeout: 60_000 }).toBeGreaterThan(killedAt);
+    const marks = () =>
+      page.evaluate(() =>
+        ['.factory-repo[data-repo="acme/api"] .factory-repo-polled', '.factory-repo[data-repo="acme/web"] .factory-repo-polled', '#factory-polled'].map(
+          (s) => document.querySelector(s)?.getAttribute('data-state'),
+        ),
+      );
+    await expect.poll(marks, { timeout: 60_000 }).toEqual(['stale', 'fresh', 'fresh']);
 
     // F9.2: the daemon keeps ten repos. Eight more fill it; the 11th's loop is refused with 409,
     // says so once, and keeps polling.
