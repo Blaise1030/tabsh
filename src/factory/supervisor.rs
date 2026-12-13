@@ -16,8 +16,9 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
+        mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How long a clone may take before it is stopped (F1.5).
@@ -61,6 +62,23 @@ struct Entry {
     stdin: Option<ChildStdin>,
     /// The clone's or the loop's process group, so it can be stopped.
     group: Option<i32>,
+    /// When a stopped loop starts again, in unix milliseconds (F2.4).
+    retry_at: Option<u64>,
+    /// How many times in a row the loop exited before a 5-minute run (F2.4).
+    exits: u32,
+}
+
+impl Entry {
+    fn new(state: RepoState, generation: u64) -> Self {
+        Entry {
+            state,
+            generation,
+            stdin: None,
+            group: None,
+            retry_at: None,
+            exits: 0,
+        }
+    }
 }
 
 /// The added repos' clones and loops, in the daemon's memory.
@@ -71,6 +89,10 @@ pub(crate) struct Supervisor {
     /// What the loop needs beyond the daemon's environment to find this daemon.
     env: Vec<(&'static str, String)>,
     clone_limit: Duration,
+    /// Where each loop's log goes: `<data folder>/factory` (F2.6).
+    log_dir: PathBuf,
+    /// One second of the restart's wait and of the 5-minute run that resets it (F2.4); shorter in tests.
+    restart_unit: Duration,
     /// Off in tests that only check the routes: a clone is recorded, never run.
     live: bool,
     generations: AtomicU64,
@@ -92,6 +114,8 @@ impl Supervisor {
                 ("TABSH_DB", db_path.to_owned()),
             ],
             clone_limit: CLONE_LIMIT,
+            log_dir: data_dir.join("factory"),
+            restart_unit: Duration::from_secs(1),
             live: true,
             generations: AtomicU64::new(0),
             repos: Mutex::default(),
@@ -145,17 +169,77 @@ impl Supervisor {
             .map(|e| e.state.clone())
     }
 
+    /// The repo's state, and when a stopped loop starts again (unix ms), if this daemon has started its clone.
+    pub(crate) fn status(&self, repo: &str) -> Option<(RepoState, Option<u64>)> {
+        self.repos
+            .lock()
+            .unwrap()
+            .get(repo)
+            .map(|e| (e.state.clone(), e.retry_at))
+    }
+
+    /// On daemon start (F2.2): deletes a `.cloning` folder a stopped daemon left, and starts the
+    /// loop of each added repo whose clone is ready. A repo with no clone reads clone failed, so
+    /// Retry clones it again (F1.8).
+    pub(crate) fn start_all(self: &Arc<Self>, added: &[String]) {
+        // Only ever `.cloning`, and never through a symlink.
+        let cloning = self.repos_dir.join(".cloning");
+        if not_a_link(&cloning).is_ok() {
+            let _ = std::fs::remove_dir_all(&cloning);
+        }
+        for repo in added {
+            let generation = self.generations.fetch_add(1, Ordering::SeqCst) + 1;
+            let path = self.path_of(repo);
+            let ready = self.ready_clone(repo, &path);
+            let state = match &ready {
+                Ok(()) => RepoState::Running,
+                Err(why) => RepoState::CloneFailed(why.clone()),
+            };
+            self.repos
+                .lock()
+                .unwrap()
+                .insert(repo.clone(), Entry::new(state, generation));
+            if ready.is_ok() && self.live {
+                self.start_loop(repo, &path, generation);
+            }
+        }
+    }
+
+    /// `path`, `repo`'s clone, is a folder with no symlink on the way from the repos folder.
+    fn ready_clone(&self, repo: &str, path: &Path) -> Result<(), String> {
+        let owner = repo
+            .split_once('/')
+            .filter(|_| super::valid_repo(repo))
+            .map(|(o, _)| o)
+            .ok_or_else(|| format!("{repo} is not owner/name"))?;
+        not_a_link(&self.repos_dir.join(owner))?;
+        not_a_link(path)?;
+        if path.is_dir() {
+            Ok(())
+        } else {
+            Err(format!("no clone at {}", path.display()))
+        }
+    }
+
     /// Sets `repo`'s state, as if a clone had got there.
     #[cfg(test)]
     pub(crate) fn set(&self, repo: &str, state: RepoState) {
         let mut all = self.repos.lock().unwrap();
-        let e = all.entry(repo.to_owned()).or_insert_with(|| Entry {
-            state: RepoState::Cloning,
-            generation: 0,
-            stdin: None,
-            group: None,
-        });
+        let e = all
+            .entry(repo.to_owned())
+            .or_insert_with(|| Entry::new(RepoState::Cloning, 0));
         e.state = state;
+    }
+
+    /// Sets `repo` stopped, starting again at `retry_at` (unix ms).
+    #[cfg(test)]
+    pub(crate) fn set_stopped(&self, repo: &str, why: &str, retry_at: u64) {
+        let mut all = self.repos.lock().unwrap();
+        let e = all
+            .entry(repo.to_owned())
+            .or_insert_with(|| Entry::new(RepoState::Cloning, 0));
+        e.state = RepoState::Stopped(why.to_owned());
+        e.retry_at = Some(retry_at);
     }
 
     /// Claims `repo` for one add; None while another add of it runs, in any case.
@@ -172,15 +256,10 @@ impl Supervisor {
     /// of its own; once cloned, its loop starts (F1.5, F2.1).
     pub(crate) fn begin_clone(self: &Arc<Self>, repo: &str) {
         let generation = self.generations.fetch_add(1, Ordering::SeqCst) + 1;
-        self.repos.lock().unwrap().insert(
-            repo.to_owned(),
-            Entry {
-                state: RepoState::Cloning,
-                generation,
-                stdin: None,
-                group: None,
-            },
-        );
+        self.repos
+            .lock()
+            .unwrap()
+            .insert(repo.to_owned(), Entry::new(RepoState::Cloning, generation));
         if !self.live {
             return;
         }
@@ -220,22 +299,8 @@ impl Supervisor {
             Err(why) => entry.state = RepoState::CloneFailed(why),
             Ok(clone) => {
                 drop(all);
-                if let Err(why) = self.start_loop(repo, generation, &clone) {
-                    self.set_state(repo, generation, RepoState::Stopped(why));
-                }
+                self.start_loop(repo, &clone, generation);
             }
-        }
-    }
-
-    fn set_state(&self, repo: &str, generation: u64, state: RepoState) {
-        if let Some(e) = self
-            .repos
-            .lock()
-            .unwrap()
-            .get_mut(repo)
-            .filter(|e| e.generation == generation)
-        {
-            e.state = state;
         }
     }
 
@@ -311,18 +376,90 @@ impl Supervisor {
 
     /// Starts `tabsh factory --supervised` in `clone`: its cwd, its own process
     /// group, the daemon's environment, and a stdin only this holds (F2.1, F2.5).
-    fn start_loop(
-        self: &Arc<Self>,
-        repo: &str,
-        generation: u64,
-        clone: &Path,
-    ) -> Result<(), String> {
+    /// When it exits, or can't start, the repo reads stopped and it starts again
+    /// after the restart's wait (F2.4), while `generation` is still the repo's.
+    fn start_loop(self: &Arc<Self>, repo: &str, clone: &Path, generation: u64) {
+        let started = Instant::now();
         // Under the lock from check to record: a repo removed or added again
-        // since its clone began gets no loop (and no entry back).
+        // since its clone began, or since its loop stopped, gets no loop (and no entry back).
         let mut all = self.repos.lock().unwrap();
         let Some(entry) = all.get_mut(repo).filter(|e| e.generation == generation) else {
-            return Ok(());
+            return;
         };
+        let mut run = match self.spawn_loop(repo, clone) {
+            Ok(run) => run,
+            Err(why) => {
+                drop(all);
+                return self.exited(repo, clone, generation, why, Duration::ZERO);
+            }
+        };
+        entry.state = RepoState::Running;
+        entry.retry_at = None;
+        entry.stdin = run.child.stdin.take();
+        entry.group = Some(run.child.id() as i32);
+        drop(all);
+        // A weak hold: a supervisor dropped (in tests) drops its loops' stdin too.
+        let me = Arc::downgrade(self);
+        let (repo, clone) = (repo.to_owned(), clone.to_path_buf());
+        let group = run.child.id() as libc::pid_t;
+        std::thread::spawn(move || {
+            let status = run.child.wait();
+            // What it started dies with it, so no orphaned `gh` runs beside the loop that replaces it.
+            // SAFETY: a plain kill(2) of the process group the loop led; the group outlives its leader
+            // only while it has members, so its id can't be another's yet.
+            unsafe { libc::kill(-group, libc::SIGKILL) };
+            // What it wrote to stderr last, once the pipe ends.
+            let _ = run.stderr_done.recv_timeout(Duration::from_secs(1));
+            let why = why_it_stopped(run.last_line.lock().unwrap().take(), status);
+            if let Some(me) = me.upgrade() {
+                me.exited(&repo, &clone, generation, why, started.elapsed());
+            }
+        });
+    }
+
+    /// The loop of `repo` stopped (F2.4): it reads stopped with `why` and the time it starts again,
+    /// then starts again, unless the repo was removed or added again meanwhile.
+    fn exited(
+        self: &Arc<Self>,
+        repo: &str,
+        clone: &Path,
+        generation: u64,
+        why: String,
+        ran_for: Duration,
+    ) {
+        let delay = {
+            let mut all = self.repos.lock().unwrap();
+            let Some(e) = all.get_mut(repo).filter(|e| e.generation == generation) else {
+                return;
+            };
+            // In seconds of `restart_unit`, so a test can make 5 minutes short.
+            let ran = Duration::from_secs_f64(ran_for.div_duration_f64(self.restart_unit));
+            let (wait, exits) = restart_wait(e.exits, ran);
+            e.exits = exits;
+            let delay = self.restart_unit.saturating_mul(wait as u32);
+            e.state = RepoState::Stopped(why);
+            e.retry_at = Some(unix_ms().saturating_add(delay.as_millis() as u64));
+            e.stdin = None;
+            e.group = None;
+            delay
+        };
+        let me = Arc::downgrade(self);
+        let (repo, clone) = (repo.to_owned(), clone.to_path_buf());
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            let Some(me) = me.upgrade() else { return };
+            let due = me.repos.lock().unwrap().get(&repo).is_some_and(|e| {
+                e.generation == generation && matches!(e.state, RepoState::Stopped(_))
+            });
+            if due {
+                me.start_loop(&repo, &clone, generation);
+            }
+        });
+    }
+
+    /// Spawns the loop with its output piped to its log (F2.6): stderr's last line is kept for the row.
+    fn spawn_loop(&self, repo: &str, clone: &Path) -> Result<Run, String> {
+        let log = self.open_log(repo)?;
         let mut cmd = Command::new(&self.program);
         cmd.args(["factory", "--supervised"])
             .current_dir(clone)
@@ -330,37 +467,172 @@ impl Supervisor {
             // The loop is not a card's process.
             .env_remove("TABSH_SESSION_ID")
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .process_group(0);
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("can't start tabsh factory: {e}"))?;
-        entry.state = RepoState::Running;
-        entry.stdin = child.stdin.take();
-        let group = child.id() as i32;
-        entry.group = Some(group);
-        // Reaped when it exits, and its group forgotten, since its id may be
-        // reused; it keeps its last state until slice 2's restart.
-        // Weak: the supervisor, and so the loop's stdin, must not outlive the daemon's hold on it.
-        let me = Arc::downgrade(self);
-        let repo = repo.to_owned();
-        std::thread::spawn(move || {
-            let _ = child.wait();
-            let Some(me) = me.upgrade() else { return };
-            if let Some(e) = me
-                .repos
-                .lock()
-                .unwrap()
-                .get_mut(&repo)
-                .filter(|e| e.generation == generation && e.group == Some(group))
-            {
-                e.group = None;
-                e.stdin = None;
-            }
-        });
-        Ok(())
+        let last_line = Arc::new(Mutex::new(None));
+        let (done, stderr_done) = mpsc::channel();
+        if let Some(out) = child.stdout.take() {
+            let log = log.try_clone().ok();
+            std::thread::spawn(move || copy_lines(out, log, |_| {}));
+        }
+        if let Some(err) = child.stderr.take() {
+            let last = last_line.clone();
+            std::thread::spawn(move || {
+                copy_lines(err, Some(log), |line| {
+                    let line = line.trim();
+                    // Rust prints this after a panic's message: the message is the reason.
+                    if !line.is_empty() && !line.starts_with("note: run with `RUST_BACKTRACE=") {
+                        *last.lock().unwrap() = Some(reason_of(line));
+                    }
+                });
+                let _ = done.send(());
+            });
+        }
+        Ok(Run {
+            child,
+            last_line,
+            stderr_done,
+        })
     }
+
+    /// `<data folder>/factory/<owner>/<name>.log`, opened afresh; the last one moves to `.log.1`,
+    /// replacing an older one (F2.6). No folder on the way may be a symlink.
+    fn open_log(&self, repo: &str) -> Result<std::fs::File, String> {
+        let (owner, name) = repo
+            .split_once('/')
+            .filter(|_| super::valid_repo(repo))
+            .ok_or_else(|| format!("{repo} is not owner/name"))?;
+        if let Some(data) = self.log_dir.parent() {
+            std::fs::create_dir_all(data)
+                .map_err(|e| format!("can't make {}: {e}", data.display()))?;
+        }
+        private_dir(&self.log_dir)?;
+        let dir = self.log_dir.join(owner);
+        private_dir(&dir)?;
+        let log = dir.join(format!("{name}.log"));
+        // rename(2) moves a symlink itself, never what it points at.
+        match std::fs::rename(&log, dir.join(format!("{name}.log.1"))) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("can't move {}: {e}", log.display())),
+        }
+        open_log_file(&log).map_err(|e| format!("can't open {}: {e}", log.display()))
+    }
+}
+
+/// A loop that was started: the process, and what its stderr said last.
+struct Run {
+    child: std::process::Child,
+    /// Stderr's last line, as the row shows it.
+    last_line: Arc<Mutex<Option<String>>>,
+    /// Sent once stderr ends.
+    stderr_done: mpsc::Receiver<()>,
+}
+
+/// The most of a stderr line the row keeps.
+const REASON_LIMIT: usize = 500;
+
+/// A stderr line as the row reads it: without the loop's own `tabsh factory: ` prefix, at most
+/// [`REASON_LIMIT`] characters.
+fn reason_of(line: &str) -> String {
+    let line = line.strip_prefix("tabsh factory: ").unwrap_or(line);
+    line.chars().take(REASON_LIMIT).collect()
+}
+
+/// Why a loop stopped, as its row reads it (F2.4): the last line it wrote to stderr, with the
+/// signal when one ended it; else how it ended.
+fn why_it_stopped(
+    last_line: Option<String>,
+    status: std::io::Result<std::process::ExitStatus>,
+) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    match (last_line, status.as_ref().ok().and_then(|s| s.signal())) {
+        (Some(line), Some(sig)) => format!("{line} (killed by signal {sig})"),
+        (Some(line), None) => line,
+        (None, _) => how_it_ended(status),
+    }
+}
+
+/// How a loop that wrote nothing to stderr ended.
+fn how_it_ended(status: std::io::Result<std::process::ExitStatus>) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    match status {
+        Ok(s) => match (s.code(), s.signal()) {
+            (Some(code), _) => format!("exited with status {code}"),
+            (None, Some(sig)) => format!("killed by signal {sig}"),
+            _ => "exited".to_owned(),
+        },
+        Err(e) => format!("can't tell how it ended: {e}"),
+    }
+}
+
+/// Copies `from`, line by line, to `log` (when there is one), handing each line to `each`.
+fn copy_lines(from: impl std::io::Read, log: Option<std::fs::File>, mut each: impl FnMut(&str)) {
+    use std::io::{BufRead, Write};
+    let mut from = std::io::BufReader::new(from);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match from.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        if let Some(mut log) = log.as_ref() {
+            let _ = log.write_all(&line);
+        }
+        each(&String::from_utf8_lossy(&line));
+    }
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The first wait before a restart, in seconds (F2.4).
+const RESTART_BASE_SECS: u64 = 5;
+/// A run this long starts the count of exits in a row again (F2.4).
+const STEADY_RUN: Duration = Duration::from_secs(5 * 60);
+
+/// After a loop exits: how many seconds until it starts again, and the count of exits in a row
+/// after this one (F2.4). `next_wait(5, n)` for the n exits before this one: 5 s doubling to 5
+/// minutes; a run of 5 minutes or more starts the count again.
+pub(crate) fn restart_wait(exits: u32, ran_for: Duration) -> (u64, u32) {
+    let exits = if ran_for >= STEADY_RUN { 0 } else { exits };
+    (
+        super::wait::next_wait(RESTART_BASE_SECS, exits),
+        exits.saturating_add(1),
+    )
+}
+
+/// Opens a loop's log for appending, mode 0600: always a new file (the last one was moved
+/// aside), so neither a symlink nor a hard link put in its place is written through (F2.6).
+pub(crate) fn open_log_file(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        // Appending: the stdout and stderr copies share it, and neither overwrites the other.
+        .custom_flags(libc::O_NOFOLLOW | libc::O_APPEND)
+        .open(path)
+}
+
+/// `path` as a real folder only the user can read (made 0700 if missing), never a symlink.
+fn private_dir(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::DirBuilderExt;
+    not_a_link(path)?;
+    match std::fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("can't make {}: {e}", path.display())),
+    }
+    plain_dir(path)
 }
 
 /// A clone under way; the last one to end clears the empty `.cloning` folders.
@@ -476,15 +748,10 @@ mod tests {
     /// Clones `repo` as the route does, waiting for the result.
     fn clone_now(sup: &Arc<Supervisor>, repo: &str) -> RepoState {
         let generation = sup.generations.fetch_add(1, Ordering::SeqCst) + 1;
-        sup.repos.lock().unwrap().insert(
-            repo.to_owned(),
-            Entry {
-                state: RepoState::Cloning,
-                generation,
-                stdin: None,
-                group: None,
-            },
-        );
+        sup.repos
+            .lock()
+            .unwrap()
+            .insert(repo.to_owned(), Entry::new(RepoState::Cloning, generation));
         sup.clone_repo(repo, generation);
         sup.state(repo).unwrap()
     }
@@ -746,15 +1013,10 @@ mod tests {
         let dir = scratch();
         let (sup, _) = supervisor(&dir);
         let repos = dir.join("data/repos");
-        sup.repos.lock().unwrap().insert(
-            "acme/app".into(),
-            Entry {
-                state: RepoState::Cloning,
-                generation: 7,
-                stdin: None,
-                group: None,
-            },
-        );
+        sup.repos
+            .lock()
+            .unwrap()
+            .insert("acme/app".into(), Entry::new(RepoState::Cloning, 7));
         sup.clone_repo("acme/app", 6);
         assert_eq!(sup.state("acme/app"), Some(RepoState::Cloning));
         assert!(!repos.join("acme/app").exists());
@@ -768,17 +1030,12 @@ mod tests {
         let (sup, seen) = supervisor(&dir);
         let clone = dir.join("clone");
         std::fs::create_dir_all(&clone).unwrap();
-        sup.repos.lock().unwrap().insert(
-            "acme/app".into(),
-            Entry {
-                state: RepoState::Cloning,
-                generation: 7,
-                stdin: None,
-                group: None,
-            },
-        );
-        sup.start_loop("acme/app", 6, &clone).unwrap();
-        sup.start_loop("acme/gone", 6, &clone).unwrap();
+        sup.repos
+            .lock()
+            .unwrap()
+            .insert("acme/app".into(), Entry::new(RepoState::Cloning, 7));
+        sup.start_loop("acme/app", &clone, 6);
+        sup.start_loop("acme/gone", &clone, 6);
         std::thread::sleep(Duration::from_millis(500));
         assert!(!seen.exists(), "a loop started");
         assert_eq!(sup.state("acme/app"), Some(RepoState::Cloning));
@@ -793,7 +1050,7 @@ mod tests {
         let clone = dir.join("clone");
         std::fs::create_dir_all(&clone).unwrap();
         sup.set("acme/app", RepoState::Cloning);
-        sup.start_loop("acme/app", 0, &clone).unwrap();
+        sup.start_loop("acme/app", &clone, 0);
         wait_for(&seen);
         let group = || sup.repos.lock().unwrap()["acme/app"].group;
         assert!(group().is_some());
@@ -815,10 +1072,7 @@ mod tests {
     fn f2_1_the_loop_runs_supervised_in_the_clone_in_its_own_group() {
         let dir = scratch();
         let (sup, seen) = supervisor(&dir);
-        let clone = dir.join("clone");
-        std::fs::create_dir_all(&clone).unwrap();
-        sup.set("acme/app", RepoState::Cloning);
-        sup.start_loop("acme/app", 0, &clone).unwrap();
+        let clone = run_in_clone(&sup, &dir, "acme/app");
         let seen = wait_for(&seen);
         let lines: Vec<&str> = seen.lines().map(str::trim).collect();
         assert_eq!(
@@ -842,5 +1096,407 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// A loop stand-in whose body is `script`, started with `restart_unit` 20 ms, so a restart's
+    /// 5 s wait is 100 ms here.
+    fn quick(dir: &Path, script: &str) -> Arc<Supervisor> {
+        let program = dir.join("fake-loop");
+        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Arc::new(Supervisor {
+            restart_unit: Duration::from_millis(20),
+            ..Supervisor::new(
+                &dir.join("data"),
+                program,
+                "http://127.0.0.1:4242",
+                "/x/state.db",
+            )
+        })
+    }
+
+    /// Starts `repo`'s loop in `dir/clone` as a clone that just landed does.
+    fn run_in_clone(sup: &Arc<Supervisor>, dir: &Path, repo: &str) -> PathBuf {
+        let clone = dir.join("clone");
+        std::fs::create_dir_all(&clone).unwrap();
+        let generation = sup.generations.fetch_add(1, Ordering::SeqCst) + 1;
+        sup.repos
+            .lock()
+            .unwrap()
+            .insert(repo.to_owned(), Entry::new(RepoState::Cloning, generation));
+        sup.start_loop(repo, &clone, generation);
+        clone
+    }
+
+    fn until(what: &str, limit: Duration, mut ok: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !ok() {
+            assert!(start.elapsed() < limit, "{what}: not within {limit:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn now_ms() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+    }
+
+    // F2.4: the restart waits next_wait(5, exits in a row): 5 s doubling to 5 minutes; a run of
+    // 5 minutes or more starts the count again.
+    #[test]
+    fn f2_4_the_restart_waits_5_s_doubling_to_5_minutes_and_resets_after_a_5_minute_run() {
+        let short = Duration::from_secs(3);
+        let mut exits = 0;
+        let mut waits = vec![];
+        for _ in 0..8 {
+            let (wait, next) = restart_wait(exits, short);
+            waits.push(wait);
+            exits = next;
+        }
+        assert_eq!(waits, [5, 10, 20, 40, 80, 160, 300, 300]);
+        assert_eq!(exits, 8);
+        assert_eq!(
+            restart_wait(8, Duration::from_secs(300)),
+            (5, 1),
+            "a 5-minute run resets the count"
+        );
+        assert_eq!(restart_wait(8, Duration::from_secs(299)), (300, 9));
+        assert_eq!(restart_wait(u32::MAX, short).0, 300, "no overflow");
+    }
+
+    // F2.4: a loop that exits reads stopped, with the last line it wrote to stderr and when it
+    // tries again; it starts again after the wait, which doubles while it keeps exiting.
+    #[test]
+    fn f2_4_a_loop_that_exits_reads_stopped_with_its_last_stderr_line_then_starts_again() {
+        let dir = scratch();
+        let starts = dir.join("starts");
+        let sup = quick(
+            &dir,
+            &format!(
+                "perl -MTime::HiRes=time -e 'printf \"%d\\n\", time*1000' >> '{}'\necho 'tabsh factory: gh not found' >&2\necho 'tabsh factory: label tabsh:factory:request is missing' >&2\necho fine\nexit 1",
+                starts.display()
+            ),
+        );
+        let before = now_ms();
+        run_in_clone(&sup, &dir, "acme/app");
+        until("stopped", Duration::from_secs(5), || {
+            matches!(sup.state("acme/app"), Some(RepoState::Stopped(_)))
+        });
+        let (state, retry_at) = sup.status("acme/app").unwrap();
+        assert_eq!(
+            state,
+            RepoState::Stopped("label tabsh:factory:request is missing".into())
+        );
+        let retry_at = retry_at.expect("a stopped loop says when it tries again");
+        // The first wait is 5 units: 100 ms here.
+        assert!(retry_at >= before + 100, "{retry_at} vs {before}");
+        assert!(retry_at <= now_ms() + 100, "{retry_at}");
+        // Started again, and again: at least 5, then 10, then 20 units (100, 200, 400 ms) between starts.
+        until("four starts", Duration::from_secs(5), || {
+            std::fs::read_to_string(&starts).is_ok_and(|s| s.lines().count() >= 4)
+        });
+        let at: Vec<u64> = std::fs::read_to_string(&starts)
+            .unwrap()
+            .lines()
+            .map(|l| l.trim().parse().unwrap())
+            .collect();
+        let gaps: Vec<u64> = at.windows(2).take(3).map(|w| w[1] - w[0]).collect();
+        for (gap, least) in gaps.iter().zip([100, 200, 400]) {
+            assert!(*gap >= least, "gaps {gaps:?}: one under {least} ms");
+        }
+    }
+
+    // F2.4: a run of 5 minutes or more starts the count of exits in a row again. With a 1 ms
+    // unit, 5 minutes is 300 ms: three quick exits, one 500 ms run, then a loop that stays.
+    #[test]
+    fn f2_4_a_run_of_5_minutes_starts_the_count_of_exits_again() {
+        let dir = scratch();
+        let n = dir.join("n");
+        let program = dir.join("fake-loop");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\necho x >> '{n}'\nrun=$(wc -l < '{n}' | tr -d ' ')\n[ \"$run\" -le 3 ] && exit 1\n[ \"$run\" -eq 4 ] && {{ sleep 0.5; exit 1; }}\nexec cat\n",
+                n = n.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sup = Arc::new(Supervisor {
+            restart_unit: Duration::from_millis(1),
+            ..Supervisor::new(&dir.join("data"), program, "u", "/x/state.db")
+        });
+        run_in_clone(&sup, &dir, "acme/app");
+        until("the fifth run", Duration::from_secs(5), || {
+            std::fs::read_to_string(&n).is_ok_and(|s| s.lines().count() >= 5)
+                && sup.state("acme/app") == Some(RepoState::Running)
+        });
+        assert_eq!(
+            sup.repos.lock().unwrap()["acme/app"].exits,
+            1,
+            "the long run reset the count; its own exit is the one"
+        );
+    }
+
+    // F2.4: the row's reason is the last line the loop wrote to stderr, even when a signal ended it.
+    #[test]
+    fn f2_4_a_loop_killed_after_writing_to_stderr_reads_that_line() {
+        let dir = scratch();
+        let sup = quick(
+            &dir,
+            "echo 'tabsh factory: poll failed: HTTP 502' >&2\necho $$ > \"$PWD/pid\"\nexec cat",
+        );
+        let clone = run_in_clone(&sup, &dir, "acme/app");
+        let pid: i32 = wait_for(&clone.join("pid")).trim().parse().unwrap();
+        // SAFETY: a plain kill(2) of the fake loop this test started.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        until("stopped", Duration::from_secs(5), || {
+            matches!(sup.state("acme/app"), Some(RepoState::Stopped(_)))
+        });
+        assert_eq!(
+            sup.state("acme/app"),
+            Some(RepoState::Stopped(
+                "poll failed: HTTP 502 (killed by signal 9)".into()
+            ))
+        );
+    }
+
+    // F2.4: a loop that panics reads its panic message, not the backtrace note Rust prints after it.
+    #[test]
+    fn f2_4_a_loop_that_panics_reads_its_message_not_the_backtrace_note() {
+        let dir = scratch();
+        let sup = quick(
+            &dir,
+            "echo \"thread 'main' panicked at src/cli/factory.rs:1:1:\" >&2\necho 'the snapshot would not parse' >&2\necho 'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace' >&2\nexit 101",
+        );
+        run_in_clone(&sup, &dir, "acme/app");
+        until("stopped", Duration::from_secs(5), || {
+            matches!(sup.state("acme/app"), Some(RepoState::Stopped(_)))
+        });
+        assert_eq!(
+            sup.state("acme/app"),
+            Some(RepoState::Stopped("the snapshot would not parse".into()))
+        );
+    }
+
+    // F2.4: what a loop started in its process group dies with it, so no orphaned `gh` runs beside
+    // the loop that replaces it.
+    #[test]
+    fn f2_4_what_a_loop_started_dies_when_it_exits() {
+        let dir = scratch();
+        let orphan = dir.join("orphan");
+        let sup = quick(
+            &dir,
+            &format!(
+                "sleep 30 &\necho $! > '{o}.tmp'; mv '{o}.tmp' '{o}'\nexit 1",
+                o = orphan.display()
+            ),
+        );
+        run_in_clone(&sup, &dir, "acme/app");
+        let pid: i32 = wait_for(&orphan).trim().parse().unwrap();
+        let start = Instant::now();
+        // SAFETY: kill(2) with signal 0 only asks whether the process exists.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "what the loop started outlived it"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    // F2.4: a loop that wrote nothing to stderr reads how it ended; while it runs it has no retry time.
+    #[test]
+    fn f2_4_a_loop_killed_without_a_word_reads_how_it_ended() {
+        let dir = scratch();
+        let sup = quick(&dir, "echo $$ > \"$PWD/pid\"\nexec cat");
+        let clone = run_in_clone(&sup, &dir, "acme/app");
+        let pid_file = clone.join("pid");
+        until("its pid", Duration::from_secs(5), || pid_file.is_file());
+        assert_eq!(sup.status("acme/app"), Some((RepoState::Running, None)));
+        let pid: i32 = wait_for(&pid_file).trim().parse().unwrap();
+        // SAFETY: a plain kill(2) of the fake loop this test started.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        until("stopped", Duration::from_secs(5), || {
+            matches!(sup.state("acme/app"), Some(RepoState::Stopped(_)))
+        });
+        assert_eq!(
+            sup.state("acme/app"),
+            Some(RepoState::Stopped("killed by signal 9".into()))
+        );
+    }
+
+    // F2.6: stdout and stderr go to <data>/factory/<owner>/<name>.log, mode 0600; each start
+    // moves the last log to .log.1, replacing an older one.
+    #[test]
+    fn f2_6_the_loop_s_output_is_logged_0600_and_each_start_moves_the_last_log_to_log_1() {
+        let dir = scratch();
+        let n = dir.join("n");
+        let sup = quick(
+            &dir,
+            &format!(
+                "echo x >> '{n}'\nrun=$(wc -l < '{n}' | tr -d ' ')\necho \"out $run\"\necho \"err $run\" >&2\n[ \"$run\" -lt 4 ] && exit 1\nexec cat",
+                n = n.display()
+            ),
+        );
+        let logs = dir.join("data/factory/acme");
+        run_in_clone(&sup, &dir, "acme/app");
+        until("four starts", Duration::from_secs(5), || {
+            std::fs::read_to_string(&n).is_ok_and(|s| s.lines().count() >= 4)
+        });
+        // The fourth run stays: its log is the newest, the third's is .log.1, and nothing older is kept.
+        until("the fourth run's log", Duration::from_secs(5), || {
+            std::fs::read_to_string(logs.join("app.log"))
+                .is_ok_and(|s| s.contains("out 4") && s.contains("err 4"))
+        });
+        let mut log: Vec<String> = std::fs::read_to_string(logs.join("app.log"))
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let mut old: Vec<String> = std::fs::read_to_string(logs.join("app.log.1"))
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        // Two pipes: their lines may land in either order.
+        log.sort();
+        old.sort();
+        assert_eq!(log, ["err 4", "out 4"]);
+        assert_eq!(old, ["err 3", "out 3"]);
+        assert_eq!(
+            std::fs::read_dir(&logs).unwrap().count(),
+            2,
+            "only .log and .log.1"
+        );
+        for f in ["app.log", "app.log.1"] {
+            let mode = std::fs::metadata(logs.join(f))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600, "{f}");
+        }
+        // Their folders are the user's alone.
+        for d in ["data/factory", "data/factory/acme"] {
+            let mode = std::fs::metadata(dir.join(d)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{d}");
+        }
+    }
+
+    // F2.6: the log is opened O_NOFOLLOW: a symlink in its place is refused, never written through.
+    #[test]
+    fn f2_6_the_log_follows_no_symlink() {
+        let dir = scratch();
+        let outside = dir.join("outside");
+        std::fs::write(&outside, "").unwrap();
+        let link = dir.join("app.log");
+        symlink(&outside, &link).unwrap();
+        assert!(open_log_file(&link).is_err());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "");
+        // A hard link put in its place after the rotation is refused too: the log is always a new file.
+        let theirs = dir.join("theirs");
+        std::fs::write(&theirs, "keep").unwrap();
+        let hard = dir.join("hard.log");
+        std::fs::hard_link(&theirs, &hard).unwrap();
+        assert!(open_log_file(&hard).is_err());
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "keep");
+        // A symlinked folder on the way is refused too: the loop reads stopped, and nothing is written there.
+        let sup = quick(&dir, "echo hi; echo oops >&2; exit 1");
+        let away = dir.join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        std::fs::create_dir_all(dir.join("data/factory")).unwrap();
+        symlink(&away, dir.join("data/factory/acme")).unwrap();
+        run_in_clone(&sup, &dir, "acme/app");
+        until(
+            "stopped",
+            Duration::from_secs(5),
+            || matches!(sup.state("acme/app"), Some(RepoState::Stopped(m)) if m.contains("symlink")),
+        );
+        assert_eq!(std::fs::read_dir(&away).unwrap().count(), 0);
+    }
+
+    // F2.6: a symlink where the supervisor's log goes is never written through: it is moved aside
+    // like a log, and a fresh file takes its place.
+    #[test]
+    fn f2_6_a_symlink_at_the_log_s_path_is_not_written_through() {
+        let dir = scratch();
+        let outside = dir.join("outside");
+        std::fs::write(&outside, "").unwrap();
+        let logs = dir.join("data/factory/acme");
+        std::fs::create_dir_all(&logs).unwrap();
+        symlink(&outside, logs.join("app.log")).unwrap();
+        let sup = quick(&dir, "echo hi\necho oops >&2\nexec cat");
+        run_in_clone(&sup, &dir, "acme/app");
+        until("the log", Duration::from_secs(5), || {
+            std::fs::read_to_string(logs.join("app.log")).is_ok_and(|s| s.contains("oops"))
+        });
+        assert!(
+            !logs
+                .join("app.log")
+                .symlink_metadata()
+                .unwrap()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "");
+    }
+
+    // F2.2: on start-up the daemon starts each added repo whose clone is ready, deletes a leftover
+    // .cloning folder, and marks a missing clone (or a symlink in its place) clone failed.
+    #[test]
+    fn f2_2_start_up_starts_ready_repos_deletes_cloning_and_marks_a_missing_clone() {
+        let dir = scratch();
+        let seen = dir.join("seen");
+        let sup = quick(&dir, &format!("pwd -P >> '{}'\nexec cat", seen.display()));
+        let repos = dir.join("data/repos");
+        std::fs::create_dir_all(repos.join("acme/app")).unwrap();
+        std::fs::create_dir_all(repos.join(".cloning/acme/old")).unwrap();
+        std::fs::write(repos.join(".cloning/acme/old/partial"), "").unwrap();
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("keep"), "").unwrap();
+        symlink(&outside, repos.join("acme/linked")).unwrap();
+        sup.start_all(&["acme/app".into(), "acme/gone".into(), "acme/linked".into()]);
+        assert_eq!(sup.state("acme/app"), Some(RepoState::Running));
+        let seen = wait_for(&seen);
+        assert_eq!(
+            seen.lines().collect::<Vec<_>>(),
+            [std::fs::canonicalize(repos.join("acme/app"))
+                .unwrap()
+                .to_str()
+                .unwrap()],
+            "one loop, in the ready clone"
+        );
+        assert_eq!(
+            sup.state("acme/gone"),
+            Some(RepoState::CloneFailed(format!(
+                "no clone at {}",
+                repos.join("acme/gone").display()
+            )))
+        );
+        assert!(
+            matches!(sup.state("acme/linked"), Some(RepoState::CloneFailed(m)) if m.contains("symlink")),
+            "{:?}",
+            sup.state("acme/linked")
+        );
+        assert!(!repos.join(".cloning").exists());
+        assert!(outside.join("keep").exists(), "nothing followed");
+        assert!(repos.join("acme/app").is_dir());
+    }
+
+    // F2.2: a symlink where .cloning was is not followed: what it points at stays.
+    #[test]
+    fn f2_2_a_symlinked_cloning_folder_is_not_followed() {
+        let dir = scratch();
+        let (sup, _) = supervisor(&dir);
+        let repos = dir.join("data/repos");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("keep"), "").unwrap();
+        std::fs::create_dir_all(&repos).unwrap();
+        symlink(&outside, repos.join(".cloning")).unwrap();
+        sup.start_all(&[]);
+        assert!(outside.join("keep").exists());
     }
 }

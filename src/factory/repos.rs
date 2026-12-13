@@ -260,10 +260,13 @@ pub(crate) fn listed(st: &AppState) -> Vec<serde_json::Value> {
     added
         .into_iter()
         .map(|repo| {
-            // Not started by this daemon (slice 2 starts loops when the daemon starts).
-            let state = st.repos.state(&repo).unwrap_or_else(|| {
-                super::supervisor::RepoState::Stopped(
-                    "not started since the daemon started".to_owned(),
+            // Every added repo gets a state when the daemon starts (F2.2); this is only a fallback.
+            let (state, retry_at) = st.repos.status(&repo).unwrap_or_else(|| {
+                (
+                    super::supervisor::RepoState::Stopped(
+                        "not started since the daemon started".to_owned(),
+                    ),
+                    None,
                 )
             });
             let mut e = serde_json::json!({
@@ -273,6 +276,9 @@ pub(crate) fn listed(st: &AppState) -> Vec<serde_json::Value> {
             });
             if let Some(r) = state.reason() {
                 e["reason"] = r.into();
+            }
+            if let Some(at) = retry_at {
+                e["retry_at"] = at.into();
             }
             e
         })
@@ -917,6 +923,23 @@ fi"#;
             ])
         );
         assert_eq!(body["snapshots"], serde_json::json!([]));
+    }
+
+    // F2.4, F4.1: a stopped repo's entry says when its loop tries again; a running one has no retry_at.
+    #[tokio::test]
+    async fn f2_4_get_factory_says_when_a_stopped_loop_tries_again() {
+        let st = test_state();
+        insert(&st, "acme/app", None);
+        st.repos
+            .set_stopped("acme/app", "killed by signal 9", 1_700_000_005_000);
+        insert(&st, "acme/web", Some(RepoState::Running));
+        let (_, body) = get_from(&st, "/api/factory", "t0k3n", None).await;
+        let repos = body["repos"].as_array().unwrap();
+        assert_eq!(repos[0]["state"], "stopped");
+        assert_eq!(repos[0]["reason"], "killed by signal 9");
+        assert_eq!(repos[0]["retry_at"], 1_700_000_005_000u64);
+        assert_eq!(repos[1]["state"], "running");
+        assert!(repos[1].get("retry_at").is_none(), "{}", repos[1]);
     }
 
     fn entry(name: &str, private: bool, push: bool) -> serde_json::Value {

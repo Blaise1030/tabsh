@@ -851,3 +851,49 @@ test('F1.1: only the newest open of the dialog may show its list', () => {
   assert.equal(second(), true, 'another sequence is its own');
   assert.equal(other(), true);
 });
+
+// Slice 2 (#483): a stopped loop's row and the request note.
+test('F2.4: a stopped row says when its loop tries again; any other state has no retry time', () => {
+  const now = 100_000;
+  const stopped: AddedRepo = { ...added('acme/app', 'stopped', 'killed by signal 9'), retry_at: now + 10_000 };
+  const rows = factoryRows([], now, [stopped, { ...added('acme/web', 'running'), retry_at: now + 5_000 }]);
+  assert.deepEqual(
+    rows.map((r) => [r.repo, r.state, r.retryAt]),
+    [
+      ['acme/app', 'stopped: killed by signal 9', now + 10_000],
+      ['acme/web', 'running', null],
+    ],
+  );
+  assert.equal(factoryRows([at('acme/hand', now)], now)[0].retryAt, null);
+});
+
+test('F4.5: a request to an added repo whose snapshot is stale names the row’s state', () => {
+  const url = 'https://github.com/acme/app/issues/12';
+  const held = 'another tabsh factory already runs for acme/app (pid 7)';
+  assert.equal(
+    requestNote(url, 'acme/app', true, added('acme/app', 'stopped', held)),
+    `Requested #12 in acme/app: its factory is stopped: ${held}`,
+  );
+  assert.equal(
+    requestNote(url, 'acme/app', true, added('acme/app', 'clone_failed', 'no clone at /data/repos/acme/app')),
+    'Requested #12 in acme/app: its factory is clone failed: no clone at /data/repos/acme/app',
+  );
+  assert.equal(
+    requestNote(url, 'acme/app', true, added('acme/app', 'cloning')),
+    'Requested #12 in acme/app: its factory is cloning',
+  );
+  assert.equal(
+    requestNote(url, 'acme/app', true, added('acme/app', 'running')),
+    'Requested #12 in acme/app: its factory is running',
+  );
+  // A fresh snapshot: the factory takes it on its next poll, whatever the row says.
+  assert.equal(
+    requestNote(url, 'acme/app', false, added('acme/app', 'stopped', held)),
+    'Requested #12 in acme/app: the factory starts it on its next poll',
+  );
+  // A hand-run repo that isn't added keeps today's note.
+  assert.equal(
+    requestNote(url, 'acme/app', true, null),
+    'Requested #12 in acme/app: its factory is not polling; it starts once `tabsh factory` runs there again',
+  );
+});
