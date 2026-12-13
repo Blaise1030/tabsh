@@ -37,7 +37,7 @@ async fn remove(
     // F3.2: refused as an add is (F1.9), and 404 for a repo that isn't added.
     page_only(credential.as_ref(), &headers)?;
     checked(&q.repo)?;
-    let _claim = st.repos.claim(&q.repo).ok_or_else(|| {
+    let claim = st.repos.claim(&q.repo).ok_or_else(|| {
         refuse(
             StatusCode::CONFLICT,
             &format!("{} is being added or removed", q.repo),
@@ -53,21 +53,25 @@ async fn remove(
             &format!("{} is not added", q.repo),
         ));
     };
-    // Stopped first, so its loop can't send a snapshot after it is dropped. It may wait out the grace.
-    let sup = st.repos.clone();
-    let stopping = repo.clone();
-    tokio::task::spawn_blocking(move || sup.stop(&stopping))
-        .await
-        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    // `factory` before `db`, as `save` takes them.
-    let mut snapshots = st.factory.lock().unwrap();
-    st.db
-        .lock()
-        .unwrap()
-        .execute("DELETE FROM factory_repos WHERE repo = ?1", [&repo])
-        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    // A hand-run loop for the same repo puts it back on its next poll.
-    snapshots.retain(|k, _| !k.eq_ignore_ascii_case(&repo));
+    // On a thread of its own, holding the claim, so it finishes even if the caller goes.
+    let st = st.clone();
+    tokio::task::spawn_blocking(move || {
+        let _claim = claim;
+        // Stopped first, so its loop can't send a snapshot after it is dropped. It may wait out the grace.
+        st.repos.stop(&repo);
+        // `factory` before `db`, as `save` takes them.
+        let mut snapshots = st.factory.lock().unwrap();
+        st.db
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM factory_repos WHERE repo = ?1", [&repo])
+            .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        // A hand-run loop for the same repo puts it back on its next poll.
+        snapshots.retain(|k, _| !k.eq_ignore_ascii_case(&repo));
+        Ok(())
+    })
+    .await
+    .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))??;
     Ok(StatusCode::NO_CONTENT)
 }
 
