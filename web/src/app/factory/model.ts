@@ -467,10 +467,19 @@ export const requestHint = (title: string, body: string): string | null => {
 /**
  * What the sidebar says once the issue exists (F12.2); a stopped factory (a stale snapshot) takes it
  * later. For an added repo, a stale snapshot names the row's state, not `tabsh factory` (F4.5).
+ * `partial`: filed, but some images may not have uploaded (images F2.5).
  */
-export const requestNote = (url: string, repo: string, stale = false, added: AddedRepo | null = null): string => {
+export const requestNote = (
+  url: string,
+  repo: string,
+  stale = false,
+  added: AddedRepo | null = null,
+  partial = false,
+): string => {
   const n = url.match(/\/issues\/(\d+)$/)?.[1];
   const what = `Requested ${n ? `#${n} ` : ''}in ${repo}`;
+  // Images F2.5: gh filed it but some images may not have uploaded; the issue is what to check.
+  if (partial) return `${what}. Some images may not have uploaded: check the issue.`;
   if (!stale) return `${what}: the factory starts it on its next poll`;
   return added
     ? `${what}: its factory is ${stateText(added)}`

@@ -723,6 +723,18 @@ test('F12.2: a request to a factory that has stopped polling says it waits for t
   );
 });
 
+test('images F2.5: an issue filed with some images not uploaded says to check the issue', () => {
+  const url = 'https://github.com/acme/app/issues/12';
+  const want = 'Requested #12 in acme/app. Some images may not have uploaded: check the issue.';
+  assert.equal(requestNote(url, 'acme/app', false, null, true), want);
+  // Whatever the factory's state: the issue is what to check.
+  assert.equal(requestNote(url, 'acme/app', true, null, true), want);
+  assert.equal(
+    requestNote('not a url', 'acme/app', false, null, true),
+    'Requested in acme/app. Some images may not have uploaded: check the issue.',
+  );
+});
+
 // Autostart slice 1 (#482): Add repo and the repo rows.
 const added = (repo: string, state: AddedRepo['state'], reason?: string): AddedRepo => ({
   repo,

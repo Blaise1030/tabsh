@@ -108,8 +108,8 @@ const base64Of = (file: File): Promise<string> =>
   });
 
 /**
- * Asks the daemon to file the request issue (F12.2), with `images` stored and linked under the
- * description (images F2.1, F2.2). Answers null once it exists (the sidebar then names it), else
+ * Asks the daemon to file the request issue (F12.2), with `images` uploaded under the description
+ * (images F2.1, F2.2); a `partial` answer says some may not have uploaded (images F2.5). Answers null once it exists (the sidebar then names it), else
  * the daemon's or `gh`'s own words for the form to show.
  */
 export async function sendRequest(
@@ -133,14 +133,17 @@ export async function sendRequest(
   const text = await res.text().catch(() => '');
   if (!res.ok) return requestFailure(res.status, text);
   let url = '';
+  let partial = false;
   try {
-    url = String((JSON.parse(text) as { url?: unknown }).url ?? '');
+    const answer = JSON.parse(text) as { url?: unknown; partial?: unknown };
+    url = String(answer.url ?? '');
+    partial = answer.partial === true;
   } catch {
     // An answer that isn't JSON still means the issue was filed.
   }
   const env = envelope();
   const stale = pollState(snapshots().find((s) => s.repo === repo) ?? null, env?.now ?? 0).kind === 'stale';
-  setRequestDone(requestNote(url, repo, stale, addedRepos().find((a) => a.repo === repo) ?? null));
+  setRequestDone(requestNote(url, repo, stale, addedRepos().find((a) => a.repo === repo) ?? null, partial));
   void refreshFactory();
   return null;
 }
