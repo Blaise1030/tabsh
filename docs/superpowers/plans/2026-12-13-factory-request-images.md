@@ -1,7 +1,7 @@
 # Images in the Factory's New request: slice plan
 
-- Status: draft (revision 2, for spec revision 2: `gh issue create --attach`. Revision 1 was approved on 2026-12-13; its slice 1 was built as PR #488 and is reworked here before merge)
-- Spec: [2026-12-13-factory-request-images-design.md](../specs/2026-12-13-factory-request-images-design.md) (revision 2, draft)
+- Status: approved (2026-12-13), revision 2, for spec revision 2 (`gh issue create --attach`). Revision 1 was approved earlier the same day; its slice 1, PR #488, is reworked before merge
+- Spec: [2026-12-13-factory-request-images-design.md](../specs/2026-12-13-factory-request-images-design.md) (revision 2, approved 2026-12-13)
 - Parent: #474
 - Cost: $unknown · model claude-opus-5-5 · review claude-opus-5-5 · generated 2026-12-13
 

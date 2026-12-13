@@ -1,6 +1,6 @@
 # Images in the Factory's New request
 
-- Status: draft (revision 2: images upload with `gh issue create --attach`. Revision 1 was approved on 2026-12-13 and stored them on a `tabsh-factory-attachments` branch; its slice 1, PR #488, is replaced before merge)
+- Status: approved (2026-12-13), revision 2: images upload with `gh issue create --attach`. Revision 1, approved earlier the same day, stored them on a `tabsh-factory-attachments` branch; its slice 1, PR #488, is reworked before merge
 - Tracker: #474
 - Areas: `web/src/app/factory/` (`request.tsx`, `state.ts`, `model.ts`), `web/src/app/chat/attach.tsx` (`AttachButton` takes an `accept` list), `src/factory/` (`request.rs`; `gh.rs`: `--body-file` and `--attach`, a URL kept when `gh` exits non-zero; NEW `images.rs`), `src/upload.rs` (its name cleaning becomes a shared helper), `Cargo.toml` (`base64` as a direct dependency; it's already in `Cargo.lock` through `axum`), `docs/architecture.md` (the `factory/` row), `docs/superpowers/specs/2026-12-12-factory-design.md` (F12's bounds on New request's write, see Approach), `README.md` (requirements). The `security-review` skill runs on this work: it takes uploaded bytes, writes them to disk for the length of one call, and spawns `gh` with new arguments.
 - Cost: $unknown · model claude-opus-5-5 · review claude-opus-5-5 · generated 2026-12-13
