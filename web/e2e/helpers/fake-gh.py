@@ -6,7 +6,7 @@ daemon and a spec can use it at once. It answers what the factory asks of
 GitHub, as `gh` would, and records every call in `log`:
 
   auth status [--hostname H]            ok for github.com
-  label list|create                     the repo's labels
+  label list|create                     the repo's labels (create keeps --color and --description)
   issue list|edit|comment|view          issues, their labels and comments
   api repos/R/issues/N/events           labeled/unlabeled events, with actors
   api repos/R/issues/N/comments         comments (id, body, user, html_url, updated_at)
@@ -37,6 +37,8 @@ A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   set-user-repos JSON          (what `api user/repos` lists: [{full_name, private, permissions}])
   set-labels NAME...           (the repo's labels)
   fail-clone N                 (the repo's next N clones fail)
+  fail-label-create K          (the repo's K-th next `label create` fails; the ones before it run)
+  sign-out | sign-in           (signed out, every call fails as a signed-out `gh` does)
   slow-clone SECS              (the repo's clones wait SECS first)
 """
 import fcntl
@@ -51,6 +53,10 @@ STATE = os.environ["FAKE_GH_STATE"]
 # Set: one repo's world, at the top of the state (the specs that run one loop per state file).
 PINNED = os.environ.get("FAKE_GH_REPO")
 REPO = PINNED or "acme/app"
+
+
+# What `gh` says when no account is signed in (it exits 4).
+SIGNED_OUT = "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token."
 
 
 def fresh_world():
@@ -198,6 +204,12 @@ def admin(st, args):
         w["labels"] = list(rest)
     elif op == "fail-clone":
         w["fail_clone"] = int(rest[0])
+    elif op == "fail-label-create":
+        w["fail_label_create"] = int(rest[0])
+    elif op == "sign-out":
+        st["signed_out"] = True
+    elif op == "sign-in":
+        st["signed_out"] = False
     elif op == "slow-clone":
         w["clone_delay"] = float(rest[0])
     elif op == "dump":
@@ -222,6 +234,10 @@ def main():
             save(f, st)
             return 0
         st["log"].append(args)
+        if st.get("signed_out"):
+            save(f, st)
+            print(SIGNED_OUT, file=sys.stderr)
+            return 4
         if st.get("hang_next", 0) > 0:
             st["hang_next"] -= 1
             hang = True
@@ -265,10 +281,18 @@ def run(st, args):
         print(json.dumps([{"name": n} for n in w["labels"]]))
         return 0
     if cmd == ["label", "create"]:
+        if w.get("fail_label_create", 0) > 0:
+            w["fail_label_create"] -= 1
+            if w["fail_label_create"] == 0:
+                print("HTTP 422: Validation Failed (https://api.github.com/repos/%s/labels)" % repo, file=sys.stderr)
+                return 1
         if args[2] in w["labels"]:
             print("label already exists", file=sys.stderr)
             return 1
         w["labels"].append(args[2])
+        meta = {"color": (flag_values(args, "--color") or [""])[0],
+                "description": (flag_values(args, "--description") or [""])[0]}
+        w.setdefault("label_meta", {})[args[2]] = meta
         print(args[2])
         return 0
     if cmd == ["issue", "list"]:
