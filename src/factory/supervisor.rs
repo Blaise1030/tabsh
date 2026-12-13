@@ -265,8 +265,12 @@ impl Supervisor {
         if entry.state == RepoState::Cloning
             && let Some((owner, name)) = repo.split_once('/').filter(|_| super::valid_repo(repo))
         {
-            // Its empty parents go with the last clone under way (`UnderWay`).
-            let _ = remove_staging(&self.repos_dir.join(".cloning").join(owner).join(name));
+            // Its empty parents go with the last clone under way (`UnderWay`). No level
+            // may be a symlink, which `remove_dir_all` would delete through.
+            let cloning = self.repos_dir.join(".cloning");
+            if not_a_link(&cloning).is_ok() && not_a_link(&cloning.join(owner)).is_ok() {
+                let _ = remove_staging(&cloning.join(owner).join(name));
+            }
         }
     }
 
@@ -1252,5 +1256,35 @@ pub(crate) mod tests {
         assert!(!repos.join("acme/app").exists());
         assert!(!repos.join(".cloning/acme/app").exists());
         assert!(!seen.exists(), "a loop started");
+    }
+
+    // F3.1 (REVIEW item 5): a removed clone whose `.cloning` path meets a symlink at any
+    // level deletes nothing through it: what the link points at stays whole.
+    #[test]
+    fn f3_1_stopping_a_clone_follows_no_symlink_under_cloning() {
+        for level in [".cloning", ".cloning/acme", ".cloning/acme/app"] {
+            let dir = scratch();
+            let (sup, _) = supervisor(&dir);
+            let repos = dir.join("data/repos");
+            // What the link points at holds data at each depth a path under it could reach.
+            let outside = dir.join("outside");
+            std::fs::create_dir_all(outside.join("acme/app")).unwrap();
+            std::fs::create_dir_all(outside.join("app")).unwrap();
+            for keep in ["keep", "app/keep", "acme/app/keep"] {
+                std::fs::write(outside.join(keep), "mine").unwrap();
+            }
+            let link = repos.join(level);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            symlink(&outside, &link).unwrap();
+            sup.set("acme/app", RepoState::Cloning);
+            let before = tree(&outside);
+            sup.stop("acme/app");
+            assert_eq!(tree(&outside), before, "{level}: deleted through the link");
+            assert!(
+                link.symlink_metadata().unwrap().is_symlink(),
+                "{level}: the link stays"
+            );
+            assert_eq!(sup.state("acme/app"), None, "{level}");
+        }
     }
 }
