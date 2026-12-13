@@ -492,7 +492,7 @@ mod tests {
     #[tokio::test]
     async fn f1_2_the_route_answers_502_with_gh_s_message_when_gh_fails() {
         let signed_out = "To get started with GitHub CLI, please run:  gh auth login";
-        let _gh = FakeGh::with(false, "", &format!("echo '{signed_out}' >&2; exit 4"));
+        let gh = FakeGh::with(false, "", &format!("echo '{signed_out}' >&2; exit 4"));
         let st = test_state();
         let (code, body) = post_to(
             &st,
@@ -504,12 +504,8 @@ mod tests {
         .await;
         assert_eq!(code, StatusCode::BAD_GATEWAY);
         assert_eq!(body, signed_out);
-        drop(_gh);
         // No `gh` at all: still a 502 that says why.
-        // SAFETY: GH_ENV serialises TABSH_GH.
-        let _g = crate::test_support::GH_ENV
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        // SAFETY: GH_ENV, held by `gh`, serialises TABSH_GH; dropping `gh` clears it.
         unsafe { std::env::set_var("TABSH_GH", "/nonexistent/gh") };
         let (code, body) = post_to(
             &st,
@@ -519,7 +515,7 @@ mod tests {
             serde_json::json!({}),
         )
         .await;
-        unsafe { std::env::remove_var("TABSH_GH") };
+        drop(gh);
         assert_eq!(code, StatusCode::BAD_GATEWAY);
         assert!(body.starts_with("gh: "), "{body}");
     }
