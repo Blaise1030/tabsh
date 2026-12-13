@@ -276,7 +276,8 @@ test('Remove stops a repo and keeps its clone, cards and issues; adding it again
   const cloneCalls = (repo: string) =>
     (JSON.parse(w.admin(repo, 'calls')) as string[][]).filter((c) => c[0] === 'repo' && c[1] === 'clone' && c[2] === repo)
       .length;
-  const repos = path.join(daemon.dir, 'repos');
+  // The daemon names its data folder by its real path (/private/var on macOS).
+  const repos = path.join(realpathSync(daemon.dir), 'repos');
   try {
     await openFactory(page, daemon);
 
@@ -322,7 +323,8 @@ test('Remove stops a repo and keeps its clone, cards and issues; adding it again
     expect(listed.repos).toEqual([]);
     expect(listed.snapshots.map((s: { repo: string }) => s.repo)).not.toContain('acme/app');
 
-    // F3.3: the clone, the card and its worktree, the labels and the issue all stay.
+    // F3.3: the clone, the card and its worktree, the labels and the issue all stay. A card whose
+    // shell exits leaves the list (sessions' `forget_exited`), so a listed card is a live one.
     expect(existsSync(path.join(repos, 'acme/app/README.md'))).toBe(true);
     expect((await cards()).map((c) => c.id)).toContain(card?.id);
     expect(existsSync(worktree)).toBe(true);
@@ -355,6 +357,8 @@ test('Remove stops a repo and keeps its clone, cards and issues; adding it again
     // Past the hang: had the clone lived, it would have landed by now.
     await page.waitForTimeout(7_000);
     await expect(row('acme/lib')).toHaveCount(0);
+    // The spec card, seconds after its repo's Remove, is still live.
+    expect((await cards()).map((c) => c.id)).toContain(card?.id);
     expect(existsSync(path.join(repos, 'acme/lib'))).toBe(false);
     expect(existsSync(path.join(repos, '.cloning/acme/lib'))).toBe(false);
 

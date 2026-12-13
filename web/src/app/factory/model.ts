@@ -389,10 +389,18 @@ export interface FactoryRow {
   state?: string | null;
   /** Its clone failed: the row offers Retry. */
   retry?: boolean;
+  /** An added repo, in any state: the row offers Remove (autostart F4.3). */
+  remove?: boolean;
+  /** An added repo's clone, which Remove keeps; null for a hand-run repo. */
+  path?: string | null;
 }
+
+/** Remove's question (autostart F3.1): it stops the factory and keeps the clone. */
+export const removeQuestion = (repo: string, path: string): string =>
+  `Stop the factory for ${repo}? Its clone at ${path} stays on disk.`;
 /**
  * One row per added repo or snapshot, by repo name (F13.1, autostart F4.1, F4.2): a snapshot gives
- * the poll and what waits on you, whichever loop sent it; an added repo, its state and Retry.
+ * the poll and what waits on you, whichever loop sent it; an added repo, its state, Retry and Remove.
  */
 export const factoryRows = (all: Snapshot[], now: number, added: AddedRepo[] = []): FactoryRow[] => {
   const repos = [...new Set([...all.map((s) => s.repo), ...added.map((a) => a.repo)])];
@@ -411,6 +419,8 @@ export const factoryRows = (all: Snapshot[], now: number, added: AddedRepo[] = [
         status: waiting > 0 ? 'needs_input' : parked ? 'backlog' : 'in_progress',
         state: a ? stateText(a) : null,
         retry: a?.state === 'clone_failed',
+        remove: a !== null,
+        path: a?.path ?? null,
       };
     });
 };
