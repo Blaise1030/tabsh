@@ -78,7 +78,7 @@ export interface AddedRepo {
   path: string;
   state: 'cloning' | 'clone_failed' | 'running' | 'stopped';
   reason?: string;
-  /** When a stopped loop starts again: slice 2 sends it; nothing reads it yet. */
+  /** When a stopped loop starts again, in unix ms (F2.4): a stopped row shows it. */
   retry_at?: number;
 }
 /** The added repos an answer holds; none from a daemon from before Add repo. */
