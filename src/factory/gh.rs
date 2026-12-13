@@ -116,7 +116,8 @@ pub(super) mod tests {
         pub(in crate::factory) fn printing(fail: bool, stdout: &str) -> Self {
             Self::with(fail, stdout, "")
         }
-        /// As `printing`, running the shell line `before` first (a `sleep`, say).
+        /// As `printing`, running the shell line `before` first (a `sleep`, say). `before`
+        /// may name the call log as `$LOG`.
         pub(in crate::factory) fn with(fail: bool, stdout: &str, before: &str) -> Self {
             let g = GH_ENV.lock().unwrap_or_else(|e| e.into_inner());
             let dir = scratch();
@@ -133,7 +134,7 @@ pub(super) mod tests {
             std::fs::write(
                 &gh,
                 format!(
-                    "#!/bin/sh\n{before}\necho \"$@\" >> '{log}'\nfor a in \"$@\"; do printf '%s\\0' \"$a\" >> '{argv}'; done\nprintf '\\1\\0' >> '{argv}'\ncat '{out}'\n{body}",
+                    "#!/bin/sh\nLOG='{log}'\n{before}\necho \"$@\" >> '{log}'\nfor a in \"$@\"; do printf '%s\\0' \"$a\" >> '{argv}'; done\nprintf '\\1\\0' >> '{argv}'\ncat '{out}'\n{body}",
                     log = log.display(),
                     argv = argv.display(),
                     out = out.display(),

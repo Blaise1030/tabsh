@@ -405,6 +405,11 @@ function Factories(): JSX.Element {
                       {row().state}
                     </span>
                   </Show>
+                  <Show when={row().retryAt !== null}>
+                    <span class="factory-row-retry-at block truncate text-[.75rem] leading-4 text-muted-foreground">
+                      {retryText(row().retryAt ?? 0)}
+                    </span>
+                  </Show>
                   <Show when={row().poll.kind !== 'none'}>
                     <span
                       class="factory-row-polled block truncate text-[.75rem] leading-4 text-muted-foreground data-[state=stale]:text-destructive"
@@ -810,6 +815,9 @@ const polledText = (p: ReturnType<typeof poll>): string => {
   const when = new Date(p.polledAt).toLocaleTimeString();
   return p.kind === 'stale' ? `last polled ${when} (stale: the factory may have stopped)` : `last polled ${when}`;
 };
+
+/** When a stopped loop starts again (autostart F2.4). */
+const retryText = (at: number): string => `retries at ${new Date(at).toLocaleTimeString()}`;
 
 function PolledLine(): JSX.Element {
   return (

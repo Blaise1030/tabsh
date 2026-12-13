@@ -78,7 +78,7 @@ export interface AddedRepo {
   path: string;
   state: 'cloning' | 'clone_failed' | 'running' | 'stopped';
   reason?: string;
-  /** When a stopped loop starts again: slice 2 sends it; nothing reads it yet. */
+  /** When a stopped loop starts again, in unix ms (F2.4): a stopped row shows it. */
   retry_at?: number;
 }
 /** The added repos an answer holds; none from a daemon from before Add repo. */
@@ -389,6 +389,8 @@ export interface FactoryRow {
   state?: string | null;
   /** Its clone failed: the row offers Retry. */
   retry?: boolean;
+  /** Its loop stopped: when the daemon starts it again (unix ms, F2.4); null otherwise. */
+  retryAt: number | null;
   /** An added repo, in any state: the row offers Remove (autostart F4.3). */
   remove?: boolean;
   /** An added repo's clone, which Remove keeps; null for a hand-run repo. */
@@ -419,6 +421,7 @@ export const factoryRows = (all: Snapshot[], now: number, added: AddedRepo[] = [
         status: waiting > 0 ? 'needs_input' : parked ? 'backlog' : 'in_progress',
         state: a ? stateText(a) : null,
         retry: a?.state === 'clone_failed',
+        retryAt: a?.state === 'stopped' ? (a.retry_at ?? null) : null,
         remove: a !== null,
         path: a?.path ?? null,
       };
@@ -458,13 +461,17 @@ export const requestHint = (title: string, body: string): string | null => {
   return requestProblem(title.trim() ? title : 'x', body.trim() ? body : 'x');
 };
 
-/** What the sidebar says once the issue exists (F12.2); a stopped factory (a stale snapshot) takes it later. */
-export const requestNote = (url: string, repo: string, stale = false): string => {
+/**
+ * What the sidebar says once the issue exists (F12.2); a stopped factory (a stale snapshot) takes it
+ * later. For an added repo, a stale snapshot names the row's state, not `tabsh factory` (F4.5).
+ */
+export const requestNote = (url: string, repo: string, stale = false, added: AddedRepo | null = null): string => {
   const n = url.match(/\/issues\/(\d+)$/)?.[1];
   const what = `Requested ${n ? `#${n} ` : ''}in ${repo}`;
-  return stale
-    ? `${what}: its factory is not polling; it starts once \`tabsh factory\` runs there again`
-    : `${what}: the factory starts it on its next poll`;
+  if (!stale) return `${what}: the factory starts it on its next poll`;
+  return added
+    ? `${what}: its factory is ${stateText(added)}`
+    : `${what}: its factory is not polling; it starts once \`tabsh factory\` runs there again`;
 };
 
 /** What the form says on a refusal: the daemon's or `gh`'s own words (F12.2). */
@@ -501,13 +508,31 @@ export const pickRows = (list: GithubRepo[], added: string[], filter: string): P
 };
 /** What the dialog says under a list cut at 1000 (F1.1). */
 export const listNote = (cut: boolean): string | null => (cut ? 'Showing the first 1000 repos.' : null);
-/** What the dialog says of a picked repo's labels (F1.3); until labels can be created here, it says how. */
+/**
+ * What the dialog says when the repos could not be listed (F1.2): the words it got, and, when `gh`
+ * itself failed (the route's 502: signed out, or no `gh`), how to sign in. `status` is null when
+ * the daemon gave no answer.
+ */
+export const listFailure = (text: string, status: number | null): { message: string; hint: string | null } => ({
+  message: text.trim() || 'gh could not list your repos.',
+  hint: status === 502 ? 'Run gh auth login in a terminal, then open Add repo again.' : null,
+});
+/** What the dialog says of a picked repo's labels: all there (F1.3), or that tabsh creates the rest (F1.4). */
 export const labelsText = (repo: string, missing: string[]): string =>
-  missing.length === 0
-    ? `All labels exist on ${repo}.`
-    : `${repo} lacks these labels: ${missing.join(', ')}. Run tabsh factory labels in a clone of it, then pick it again.`;
-/** Whether a picked repo may be added, and what the dialog says of it (F1.3). */
-export const addTarget = (repo: string, missing: string[]): { ok: boolean; text: string } => ({
-  ok: missing.length === 0,
+  missing.length === 0 ? `All labels exist on ${repo}.` : `tabsh will create these on ${repo}.`;
+/**
+ * A picked repo, once its labels are read (F1.3, F1.4): the labels it lacks, what the dialog says,
+ * the button's words, and whether the add asks the daemon to create the labels (`create_labels`).
+ */
+export interface AddTarget {
+  missing: string[];
+  text: string;
+  button: string;
+  create: boolean;
+}
+export const addTarget = (repo: string, missing: string[]): AddTarget => ({
+  missing,
   text: labelsText(repo, missing),
+  button: missing.length === 0 ? 'Add' : 'Create labels and add',
+  create: missing.length > 0,
 });

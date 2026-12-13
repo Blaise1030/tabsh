@@ -177,12 +177,24 @@ async fn missing_of(repo: &str) -> Result<Vec<String>, Refusal> {
 #[derive(Deserialize)]
 struct Add {
     repo: String,
-    /// Create the missing labels first (slice 3); until then missing labels are refused.
+    /// Create the labels the repo lacks before adding it (F1.4); without it, missing labels are refused (F1.6).
     #[serde(default)]
     create_labels: bool,
 }
 
-/// F1.5: adds a repo: checks it (F1.9), its labels (F1.3), saves it, and starts its clone.
+/// Creates each of `missing` on `repo`, one fixed argv each (F1.5). The first that fails stops
+/// the rest and answers 502 with `gh`'s message; the ones already created stay (F1.6).
+async fn create_labels(repo: &str, missing: &[String]) -> Result<(), Refusal> {
+    for name in missing {
+        gh_write(super::labels::create_argv(repo, name))
+            .await
+            .map_err(|msg| (StatusCode::BAD_GATEWAY, msg))?;
+    }
+    Ok(())
+}
+
+/// F1.5: adds a repo: checks it (F1.9), its labels (F1.3), creates the missing ones when asked
+/// (F1.6), saves it, and starts its clone.
 async fn add(
     State(st): State<AppState>,
     credential: Option<Extension<Credential>>,
@@ -206,13 +218,15 @@ async fn add(
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
         .map_err(|why| refuse(StatusCode::CONFLICT, &why))?;
     let missing = missing_of(&req.repo).await?;
-    // Until slice 3 creates them, missing labels are refused (F1.6), whatever `create_labels` says.
-    let _ = req.create_labels;
     if !missing.is_empty() {
-        return Err(refuse(
-            StatusCode::CONFLICT,
-            &format!("missing labels: {}", missing.join(", ")),
-        ));
+        // F1.6: labels are created on GitHub only when the developer agreed to it (F1.4).
+        if !req.create_labels {
+            return Err(refuse(
+                StatusCode::CONFLICT,
+                &format!("missing labels: {}", missing.join(", ")),
+            ));
+        }
+        create_labels(&req.repo, &missing).await?;
     }
     save(&st, &req.repo)?;
     match reuse {
@@ -305,10 +319,13 @@ pub(crate) fn listed(st: &AppState) -> Vec<serde_json::Value> {
     added
         .into_iter()
         .map(|repo| {
-            // Not started by this daemon (slice 2 starts loops when the daemon starts).
-            let state = st.repos.state(&repo).unwrap_or_else(|| {
-                super::supervisor::RepoState::Stopped(
-                    "not started since the daemon started".to_owned(),
+            // Every added repo gets a state when the daemon starts (F2.2); this is only a fallback.
+            let (state, retry_at) = st.repos.status(&repo).unwrap_or_else(|| {
+                (
+                    super::supervisor::RepoState::Stopped(
+                        "not started since the daemon started".to_owned(),
+                    ),
+                    None,
                 )
             });
             let mut e = serde_json::json!({
@@ -318,6 +335,9 @@ pub(crate) fn listed(st: &AppState) -> Vec<serde_json::Value> {
             });
             if let Some(r) = state.reason() {
                 e["reason"] = r.into();
+            }
+            if let Some(at) = retry_at {
+                e["retry_at"] = at.into();
             }
             e
         })
@@ -533,6 +553,38 @@ mod tests {
         assert_eq!(gh.calls().len(), 11);
     }
 
+    // F1.2: `gh` signed out or missing: the route answers 502 with gh's own message, and lists nothing.
+    #[tokio::test]
+    async fn f1_2_the_route_answers_502_with_gh_s_message_when_gh_fails() {
+        let signed_out = "To get started with GitHub CLI, please run:  gh auth login";
+        let gh = FakeGh::with(false, "", &format!("echo '{signed_out}' >&2; exit 4"));
+        let st = test_state();
+        let (code, body) = post_to(
+            &st,
+            "/api/factory/github-repos",
+            "t0k3n",
+            Some(OWN),
+            serde_json::json!({}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::BAD_GATEWAY);
+        assert_eq!(body, signed_out);
+        // No `gh` at all: still a 502 that says why.
+        // SAFETY: GH_ENV, held by `gh`, serialises TABSH_GH; dropping `gh` clears it.
+        unsafe { std::env::set_var("TABSH_GH", "/nonexistent/gh") };
+        let (code, body) = post_to(
+            &st,
+            "/api/factory/github-repos",
+            "t0k3n",
+            Some(OWN),
+            serde_json::json!({}),
+        )
+        .await;
+        drop(gh);
+        assert_eq!(code, StatusCode::BAD_GATEWAY);
+        assert!(body.starts_with("gh: "), "{body}");
+    }
+
     // F1.3: the route answers the labels the repo lacks, from one fixed-argv `gh label list`.
     #[tokio::test]
     async fn f1_3_the_route_answers_the_missing_labels() {
@@ -624,18 +676,182 @@ mod tests {
         assert_eq!(st.repos.state("acme/app"), Some(RepoState::Cloning));
     }
 
-    // Until slice 3 (F1.6): a repo missing labels is refused, naming them, and nothing is saved.
+    // F1.6: without `create_labels`, a repo missing labels is 409 naming them; nothing is created or saved.
     #[tokio::test]
     async fn f1_6_a_repo_missing_labels_is_409_naming_them_and_saves_nothing() {
         let have = serde_json::json!([{"name": rules::label("request")}]).to_string();
-        let _gh = FakeGh::printing(false, &have);
+        let gh = FakeGh::printing(false, &have);
         let st = test_state();
         let (code, msg) = add_one(&st, "acme/app").await;
         assert_eq!(code, StatusCode::CONFLICT);
-        assert!(msg.starts_with("missing labels: "), "{msg}");
-        assert!(msg.contains(&rules::label("blocked")), "{msg}");
+        assert_eq!(
+            msg,
+            "missing labels: tabsh:factory:spec, tabsh:factory:plan, tabsh:factory:building, \
+             tabsh:factory:verifying, tabsh:factory:awaiting-approval, tabsh:factory:approved, \
+             tabsh:factory:ready, tabsh:factory:in-review, tabsh:factory:blocked"
+        );
+        // A body without `create_labels` is the same: no label is created.
+        let (code, bare) = post_to(
+            &st,
+            "/api/factory/repos",
+            "t0k3n",
+            Some(OWN),
+            serde_json::json!({"repo": "acme/app"}),
+        )
+        .await;
+        assert_eq!((code, bare), (StatusCode::CONFLICT, msg));
         assert!(rows(&st).is_empty());
         assert_eq!(st.repos.state("acme/app"), None);
+        assert_eq!(
+            gh.calls(),
+            ["label list -R acme/app --json name --limit 1000"; 2]
+        );
+    }
+
+    /// `gh label list`'s answer for a repo with every label but the last three.
+    fn all_but_three() -> (String, Vec<String>) {
+        let all = rules::labels();
+        let (have, lacking) = all.split_at(all.len() - 3);
+        let have: Vec<serde_json::Value> = have
+            .iter()
+            .map(|n| serde_json::json!({ "name": n }))
+            .collect();
+        (serde_json::Value::Array(have).to_string(), lacking.to_vec())
+    }
+
+    async fn add_creating(st: &AppState, repo: &str) -> (StatusCode, String) {
+        post_to(
+            st,
+            "/api/factory/repos",
+            "t0k3n",
+            Some(OWN),
+            serde_json::json!({"repo": repo, "create_labels": true}),
+        )
+        .await
+    }
+
+    /// The argv of `gh label create` for `name` on `acme/app`, with the colour and description
+    /// `tabsh factory labels` gives it (written out, not read from the code under test).
+    fn create_argv(name: &str) -> Vec<String> {
+        let (color, description) = match name {
+            "tabsh:factory:ready" => ("c2e0c6", "A slice that may be built now"),
+            "tabsh:factory:in-review" => ("bfd4f2", "A slice whose PR is open"),
+            "tabsh:factory:blocked" => {
+                ("d93f0b", "The factory stopped; remove this label to retry")
+            }
+            other => panic!("no literal for {other}"),
+        };
+        [
+            "label",
+            "create",
+            name,
+            "-R",
+            "acme/app",
+            "--color",
+            color,
+            "--description",
+            description,
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    }
+
+    // F1.6 (and F1.5): with `create_labels`, each missing label is created with its colour and
+    // description, one fixed argv each, before the repo is saved.
+    #[tokio::test]
+    async fn f1_6_with_create_labels_the_missing_ones_are_created_then_the_repo_saved() {
+        let (have, lacking) = all_but_three();
+        let gh = FakeGh::printing(false, &have);
+        let st = test_state();
+        let (code, msg) = add_creating(&st, "acme/app").await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{msg}");
+        assert_eq!(rows(&st), ["acme/app"]);
+        assert_eq!(st.repos.state("acme/app"), Some(RepoState::Cloning));
+        let mut want = vec![
+            [
+                "label", "list", "-R", "acme/app", "--json", "name", "--limit", "1000",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ];
+        want.extend(lacking.iter().map(|n| create_argv(n)));
+        assert_eq!(gh.argv(), want);
+    }
+
+    // F1.6: with all ten labels there, `create_labels` creates none.
+    #[tokio::test]
+    async fn f1_6_with_create_labels_and_every_label_there_none_is_created() {
+        let gh = FakeGh::printing(false, &all_labels());
+        let st = test_state();
+        let (code, msg) = add_creating(&st, "acme/app").await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{msg}");
+        assert_eq!(
+            gh.calls(),
+            ["label list -R acme/app --json name --limit 1000"]
+        );
+    }
+
+    // F1.6: the second `label create` fails: 502 with gh's message, nothing saved, no third create;
+    // the first label stays (nothing deletes it).
+    #[tokio::test]
+    async fn f1_6_a_failed_label_create_is_502_with_gh_s_message_and_saves_nothing() {
+        let (have, lacking) = all_but_three();
+        let fail_second = r#"if [ "$1 $2" = "label create" ]; then
+  n=$(cat "$LOG.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$LOG.n"
+  if [ $n -eq 2 ]; then echo "$@" >> "$LOG"; echo 'HTTP 422: Validation Failed' >&2; exit 1; fi
+fi"#;
+        let gh = FakeGh::with(false, &have, fail_second);
+        let st = test_state();
+        let (code, msg) = add_creating(&st, "acme/app").await;
+        assert_eq!(code, StatusCode::BAD_GATEWAY);
+        assert_eq!(msg, "HTTP 422: Validation Failed");
+        assert!(rows(&st).is_empty());
+        assert_eq!(st.repos.state("acme/app"), None);
+        // The list, the first create, the failed second: no third create, and nothing undone.
+        let mut want = vec![
+            [
+                "label", "list", "-R", "acme/app", "--json", "name", "--limit", "1000",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ];
+        want.push(create_argv(&lacking[0]));
+        let calls = gh.calls();
+        assert_eq!(calls.len(), 3, "{calls:?}");
+        assert_eq!(gh.argv()[..2], want);
+        assert!(
+            calls[2].starts_with(&format!("label create {} ", lacking[1])),
+            "{calls:?}"
+        );
+    }
+
+    // F1.9, F1.6: with `create_labels` and labels missing, a device, a call without an Origin and a
+    // bad repo are still refused before gh runs: no label is read or created.
+    #[tokio::test]
+    async fn f1_9_a_refused_add_with_create_labels_creates_no_label() {
+        let (have, _) = all_but_three();
+        let gh = FakeGh::printing(false, &have);
+        let st = test_state();
+        let (_, device) = crate::remote::mint(&st, "Pixel").unwrap();
+        let creating = |repo: &str| serde_json::json!({"repo": repo, "create_labels": true});
+        let refusals = [
+            ("t0k3n", None, "acme/app", StatusCode::FORBIDDEN),
+            (
+                device.as_str(),
+                Some(OWN),
+                "acme/app",
+                StatusCode::FORBIDDEN,
+            ),
+            ("t0k3n", Some(OWN), "-x/y", StatusCode::BAD_REQUEST),
+            ("t0k3n", Some(OWN), "x/-y", StatusCode::BAD_REQUEST),
+        ];
+        for (token, origin, repo, want) in refusals {
+            let (code, msg) =
+                post_to(&st, "/api/factory/repos", token, origin, creating(repo)).await;
+            assert_eq!(code, want, "{repo} {origin:?}: {msg}");
+        }
+        assert!(gh.calls().is_empty(), "{:?}", gh.calls());
+        assert!(rows(&st).is_empty());
     }
 
     // F1.9: each refusal writes nothing and runs no gh.
@@ -766,6 +982,23 @@ mod tests {
             ])
         );
         assert_eq!(body["snapshots"], serde_json::json!([]));
+    }
+
+    // F2.4, F4.1: a stopped repo's entry says when its loop tries again; a running one has no retry_at.
+    #[tokio::test]
+    async fn f2_4_get_factory_says_when_a_stopped_loop_tries_again() {
+        let st = test_state();
+        insert(&st, "acme/app", None);
+        st.repos
+            .set_stopped("acme/app", "killed by signal 9", 1_700_000_005_000);
+        insert(&st, "acme/web", Some(RepoState::Running));
+        let (_, body) = get_from(&st, "/api/factory", "t0k3n", None).await;
+        let repos = body["repos"].as_array().unwrap();
+        assert_eq!(repos[0]["state"], "stopped");
+        assert_eq!(repos[0]["reason"], "killed by signal 9");
+        assert_eq!(repos[0]["retry_at"], 1_700_000_005_000u64);
+        assert_eq!(repos[1]["state"], "running");
+        assert!(repos[1].get("retry_at").is_none(), "{}", repos[1]);
     }
 
     fn entry(name: &str, private: bool, push: bool) -> serde_json::Value {

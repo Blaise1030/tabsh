@@ -19,6 +19,30 @@ pub(crate) fn label_meta(role: &str) -> (&'static str, &'static str) {
     }
 }
 
+/// The colour and description of a factory label, by name (an unknown one is `blocked`'s).
+fn meta_of(name: &str) -> (&'static str, &'static str) {
+    label_meta(rules::role_of(name).unwrap_or("blocked"))
+}
+
+/// `gh`'s fixed argv that creates label `name` on `repo`, with its colour and description:
+/// the same label `tabsh factory labels` creates (autostart F1.5).
+pub(crate) fn create_argv(repo: &str, name: &str) -> Vec<String> {
+    let (color, description) = meta_of(name);
+    [
+        "label",
+        "create",
+        name,
+        "-R",
+        repo,
+        "--color",
+        color,
+        "--description",
+        description,
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
 /// The labels a repo has and can be given.
 pub(crate) trait Labels {
     fn existing(&self) -> Result<Vec<String>, String>;
@@ -29,8 +53,7 @@ pub(crate) trait Labels {
 pub(crate) fn ensure_labels(l: &dyn Labels) -> Result<Vec<String>, String> {
     let missing = rules::missing(&l.existing()?, &rules::labels());
     for name in &missing {
-        let role = rules::role_of(name).unwrap_or("blocked");
-        let (color, description) = label_meta(role);
+        let (color, description) = meta_of(name);
         l.create(name, color, description)?;
     }
     Ok(missing)

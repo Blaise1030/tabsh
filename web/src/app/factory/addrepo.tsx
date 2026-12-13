@@ -9,14 +9,14 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../kit/di
 import { Input } from '../kit/input.tsx';
 import { syncSignal } from '../kit/sync-signal.ts';
 import { cn } from '../kit/utils.ts';
-import { addTarget, type GithubRepo, latestOnly, listNote, pickRows } from './model.ts';
+import { addTarget, type GithubRepo, latestOnly, listFailure, listNote, pickRows } from './model.ts';
 import { addedRepos, addOpen, addRepo, listGithubRepos, repoLabels, setAddOpen } from './state.ts';
 
 /** The account's list: not asked yet, loading, the repos, or `gh`'s words. */
 type Listing =
   | { kind: 'loading' }
   | { kind: 'repos'; repos: GithubRepo[]; cut: boolean }
-  | { kind: 'error'; text: string };
+  | { kind: 'error'; text: string; status: number | null };
 const [listing, setListing] = syncSignal<Listing>({ kind: 'loading' });
 const [filter, setFilter] = syncSignal('');
 const [picked, setPicked] = syncSignal<string | null>(null);
@@ -39,12 +39,21 @@ export async function openAddRepo(): Promise<void> {
   setAddOpen(true);
   const r = await listGithubRepos();
   if (!current()) return;
-  setListing(r.ok ? { kind: 'repos', repos: r.value.repos, cut: r.value.cut } : { kind: 'error', text: r.error });
+  setListing(
+    r.ok
+      ? { kind: 'repos', repos: r.value.repos, cut: r.value.cut }
+      : { kind: 'error', text: r.error, status: r.status },
+  );
 }
 
 async function pick(repo: string): Promise<void> {
   setPicked(repo);
   setFailure(null);
+  await readLabels(repo);
+}
+
+/** Reads `repo`'s labels: on a pick, and again after a refused add, since a create may have made some. */
+async function readLabels(repo: string): Promise<void> {
   setLabels({ kind: 'reading' });
   const r = await repoLabels(repo);
   // Another repo was picked meanwhile: its own answer is the one shown.
@@ -67,17 +76,29 @@ export function AddRepoDialog(): JSX.Element {
     const l = labels();
     return repo && l?.kind === 'read' ? addTarget(repo, l.missing) : null;
   });
-  const close = () => setAddOpen(false);
+  /** The list's failure as the dialog says it (F1.2), or null. */
+  const listFailed = createMemo(() => {
+    const l = listing();
+    return l.kind === 'error' ? listFailure(l.text, l.status) : null;
+  });
+  // While an add runs it may be writing labels to GitHub: the dialog stays until the daemon answers (F1.4).
+  const close = () => {
+    if (!sending()) setAddOpen(false);
+  };
   const submit = async (e: SubmitEvent) => {
     e.preventDefault();
     const repo = picked();
-    if (!repo || !target()?.ok || sending()) return;
+    const t = target();
+    if (!repo || !t || sending()) return;
     setSending(true);
     setFailure(null);
-    const refused = await addRepo(repo);
+    const refused = await addRepo(repo, t.create);
     setSending(false);
     if (refused) {
-      if (addOpen()) setFailure(refused);
+      if (addOpen()) {
+        setFailure(refused);
+        void readLabels(repo);
+      }
       return;
     }
     close();
@@ -104,10 +125,17 @@ export function AddRepoDialog(): JSX.Element {
               Reading your repos…
             </p>
           </Show>
-          <Show when={listing().kind === 'error'}>
-            <p class="factory-add-repo-error text-[.75rem] text-destructive" role="alert">
-              {(listing() as Extract<Listing, { kind: 'error' }>).text}
-            </p>
+          <Show when={listFailed()}>
+            {(f) => (
+              <>
+                <p class="factory-add-repo-error text-[.75rem] whitespace-pre-line text-destructive" role="alert">
+                  {f().message}
+                </p>
+                <Show when={f().hint}>
+                  <p class="factory-add-repo-signin text-[.75rem] text-muted-foreground">{f().hint}</p>
+                </Show>
+              </>
+            )}
           </Show>
           <Show when={listing().kind === 'repos'}>
             <div
@@ -144,6 +172,11 @@ export function AddRepoDialog(): JSX.Element {
               {listNote((listing() as Extract<Listing, { kind: 'repos' }>).cut) ?? ''}
             </p>
           </Show>
+          <Show when={(target()?.missing.length ?? 0) > 0}>
+            <ul id="factory-add-repo-missing" aria-label="Missing labels" class="flex flex-col gap-0.5 pl-1">
+              <For each={target()?.missing ?? []}>{(name) => <li class="font-mono text-[.75rem]">{name}</li>}</For>
+            </ul>
+          </Show>
           <p
             id="factory-add-repo-labels"
             class="min-h-4 text-[.75rem] text-muted-foreground empty:hidden"
@@ -159,11 +192,11 @@ export function AddRepoDialog(): JSX.Element {
             {failure() ?? ''}
           </p>
           <div class="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={close}>
+            <Button type="button" variant="ghost" onClick={close} disabled={sending()}>
               Cancel
             </Button>
-            <Button type="submit" id="factory-add-repo-add" disabled={!target()?.ok || sending()}>
-              {sending() ? 'Adding…' : 'Add'}
+            <Button type="submit" id="factory-add-repo-add" disabled={!target() || sending()}>
+              {sending() ? 'Adding…' : (target()?.button ?? 'Add')}
             </Button>
           </div>
         </form>

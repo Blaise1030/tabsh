@@ -138,6 +138,9 @@ async fn daemon() {
         .await
         .unwrap_or_else(|e| panic!("failed to bind {addr}: {e}"));
     println!("tabsh listening on http://{addr} (state: {db_path})");
+    // Each added repo's factory starts once this daemon answers, since its preflight asks (F2.2).
+    let added = factory::repos::added(&state.db.lock().unwrap());
+    state.repos.start_all(&added);
     // With a fixed `HOST` the second listener's bind could never succeed.
     if state.host.is_none() && remote::is_enabled(&state) {
         remote::listen::keep_trying(state.clone());

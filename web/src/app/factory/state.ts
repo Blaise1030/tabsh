@@ -119,7 +119,7 @@ export async function sendRequest(repo: string, title: string, body: string): Pr
   }
   const env = envelope();
   const stale = pollState(snapshots().find((s) => s.repo === repo) ?? null, env?.now ?? 0).kind === 'stale';
-  setRequestDone(requestNote(url, repo, stale));
+  setRequestDone(requestNote(url, repo, stale, addedRepos().find((a) => a.repo === repo) ?? null));
   void refreshFactory();
   return null;
 }
@@ -128,19 +128,21 @@ export async function sendRequest(repo: string, title: string, body: string): Pr
 export const [addOpen, setAddOpen] = syncSignal(false);
 
 /** A POST to one of the daemon's factory routes, answering its JSON or the daemon's or `gh`'s words. */
-async function post<T>(path: string, body: object): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
+/** A refusal's words, and its HTTP status (null when the daemon gave no answer). */
+type Posted<T> = { ok: true; value: T } | { ok: false; error: string; status: number | null };
+async function post<T>(path: string, body: object): Promise<Posted<T>> {
   const res = await daemonFetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   }).catch(() => null);
-  if (!res) return { ok: false, error: 'could not reach the daemon' };
+  if (!res) return { ok: false, error: 'could not reach the daemon', status: null };
   const text = await res.text().catch(() => '');
-  if (!res.ok) return { ok: false, error: text.trim() || `failed (${res.status})` };
+  if (!res.ok) return { ok: false, error: text.trim() || `failed (${res.status})`, status: res.status };
   try {
     return { ok: true, value: (text ? JSON.parse(text) : null) as T };
   } catch {
-    return { ok: false, error: 'the daemon answered something odd' };
+    return { ok: false, error: 'the daemon answered something odd', status: res.status };
   }
 }
 
@@ -150,9 +152,12 @@ export const listGithubRepos = () => post<{ repos: GithubRepo[]; cut: boolean }>
 /** The factory labels `repo` lacks (F1.3). */
 export const repoLabels = (repo: string) => post<{ missing: string[] }>('/api/factory/github-repos/labels', { repo });
 
-/** Adds `repo`, or clones it again after a failed clone (F1.5, F1.8): null once the daemon took it, else why not. */
-export async function addRepo(repo: string): Promise<string | null> {
-  const r = await post<null>('/api/factory/repos', { repo, create_labels: false });
+/**
+ * Adds `repo`, or clones it again after a failed clone (F1.5, F1.8), first creating the labels it
+ * lacks when `createLabels` (F1.4, F1.6): null once the daemon took it, else why not.
+ */
+export async function addRepo(repo: string, createLabels = false): Promise<string | null> {
+  const r = await post<null>('/api/factory/repos', { repo, create_labels: createLabels });
   void refreshFactory();
   return r.ok ? null : r.error;
 }

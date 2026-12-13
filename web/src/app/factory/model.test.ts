@@ -22,6 +22,7 @@ import {
   labelsText,
   laneId,
   latestOnly,
+  listFailure,
   listNote,
   newestSnapshot,
   nextPoll,
@@ -751,12 +752,45 @@ test('F1.1: the dialog filters by name, marks added repos, and says when the lis
   assert.equal(listNote(false), null);
 });
 
-test('F1.3: all ten labels found enables Add; a missing one names it and does not', () => {
-  assert.deepEqual(addTarget('acme/app', []), { ok: true, text: 'All labels exist on acme/app.' });
-  const lacks = addTarget('acme/app', ['tabsh:factory:ready', 'tabsh:factory:blocked']);
-  assert.equal(lacks.ok, false);
-  assert.match(lacks.text, /tabsh:factory:ready, tabsh:factory:blocked/);
+test('F1.3: all ten labels found says so and enables Add, creating none', () => {
+  assert.deepEqual(addTarget('acme/app', []), {
+    missing: [],
+    text: 'All labels exist on acme/app.',
+    button: 'Add',
+    create: false,
+  });
   assert.equal(labelsText('acme/app', []), 'All labels exist on acme/app.');
+});
+
+test('F1.4: missing labels are named, tabsh says it will create them, and the button says so', () => {
+  const lacks = addTarget('acme/app', ['tabsh:factory:ready', 'tabsh:factory:blocked']);
+  assert.deepEqual(lacks, {
+    missing: ['tabsh:factory:ready', 'tabsh:factory:blocked'],
+    text: 'tabsh will create these on acme/app.',
+    button: 'Create labels and add',
+    create: true,
+  });
+});
+
+test('F1.2: a list gh could not read shows its words and says to run gh auth login', () => {
+  const said = 'To get started with GitHub CLI, please run:  gh auth login\n';
+  assert.deepEqual(listFailure(said, 502), {
+    message: 'To get started with GitHub CLI, please run:  gh auth login',
+    hint: 'Run gh auth login in a terminal, then open Add repo again.',
+  });
+  // No `gh` at all, or no words from it: still a message, and the same way out.
+  assert.deepEqual(listFailure('  ', 502), {
+    message: 'gh could not list your repos.',
+    hint: 'Run gh auth login in a terminal, then open Add repo again.',
+  });
+});
+
+test("F1.2: a failure that is not gh's (no daemon, a refusal) shows its words and no sign-in hint", () => {
+  assert.deepEqual(listFailure('could not reach the daemon', null), {
+    message: 'could not reach the daemon',
+    hint: null,
+  });
+  assert.equal(listFailure('a browser Origin is required', 403).hint, null);
 });
 
 test("F4.1: the envelope's repos, or none from a daemon without them", () => {
@@ -817,6 +851,52 @@ test('F1.1: only the newest open of the dialog may show its list', () => {
   const other = latestOnly()();
   assert.equal(second(), true, 'another sequence is its own');
   assert.equal(other(), true);
+});
+
+// Slice 2 (#483): a stopped loop's row and the request note.
+test('F2.4: a stopped row says when its loop tries again; any other state has no retry time', () => {
+  const now = 100_000;
+  const stopped: AddedRepo = { ...added('acme/app', 'stopped', 'killed by signal 9'), retry_at: now + 10_000 };
+  const rows = factoryRows([], now, [stopped, { ...added('acme/web', 'running'), retry_at: now + 5_000 }]);
+  assert.deepEqual(
+    rows.map((r) => [r.repo, r.state, r.retryAt]),
+    [
+      ['acme/app', 'stopped: killed by signal 9', now + 10_000],
+      ['acme/web', 'running', null],
+    ],
+  );
+  assert.equal(factoryRows([at('acme/hand', now)], now)[0].retryAt, null);
+});
+
+test('F4.5: a request to an added repo whose snapshot is stale names the row’s state', () => {
+  const url = 'https://github.com/acme/app/issues/12';
+  const held = 'another tabsh factory already runs for acme/app (pid 7)';
+  assert.equal(
+    requestNote(url, 'acme/app', true, added('acme/app', 'stopped', held)),
+    `Requested #12 in acme/app: its factory is stopped: ${held}`,
+  );
+  assert.equal(
+    requestNote(url, 'acme/app', true, added('acme/app', 'clone_failed', 'no clone at /data/repos/acme/app')),
+    'Requested #12 in acme/app: its factory is clone failed: no clone at /data/repos/acme/app',
+  );
+  assert.equal(
+    requestNote(url, 'acme/app', true, added('acme/app', 'cloning')),
+    'Requested #12 in acme/app: its factory is cloning',
+  );
+  assert.equal(
+    requestNote(url, 'acme/app', true, added('acme/app', 'running')),
+    'Requested #12 in acme/app: its factory is running',
+  );
+  // A fresh snapshot: the factory takes it on its next poll, whatever the row says.
+  assert.equal(
+    requestNote(url, 'acme/app', false, added('acme/app', 'stopped', held)),
+    'Requested #12 in acme/app: the factory starts it on its next poll',
+  );
+  // A hand-run repo that isn't added keeps today's note.
+  assert.equal(
+    requestNote(url, 'acme/app', true, null),
+    'Requested #12 in acme/app: its factory is not polling; it starts once `tabsh factory` runs there again',
+  );
 });
 
 // Autostart slice 4 (#485): Remove.
