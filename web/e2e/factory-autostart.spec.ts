@@ -1,5 +1,5 @@
-// The factory autostart's slice 1 (#482): add a repo from the Factory page and see its factory
-// run, with no `tabsh factory` started by hand. One daemon, one stateful fake `gh` (TABSH_GH,
+// The factory autostart (#482, #485): add a repo from the Factory page and see its factory run,
+// with no `tabsh factory` started by hand; remove it, and add it again. One daemon, one stateful fake `gh` (TABSH_GH,
 // FAKE_GH_STATE) that keeps one world per repo, since the loops the daemon starts share its
 // environment: it lists the account's repos and clones `FAKE_GH_REMOTES/<owner>/<name>.git`.
 // The daemon's HOME holds the skills and TABSH_FACTORY_AGENT is the fake agent, so a supervised
@@ -232,6 +232,8 @@ test('a failed clone can be retried, a hand-run loop shows as today, and loops e
     await expect(row('acme/web').locator('.factory-row-polled')).toContainText('last polled', { timeout: 30_000 });
     await expect(row('acme/web').locator('.factory-row-state')).toHaveCount(0);
     await expect(row('acme/web').getByRole('button', { name: 'Retry' })).toHaveCount(0);
+    // F4.3: a hand-run repo's row has no buttons; an added one's has Remove.
+    await expect(row('acme/web').getByRole('button', { name: 'Remove' })).toHaveCount(0);
 
     // F2.5: the daemon is killed outright; every loop it started exits within 5 s. The hand-run one stays.
     const loops = supervised(daemon.pid);
@@ -468,6 +470,164 @@ test('signed out, the dialog says to sign in; missing labels are named and creat
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeVisible();
+  } finally {
+    await daemon.cleanup();
+    rmSync(w.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+});
+
+// The processes running `gh repo clone <repo>` (the fake `gh`'s).
+const clones = (repo: string): number[] => {
+  try {
+    return execFileSync('pgrep', ['-f', `fake-gh.py repo clone ${repo} `], { encoding: 'utf8' })
+      .split('\n')
+      .filter(Boolean)
+      .map(Number);
+  } catch {
+    return [];
+  }
+};
+
+test('Remove stops a repo and keeps its clone, cards and issues; adding it again reuses the clone', async ({ page }) => {
+  test.setTimeout(180_000);
+  const w = makeWorld();
+  w.admin('acme/web', 'set-labels', ...LABELS);
+  const daemon = await startDaemon({ env: w.env });
+  const auth = { Authorization: `Bearer ${daemon.token}` };
+  const row = (repo: string) => page.locator(`#factory-list .factory-item[data-repo="${repo}"]`);
+  const stateOf = (repo: string) => row(repo).locator('.factory-row-state');
+  const button = (repo: string, name: string) => row(repo).getByRole('button', { name, exact: true });
+  const cards = async () =>
+    (await (await page.request.get(`${daemon.baseUrl}/api/sessions?scope=factory`, { headers: auth })).json()) as Array<
+      Record<string, unknown>
+    >;
+  const cloneCalls = (repo: string) =>
+    (JSON.parse(w.admin(repo, 'calls')) as string[][]).filter((c) => c[0] === 'repo' && c[1] === 'clone' && c[2] === repo)
+      .length;
+  // The daemon names its data folder by its real path (/private/var on macOS).
+  const repos = path.join(realpathSync(daemon.dir), 'repos');
+  try {
+    await openFactory(page, daemon);
+
+    // Add acme/app, see it run, and file a request so a spec card runs.
+    await addRepo(page, 'acme/app');
+    await expect(stateOf('acme/app')).toHaveText('running', { timeout: 20_000 });
+    await expect(row('acme/app').locator('.factory-row-polled')).toContainText('last polled', { timeout: 30_000 });
+    // F4.3: a running repo's row has Remove only.
+    await expect(button('acme/app', 'Remove')).toBeVisible();
+    await expect(button('acme/app', 'Retry')).toHaveCount(0);
+    await page.locator('#factory-new-request').click();
+    await page.locator('#factory-request-title').fill('Dark mode');
+    await page.locator('#factory-request-body').fill('Please add a dark theme.');
+    await page.locator('#factory-request-create').click();
+    await expect
+      .poll(async () => (await cards()).filter((c) => c.factory_repo === 'acme/app' && c.factory_stage === 'spec').length, {
+        timeout: 30_000,
+      })
+      .toBe(1);
+    const specCard = async () => (await cards()).find((c) => c.factory_repo === 'acme/app' && c.factory_stage === 'spec');
+    // Its worktree is made as the card starts.
+    await expect
+      .poll(async () => {
+        const wt = (await specCard())?.worktree_path;
+        return typeof wt === 'string' && existsSync(wt);
+      }, { timeout: 30_000 })
+      .toBe(true);
+    const card = await specCard();
+    const worktree = String(card?.worktree_path);
+    const loops = supervised(daemon.pid);
+    expect(loops.length).toBe(1);
+
+    // F3.1: Remove asks first; cancelling it changes nothing.
+    let asked = '';
+    page.once('dialog', (d) => {
+      asked = d.message();
+      void d.dismiss();
+    });
+    await button('acme/app', 'Remove').click();
+    await expect.poll(() => asked).toBe(`Stop the factory for acme/app? Its clone at ${path.join(repos, 'acme/app')} stays on disk.`);
+    await expect(stateOf('acme/app')).toHaveText('running');
+    expect(loops.filter(alive)).toEqual(loops);
+
+    // Confirmed: the row goes, and the loop's process within 5 s.
+    page.once('dialog', (d) => void d.accept());
+    await button('acme/app', 'Remove').click();
+    await expect(row('acme/app')).toHaveCount(0);
+    await expect.poll(() => loops.filter(alive), { timeout: 5_000 }).toEqual([]);
+    const listed = await (await page.request.get(`${daemon.baseUrl}/api/factory`, { headers: auth })).json();
+    expect(listed.repos).toEqual([]);
+    expect(listed.snapshots.map((s: { repo: string }) => s.repo)).not.toContain('acme/app');
+
+    // F3.3: the clone, the card and its worktree, the labels and the issue all stay. A card whose
+    // shell exits leaves the list (sessions' `forget_exited`), so a listed card is a live one.
+    expect(existsSync(path.join(repos, 'acme/app/README.md'))).toBe(true);
+    expect((await cards()).map((c) => c.id)).toContain(card?.id);
+    expect(existsSync(worktree)).toBe(true);
+    const world = JSON.parse(w.admin('acme/app', 'dump'));
+    for (const l of LABELS) expect(world.labels).toContain(l);
+    expect(Object.values(world.issues as Record<string, { title: string; state: string }>)).toContainEqual(
+      expect.objectContaining({ title: 'Dark mode', state: 'open' }),
+    );
+
+    // F1.7: added again, the clone is reused: no clone runs, and the loop starts.
+    const before = cloneCalls('acme/app');
+    await addRepo(page, 'acme/app');
+    await expect(stateOf('acme/app')).toHaveText('running', { timeout: 20_000 });
+    expect(cloneCalls('acme/app')).toBe(before);
+    await expect.poll(() => supervised(daemon.pid).length, { timeout: 5_000 }).toBe(1);
+
+    // F3.1: a repo removed while it clones: the clone is stopped, its .cloning folder goes, no row comes back.
+    w.admin('acme/lib', 'hang-clone', '6');
+    await addRepo(page, 'acme/lib');
+    await expect(stateOf('acme/lib')).toHaveText('cloning');
+    // F4.3: a cloning repo's row has Remove only.
+    await expect(button('acme/lib', 'Retry')).toHaveCount(0);
+    await expect.poll(() => existsSync(path.join(repos, '.cloning/acme/lib/partial')), { timeout: 10_000 }).toBe(true);
+    expect(clones('acme/lib').length).toBeGreaterThan(0);
+    page.once('dialog', (d) => void d.accept());
+    await button('acme/lib', 'Remove').click();
+    await expect(row('acme/lib')).toHaveCount(0);
+    expect(existsSync(path.join(repos, '.cloning/acme/lib'))).toBe(false);
+    await expect.poll(() => clones('acme/lib'), { timeout: 5_000 }).toEqual([]);
+    // Past the hang: had the clone lived, it would have landed by now.
+    await page.waitForTimeout(7_000);
+    await expect(row('acme/lib')).toHaveCount(0);
+    // The spec card, seconds after its repo's Remove, is still live.
+    expect((await cards()).map((c) => c.id)).toContain(card?.id);
+    expect(existsSync(path.join(repos, 'acme/lib'))).toBe(false);
+    expect(existsSync(path.join(repos, '.cloning/acme/lib'))).toBe(false);
+
+    // F1.7: a plain folder where the clone would go: Add is refused, naming the path, and nothing is added.
+    mkdirSync(path.join(repos, 'acme/web'), { recursive: true });
+    writeFileSync(path.join(repos, 'acme/web/notes.txt'), 'mine\n');
+    await page.getByRole('button', { name: 'Add repo' }).click();
+    const dialog = page.locator('#factory-add-repo');
+    await dialog.getByRole('textbox', { name: 'Filter' }).fill('web');
+    await dialog.getByRole('option', { name: /^acme\/web\b/ }).click();
+    await expect(dialog.locator('#factory-add-repo-labels')).toHaveText('All labels exist on acme/web.');
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(dialog.getByRole('alert')).toContainText(path.join(repos, 'acme/web'));
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(row('acme/web')).toHaveCount(0);
+    expect(cloneCalls('acme/web')).toBe(0);
+    expect(existsSync(path.join(repos, 'acme/web/notes.txt'))).toBe(true);
+
+    // F4.3: a repo whose clone failed has Retry and Remove.
+    w.admin('acme/lib', 'fail-clone', '1');
+    await addRepo(page, 'acme/lib');
+    await expect(stateOf('acme/lib')).toHaveText(/^clone failed/, { timeout: 20_000 });
+    await expect(button('acme/lib', 'Retry')).toBeVisible();
+    await expect(button('acme/lib', 'Remove')).toBeVisible();
+
+    // F3.1: Remove sends once, however fast it is clicked again while it stops the repo.
+    const deletes: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'DELETE' && r.url().includes('/api/factory/repos')) deletes.push(r.url());
+    });
+    page.on('dialog', (d) => void d.accept());
+    await button('acme/lib', 'Remove').dblclick();
+    await expect(row('acme/lib')).toHaveCount(0);
+    expect(deletes).toHaveLength(1);
   } finally {
     await daemon.cleanup();
     rmSync(w.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });

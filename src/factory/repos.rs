@@ -10,7 +10,7 @@ use crate::AppState;
 use crate::auth::Credential;
 use axum::{
     Extension, Json, Router,
-    extract::State,
+    extract::{Query, State},
     http::{HeaderMap, StatusCode},
     routing::post,
 };
@@ -22,7 +22,57 @@ pub(crate) fn routes() -> Router<AppState> {
         // these are `page_only` as every route that runs `gh` for the page is.
         .route("/api/factory/github-repos", post(github_repos))
         .route("/api/factory/github-repos/labels", post(github_labels))
-        .route("/api/factory/repos", post(add))
+        .route("/api/factory/repos", post(add).delete(remove))
+}
+
+/// F3.1: removes an added repo: stops its loop or its clone (deleting only the
+/// clone's `.cloning` folder), forgets it, and drops its snapshot. Nothing else
+/// on disk or on GitHub changes (F3.3): no `gh` runs.
+async fn remove(
+    State(st): State<AppState>,
+    credential: Option<Extension<Credential>>,
+    headers: HeaderMap,
+    Query(q): Query<RepoQuery>,
+) -> Result<StatusCode, Refusal> {
+    // F3.2: refused as an add is (F1.9), and 404 for a repo that isn't added.
+    page_only(credential.as_ref(), &headers)?;
+    checked(&q.repo)?;
+    let claim = st.repos.claim(&q.repo).ok_or_else(|| {
+        refuse(
+            StatusCode::CONFLICT,
+            &format!("{} is being added or removed", q.repo),
+        )
+    })?;
+    // The name as it was added: names compare ignoring case, as GitHub's do.
+    let Some(repo) = added(&st.db.lock().unwrap())
+        .into_iter()
+        .find(|r| r.eq_ignore_ascii_case(&q.repo))
+    else {
+        return Err(refuse(
+            StatusCode::NOT_FOUND,
+            &format!("{} is not added", q.repo),
+        ));
+    };
+    // On a thread of its own, holding the claim, so it finishes even if the caller goes.
+    let st = st.clone();
+    tokio::task::spawn_blocking(move || {
+        let _claim = claim;
+        // Stopped first, so its loop can't send a snapshot after it is dropped. It may wait out the grace.
+        st.repos.stop(&repo);
+        // `factory` before `db`, as `save` takes them.
+        let mut snapshots = st.factory.lock().unwrap();
+        st.db
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM factory_repos WHERE repo = ?1", [&repo])
+            .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        // A hand-run loop for the same repo puts it back on its next poll.
+        snapshots.retain(|k, _| !k.eq_ignore_ascii_case(&repo));
+        Ok(())
+    })
+    .await
+    .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))??;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Serialize)]
@@ -161,6 +211,12 @@ async fn add(
         )
     })?;
     room_for(&st, &req.repo)?;
+    // F1.7: a clone of the repo already at its path is reused; anything else there is refused.
+    let (sup, repo) = (st.repos.clone(), req.repo.clone());
+    let reuse = tokio::task::spawn_blocking(move || sup.existing(&repo))
+        .await
+        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?
+        .map_err(|why| refuse(StatusCode::CONFLICT, &why))?;
     let missing = missing_of(&req.repo).await?;
     if !missing.is_empty() {
         // F1.6: labels are created on GitHub only when the developer agreed to it (F1.4).
@@ -173,7 +229,10 @@ async fn add(
         create_labels(&req.repo, &missing).await?;
     }
     save(&st, &req.repo)?;
-    st.repos.begin_clone(&req.repo);
+    match reuse {
+        Some(clone) => st.repos.begin_reuse(&req.repo, &clone),
+        None => st.repos.begin_clone(&req.repo),
+    }
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -1017,5 +1076,267 @@ fi"#;
         let all = serde_json::Value::Array(all).to_string();
         assert_eq!(missing_labels(&all).unwrap(), Vec::<String>::new());
         assert!(missing_labels("not json").is_err());
+    }
+
+    /// A state whose supervisor runs: its repos folder is `<dir>/data/repos`, its loop the stand-in.
+    fn live_state(dir: &std::path::Path) -> (AppState, std::path::PathBuf) {
+        let (program, seen) = crate::factory::supervisor::tests::fake_loop(dir);
+        let sup = crate::factory::supervisor::Supervisor::new(&dir.join("data"), program, "u", "d");
+        let st = AppState {
+            repos: std::sync::Arc::new(sup),
+            ..test_state()
+        };
+        (st, seen)
+    }
+
+    async fn delete_as(
+        st: &AppState,
+        token: &str,
+        origin: Option<&str>,
+        repo: &str,
+    ) -> (StatusCode, String) {
+        let mut req = Request::builder()
+            .method(Method::DELETE)
+            .uri(format!("/api/factory/repos?repo={repo}"))
+            .header("Host", "127.0.0.1:7681")
+            .header("Authorization", format!("Bearer {token}"))
+            .extension(crate::test_support::loopback_peer());
+        if let Some(o) = origin {
+            req = req.header("Origin", o);
+        }
+        let res = crate::state::router(st.clone())
+            .oneshot(req.body(axum::body::Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let code = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (code, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    async fn remove_one(st: &AppState, repo: &str) -> (StatusCode, String) {
+        delete_as(st, "t0k3n", Some(OWN), repo).await
+    }
+
+    fn snapshot_keys(st: &AppState) -> Vec<String> {
+        st.factory.lock().unwrap().keys().cloned().collect()
+    }
+
+    fn wait_for(path: &std::path::Path) -> String {
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_secs(5) {
+            if let Ok(s) = std::fs::read_to_string(path) {
+                return s;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("{} never appeared", path.display());
+    }
+
+    fn alive(pid: i32) -> bool {
+        // SAFETY: kill(2) with signal 0 only asks whether the process exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    // F1.7: a clone of the repo already at its path is reused: 202, no `gh repo clone`, the loop starts there.
+    #[tokio::test]
+    async fn f1_7_an_add_reuses_a_clone_of_the_repo_at_its_path() {
+        let gh = FakeGh::printing(false, &all_labels());
+        let dir = crate::test_support::scratch();
+        let (st, seen) = live_state(&dir);
+        let clone = dir.join("data/repos/acme/app");
+        crate::factory::supervisor::tests::git_clone_at(&clone, "git@github.com:ACME/app.git");
+        let (code, msg) = add_one(&st, "acme/app").await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{msg}");
+        assert_eq!(rows(&st), ["acme/app"]);
+        let seen = wait_for(&seen);
+        assert_eq!(
+            seen.lines().next().unwrap().trim(),
+            std::fs::canonicalize(&clone).unwrap().to_str().unwrap()
+        );
+        assert_eq!(st.repos.state("acme/app"), Some(RepoState::Running));
+        assert_eq!(
+            gh.calls(),
+            ["label list -R acme/app --json name --limit 1000"],
+            "no clone"
+        );
+        st.repos.stop("acme/app");
+    }
+
+    // F1.7: anything else at the path is 409 naming it, before gh runs, and nothing is written.
+    #[tokio::test]
+    async fn f1_7_an_add_over_anything_else_is_409_naming_the_path() {
+        type Make = fn(&std::path::Path, &std::path::Path);
+        let cases: [(&str, &str, Make); 4] = [
+            ("a plain folder", "acme/app", |repos, _| {
+                std::fs::create_dir_all(repos.join("acme/app")).unwrap();
+            }),
+            ("a clone of another repo", "acme/app", |repos, _| {
+                crate::factory::supervisor::tests::git_clone_at(
+                    &repos.join("acme/app"),
+                    "https://github.com/acme/web.git",
+                );
+            }),
+            ("a symlinked owner", "acme", |repos, outside| {
+                crate::factory::supervisor::tests::git_clone_at(
+                    &outside.join("app"),
+                    "https://github.com/acme/app.git",
+                );
+                std::fs::create_dir_all(repos).unwrap();
+                std::os::unix::fs::symlink(outside, repos.join("acme")).unwrap();
+            }),
+            ("a symlinked clone", "acme/app", |repos, outside| {
+                crate::factory::supervisor::tests::git_clone_at(
+                    &outside.join("app"),
+                    "https://github.com/acme/app.git",
+                );
+                std::fs::create_dir_all(repos.join("acme")).unwrap();
+                std::os::unix::fs::symlink(outside.join("app"), repos.join("acme/app")).unwrap();
+            }),
+        ];
+        for (what, named, make) in cases {
+            let gh = FakeGh::printing(false, &all_labels());
+            let dir = crate::test_support::scratch();
+            let (st, seen) = live_state(&dir);
+            let repos = dir.join("data/repos");
+            let outside = dir.join("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            make(&repos, &outside);
+            let before = crate::factory::supervisor::tests::tree(&dir);
+            let (code, msg) = add_one(&st, "acme/app").await;
+            assert_eq!(code, StatusCode::CONFLICT, "{what}: {msg}");
+            assert!(
+                msg.contains(&repos.join(named).display().to_string()),
+                "{what}: {msg}"
+            );
+            assert!(rows(&st).is_empty(), "{what}");
+            assert_eq!(st.repos.state("acme/app"), None, "{what}");
+            assert!(gh.calls().is_empty(), "{what}: {:?}", gh.calls());
+            assert_eq!(
+                crate::factory::supervisor::tests::tree(&dir),
+                before,
+                "{what}: written"
+            );
+            assert!(!seen.exists(), "{what}: a loop started");
+        }
+    }
+
+    // F3.1: Remove answers 204, stops the loop, forgets the repo and drops its snapshot; others stay.
+    #[tokio::test]
+    async fn f3_1_remove_stops_the_loop_forgets_the_repo_and_drops_its_snapshot() {
+        let dir = crate::test_support::scratch();
+        let (st, seen) = live_state(&dir);
+        let clone = dir.join("data/repos/acme/app");
+        std::fs::create_dir_all(&clone).unwrap();
+        insert(&st, "acme/app", None);
+        insert(&st, "acme/web", Some(RepoState::Running));
+        st.repos.begin_reuse("acme/app", &clone);
+        let pid: i32 = wait_for(&seen)
+            .lines()
+            .nth(3)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        for repo in ["acme/app", "acme/hand"] {
+            let mut s = snapshot(&["spec", "awaiting-approval"]);
+            s.repo = repo.to_owned();
+            st.factory.lock().unwrap().insert(s.repo.clone(), s);
+        }
+        let (code, msg) = remove_one(&st, "acme/app").await;
+        assert_eq!(code, StatusCode::NO_CONTENT, "{msg}");
+        // Its group is gone; the leader may wait a moment to be reaped.
+        let start = std::time::Instant::now();
+        while alive(pid) {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(1),
+                "the loop outlived its removal"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(rows(&st), ["acme/web"]);
+        assert_eq!(st.repos.state("acme/app"), None);
+        assert_eq!(snapshot_keys(&st), ["acme/hand"]);
+        let (_, body) = get_from(&st, "/api/factory", "t0k3n", None).await;
+        assert_eq!(body["repos"].as_array().unwrap().len(), 1);
+        assert_eq!(body["repos"][0]["repo"], "acme/web");
+        // A hand-run loop for the same repo puts its snapshot back on its next poll.
+        let mut again = snapshot(&["spec", "awaiting-approval"]);
+        again.repo = "acme/app".to_owned();
+        let put = Request::builder()
+            .method(Method::PUT)
+            .uri("/api/factory/snapshot")
+            .header("Host", "127.0.0.1:7681")
+            .header("Authorization", "Bearer t0k3n")
+            .header("Content-Type", "application/json")
+            .extension(crate::test_support::loopback_peer())
+            .body(axum::body::Body::from(serde_json::to_vec(&again).unwrap()))
+            .unwrap();
+        let res = crate::state::router(st.clone()).oneshot(put).await.unwrap();
+        assert!(res.status().is_success(), "{}", res.status());
+        assert_eq!(snapshot_keys(&st), ["acme/app", "acme/hand"]);
+    }
+
+    // F3.2: Remove refuses a device, a call without an Origin and a bad name as F1.9 does, and 404s a repo not added.
+    #[tokio::test]
+    async fn f3_2_remove_refuses_as_add_does_and_404s_a_repo_not_added() {
+        let st = test_state();
+        let (_, device) = crate::remote::mint(&st, "Pixel").unwrap();
+        insert(&st, "acme/app", Some(RepoState::Running));
+        let mut s = snapshot(&["spec", "awaiting-approval"]);
+        s.repo = "acme/hand".to_owned();
+        st.factory.lock().unwrap().insert(s.repo.clone(), s);
+        assert_eq!(
+            delete_as(&st, "t0k3n", None, "acme/app").await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            delete_as(&st, &device, Some(OWN), "acme/app").await.0,
+            StatusCode::FORBIDDEN
+        );
+        // Another site's page: refused by the guard before the route sees it.
+        assert!(
+            !delete_as(&st, "t0k3n", Some("https://evil.example"), "acme/app")
+                .await
+                .0
+                .is_success()
+        );
+        for bad in ["-x/y", "x/-y", "acme", "acme/app/x", "..%2Fx"] {
+            assert_eq!(
+                remove_one(&st, bad).await.0,
+                StatusCode::BAD_REQUEST,
+                "{bad}"
+            );
+        }
+        // A hand-run repo has a snapshot, but isn't added: 404, and its snapshot stays.
+        for absent in ["acme/web", "acme/hand"] {
+            let (code, msg) = remove_one(&st, absent).await;
+            assert_eq!(code, StatusCode::NOT_FOUND, "{absent}: {msg}");
+        }
+        assert_eq!(rows(&st), ["acme/app"]);
+        assert_eq!(st.repos.state("acme/app"), Some(RepoState::Running));
+        assert_eq!(snapshot_keys(&st), ["acme/hand"]);
+    }
+
+    // F3.3: Remove deletes nothing on disk but a .cloning folder, and runs no gh.
+    #[tokio::test]
+    async fn f3_3_remove_deletes_nothing_else_and_runs_no_gh() {
+        let gh = FakeGh::new(false);
+        let dir = crate::test_support::scratch();
+        let (st, seen) = live_state(&dir);
+        let data = dir.join("data");
+        let clone = data.join("repos/acme/app");
+        crate::factory::supervisor::tests::git_clone_at(&clone, "https://github.com/acme/app.git");
+        std::fs::write(clone.join("README.md"), "hi").unwrap();
+        std::fs::create_dir_all(data.join("worktrees/app-1")).unwrap();
+        std::fs::write(data.join("worktrees/app-1/spec.md"), "spec").unwrap();
+        insert(&st, "acme/app", None);
+        st.repos.begin_reuse("acme/app", &clone);
+        wait_for(&seen);
+        let before = crate::factory::supervisor::tests::tree(&data);
+        assert_eq!(remove_one(&st, "acme/app").await.0, StatusCode::NO_CONTENT);
+        assert_eq!(crate::factory::supervisor::tests::tree(&data), before);
+        assert!(gh.calls().is_empty(), "{:?}", gh.calls());
     }
 }

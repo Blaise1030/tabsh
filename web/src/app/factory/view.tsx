@@ -34,6 +34,7 @@ import {
   type RepoGroup,
   railFor,
   readState,
+  removeQuestion,
   repoGroups,
   reportLink,
   SLICE_NAMES,
@@ -53,6 +54,8 @@ import {
   readDocument,
   readReport,
   receivedAt,
+  removeRepo,
+  removing,
   repoFilter,
   requestDone,
   retrying,
@@ -334,7 +337,8 @@ const AddRepoDialog = later(() => import('./addrepo.tsx').then((m) => m.AddRepoD
 
 // One row per added repo or factory the daemon holds a snapshot of, as the board's list rows: its
 // badge and name, the glyph and count of what waits on you, an added repo's state, when it last
-// polled. A click focuses it (F13.2); an added repo whose clone failed offers Retry (autostart F1.8).
+// polled. A click focuses it (F13.2); an added repo whose clone failed offers Retry (autostart F1.8),
+// and every added repo Remove, which asks first (F3.1, F4.3).
 function Factories(): JSX.Element {
   const rows = createMemo(() => factoryRows(snapshots(), serverNow(), addedRepos()));
   const focused = (repo: string) =>
@@ -415,18 +419,36 @@ function Factories(): JSX.Element {
                     </span>
                   </Show>
                 </button>
-                <Show when={row().retry}>
+                <Show when={row().retry || row().remove}>
                   <div class="flex items-center gap-2 px-2 pb-1">
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      class="factory-row-retry cursor-pointer"
-                      disabled={retrying()[row().repo] === true}
-                      onClick={() => void retryRepo(row().repo)}
-                    >
-                      Retry
-                    </Button>
+                    <Show when={row().retry}>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        class="factory-row-retry cursor-pointer"
+                        disabled={retrying()[row().repo] === true}
+                        onClick={() => void retryRepo(row().repo)}
+                      >
+                        Retry
+                      </Button>
+                    </Show>
+                    <Show when={row().remove}>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        class="factory-row-remove cursor-pointer"
+                        disabled={removing()[row().repo] === true}
+                        onClick={() => {
+                          if (removing()[row().repo]) return;
+                          if (!confirm(removeQuestion(row().repo, row().path ?? ''))) return;
+                          void removeRepo(row().repo);
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </Show>
                     <span class="truncate text-[.75rem] text-destructive empty:hidden" role="status">
                       {retryNotes()[row().repo] ?? ''}
                     </span>

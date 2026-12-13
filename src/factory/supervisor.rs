@@ -23,6 +23,8 @@ use std::{
 
 /// How long a clone may take before it is stopped (F1.5).
 pub(crate) const CLONE_LIMIT: Duration = Duration::from_secs(15 * 60);
+/// How long a stopped loop has between SIGTERM and SIGKILL (F3.1).
+pub(crate) const STOP_GRACE: Duration = Duration::from_secs(5);
 
 /// Where an added repo stands (F4.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +91,7 @@ pub(crate) struct Supervisor {
     /// What the loop needs beyond the daemon's environment to find this daemon.
     env: Vec<(&'static str, String)>,
     clone_limit: Duration,
+    stop_grace: Duration,
     /// Where each loop's log goes: `<data folder>/factory` (F2.6).
     log_dir: PathBuf,
     /// One second of the restart's wait and of the 5-minute run that resets it (F2.4); shorter in tests.
@@ -101,6 +104,10 @@ pub(crate) struct Supervisor {
     in_flight: Mutex<HashSet<String>>,
     /// How many clones are under way: only the last one out clears `.cloning`.
     cloning: Mutex<usize>,
+    /// The repos whose clone thread is still running, cleanup and all, by count;
+    /// Remove waits for its repo's to end (`clone_ended`).
+    clone_threads: Mutex<HashMap<String, usize>>,
+    clone_ended: std::sync::Condvar,
 }
 
 impl Supervisor {
@@ -114,6 +121,7 @@ impl Supervisor {
                 ("TABSH_DB", db_path.to_owned()),
             ],
             clone_limit: CLONE_LIMIT,
+            stop_grace: STOP_GRACE,
             log_dir: data_dir.join("factory"),
             restart_unit: Duration::from_secs(1),
             live: true,
@@ -121,6 +129,8 @@ impl Supervisor {
             repos: Mutex::default(),
             in_flight: Mutex::default(),
             cloning: Mutex::default(),
+            clone_threads: Mutex::default(),
+            clone_ended: std::sync::Condvar::new(),
         }
     }
 
@@ -255,17 +265,127 @@ impl Supervisor {
     /// Marks `repo` cloning, under a new generation, and clones it on a thread
     /// of its own; once cloned, its loop starts (F1.5, F2.1).
     pub(crate) fn begin_clone(self: &Arc<Self>, repo: &str) {
-        let generation = self.generations.fetch_add(1, Ordering::SeqCst) + 1;
-        self.repos
-            .lock()
-            .unwrap()
-            .insert(repo.to_owned(), Entry::new(RepoState::Cloning, generation));
+        let generation = self.mark_cloning(repo);
         if !self.live {
             return;
         }
         let me = self.clone();
         let repo = repo.to_owned();
         std::thread::spawn(move || me.clone_repo(&repo, generation));
+    }
+
+    /// Marks `repo` cloning under a new generation, replacing what was there, and answers it.
+    fn mark_cloning(&self, repo: &str) -> u64 {
+        let generation = self.generations.fetch_add(1, Ordering::SeqCst) + 1;
+        self.repos
+            .lock()
+            .unwrap()
+            .insert(repo.to_owned(), Entry::new(RepoState::Cloning, generation));
+        generation
+    }
+
+    /// F1.7: what is at `repo`'s path: nothing (None), a clone of `repo` to reuse, or
+    /// anything else, refused naming the path. Reads only; writes nothing, follows no symlink.
+    pub(crate) fn existing(&self, repo: &str) -> Result<Option<PathBuf>, String> {
+        let (owner, name) = repo
+            .split_once('/')
+            .filter(|_| super::valid_repo(repo))
+            .ok_or_else(|| format!("{repo} is not owner/name"))?;
+        let path = self.repos_dir.join(owner).join(name);
+        for level in [self.repos_dir.join(owner), path.clone()] {
+            match level.symlink_metadata() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(format!("can't read {}: {e}", level.display())),
+                Ok(m) if m.is_symlink() => {
+                    return Err(format!("{} is a symlink", level.display()));
+                }
+                Ok(m) if !m.is_dir() => {
+                    return Err(format!("{} exists and is not a folder", level.display()));
+                }
+                Ok(_) => {}
+            }
+        }
+        // Its own `.git`, not one of a clone around it, which `git -C` would find.
+        let own_git = path
+            .join(".git")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir());
+        if !own_git {
+            return Err(format!("{} exists and is not a git clone", path.display()));
+        }
+        match super::origin_repo(&path) {
+            Some(origin) if origin.eq_ignore_ascii_case(repo) => Ok(Some(path)),
+            Some(origin) => Err(format!(
+                "{} exists and is a clone of {origin}, not {repo}",
+                path.display()
+            )),
+            None => Err(format!(
+                "{} exists and has no GitHub origin",
+                path.display()
+            )),
+        }
+    }
+
+    /// F1.7: marks `repo` under a new generation and starts its loop in the clone
+    /// already at `clone`, with no `gh repo clone`.
+    pub(crate) fn begin_reuse(self: &Arc<Self>, repo: &str, clone: &Path) {
+        let generation = self.mark_cloning(repo);
+        if self.live {
+            self.start_loop(repo, clone, generation);
+        }
+    }
+
+    /// F3.1: forgets `repo` here and stops what runs for it: its loop (SIGTERM to
+    /// its process group, then SIGKILL after the grace), or its clone, whose
+    /// `.cloning` folder it deletes. Returns once they are gone. Blocks.
+    pub(crate) fn stop(&self, repo: &str) {
+        let Some(entry) = self.repos.lock().unwrap().remove(repo) else {
+            return;
+        };
+        // A supervised loop also ends when its stdin does (F2.5).
+        drop(entry.stdin);
+        if let Some(group) = entry.group {
+            self.end_group(group);
+        }
+        // The clone's thread, killed or not, finishes its own cleanup before this
+        // returns, so an add that follows never loses its new `.cloning` folder to it.
+        let deadline = std::time::Instant::now() + self.stop_grace + Duration::from_secs(30);
+        let mut threads = self.clone_threads.lock().unwrap();
+        while threads.get(repo).is_some_and(|n| *n > 0) {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            threads = self.clone_ended.wait_timeout(threads, left).unwrap().0;
+        }
+        drop(threads);
+        if entry.state == RepoState::Cloning
+            && let Some((owner, name)) = repo.split_once('/').filter(|_| super::valid_repo(repo))
+        {
+            // Its empty parents go with the last clone under way (`UnderWay`). No level
+            // may be a symlink, which `remove_dir_all` would delete through.
+            let cloning = self.repos_dir.join(".cloning");
+            if not_a_link(&cloning).is_ok() && not_a_link(&cloning.join(owner)).is_ok() {
+                let _ = remove_staging(&cloning.join(owner).join(name));
+            }
+        }
+    }
+
+    /// SIGTERM to `group`, then SIGKILL once the grace passes; returns once it is gone.
+    fn end_group(&self, group: i32) {
+        signal_group(group, libc::SIGTERM);
+        let start = std::time::Instant::now();
+        let mut killed = false;
+        while group_alive(group) {
+            if !killed && start.elapsed() >= self.stop_grace {
+                signal_group(group, libc::SIGKILL);
+                killed = true;
+            }
+            if start.elapsed() >= self.stop_grace + Duration::from_secs(5) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Kills every clone under way, as the daemon shuts down: a clone's time
@@ -282,6 +402,13 @@ impl Supervisor {
     /// Clones `repo` and starts its loop, or marks it clone failed (F1.5, F1.8).
     /// Dropped, with its `.cloning` folder, when `generation` is no longer the repo's.
     fn clone_repo(self: &Arc<Self>, repo: &str, generation: u64) {
+        *self
+            .clone_threads
+            .lock()
+            .unwrap()
+            .entry(repo.to_owned())
+            .or_default() += 1;
+        let _running = CloneThread(self, repo);
         let current = || {
             self.repos
                 .lock()
@@ -334,14 +461,16 @@ impl Supervisor {
             clone_command(repo, &staging),
             self.clone_limit,
             |group| {
-                if let Some(e) = self
+                match self
                     .repos
                     .lock()
                     .unwrap()
                     .get_mut(repo)
                     .filter(|e| e.generation == generation)
                 {
-                    e.group = Some(group);
+                    Some(e) => e.group = Some(group),
+                    // Removed before the clone started (F3.1): it stops at once.
+                    None => signal_group(group, libc::SIGKILL),
                 }
             },
         );
@@ -635,6 +764,22 @@ fn private_dir(path: &Path) -> Result<(), String> {
     plain_dir(path)
 }
 
+/// A clone thread that runs; dropped as it ends, waking a Remove that waits for it.
+struct CloneThread<'a>(&'a Supervisor, &'a str);
+
+impl Drop for CloneThread<'_> {
+    fn drop(&mut self) {
+        let mut threads = self.0.clone_threads.lock().unwrap();
+        if let Some(n) = threads.get_mut(self.1) {
+            *n -= 1;
+            if *n == 0 {
+                threads.remove(self.1);
+            }
+        }
+        self.0.clone_ended.notify_all();
+    }
+}
+
 /// A clone under way; the last one to end clears the empty `.cloning` folders.
 struct UnderWay<'a>(&'a Supervisor);
 
@@ -676,6 +821,18 @@ pub(crate) fn clone_command(repo: &str, dest: &Path) -> Command {
     ])
 }
 
+/// Whether any process of `group` is left.
+fn group_alive(group: i32) -> bool {
+    // SAFETY: kill(2) with signal 0 only asks whether the group exists.
+    unsafe { libc::kill(-group, 0) == 0 }
+}
+
+/// Sends `signal` to the process group `group`.
+fn signal_group(group: i32, signal: i32) {
+    // SAFETY: a plain kill(2) of a process group this supervisor started.
+    unsafe { libc::kill(-group, signal) };
+}
+
 /// Refuses a symlink at `path`, which nothing here may follow.
 fn not_a_link(path: &Path) -> Result<(), String> {
     match path.symlink_metadata() {
@@ -711,7 +868,7 @@ fn remove_staging(staging: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::factory::gh::tests::FakeGh;
     use crate::test_support::scratch;
@@ -719,7 +876,7 @@ mod tests {
     use std::time::Instant;
 
     /// A loop stand-in: it writes what it was started with to `seen`, then reads stdin until EOF.
-    fn fake_loop(dir: &Path) -> (PathBuf, PathBuf) {
+    pub(crate) fn fake_loop(dir: &Path) -> (PathBuf, PathBuf) {
         let seen = dir.join("seen");
         let program = dir.join("fake-tabsh");
         std::fs::write(
@@ -745,13 +902,14 @@ mod tests {
         (Arc::new(sup), seen)
     }
 
+    /// Marks `repo` cloning under a new generation, as the route does, and answers it.
+    fn cloning(sup: &Arc<Supervisor>, repo: &str) -> u64 {
+        sup.mark_cloning(repo)
+    }
+
     /// Clones `repo` as the route does, waiting for the result.
     fn clone_now(sup: &Arc<Supervisor>, repo: &str) -> RepoState {
-        let generation = sup.generations.fetch_add(1, Ordering::SeqCst) + 1;
-        sup.repos
-            .lock()
-            .unwrap()
-            .insert(repo.to_owned(), Entry::new(RepoState::Cloning, generation));
+        let generation = cloning(sup, repo);
         sup.clone_repo(repo, generation);
         sup.state(repo).unwrap()
     }
@@ -1498,5 +1656,419 @@ mod tests {
         symlink(&outside, repos.join(".cloning")).unwrap();
         sup.start_all(&[]);
         assert!(outside.join("keep").exists());
+    }
+
+    /// A clone of `origin` at `dir`, as `git clone` leaves one: a `.git` folder and an `origin`.
+    pub(crate) fn git_clone_at(dir: &Path, origin: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        for args in [vec!["init", "-q"], vec!["remote", "add", "origin", origin]] {
+            let ok = Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(&args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        }
+    }
+
+    /// Every path under `dir` with a file's contents, links not followed: to see that nothing was written.
+    pub(crate) fn tree(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        let mut out = vec![];
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            let Ok(entries) = std::fs::read_dir(&d) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                let p = e.path();
+                let meta = p.symlink_metadata().ok();
+                if meta.as_ref().is_some_and(|m| m.is_dir()) {
+                    todo.push(p.clone());
+                }
+                let contents = meta
+                    .filter(|m| m.is_file())
+                    .and_then(|_| std::fs::read(&p).ok());
+                out.push((p, contents));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    fn alive(pid: i32) -> bool {
+        // SAFETY: kill(2) with signal 0 only asks whether the process exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    fn gone_within(pid: i32, limit: Duration) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < limit {
+            if !alive(pid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    // F1.7: nothing at the path means a clone; a clone whose origin is the repo's, in any case, is reused.
+    #[test]
+    fn f1_7_a_clone_of_the_repo_at_its_path_is_reused() {
+        let dir = scratch();
+        let (sup, _) = supervisor(&dir);
+        let repos = dir.join("data/repos");
+        assert_eq!(sup.existing("acme/app"), Ok(None));
+        git_clone_at(&repos.join("acme/app"), "https://github.com/Acme/App.git");
+        assert_eq!(sup.existing("acme/app"), Ok(Some(repos.join("acme/app"))));
+        git_clone_at(&repos.join("acme/web"), "git@github.com:acme/web.git");
+        assert_eq!(sup.existing("acme/web"), Ok(Some(repos.join("acme/web"))));
+    }
+
+    // F1.7: anything else at the path is refused, naming it, and nothing is written.
+    #[test]
+    fn f1_7_anything_else_at_the_path_is_refused_naming_it() {
+        type Make = fn(&Path, &Path);
+        let cases: [(&str, &str, Make); 6] = [
+            ("a plain folder", "acme/app", |repos, _| {
+                std::fs::create_dir_all(repos.join("acme/app")).unwrap();
+                std::fs::write(repos.join("acme/app/notes.txt"), "mine").unwrap();
+            }),
+            ("a file", "acme/app", |repos, _| {
+                std::fs::create_dir_all(repos.join("acme")).unwrap();
+                std::fs::write(repos.join("acme/app"), "mine").unwrap();
+            }),
+            ("a clone of another repo", "acme/app", |repos, _| {
+                git_clone_at(&repos.join("acme/app"), "https://github.com/acme/web.git");
+            }),
+            // git would find the clone around it, whose origin is the repo's.
+            ("a folder inside a clone", "acme/app", |repos, _| {
+                git_clone_at(&repos.join("acme"), "https://github.com/acme/app.git");
+                std::fs::create_dir_all(repos.join("acme/app")).unwrap();
+            }),
+            (
+                "a symlink to a clone of the repo",
+                "acme/app",
+                |repos, outside| {
+                    git_clone_at(&outside.join("app"), "https://github.com/acme/app.git");
+                    std::fs::create_dir_all(repos.join("acme")).unwrap();
+                    symlink(outside.join("app"), repos.join("acme/app")).unwrap();
+                },
+            ),
+            ("a symlinked owner", "acme", |repos, outside| {
+                git_clone_at(&outside.join("app"), "https://github.com/acme/app.git");
+                std::fs::create_dir_all(repos).unwrap();
+                symlink(outside, repos.join("acme")).unwrap();
+            }),
+        ];
+        for (what, named, make) in cases {
+            let dir = scratch();
+            let (sup, _) = supervisor(&dir);
+            let repos = dir.join("data/repos");
+            let outside = dir.join("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            make(&repos, &outside);
+            let before = tree(&dir);
+            let got = sup.existing("acme/app");
+            let path = repos.join(named).display().to_string();
+            assert!(
+                matches!(&got, Err(m) if m.contains(&path)),
+                "{what}: {got:?} should name {path}"
+            );
+            assert_eq!(tree(&dir), before, "{what}: something was written");
+        }
+    }
+
+    // F1.7: a reused clone gets its loop at once, in that clone, and no `gh repo clone` runs.
+    #[test]
+    fn f1_7_a_reused_clone_starts_its_loop_with_no_clone() {
+        let gh = FakeGh::new(false);
+        let dir = scratch();
+        let (sup, seen) = supervisor(&dir);
+        let clone = dir.join("data/repos/acme/app");
+        git_clone_at(&clone, "https://github.com/acme/app.git");
+        sup.begin_reuse("acme/app", &clone);
+        let seen = wait_for(&seen);
+        let first = seen.lines().next().unwrap().trim();
+        assert_eq!(
+            first,
+            std::fs::canonicalize(&clone).unwrap().to_str().unwrap()
+        );
+        assert_eq!(sup.state("acme/app"), Some(RepoState::Running));
+        assert!(gh.calls().is_empty(), "{:?}", gh.calls());
+    }
+
+    /// A loop stand-in that notes each SIGTERM in `term` and exits on it only when
+    /// `exits`; it never reads stdin, so only a signal ends it. `pid` holds its pid,
+    /// then the pid of a child in its group.
+    fn stubborn_loop(dir: &Path, exits: bool) -> (PathBuf, PathBuf, PathBuf) {
+        let (program, term, pid) = (dir.join("stubborn"), dir.join("term"), dir.join("pid"));
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\ntrap 'echo term >> \"{term}\"{exit}' TERM\nsleep 300 &\nprintf '%s\\n%s\\n' $$ $! > '{pid}.tmp'\nmv '{pid}.tmp' '{pid}'\nwhile :; do sleep 0.05; done\n",
+                term = term.display(),
+                pid = pid.display(),
+                exit = if exits { "; exit 0" } else { "" },
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (program, term, pid)
+    }
+
+    // F3.1: stopping a loop sends SIGTERM to its group, then SIGKILL once the grace passes; the repo is forgotten.
+    #[test]
+    fn f3_1_stop_sends_sigterm_then_sigkill_after_the_grace() {
+        assert_eq!(STOP_GRACE, Duration::from_secs(5));
+        let dir = scratch();
+        let (program, term, pid) = stubborn_loop(&dir, false);
+        let sup = Arc::new(Supervisor {
+            stop_grace: Duration::from_millis(600),
+            ..Supervisor::new(&dir.join("data"), program, "u", "d")
+        });
+        assert_eq!(
+            Supervisor::new(&dir, PathBuf::new(), "u", "d").stop_grace,
+            STOP_GRACE
+        );
+        let clone = dir.join("clone");
+        std::fs::create_dir_all(&clone).unwrap();
+        sup.begin_reuse("acme/app", &clone);
+        let pids = wait_for(&pid);
+        let (pid, child): (i32, i32) = {
+            let mut l = pids.lines().map(|l| l.trim().parse().unwrap());
+            (l.next().unwrap(), l.next().unwrap())
+        };
+        let start = Instant::now();
+        sup.stop("acme/app");
+        let took = start.elapsed();
+        // Its group is gone; the leader may wait a moment to be reaped.
+        assert!(
+            gone_within(pid, Duration::from_secs(1)),
+            "the loop outlived stop"
+        );
+        assert!(
+            gone_within(child, Duration::from_secs(1)),
+            "a process of its group outlived stop"
+        );
+        assert!(
+            took >= Duration::from_millis(600),
+            "SIGKILL came before the grace: {took:?}"
+        );
+        assert!(took < Duration::from_secs(4), "{took:?}");
+        assert!(
+            std::fs::read_to_string(&term)
+                .unwrap_or_default()
+                .contains("term"),
+            "no SIGTERM first"
+        );
+        assert_eq!(sup.state("acme/app"), None);
+    }
+
+    // F3.1: a loop that exits on SIGTERM is not waited on for the grace.
+    #[test]
+    fn f3_1_a_loop_that_exits_on_sigterm_stops_at_once() {
+        let dir = scratch();
+        let (program, term, pid) = stubborn_loop(&dir, true);
+        let sup = Arc::new(Supervisor::new(&dir.join("data"), program, "u", "d"));
+        let clone = dir.join("clone");
+        std::fs::create_dir_all(&clone).unwrap();
+        sup.begin_reuse("acme/app", &clone);
+        let pid: i32 = wait_for(&pid)
+            .lines()
+            .next()
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let start = Instant::now();
+        sup.stop("acme/app");
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(gone_within(pid, Duration::from_secs(1)));
+        assert!(std::fs::read_to_string(&term).unwrap().contains("term"));
+    }
+
+    // F3.1: stopping a repo while it clones kills the clone and deletes its .cloning folder, and only that.
+    #[test]
+    fn f3_1_stopping_a_clone_kills_it_and_deletes_its_cloning_folder() {
+        let dir = scratch();
+        let child = dir.join("child");
+        let _gh = FakeGh::with(
+            false,
+            "",
+            &format!(
+                "mkdir -p \"$4\" && touch \"$4/partial\"; sleep 30 & echo $! > '{c}.tmp'; mv '{c}.tmp' '{c}'; wait; echo hi > \"$4/README.md\"",
+                c = child.display()
+            ),
+        );
+        let (sup, _) = supervisor(&dir);
+        let repos = dir.join("data/repos");
+        for keep in [".cloning/acme/other/keep", "acme/web/keep"] {
+            std::fs::create_dir_all(repos.join(keep).parent().unwrap()).unwrap();
+            std::fs::write(repos.join(keep), "").unwrap();
+        }
+        sup.begin_clone("acme/app");
+        wait_for(&repos.join(".cloning/acme/app/partial"));
+        let child: i32 = wait_for(&child).trim().parse().unwrap();
+        let group = sup.repos.lock().unwrap()["acme/app"].group.unwrap();
+        sup.stop("acme/app");
+        assert!(!repos.join(".cloning/acme/app").exists());
+        assert!(
+            gone_within(group, Duration::from_secs(1)),
+            "the clone lives on"
+        );
+        assert!(
+            gone_within(child, Duration::from_secs(1)),
+            "a process of the clone's group lives on"
+        );
+        assert_eq!(sup.state("acme/app"), None);
+        assert!(repos.join(".cloning/acme/other/keep").exists());
+        assert!(repos.join("acme/web/keep").exists());
+        // Its late result is dropped: nothing lands, and the repo stays forgotten.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!repos.join("acme/app").exists());
+        assert_eq!(sup.state("acme/app"), None);
+    }
+
+    // F3.1: a clone that finishes after its repo was removed is dropped: no move, no state, no .cloning left.
+    #[test]
+    fn f3_1_a_clone_of_a_removed_repo_is_dropped() {
+        let _gh = FakeGh::with(false, "", CLONES);
+        let dir = scratch();
+        let (sup, seen) = supervisor(&dir);
+        let repos = dir.join("data/repos");
+        sup.clone_repo("acme/app", 1);
+        assert_eq!(sup.state("acme/app"), None);
+        assert!(!repos.join("acme/app").exists());
+        assert!(!repos.join(".cloning/acme/app").exists());
+        assert!(!seen.exists(), "a loop started");
+    }
+
+    // F3.1 (REVIEW item 5): a removed clone whose `.cloning` path meets a symlink at any
+    // level deletes nothing through it: what the link points at stays whole.
+    #[test]
+    fn f3_1_stopping_a_clone_follows_no_symlink_under_cloning() {
+        for level in [".cloning", ".cloning/acme", ".cloning/acme/app"] {
+            let dir = scratch();
+            let (sup, _) = supervisor(&dir);
+            let repos = dir.join("data/repos");
+            // What the link points at holds data at each depth a path under it could reach.
+            let outside = dir.join("outside");
+            std::fs::create_dir_all(outside.join("acme/app")).unwrap();
+            std::fs::create_dir_all(outside.join("app")).unwrap();
+            for keep in ["keep", "app/keep", "acme/app/keep"] {
+                std::fs::write(outside.join(keep), "mine").unwrap();
+            }
+            let link = repos.join(level);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            symlink(&outside, &link).unwrap();
+            sup.set("acme/app", RepoState::Cloning);
+            let before = tree(&outside);
+            sup.stop("acme/app");
+            assert_eq!(tree(&outside), before, "{level}: deleted through the link");
+            assert!(
+                link.symlink_metadata().unwrap().is_symlink(),
+                "{level}: the link stays"
+            );
+            assert_eq!(sup.state("acme/app"), None, "{level}");
+        }
+    }
+
+    // F3.1, F1.7: Remove returns only once the stopped clone's thread is done, cleanup
+    // and all, so an add that follows (the claim holds it back until then) never has its
+    // new `.cloning` folder deleted by the old clone.
+    #[test]
+    fn f3_1_stop_waits_for_the_clone_s_cleanup() {
+        let dir = scratch();
+        let started = dir.join("started");
+        // A partial clone big enough that deleting it takes a while.
+        let _gh = FakeGh::with(
+            false,
+            "",
+            &format!(
+                "mkdir -p \"$4\" && (cd \"$4\" && seq 1 5000 | xargs touch); touch '{}'; sleep 30",
+                started.display()
+            ),
+        );
+        let (sup, _) = supervisor(&dir);
+        let old = cloning(&sup, "acme/app");
+        let stale = {
+            let sup = sup.clone();
+            std::thread::spawn(move || sup.clone_repo("acme/app", old))
+        };
+        // Making the files can be slow on a busy machine.
+        let start = Instant::now();
+        while !started.exists() {
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "the clone never started"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        sup.stop("acme/app");
+        assert!(
+            stale.is_finished(),
+            "Remove returned while the old clone still cleans up"
+        );
+        assert!(!dir.join("data/repos/.cloning/acme/app").exists());
+    }
+
+    /// A loop that records each start in `starts`, then runs `then`; restarts wait 5 × `unit` first.
+    fn counted(dir: &Path, unit: Duration, then: &str) -> (Arc<Supervisor>, PathBuf) {
+        let starts = dir.join("starts");
+        let sup = quick(dir, &format!("echo x >> '{}'\n{then}", starts.display()));
+        let sup = Arc::new(Supervisor {
+            restart_unit: unit,
+            ..Arc::try_unwrap(sup).ok().unwrap()
+        });
+        (sup, starts)
+    }
+
+    fn count(starts: &Path) -> usize {
+        std::fs::read_to_string(starts).map_or(0, |s| s.lines().count())
+    }
+
+    // F3.1 with F2.4: a repo removed while its stopped loop waits to start again never starts
+    // again, and its log is not opened again.
+    #[test]
+    fn f3_1_a_repo_removed_while_its_loop_waits_to_restart_never_starts_again() {
+        let dir = scratch();
+        // The first wait is 5 units: 1 s here.
+        let (sup, starts) = counted(&dir, Duration::from_millis(200), "exit 1");
+        run_in_clone(&sup, &dir, "acme/app");
+        until("stopped", Duration::from_secs(5), || {
+            matches!(sup.state("acme/app"), Some(RepoState::Stopped(_)))
+        });
+        let (_, retry_at) = sup.status("acme/app").unwrap();
+        assert!(retry_at.is_some_and(|at| at > now_ms()), "{retry_at:?}");
+        sup.stop("acme/app");
+        assert_eq!(sup.state("acme/app"), None);
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(count(&starts), 1, "the removed repo's loop started again");
+        assert_eq!(sup.state("acme/app"), None, "the removed repo came back");
+        let logs = dir.join("data/factory/acme");
+        assert!(logs.join("app.log").exists());
+        assert!(!logs.join("app.log.1").exists(), "the log was opened again");
+    }
+
+    // F3.1 with F2.4: a running loop that is removed is not counted as an exit to restart.
+    #[test]
+    fn f3_1_a_removed_loop_is_not_restarted() {
+        let dir = scratch();
+        let (sup, starts) = counted(&dir, Duration::from_millis(20), "exec cat");
+        run_in_clone(&sup, &dir, "acme/app");
+        until("started", Duration::from_secs(5), || count(&starts) == 1);
+        sup.stop("acme/app");
+        // Restarts wait 100 ms here: a second start would show well within this.
+        std::thread::sleep(Duration::from_millis(1000));
+        assert_eq!(count(&starts), 1, "the removed repo's loop started again");
+        assert_eq!(sup.state("acme/app"), None, "the removed repo came back");
+        assert!(!dir.join("data/factory/acme/app.log.1").exists());
     }
 }

@@ -42,11 +42,14 @@ A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   slow-label-create SECS       (the repo's `label create` calls wait SECS first)
   sign-out | sign-in           (signed out, every call fails as a signed-out `gh` does)
   slow-clone SECS              (the repo's clones wait SECS first)
+  hang-clone SECS              (the repo's next clone makes its folder with a `partial`
+                               file, hangs SECS, then clones; killing it leaves the folder)
 """
 import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -216,6 +219,8 @@ def admin(st, args):
         st["signed_out"] = False
     elif op == "slow-clone":
         w["clone_delay"] = float(rest[0])
+    elif op == "hang-clone":
+        w["clone_hang"] = float(rest[0])
     elif op == "dump":
         shown = {k: v for k, v in st.items() if k not in ("log", "repos")}
         print(json.dumps(shown if PINNED else {**shown, **w}))
@@ -262,7 +267,13 @@ def main():
         return code[2]
     if isinstance(code, tuple):
         # A clone runs outside the lock, so a slow one holds up no other call.
-        _, delay, src, dest = code
+        _, delay, src, dest, hang = code
+        if hang:
+            # As a real clone part way through: its folder holds something, then it stalls.
+            os.makedirs(dest, exist_ok=True)
+            open(os.path.join(dest, "partial"), "w").close()
+            time.sleep(hang)
+            shutil.rmtree(dest, ignore_errors=True)
         time.sleep(delay)
         done = subprocess.run(["git", "clone", "-q", src, dest], capture_output=True, text=True)
         sys.stderr.write(done.stderr)
@@ -421,7 +432,7 @@ def run(st, args):
             print(f"GraphQL: Could not resolve to a Repository with the name '{repo}'. (repository)", file=sys.stderr)
             return 1
         src = os.path.join(os.environ["FAKE_GH_REMOTES"], repo + ".git")
-        return ("clone", w.get("clone_delay", 0), src, args[3])
+        return ("clone", w.get("clone_delay", 0), src, args[3], w.pop("clone_hang", 0))
     if cmd == ["pr", "view"]:
         pr_url = None
         if "--" in args:

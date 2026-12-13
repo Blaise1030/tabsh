@@ -34,6 +34,7 @@ import {
   railFor,
   railOrder,
   readState,
+  removeQuestion,
   repoGroups,
   reportLink,
   requestFailure,
@@ -895,5 +896,36 @@ test('F4.5: a request to an added repo whose snapshot is stale names the row’s
   assert.equal(
     requestNote(url, 'acme/app', true, null),
     'Requested #12 in acme/app: its factory is not polling; it starts once `tabsh factory` runs there again',
+  );
+});
+
+// Autostart slice 4 (#485): Remove.
+test("F4.3: buttons only on an added repo's row: Retry when its clone failed, Remove in every state", () => {
+  const now = 100_000;
+  const rows = factoryRows([at('acme/hand', now), at('acme/run', now)], now, [
+    added('acme/cln', 'cloning'),
+    added('acme/fail', 'clone_failed', 'boom'),
+    added('acme/run', 'running'),
+    added('acme/stop', 'stopped', 'gh not found'),
+  ]);
+  assert.deepEqual(
+    rows.map((r) => [r.repo, r.retry, r.remove]),
+    [
+      ['acme/cln', false, true],
+      ['acme/fail', true, true],
+      ['acme/hand', false, false],
+      ['acme/run', false, true],
+      ['acme/stop', false, true],
+    ],
+  );
+  // Remove's question names the clone it keeps.
+  assert.equal(rows.find((r) => r.repo === 'acme/run')?.path, '/data/repos/acme/run');
+  assert.equal(rows.find((r) => r.repo === 'acme/hand')?.path, null);
+});
+
+test('F3.1: Remove asks first, naming the repo and the clone that stays', () => {
+  assert.equal(
+    removeQuestion('acme/app', '/Users/me/.tabsh/repos/acme/app'),
+    'Stop the factory for acme/app? Its clone at /Users/me/.tabsh/repos/acme/app stays on disk.',
   );
 });

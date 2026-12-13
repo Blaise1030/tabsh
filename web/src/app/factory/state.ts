@@ -162,7 +162,7 @@ export async function addRepo(repo: string, createLabels = false): Promise<strin
   return r.ok ? null : r.error;
 }
 
-/** What each row's Retry last said, by repo (F1.8). */
+/** What each row's Retry or Remove last said, by repo (F1.8, F3.1). */
 export const [retryNotes, setRetryNotes] = syncSignal<Record<string, string>>({});
 /** The repos whose Retry is on its way: a second click waits for the first. */
 export const [retrying, setRetrying] = syncSignal<Record<string, boolean>>({});
@@ -172,4 +172,22 @@ export async function retryRepo(repo: string): Promise<void> {
   const refused = await addRepo(repo);
   setRetrying({ ...retrying(), [repo]: false });
   setRetryNotes({ ...retryNotes(), [repo]: refused ?? '' });
+}
+
+/** Removes `repo` (F3.1): the daemon stops its loop or clone and forgets it; the clone stays. */
+export const [removing, setRemoving] = syncSignal<Record<string, boolean>>({});
+export async function removeRepo(repo: string): Promise<void> {
+  if (removing()[repo]) return;
+  setRemoving({ ...removing(), [repo]: true });
+  const res = await daemonFetch(`/api/factory/repos?repo=${encodeURIComponent(repo)}`, { method: 'DELETE' }).catch(
+    () => null,
+  );
+  const refused = !res
+    ? 'could not reach the daemon'
+    : res.ok
+      ? ''
+      : (await res.text().catch(() => '')).trim() || `failed (${res.status})`;
+  setRemoving({ ...removing(), [repo]: false });
+  setRetryNotes({ ...retryNotes(), [repo]: refused });
+  void refreshFactory();
 }

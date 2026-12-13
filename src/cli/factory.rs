@@ -13,13 +13,13 @@ use crate::factory::{
     gh::{flatten, json},
     labels::{Labels, ensure_labels, require_labels},
     lock::Lock,
+    origin_repo,
     poll::{
         Board, Gh, IssueRef, NoProvider, SliceIssue, issues_from, poll_once, slices_from,
         snapshot_of,
     },
     provider::{self, Provider},
     rules::{self, Card, Comment},
-    valid_repo,
     wait::{next_wait, run_with_timeout},
 };
 use std::{
@@ -120,17 +120,6 @@ fn banner(repo: &str, poll_secs: u64, concurrency: u32) -> String {
     )
 }
 
-/// `owner/name` from an `origin` URL: its last two path segments, without `.git`
-/// (`git@github.com:o/n.git`, `https://github.com/o/n`, or a local `…/o/n.git`).
-fn repo_of_url(url: &str) -> Option<String> {
-    let url = url.trim().trim_end_matches('/');
-    let url = url.strip_suffix(".git").unwrap_or(url);
-    let mut parts = url.rsplit(['/', ':']);
-    let (name, owner) = (parts.next()?, parts.next()?);
-    let repo = format!("{owner}/{name}");
-    valid_repo(&repo).then_some(repo)
-}
-
 // ---- the real thing ----
 
 /// Seconds a `gh` call may take. `TABSH_FACTORY_GH_TIMEOUT_SECS` replaces it, for tests.
@@ -195,14 +184,7 @@ impl Probe for RealProbe<'_> {
         gh(&["auth", "status"]).is_ok()
     }
     fn repo(&self) -> Option<String> {
-        let out = Command::new("git")
-            .args(["-C"])
-            .arg(self.here)
-            .args(["remote", "get-url", "origin"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())?;
-        repo_of_url(&String::from_utf8_lossy(&out.stdout))
+        origin_repo(self.here)
     }
     fn on_path(&self, program: &str) -> bool {
         on_path(program)
@@ -1022,20 +1004,6 @@ mod tests {
         );
         assert_eq!(agent_override(Some(String::new())), None);
         assert_eq!(agent_override(None), None);
-    }
-
-    #[test]
-    fn the_repo_is_the_last_two_segments_of_the_origin_url() {
-        for (url, want) in [
-            ("git@github.com:acme/app.git\n", Some("acme/app")),
-            ("https://github.com/acme/app", Some("acme/app")),
-            ("https://github.com/acme/app.git/", Some("acme/app")),
-            ("/tmp/x/remotes/acme/app.git", Some("acme/app")),
-            ("app", None),
-            ("", None),
-        ] {
-            assert_eq!(repo_of_url(url).as_deref(), want, "{url:?}");
-        }
     }
 
     // F2.7: without --supervised the arguments read as before; F2.5: the flag is known.
