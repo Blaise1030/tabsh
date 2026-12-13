@@ -679,26 +679,64 @@ mod tests {
             let dir = scratch();
             let (sup, _) = supervisor(&dir);
             let repos = dir.join("data/repos");
+            // What the link points at already holds data, at each depth a path under it could reach.
             let outside = dir.join("outside");
-            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::create_dir_all(outside.join("app")).unwrap();
+            std::fs::write(outside.join("keep"), "mine").unwrap();
+            std::fs::write(outside.join("app/keep"), "mine").unwrap();
             let link = repos.join(level);
             std::fs::create_dir_all(link.parent().unwrap()).unwrap();
             symlink(&outside, &link).unwrap();
             let state = clone_now(&sup, "acme/app");
+            for keep in ["keep", "app/keep"] {
+                assert_eq!(
+                    std::fs::read_to_string(outside.join(keep)).ok().as_deref(),
+                    Some("mine"),
+                    "{level}: {keep} lost"
+                );
+            }
+            let mut there: Vec<_> = std::fs::read_dir(&outside)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            there.sort();
+            assert_eq!(there, ["app", "keep"], "{level}: written through");
+            assert_eq!(
+                std::fs::read_dir(outside.join("app")).unwrap().count(),
+                1,
+                "{level}: written through"
+            );
             assert!(
                 matches!(&state, RepoState::CloneFailed(m) if m.contains(&link.display().to_string())),
                 "{level}: {state:?}"
-            );
-            assert_eq!(
-                std::fs::read_dir(&outside).unwrap().count(),
-                0,
-                "{level}: written through"
             );
             assert!(
                 link.symlink_metadata().unwrap().is_symlink(),
                 "{level}: the link stays"
             );
         }
+    }
+
+    // F1.8: a clone never replaces the repo's folder: it fails, and what the folder holds stays.
+    #[test]
+    fn f1_8_a_clone_onto_an_existing_folder_fails_and_keeps_it() {
+        let _gh = FakeGh::with(false, "", CLONES);
+        let dir = scratch();
+        let (sup, _) = supervisor(&dir);
+        let repos = dir.join("data/repos");
+        std::fs::create_dir_all(repos.join("acme/app")).unwrap();
+        std::fs::write(repos.join("acme/app/keep"), "mine").unwrap();
+        let state = clone_now(&sup, "acme/app");
+        assert!(
+            matches!(&state, RepoState::CloneFailed(m) if m.ends_with("already exists")),
+            "{state:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repos.join("acme/app/keep")).unwrap(),
+            "mine"
+        );
+        assert!(!repos.join("acme/app/README.md").exists());
+        assert!(!repos.join(".cloning").exists());
     }
 
     // F1.5: a clone whose repo was removed or added again meanwhile is dropped: no move, no state write.
