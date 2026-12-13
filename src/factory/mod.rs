@@ -6,27 +6,35 @@
 pub(crate) mod approve;
 pub(crate) mod cleanup;
 pub(crate) mod gh;
+pub(crate) mod labels;
 pub(crate) mod lock;
 pub(crate) mod poll;
 pub(crate) mod provider;
+pub(crate) mod repos;
 pub(crate) mod request;
 pub(crate) mod rules;
 pub(crate) mod snapshot;
+pub(crate) mod supervisor;
 pub(crate) mod wait;
 
 /// The stages a factory card can serve, in order.
 pub(crate) const STAGES: [&str; 5] = ["spec", "plan", "track", "build", "verify"];
 
-/// Whether `repo` is `owner/name`, as GitHub spells it.
+/// Whether `repo` is `owner/name`, as GitHub spells it. A part never starts
+/// with `-`, so neither can be read as a flag where it is an argument (F1.9),
+/// and the owner never starts with `.`.
 pub(crate) fn valid_repo(repo: &str) -> bool {
     let part = |p: &str| {
         !p.is_empty()
+            && !p.starts_with('-')
             && p.chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
     };
     let dots = |p: &str| p == "." || p == "..";
-    repo.split_once('/')
-        .is_some_and(|(owner, name)| part(owner) && part(name) && !dots(owner) && !dots(name))
+    // A GitHub owner never starts with `.`, so `<repos>/.cloning` can't be one (autostart F1.5).
+    repo.split_once('/').is_some_and(|(owner, name)| {
+        part(owner) && part(name) && !owner.starts_with('.') && !dots(name)
+    })
 }
 
 /// Checks a card's factory keys: a stage or issue needs a repo, the repo must
@@ -90,8 +98,26 @@ mod tests {
     fn repo_names_are_owner_slash_name() {
         assert!(valid_repo("Blaise1030/tabsh"));
         assert!(valid_repo("a.b/c_d-e"));
+        assert!(valid_repo("acme/.github"), "a name may start with `.`");
         for bad in [
-            "", "tabsh", "a/b/c", "a b/c", "/c", "a/", "a/b;rm", "x/y\n", "../..", "./x", "x/..",
+            "",
+            "tabsh",
+            "a/b/c",
+            "a b/c",
+            "/c",
+            "a/",
+            "a/b;rm",
+            "x/y\n",
+            "../..",
+            "./x",
+            "x/..",
+            // F1.9: a part that `gh` or `git` could read as a flag.
+            "-x/y",
+            "x/-y",
+            "--help/y",
+            // A GitHub owner never starts with `.`: `.cloning` is the daemon's own folder.
+            ".cloning/x",
+            ".x/y",
         ] {
             assert!(!valid_repo(bad), "{bad:?}");
         }

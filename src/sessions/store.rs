@@ -66,6 +66,12 @@ pub(crate) fn open_db(path: &str) -> Result<Connection, BoxError> {
              token     TEXT NOT NULL UNIQUE,
              created   INTEGER NOT NULL DEFAULT (unixepoch()),
              last_seen INTEGER
+         );
+         -- The repos added on the Factory page; the daemon runs a factory for each.
+         -- The clone's path is derived: <repos folder>/<owner>/<name>.
+         CREATE TABLE IF NOT EXISTS factory_repos (
+             repo     TEXT PRIMARY KEY,
+             added_at INTEGER NOT NULL
          );",
     )?;
     crate::board::migrate(&conn)?;

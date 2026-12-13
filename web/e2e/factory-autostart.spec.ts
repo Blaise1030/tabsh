@@ -1,0 +1,369 @@
+// The factory autostart's slice 1 (#482): add a repo from the Factory page and see its factory
+// run, with no `tabsh factory` started by hand. One daemon, one stateful fake `gh` (TABSH_GH,
+// FAKE_GH_STATE) that keeps one world per repo, since the loops the daemon starts share its
+// environment: it lists the account's repos and clones `FAKE_GH_REMOTES/<owner>/<name>.git`.
+// The daemon's HOME holds the skills and TABSH_FACTORY_AGENT is the fake agent, so a supervised
+// loop passes its preflight and starts cards as a hand-run one does.
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Page } from '@playwright/test';
+import { type Daemon, startDaemon } from './daemon.ts';
+import { expect, setOnboarded, test } from './fixture.ts';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const BIN = process.env.TABSH_BIN ?? path.resolve(here, '../../target/debug/tabsh');
+const FAKE_GH = path.resolve(here, 'helpers/fake-gh.py');
+const FAKE_AGENT = path.resolve(here, 'helpers/fake-factory-agent.py');
+const ROLES = ['request', 'spec', 'plan', 'building', 'verifying', 'awaiting-approval', 'approved', 'ready', 'in-review', 'blocked'];
+const LABELS = ROLES.map((r) => `tabsh:factory:${r}`);
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.t', ...args], { cwd, encoding: 'utf8' }).trim();
+
+// A bare repo with one commit on main, at `<remotes>/<repo>.git`, where the fake `gh` clones from.
+function remote(remotes: string, repo: string) {
+  const bare = path.join(remotes, `${repo}.git`);
+  mkdirSync(path.dirname(bare), { recursive: true });
+  git(remotes, 'init', '-q', '--bare', '-b', 'main', bare);
+  const seed = mkdtempSync(path.join(tmpdir(), 'tabsh-seed-'));
+  git(seed, 'clone', '-q', bare, '.');
+  git(seed, 'checkout', '-q', '-b', 'main');
+  writeFileSync(path.join(seed, 'README.md'), 'hello\n');
+  git(seed, 'add', '.');
+  git(seed, 'commit', '-qm', 'init');
+  git(seed, 'push', '-q', 'origin', 'main');
+  rmSync(seed, { recursive: true, force: true });
+}
+
+// The account: three repos it can push to (acme/lib private) and one it can only read.
+const ACCOUNT = [
+  { full_name: 'acme/app', private: false, permissions: { push: true } },
+  { full_name: 'acme/lib', private: true, permissions: { push: true } },
+  { full_name: 'acme/web', private: false, permissions: { push: true } },
+  { full_name: 'acme/readonly', private: false, permissions: { push: false } },
+];
+
+interface World {
+  root: string;
+  env: Record<string, string>;
+  home: string;
+  remotes: string;
+  admin: (repo: string, ...args: string[]) => string;
+}
+
+function makeWorld(): World {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-autostart-')));
+  const remotes = path.join(root, 'remotes');
+  for (const r of ['acme/app', 'acme/lib', 'acme/web']) remote(remotes, r);
+  const home = path.join(root, 'home');
+  for (const skill of ['shipit', 'buildit']) mkdirSync(path.join(home, '.claude/skills', skill), { recursive: true });
+  const env = {
+    TABSH_GH: FAKE_GH,
+    TABSH_BIN: BIN,
+    TABSH_FACTORY_AGENT: `python3 ${FAKE_AGENT} {prompt}`,
+    TABSH_FACTORY_POLL_SECS: '1',
+    FAKE_GH_STATE: path.join(root, 'gh-state.json'),
+    FAKE_GH_REMOTES: remotes,
+    HOME: home,
+  };
+  const admin = (repo: string, ...args: string[]) => {
+    const e: Record<string, string | undefined> = { ...process.env, ...env };
+    delete e.FAKE_GH_REPO;
+    return execFileSync(FAKE_GH, ['__admin__', '--repo', repo, ...args], { env: e, encoding: 'utf8' });
+  };
+  admin('acme/app', 'set-user-repos', JSON.stringify(ACCOUNT));
+  for (const r of ['acme/app', 'acme/lib']) admin(r, 'set-labels', 'bug', ...LABELS);
+  return { root, env, home, remotes, admin };
+}
+
+async function openFactory(page: Page, daemon: Daemon) {
+  await setOnboarded(page, daemon, true);
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const settings = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+  await page.request.put(`${daemon.baseUrl}/api/settings`, { headers, data: { ...settings, welcomeSeen: true } });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${daemon.baseUrl}/app/factory/#token=${daemon.token}`);
+  await expect(page.locator('#factory')).toBeVisible();
+}
+
+// Adds `repo` through the dialog: open it, filter to the repo, pick it, see its labels, Add.
+async function addRepo(page: Page, repo: string) {
+  await page.getByRole('button', { name: 'Add repo' }).click();
+  const dialog = page.locator('#factory-add-repo');
+  await expect(dialog.getByRole('heading', { name: 'Add repo' })).toBeVisible();
+  await dialog.getByRole('textbox', { name: 'Filter' }).fill(repo.split('/')[1]);
+  await expect(dialog.getByRole('option')).toHaveCount(1); // the filter hides the rest
+  await dialog.getByRole('option', { name: new RegExp(`^${repo}\\b`) }).click();
+  await expect(dialog.locator('#factory-add-repo-labels')).toHaveText(`All labels exist on ${repo}.`);
+  await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+// The pids of the `tabsh factory --supervised` loops the daemon `parent` started.
+const supervised = (parent: number): number[] => {
+  try {
+    return execFileSync('pgrep', ['-P', String(parent), '-f', 'factory --supervised'], { encoding: 'utf8' })
+      .split('\n')
+      .filter(Boolean)
+      .map(Number);
+  } catch {
+    return []; // pgrep exits 1 when nothing matches
+  }
+};
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test('a repo added from the page clones, its factory runs, and a request starts its spec card', async ({ page }) => {
+  test.setTimeout(120_000);
+  const w = makeWorld();
+  const daemon = await startDaemon({ env: w.env });
+  const auth = { Authorization: `Bearer ${daemon.token}` };
+  const row = (repo: string) => page.locator(`#factory-list .factory-item[data-repo="${repo}"]`);
+  try {
+    await openFactory(page, daemon);
+
+    // F4.4: no repo added and no snapshot: the list says how to start one, under Add repo.
+    await expect(page.locator('#factory-list .factory-list-empty')).toHaveText('No factory yet. Add a repo to start one.');
+    await expect(page.locator('#factory-new-request')).toBeDisabled();
+
+    // F1.1: the dialog lists the repos the account can push to; the read-only one is left out.
+    await page.getByRole('button', { name: 'Add repo' }).click();
+    const dialog = page.locator('#factory-add-repo');
+    const options = dialog.getByRole('option');
+    await expect(options).toHaveCount(3);
+    await expect(options.nth(0)).toHaveText(/^acme\/app/);
+    await expect(dialog.getByRole('option', { name: /acme\/lib/ })).toContainText('private');
+    await expect(dialog.getByRole('option', { name: /acme\/app/ })).not.toContainText('private');
+    await expect(dialog.getByRole('option', { name: /readonly/ })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+
+    // F1.3, F1.5: pick acme/app (its labels all exist), Add; its row reads cloning (a slow clone), then running.
+    w.admin('acme/app', 'slow-clone', '3');
+    await addRepo(page, 'acme/app');
+    await expect(row('acme/app').locator('.factory-row-state')).toHaveText('cloning');
+    // F4.4: a repo is added: the empty text is gone; New request waits for a snapshot.
+    await expect(page.locator('#factory-list .factory-list-empty')).toHaveCount(0);
+    await expect(page.locator('#factory-new-request')).toBeDisabled();
+    await expect(row('acme/app').locator('.factory-row-state')).toHaveText('running', { timeout: 20_000 });
+    expect(existsSync(path.join(daemon.dir, 'repos/acme/app/README.md'))).toBe(true);
+    // F2.1: the loop polls: the repo's snapshot appears, and the row says when it polled.
+    await expect(row('acme/app').locator('.factory-row-polled')).toContainText('last polled', { timeout: 30_000 });
+    // F1.1: an added repo is marked and can't be picked.
+    await page.getByRole('button', { name: 'Add repo' }).click();
+    const added = dialog.getByRole('option', { name: /acme\/app/ });
+    await expect(added).toContainText('added');
+    await expect(added).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+    // F2.3: New request on the page; the supervised loop starts its spec card on its next poll.
+    await page.locator('#factory-new-request').click();
+    await page.locator('#factory-request-title').fill('Dark mode');
+    await page.locator('#factory-request-body').fill('Please add a dark theme.');
+    await page.locator('#factory-request-create').click();
+    await expect
+      .poll(
+        async () =>
+          (
+            (await (await page.request.get(`${daemon.baseUrl}/api/sessions?scope=factory`, { headers: auth })).json()) as Array<
+              Record<string, unknown>
+            >
+          ).filter((c) => c.factory_repo === 'acme/app' && c.factory_stage === 'spec').length,
+        { timeout: 30_000 },
+      )
+      .toBe(1);
+  } finally {
+    await daemon.cleanup();
+    rmSync(w.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+});
+
+test('a failed clone can be retried, a hand-run loop shows as today, and loops exit with the daemon', async ({ page }) => {
+  test.setTimeout(120_000);
+  const w = makeWorld();
+  const daemon = await startDaemon({ env: w.env });
+  const row = (repo: string) => page.locator(`#factory-list .factory-item[data-repo="${repo}"]`);
+  let hand: ChildProcess | undefined;
+  try {
+    await openFactory(page, daemon);
+
+    // F1.8: the clone fails: the row reads clone failed with gh's message, and no .cloning folder is left.
+    w.admin('acme/lib', 'fail-clone', '1');
+    await addRepo(page, 'acme/lib');
+    const state = row('acme/lib').locator('.factory-row-state');
+    await expect(state).toHaveText(/^clone failed: GraphQL: Could not resolve to a Repository/, { timeout: 20_000 });
+    expect(existsSync(path.join(daemon.dir, 'repos/.cloning'))).toBe(false);
+    // Retry sends the same POST again, which clones again; a double click sends it once.
+    const posts: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/factory/repos') posts.push(r.url());
+    });
+    await row('acme/lib').getByRole('button', { name: 'Retry' }).dblclick();
+    await expect(state).toHaveText('running', { timeout: 20_000 });
+    expect(posts).toHaveLength(1);
+
+    // F2.7, F4.2: a hand-run `tabsh factory` in a clone of acme/web shows as today: polled, no state, no buttons.
+    const clone = path.join(w.root, 'hand/web');
+    mkdirSync(path.dirname(clone), { recursive: true });
+    git(w.root, 'clone', '-q', path.join(w.remotes, 'acme/web.git'), clone);
+    const env: Record<string, string | undefined> = {
+      ...process.env,
+      ...w.env,
+      TABSH_URL: daemon.baseUrl,
+      TABSH_DB: path.join(daemon.dir, 'state.db'),
+    };
+    delete env.TABSH_SESSION_ID;
+    delete env.FAKE_GH_REPO;
+    execFileSync(BIN, ['factory', 'labels'], { cwd: clone, env });
+    hand = spawn(BIN, ['factory'], { cwd: clone, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    hand.stdout?.resume();
+    hand.stderr?.resume();
+    await expect(row('acme/web').locator('.factory-row-polled')).toContainText('last polled', { timeout: 30_000 });
+    await expect(row('acme/web').locator('.factory-row-state')).toHaveCount(0);
+    await expect(row('acme/web').getByRole('button', { name: 'Retry' })).toHaveCount(0);
+
+    // F2.5: the daemon is killed outright; every loop it started exits within 5 s. The hand-run one stays.
+    const loops = supervised(daemon.pid);
+    expect(loops.length).toBeGreaterThan(0);
+    process.kill(daemon.pid, 'SIGKILL');
+    await expect.poll(() => loops.filter(alive), { timeout: 5_000 }).toEqual([]);
+    expect(hand.exitCode).toBeNull();
+  } finally {
+    hand?.kill('SIGKILL');
+    await daemon.cleanup();
+    rmSync(w.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+});
+
+// Slice 2 (#483): the daemon restarts a loop that exits, says why and when it tries again, keeps
+// its log, and starts every added repo's loop when it starts again.
+test('a loop that exits is restarted, says why, keeps a log, and starts again with the daemon', async ({ page }) => {
+  test.setTimeout(180_000);
+  const w = makeWorld();
+  let daemon = await startDaemon({ env: w.env });
+  const first = daemon;
+  const dir = realpathSync(daemon.dir);
+  const row = (repo: string) => page.locator(`#factory-list .factory-item[data-repo="${repo}"]`);
+  const auth = () => ({ Authorization: `Bearer ${daemon.token}` });
+  const added = async (repo: string) => {
+    const env = (await (await page.request.get(`${daemon.baseUrl}/api/factory`, { headers: auth() })).json()) as {
+      repos: Array<{ repo: string; state: string; reason?: string; retry_at?: number }>;
+    };
+    return env.repos.find((r) => r.repo === repo);
+  };
+  let hand: ChildProcess | undefined;
+  try {
+    await openFactory(page, daemon);
+
+    // F2.4: acme/lib's loop is killed: it reads stopped, says why and when it tries again, then runs again.
+    await addRepo(page, 'acme/lib');
+    const lib = row('acme/lib').locator('.factory-row-state');
+    await expect(lib).toHaveText('running', { timeout: 20_000 });
+    const kill = async () => {
+      const [pid] = supervised(daemon.pid);
+      expect(pid).toBeGreaterThan(0);
+      process.kill(pid, 'SIGKILL');
+      return pid;
+    };
+    // The first exit waits 5 s; caught on the daemon's answer, which the page reads every 5 s.
+    const before = Date.now();
+    await kill();
+    await expect.poll(async () => (await added('acme/lib'))?.state, { timeout: 5_000, intervals: [100] }).toBe('stopped');
+    const stopped = await added('acme/lib');
+    expect(stopped?.reason).toBe('killed by signal 9');
+    expect(stopped?.retry_at).toBeGreaterThanOrEqual(before + 4_000);
+    expect(stopped?.retry_at).toBeLessThanOrEqual(Date.now() + 6_000);
+    await expect.poll(async () => (await added('acme/lib'))?.state, { timeout: 10_000 }).toBe('running');
+    // The second exit in a row waits 10 s: long enough for the row to show it.
+    await kill();
+    await expect(lib).toHaveText('stopped: killed by signal 9', { timeout: 6_000 });
+    // The time shown is the daemon's retry_at, in the page's own clock format.
+    const retryAt = (await added('acme/lib'))?.retry_at as number;
+    const shown = await page.evaluate((at) => new Date(at).toLocaleTimeString(), retryAt);
+    await expect(row('acme/lib').locator('.factory-row-retry-at')).toHaveText(`retries at ${shown}`);
+    await expect(lib).toHaveText('running', { timeout: 20_000 });
+    await expect(row('acme/lib').locator('.factory-row-retry-at')).toHaveCount(0);
+    // F2.6: the loop's output is logged beside the database, and each start moves the last log to .log.1.
+    for (const f of ['factory/acme/lib.log', 'factory/acme/lib.log.1']) {
+      const file = path.join(dir, f);
+      expect(existsSync(file), f).toBe(true);
+      expect(statSync(file).mode & 0o777, f).toBe(0o600);
+    }
+
+    // F2.4, F4.2: a hand-run loop holds acme/app's lock; the added repo's own loop reads stopped, naming it.
+    const clone = path.join(w.root, 'hand/app');
+    mkdirSync(path.dirname(clone), { recursive: true });
+    git(w.root, 'clone', '-q', path.join(w.remotes, 'acme/app.git'), clone);
+    const env: Record<string, string | undefined> = {
+      ...process.env,
+      ...w.env,
+      TABSH_URL: daemon.baseUrl,
+      TABSH_DB: path.join(daemon.dir, 'state.db'),
+    };
+    delete env.TABSH_SESSION_ID;
+    delete env.FAKE_GH_REPO;
+    hand = spawn(BIN, ['factory'], { cwd: clone, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    hand.stdout?.resume();
+    hand.stderr?.resume();
+    const app = row('acme/app');
+    await expect(app.locator('.factory-row-polled')).toContainText('last polled', { timeout: 30_000 });
+    await addRepo(page, 'acme/app');
+    await expect(app.locator('.factory-row-state')).toHaveText(
+      `stopped: another tabsh factory already runs for acme/app (pid ${hand.pid})`,
+      { timeout: 20_000 },
+    );
+    await expect(app.locator('.factory-row-retry-at')).toHaveText(/^retries at \d/);
+    await expect(app.locator('.factory-row-polled')).toHaveAttribute('data-state', 'fresh');
+
+    // F4.5: the hand-run loop stops polling but keeps the lock; New request names the row's state.
+    process.kill(hand.pid as number, 'SIGSTOP');
+    await expect(app.locator('.factory-row-polled')).toHaveAttribute('data-state', 'stale', { timeout: 15_000 });
+    await page.locator('#factory-new-request').click();
+    await page.locator('#factory-request-repo').click();
+    await page.getByRole('option', { name: /^acme\/app/ }).click();
+    await page.locator('#factory-request-title').fill('Dark mode');
+    await page.locator('#factory-request-body').fill('Please add a dark theme.');
+    await page.locator('#factory-request-create').click();
+    await expect(page.locator('.factory-request-done')).toHaveText(
+      new RegExp(
+        `^Requested #\\d+ in acme/app: its factory is stopped: another tabsh factory already runs for acme/app \\(pid ${hand.pid}\\)$`,
+      ),
+    );
+    hand.kill('SIGKILL');
+
+    // F2.2: the daemon stops; a .cloning folder is left behind and acme/app's clone is deleted; it starts again.
+    const loops = supervised(daemon.pid);
+    await daemon.stop();
+    await expect.poll(() => loops.filter(alive), { timeout: 5_000 }).toEqual([]);
+    const leftover = path.join(dir, 'repos/.cloning/acme/old');
+    mkdirSync(leftover, { recursive: true });
+    writeFileSync(path.join(leftover, 'partial'), '');
+    rmSync(path.join(dir, 'repos/acme/app'), { recursive: true, force: true });
+    daemon = await startDaemon({ env: w.env, dir: first.dir, port: Number(new URL(first.baseUrl).port) });
+    await page.reload();
+    await expect(page.locator('#factory')).toBeVisible();
+    await expect(lib).toHaveText('running', { timeout: 10_000 });
+    expect(supervised(daemon.pid).length).toBe(1);
+    expect(existsSync(path.join(dir, 'repos/.cloning'))).toBe(false);
+    await expect(app.locator('.factory-row-state')).toHaveText(`clone failed: no clone at ${path.join(dir, 'repos/acme/app')}`);
+    // Retry clones it again (F1.8), and its loop runs.
+    await app.getByRole('button', { name: 'Retry' }).click();
+    await expect(app.locator('.factory-row-state')).toHaveText('running', { timeout: 20_000 });
+  } finally {
+    hand?.kill('SIGKILL');
+    await daemon.cleanup();
+    await first.stop();
+    rmSync(w.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  }
+});

@@ -79,8 +79,8 @@ pub(crate) struct Card {
 /// The marker a slice issue ends with: the loop builds only slices that carry it.
 pub(crate) const SLICE_MARKER: &str = "<!-- tabsh-factory:slice -->";
 
-/// Build cards that may be live at once.
-pub(crate) const MAX_BUILDS: u32 = 3;
+/// Build cards that may be live at once, unless `TABSH_FACTORY_CONCURRENCY` says otherwise.
+pub(crate) const DEFAULT_MAX_BUILDS: u32 = 3;
 
 /// A slice (a sub-issue of a feature) as the loop looked it up.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
