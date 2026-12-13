@@ -58,8 +58,8 @@ test('several repos share one Factory view: groups, a filter, a stale repo alone
   const repos = ['acme/api', 'acme/web', 'acme/extra'] as const;
   const worlds = Object.fromEntries(repos.map((r) => [r, world(path.join(root, r.replace('/', '-')), r)]));
   // A snapshot is stale after 3 poll intervals, and one acme/web cycle (several fake `gh` runs)
-  // took up to 8.5 s under load (#510): at 1 s it went stale while its loop still ran. At 10 s it
-  // stays fresh; acme/api keeps 1 s, so its stopped loop goes stale in seconds.
+  // took up to 8.5 s under load (#510): at 1 s it went stale while its loop still ran. At 10 s
+  // (a 30 s window) it keeps a wide margin; acme/api keeps 1 s, so its stopped loop goes stale in seconds.
   const pollSecs = (repo: string) => (repo === 'acme/web' ? '10' : base.TABSH_FACTORY_POLL_SECS);
   const envOf = (repo: string) => {
     const w = worlds[repo];
@@ -175,9 +175,10 @@ test('several repos share one Factory view: groups, a filter, a stale repo alone
       timeout: 60_000,
     });
     // acme/web's loop still runs: it publishes a poll newer than the kill. The top bar follows the
-    // newest poll, then acme/web's (before it, acme/api's last poll can be newer, as acme/web polls
-    // less often). The three marks are read from one render: read one after another, acme/web's
-    // snapshot could age out between them under load (#510).
+    // newest poll. Until acme/web polls again, that can be acme/api's last one, as acme/web polls
+    // less often. The three marks are read from one render, since checks run one after another can
+    // see acme/web's snapshot age out between them under load (#510). This checks the end state
+    // (one stopped loop marks only its own repo), not that acme/web never reads stale.
     await expect.poll(() => polledAt('acme/web'), { timeout: 60_000 }).toBeGreaterThan(killedAt);
     const marks = () =>
       page.evaluate(() =>
