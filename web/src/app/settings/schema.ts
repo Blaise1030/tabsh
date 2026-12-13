@@ -173,7 +173,6 @@ export interface Settings {
   welcomeSeen: boolean; // the welcome tour was seen (finished, skipped or closed)
   // null: never saved, so New card seeds from recent folders; [] stays empty.
   projects: Project[] | null;
-  lastProject: string; // path of the project last chosen in New card
 }
 
 export function defaults(isMac: boolean): Settings {
@@ -208,7 +207,6 @@ export function defaults(isMac: boolean): Settings {
     boardLayout: 'list',
     welcomeSeen: false,
     projects: null,
-    lastProject: '',
   };
 }
 
@@ -294,6 +292,5 @@ export function cleanSettings(stored: Record<string, unknown>, isMac: boolean): 
     boardLayout: BOARD_LAYOUTS.find((l) => l === stored.boardLayout) ?? d.boardLayout,
     welcomeSeen: stored.welcomeSeen === true,
     projects: cleanProjects(stored.projects),
-    lastProject: typeof stored.lastProject === 'string' ? stored.lastProject.trim() : d.lastProject,
   };
 }

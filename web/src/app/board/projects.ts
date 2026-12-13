@@ -29,11 +29,6 @@ export function seedProjects(
   return out;
 }
 
-// lastProject after Create: a one-off folder does not change it (F1.10).
-export function nextLastProject(current: string, chosenPath: string, oneOff: boolean): string {
-  return oneOff ? current : chosenPath;
-}
-
 // Append a folder as a project, or return the existing row when the path is
 // already saved (F2.2, F2.3).
 export function addProject(list: Project[], path: string): { list: Project[]; chosen: Project } {

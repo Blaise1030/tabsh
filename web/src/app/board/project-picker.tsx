@@ -46,6 +46,18 @@ export type ProjectPickerProps = {
   searchRef?: (el: HTMLInputElement | null) => void;
 };
 
+/** The picker's first row, Use a folder…: highlighted when it opens. */
+export const FIRST_ROW = 'action:use';
+
+/**
+ * The row to highlight for a search: the first matching project while one is
+ * typed, so Enter picks it, else the first row.
+ */
+export function highlightFor(projects: Project[], query: string): string {
+  const first = query.trim() ? filterProjects(projects, query)[0] : undefined;
+  return first ? `project:${first.path}` : FIRST_ROW;
+}
+
 export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
   const filtered = () => filterProjects(props.projects, props.query);
   const run = (value: string) => {
@@ -66,10 +78,7 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
         query={props.query}
         onQueryChange={(q) => {
           props.onQueryChange(q);
-          // With nothing typed, the first row (Use a folder…); while searching,
-          // the first matching project, so Enter picks what was searched for.
-          const first = q.trim() ? filterProjects(props.projects, q)[0] : undefined;
-          props.onHighlightChange(first ? `project:${first.path}` : 'action:use');
+          props.onHighlightChange(highlightFor(props.projects, q));
         }}
         value={props.highlight}
         onValueChange={(value) => {

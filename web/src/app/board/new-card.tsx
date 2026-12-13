@@ -49,8 +49,8 @@ import { type FolderPicker, initFolderPicker } from './folder-picker.ts';
 import { STATUS_NAMES } from './glyph.ts';
 import { recentFolders, type Status, withImages } from './model.ts';
 import { canUseUi, openTabCreateBody } from './new-card-mode.ts';
-import { ProjectBadge, ProjectPicker } from './project-picker.tsx';
-import { addProject, nextLastProject, removeProject, seedProjects } from './projects.ts';
+import { FIRST_ROW, highlightFor, ProjectBadge, ProjectPicker } from './project-picker.tsx';
+import { addProject, removeProject, seedProjects } from './projects.ts';
 import { applyCard, cardOf } from './status.ts';
 import { TagsPanel } from './tags-submenu.tsx';
 import { moveToTop, setNewCard } from './view.tsx';
@@ -109,7 +109,6 @@ const [step, setStep] = syncSignal<Step>('compose');
 const [folderMode, setFolderMode] = syncSignal<FolderMode>('use');
 const [projects, setProjects] = syncSignal<Project[]>([]);
 const [chosenProject, setChosenProject] = syncSignal<Project | null>(null);
-const [oneOff, setOneOff] = syncSignal(false);
 const [projectQuery, setProjectQuery] = syncSignal('');
 const [projectHighlight, setProjectHighlight] = syncSignal('');
 let searchEl: HTMLInputElement | null = null;
@@ -157,14 +156,10 @@ function ensureProjects(): Project[] {
   return seeded;
 }
 
-// The picker opens on its first row, Use a folder….
-const FIRST_ROW = 'action:use';
-
-function enterCompose(cwd: string, project: Project | null, asOneOff: boolean): void {
+function enterCompose(cwd: string, project: Project | null): void {
   cwdEl.value = cwd;
   setFolderText(cwd);
   setChosenProject(project);
-  setOneOff(asOneOff);
   setStep('compose');
   flush();
   requestAnimationFrame(() => promptEl.focus());
@@ -193,7 +188,7 @@ function openFolderStep(mode: FolderMode): void {
 }
 
 function pickProject(project: Project): void {
-  enterCompose(project.path, project, false);
+  enterCompose(project.path, project);
 }
 
 function onFolderPicked(): void {
@@ -207,7 +202,7 @@ function onFolderPicked(): void {
     pickProject(chosen);
     return;
   }
-  enterCompose(path, null, true);
+  enterCompose(path, null);
 }
 
 export function openNewCard(status: Status): void {
@@ -220,7 +215,6 @@ export function openNewCard(status: Status): void {
   setBusy(false);
   clearImages();
   setChosenProject(null);
-  setOneOff(false);
   const recent = recentFolders(store.sessions.map((s) => ({ card: s.card() })));
   folder.reset(recent, cardsHome());
   cwdEl.value = '';
@@ -253,7 +247,6 @@ export function openEditCard(s: Session): void {
   setEditing(s);
   setStep('compose');
   setChosenProject(null);
-  setOneOff(false);
   formEl.reset();
   setError(null);
   setBusy(false);
@@ -351,8 +344,6 @@ async function submit(e: Event): Promise<void> {
   // The next card offers it first.
   saveSetting('agentProvider', chosen.name);
   saveSetting('agentMode', agentMode());
-  const nextLast = nextLastProject(current.saved.lastProject, cwd, oneOff());
-  if (nextLast !== current.saved.lastProject) saveSetting('lastProject', nextLast);
   if (more) {
     // Same project, agent, column and tags; a fresh prompt (F1.8).
     promptEl.value = '';
@@ -596,7 +587,7 @@ export function NewCard(): JSX.Element {
               const next = removeProject(projects(), path);
               setProjects(next);
               saveSettings({ projects: next });
-              if (projectHighlight() === `project:${path}`) setProjectHighlight(FIRST_ROW);
+              if (projectHighlight() === `project:${path}`) setProjectHighlight(highlightFor(next, projectQuery()));
             }}
           />
         </div>
@@ -647,6 +638,8 @@ export function NewCard(): JSX.Element {
           <section>
             <PromptBox
               // A disabled chip (Worktree outside a repo) must not dim the whole box, as InputGroup does by default.
+              // No focus ring: the composer is the whole card, so the ring drew a box round the dialog; the
+              // caret is the focus indicator.
               class="h-auto rounded-[inherit] border-0 bg-transparent has-[[data-ui=input-group-control]:focus-visible]:ring-0 has-disabled:bg-transparent has-disabled:opacity-100 dark:bg-transparent dark:has-disabled:bg-transparent"
               images={images()}
               onAddImages={addImages}

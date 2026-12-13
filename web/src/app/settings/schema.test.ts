@@ -284,12 +284,9 @@ test('projects is null until saved; an empty list stays empty; bad rows drop', (
   );
 });
 
-test('lastProject keeps a non-empty path string', () => {
-  assert.equal(defaults(true).lastProject, '');
-  assert.equal(cleanSettings({}, true).lastProject, '');
-  assert.equal(cleanSettings({ lastProject: '/a/b' }, true).lastProject, '/a/b');
-  assert.equal(cleanSettings({ lastProject: '  /a  ' }, true).lastProject, '/a');
-  assert.equal(cleanSettings({ lastProject: 3 }, true).lastProject, '');
+test('a stored lastProject is dropped: New card no longer remembers the last project', () => {
+  assert.equal('lastProject' in defaults(true), false);
+  assert.equal('lastProject' in cleanSettings({ lastProject: '/a/b' }, true), false);
 });
 
 test('diffs draw Stacked (unified) by default, and a stored Split is kept', () => {

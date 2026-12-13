@@ -20,7 +20,6 @@ test('project row Remove stays inside the New card dialog', async ({ page, daemo
         ...now,
         boardOnboarded: true,
         projects: [{ name: path.basename(deep), path: deep }],
-        lastProject: deep,
       },
     });
     expect(put.status()).toBe(204);
@@ -65,7 +64,6 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
           { name: path.basename(a), path: a },
           { name: path.basename(b), path: b },
         ],
-        lastProject: b,
       },
     });
     expect(put.status()).toBe(204);
@@ -79,8 +77,8 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
     const search = dialog.getByPlaceholder('Search projects…');
     await expect(search).toBeVisible();
     await expect(search).toBeFocused();
-    // The first row is highlighted, not lastProject (b); ArrowDown past the
-    // two actions reaches a, Enter selects
+    // The first row is highlighted; ArrowDown past the two actions reaches
+    // a, Enter selects
     await expect(dialog.getByRole('option', { name: 'Use a folder…' })).toHaveAttribute('data-highlighted', '');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
@@ -110,12 +108,8 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
     ).json();
     const made = (list as { name: string; cwd: string | null }[]).find((s) => s.name === 'keep me');
     expect(made?.cwd).toBe(a);
-    // The app saves lastProject after the card shows: poll until it lands.
-    const lastProject = async () =>
-      (await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json()).lastProject;
-    await expect.poll(lastProject).toBe(a);
 
-    // Use a folder… once: Create uses that cwd; lastProject stays the project
+    // Use a folder… once: Create uses that cwd
     await page.locator('[aria-label="New card in Backlog"]').click();
     await dialog.getByRole('option', { name: 'Use a folder…' }).click();
     await dialog.locator('input[name="cwd"]').fill(once);
@@ -132,8 +126,6 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
       (s) => s.name === 'once folder',
     );
     expect(onceCard?.cwd).toBe(once);
-    // A one-off folder never becomes lastProject (polled as above).
-    await expect.poll(lastProject).toBe(a);
     // Add project…
     await page.locator('[aria-label="New card in Backlog"]').click();
     await dialog.getByRole('option', { name: 'Add project…' }).click();
@@ -207,7 +199,7 @@ test('project picker: no X, actions above the projects, tight edge padding, room
     const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
     const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
       headers,
-      data: { ...now, boardOnboarded: true, projects: [{ name: path.basename(a), path: a }], lastProject: a },
+      data: { ...now, boardOnboarded: true, projects: [{ name: path.basename(a), path: a }] },
     });
     expect(put.status()).toBe(204);
 
@@ -258,7 +250,7 @@ test('clearing the project search highlights the first row, Use a folder…, aga
     const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
     const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
       headers,
-      data: { ...now, boardOnboarded: true, projects: [{ name: path.basename(a), path: a }], lastProject: a },
+      data: { ...now, boardOnboarded: true, projects: [{ name: path.basename(a), path: a }] },
     });
     expect(put.status()).toBe(204);
 
@@ -284,6 +276,44 @@ test('clearing the project search highlights the first row, Use a folder…, aga
   }
 });
 
+test('removing the highlighted project during a search highlights the next match', async ({ page, daemon }) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const a = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-rm-a-')));
+  const b = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-rm-b-')));
+  try {
+    const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+      headers,
+      data: {
+        ...now,
+        boardOnboarded: true,
+        projects: [
+          { name: path.basename(a), path: a },
+          { name: path.basename(b), path: b },
+        ],
+      },
+    });
+    expect(put.status()).toBe(204);
+
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    const dialog = page.locator('#new-card');
+    const search = dialog.getByRole('combobox', { name: 'Search projects' });
+    await search.fill('tabsh-rm-');
+    const first = dialog.getByRole('option', { name: path.basename(a) });
+    await expect(first).toHaveAttribute('data-highlighted', '');
+    await dialog.getByRole('button', { name: `Remove ${path.basename(a)}` }).click();
+    await expect(first).toHaveCount(0);
+    await expect(dialog.getByRole('option', { name: path.basename(b) })).toHaveAttribute('data-highlighted', '');
+    await search.press('Enter');
+    await expect(dialog.getByRole('button', { name: 'Project' })).toContainText(path.basename(b));
+  } finally {
+    rmSync(a, { recursive: true, force: true });
+    rmSync(b, { recursive: true, force: true });
+  }
+});
+
 test('typing in the project search then Enter picks the first matching project', async ({ page, daemon }) => {
   const headers = { Authorization: `Bearer ${daemon.token}` };
   const a = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-enter-a-')));
@@ -299,7 +329,6 @@ test('typing in the project search then Enter picks the first matching project',
           { name: path.basename(a), path: a },
           { name: path.basename(b), path: b },
         ],
-        lastProject: a,
       },
     });
     expect(put.status()).toBe(204);
