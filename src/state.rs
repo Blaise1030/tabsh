@@ -149,6 +149,7 @@ mod tests {
             (Method::POST, "/api/factory/github-repos"),
             (Method::POST, "/api/factory/github-repos/labels"),
             (Method::POST, "/api/factory/repos"),
+            (Method::DELETE, "/api/factory/repos?repo=a/b"),
             (Method::GET, "/api/remote"),
             (Method::PUT, "/api/remote"),
             (Method::POST, "/api/remote/devices"),
