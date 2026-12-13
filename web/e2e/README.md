@@ -17,6 +17,15 @@ npm run test:e2e                     # or: TABSH_BIN=/path/to/tabsh npm run test
 `../target/debug/tabsh` relative to `web/`. CI builds it with
 `cargo build --locked` and sets `TABSH_BIN` the same way.
 
+### One run at a time per machine
+
+A run first takes a machine-wide lock (`/tmp/tabsh-e2e.lock`, see
+`scripts/e2e-lock.ts`), so parallel sessions don't run the suite together and
+overload the machine into timing failures. A second run prints
+`e2e lock: waiting for another e2e run on this machine (pid …)` and starts when
+the first finishes. A lock left by a killed run is taken over.
+`TABSH_E2E_LOCK=off` skips the lock; `TABSH_E2E_LOCK=<path>` moves it.
+
 ## When it runs
 
 PR CI does not run e2e — run the specs your change touches locally before
