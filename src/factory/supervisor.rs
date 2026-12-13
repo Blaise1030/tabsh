@@ -82,6 +82,10 @@ pub(crate) struct Supervisor {
     in_flight: Mutex<HashSet<String>>,
     /// How many clones are under way: only the last one out clears `.cloning`.
     cloning: Mutex<usize>,
+    /// The repos whose clone thread is still running, cleanup and all, by count;
+    /// Remove waits for its repo's to end (`clone_ended`).
+    clone_threads: Mutex<HashMap<String, usize>>,
+    clone_ended: std::sync::Condvar,
 }
 
 impl Supervisor {
@@ -101,6 +105,8 @@ impl Supervisor {
             repos: Mutex::default(),
             in_flight: Mutex::default(),
             cloning: Mutex::default(),
+            clone_threads: Mutex::default(),
+            clone_ended: std::sync::Condvar::new(),
         }
     }
 
@@ -262,6 +268,18 @@ impl Supervisor {
         if let Some(group) = entry.group {
             self.end_group(group);
         }
+        // The clone's thread, killed or not, finishes its own cleanup before this
+        // returns, so an add that follows never loses its new `.cloning` folder to it.
+        let deadline = std::time::Instant::now() + self.stop_grace + Duration::from_secs(30);
+        let mut threads = self.clone_threads.lock().unwrap();
+        while threads.get(repo).is_some_and(|n| *n > 0) {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            threads = self.clone_ended.wait_timeout(threads, left).unwrap().0;
+        }
+        drop(threads);
         if entry.state == RepoState::Cloning
             && let Some((owner, name)) = repo.split_once('/').filter(|_| super::valid_repo(repo))
         {
@@ -305,6 +323,13 @@ impl Supervisor {
     /// Clones `repo` and starts its loop, or marks it clone failed (F1.5, F1.8).
     /// Dropped, with its `.cloning` folder, when `generation` is no longer the repo's.
     fn clone_repo(self: &Arc<Self>, repo: &str, generation: u64) {
+        *self
+            .clone_threads
+            .lock()
+            .unwrap()
+            .entry(repo.to_owned())
+            .or_default() += 1;
+        let _running = CloneThread(self, repo);
         let current = || {
             self.repos
                 .lock()
@@ -464,6 +489,22 @@ impl Supervisor {
             }
         });
         Ok(())
+    }
+}
+
+/// A clone thread that runs; dropped as it ends, waking a Remove that waits for it.
+struct CloneThread<'a>(&'a Supervisor, &'a str);
+
+impl Drop for CloneThread<'_> {
+    fn drop(&mut self) {
+        let mut threads = self.0.clone_threads.lock().unwrap();
+        if let Some(n) = threads.get_mut(self.1) {
+            *n -= 1;
+            if *n == 0 {
+                threads.remove(self.1);
+            }
+        }
+        self.0.clone_ended.notify_all();
     }
 }
 
@@ -1286,5 +1327,44 @@ pub(crate) mod tests {
             );
             assert_eq!(sup.state("acme/app"), None, "{level}");
         }
+    }
+
+    // F3.1, F1.7: Remove returns only once the stopped clone's thread is done, cleanup
+    // and all, so an add that follows (the claim holds it back until then) never has its
+    // new `.cloning` folder deleted by the old clone.
+    #[test]
+    fn f3_1_stop_waits_for_the_clone_s_cleanup() {
+        let dir = scratch();
+        let started = dir.join("started");
+        // A partial clone big enough that deleting it takes a while.
+        let _gh = FakeGh::with(
+            false,
+            "",
+            &format!(
+                "mkdir -p \"$4\" && (cd \"$4\" && seq 1 5000 | xargs touch); touch '{}'; sleep 30",
+                started.display()
+            ),
+        );
+        let (sup, _) = supervisor(&dir);
+        let old = cloning(&sup, "acme/app");
+        let stale = {
+            let sup = sup.clone();
+            std::thread::spawn(move || sup.clone_repo("acme/app", old))
+        };
+        // Making the files can be slow on a busy machine.
+        let start = Instant::now();
+        while !started.exists() {
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "the clone never started"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        sup.stop("acme/app");
+        assert!(
+            stale.is_finished(),
+            "Remove returned while the old clone still cleans up"
+        );
+        assert!(!dir.join("data/repos/.cloning/acme/app").exists());
     }
 }
