@@ -70,7 +70,8 @@ async function fillDialog(page: Page, prompt: string, repo: string, worktree: bo
   const toggle = page.locator('#new-card').getByRole('switch', { name: 'Worktree' });
   if (worktree) {
     await expect(toggle).toBeEnabled({ timeout: 10_000 });
-    await expect(page.locator('#new-card')).toContainText('tabsh/');
+    // The chip names no branch: the card's branch isn't known until it exists.
+    await expect(page.locator('#new-card label').filter({ has: page.getByRole('switch', { name: 'Worktree' }) })).toHaveText('Worktree');
     await toggle.check();
   }
   await pickAgent(page, PRINT);

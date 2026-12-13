@@ -855,9 +855,6 @@ export function NewCard(): JSX.Element {
                     onCheckedChange={(on) => setWorktreeOn(on)}
                   />
                   <span>Worktree</span>
-                  <Show when={worktreeToggle(repoAnswer()).branchLabel}>
-                    {(label) => <span class="truncate">{label()}</span>}
-                  </Show>
                 </label>
               </Show>
               {/* Together at the right, so a wrapped toolbar keeps Create card beside Create more. */}
