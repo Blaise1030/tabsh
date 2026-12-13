@@ -15,6 +15,8 @@ export interface Daemon {
   dir: string;
   // The pairing token, read from the state dir's `token` file.
   token: string;
+  // The daemon's process id, for a spec that kills it outright (SIGKILL).
+  pid: number;
   // Stops the daemon without deleting its state dir (for restart tests).
   stop: () => Promise<void>;
   // Stops the daemon and deletes its state dir.
@@ -88,6 +90,7 @@ export async function startDaemon(
   const token = (await readFile(path.join(dir, 'token'), 'utf8')).trim();
 
   const stop = async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
     // SIGTERM is the daemon's own shutdown path: it flushes state and exits.
     child.kill('SIGTERM');
     await new Promise<void>((resolve) => {
@@ -104,5 +107,5 @@ export async function startDaemon(
     await rm(dir, { recursive: true, force: true });
   };
 
-  return { baseUrl: `http://127.0.0.1:${port}`, dir, token, stop, cleanup };
+  return { baseUrl: `http://127.0.0.1:${port}`, dir, token, pid: child.pid!, stop, cleanup };
 }

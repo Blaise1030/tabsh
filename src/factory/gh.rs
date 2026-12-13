@@ -39,20 +39,27 @@ pub(super) fn page_only(
 /// How long a write may take before `gh` is stopped: the loop's own limit (F1.5).
 pub(super) const GH_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// `gh` with a fixed argv (never a shell string), no prompts and no stdin: how
+/// the daemon runs every `gh` call, its writes and its clones alike.
+pub(crate) fn gh_command(args: &[String]) -> std::process::Command {
+    let mut cmd = std::process::Command::new(crate::git::ops::gh_path());
+    cmd.args(args)
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(std::process::Stdio::null());
+    cmd
+}
+
 /// Runs `gh` with a fixed argv (never a shell string) on the blocking pool,
 /// stopped after [`GH_TIMEOUT`], and answers its stdout, or `gh`'s own stderr
-/// as the error.
+/// as the error. Named for the writes it was made for; the page's reads
+/// (Add repo's list and labels) run through it too.
 pub(super) async fn gh_write(args: Vec<String>) -> Result<String, String> {
     gh_write_within(args, GH_TIMEOUT).await
 }
 
-async fn gh_write_within(args: Vec<String>, limit: Duration) -> Result<String, String> {
+pub(crate) async fn gh_write_within(args: Vec<String>, limit: Duration) -> Result<String, String> {
     let out = tokio::task::spawn_blocking(move || {
-        let mut cmd = std::process::Command::new(crate::git::ops::gh_path());
-        cmd.args(&args)
-            .env("GH_PROMPT_DISABLED", "1")
-            .stdin(std::process::Stdio::null());
-        super::wait::run_with_timeout(cmd, limit)
+        super::wait::run_with_timeout(gh_command(&args), limit)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -66,6 +73,21 @@ async fn gh_write_within(args: Vec<String>, limit: Duration) -> Result<String, S
     } else {
         msg
     })
+}
+
+/// `gh`'s answer as JSON, or an error that says it was not.
+pub(crate) fn json(text: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str(text).map_err(|e| format!("gh answered something odd: {e}"))
+}
+
+/// `gh api --paginate --slurp` answers a list of pages; this is their items.
+pub(crate) fn flatten(pages: serde_json::Value) -> Vec<serde_json::Value> {
+    pages
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|p| p.as_array().cloned().unwrap_or_else(|| vec![p.clone()]))
+        .collect()
 }
 
 #[cfg(test)]
@@ -94,7 +116,8 @@ pub(super) mod tests {
         pub(in crate::factory) fn printing(fail: bool, stdout: &str) -> Self {
             Self::with(fail, stdout, "")
         }
-        /// As `printing`, running the shell line `before` first (a `sleep`, say).
+        /// As `printing`, running the shell line `before` first (a `sleep`, say). `before`
+        /// may name the call log as `$LOG`.
         pub(in crate::factory) fn with(fail: bool, stdout: &str, before: &str) -> Self {
             let g = GH_ENV.lock().unwrap_or_else(|e| e.into_inner());
             let dir = scratch();
@@ -111,7 +134,7 @@ pub(super) mod tests {
             std::fs::write(
                 &gh,
                 format!(
-                    "#!/bin/sh\n{before}\necho \"$@\" >> '{log}'\nfor a in \"$@\"; do printf '%s\\0' \"$a\" >> '{argv}'; done\nprintf '\\1\\0' >> '{argv}'\ncat '{out}'\n{body}",
+                    "#!/bin/sh\nLOG='{log}'\n{before}\necho \"$@\" >> '{log}'\nfor a in \"$@\"; do printf '%s\\0' \"$a\" >> '{argv}'; done\nprintf '\\1\\0' >> '{argv}'\ncat '{out}'\n{body}",
                     log = log.display(),
                     argv = argv.display(),
                     out = out.display(),
