@@ -158,13 +158,14 @@ impl Supervisor {
         e.state = state;
     }
 
-    /// Claims `repo` for one add; None while another add of it runs.
+    /// Claims `repo` for one add; None while another add of it runs, in any case.
     pub(crate) fn claim(self: &Arc<Self>, repo: &str) -> Option<Claim> {
+        let key = repo.to_ascii_lowercase();
         self.in_flight
             .lock()
             .unwrap()
-            .insert(repo.to_owned())
-            .then(|| Claim(self.clone(), repo.to_owned()))
+            .insert(key.clone())
+            .then(|| Claim(self.clone(), key))
     }
 
     /// Marks `repo` cloning, under a new generation, and clones it on a thread

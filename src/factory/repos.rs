@@ -187,13 +187,16 @@ fn check_room(
     snapshots: &std::collections::BTreeMap<String, super::snapshot::Snapshot>,
     repo: &str,
 ) -> Result<(), Refusal> {
-    let is_added = added.iter().any(|r| r == repo);
-    if is_added
-        && !matches!(
-            st.repos.state(repo),
-            Some(super::supervisor::RepoState::CloneFailed(_))
-        )
-    {
+    // GitHub's names ignore case, as macOS's folders do: `Acme/App` is `acme/app`.
+    let same = added.iter().find(|r| r.eq_ignore_ascii_case(repo));
+    let is_added = same.is_some();
+    if same.is_some_and(|r| {
+        r != repo
+            || !matches!(
+                st.repos.state(repo),
+                Some(super::supervisor::RepoState::CloneFailed(_))
+            )
+    }) {
         return Err(refuse(
             StatusCode::CONFLICT,
             &format!("{repo} is already added"),
@@ -612,6 +615,23 @@ mod tests {
         assert_eq!(st.repos.state("acme/eleventh"), None);
         // A repo that already has a snapshot is one of the ten: it may be added.
         assert_eq!(add_one(&st, "acme/s0").await.0, StatusCode::ACCEPTED);
+    }
+
+    // F1.9: GitHub's names ignore case, as macOS's folders do: a name in another case is the same repo.
+    #[tokio::test]
+    async fn f1_9_a_name_in_another_case_is_the_same_repo() {
+        let gh = FakeGh::with(false, &all_labels(), "sleep 1");
+        let st = test_state();
+        insert(&st, "acme/app", Some(RepoState::Running));
+        let (code, msg) = add_one(&st, "Acme/App").await;
+        assert_eq!(code, StatusCode::CONFLICT, "{msg}");
+        assert_eq!(msg, "Acme/App is already added");
+        let (a, b) = tokio::join!(add_one(&st, "acme/web"), add_one(&st, "ACME/web"));
+        let mut codes = [a.0, b.0];
+        codes.sort();
+        assert_eq!(codes, [StatusCode::ACCEPTED, StatusCode::CONFLICT]);
+        assert_eq!(rows(&st).len(), 2, "{:?}", rows(&st));
+        assert_eq!(gh.calls().len(), 1);
     }
 
     // F1.9: a repo both added and with a snapshot counts once toward the ten.
