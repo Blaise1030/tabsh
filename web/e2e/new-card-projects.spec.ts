@@ -200,7 +200,7 @@ test('a path typed and entered before its search answers is the one used', async
   }
 });
 
-test('project picker: no X, actions above the projects, tight edge padding', async ({ page, daemon }) => {
+test('project picker: no X, actions above the projects, tight edge padding, room above Use a folder…', async ({ page, daemon }) => {
   const headers = { Authorization: `Bearer ${daemon.token}` };
   const a = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-layout-a-')));
   try {
@@ -220,6 +220,8 @@ test('project picker: no X, actions above the projects, tight edge padding', asy
     // No X on the picker; Esc still closes it.
     await expect(dialog.getByRole('button', { name: 'Close' }).filter({ visible: true })).toHaveCount(0);
 
+    // Measured once the dialog's open animation has settled.
+    await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
     // "Use a folder…" and "Add project…" sit above the project rows.
     const use = await dialog.getByRole('option', { name: 'Use a folder…' }).boundingBox();
     const add = await dialog.getByRole('option', { name: 'Add project…' }).boundingBox();
@@ -236,12 +238,47 @@ test('project picker: no X, actions above the projects, tight edge padding', asy
     const search = await dialog.locator('[data-ui="command-input-wrapper"]').boundingBox();
     expect(search!.x - box!.x).toBeLessThanOrEqual(8);
     expect(search!.y - box!.y).toBeLessThanOrEqual(8);
+    // ...but "Use a folder…" doesn't butt against the search field.
+    expect(use!.y - (search!.y + search!.height)).toBeGreaterThanOrEqual(6);
 
     // Footer hints render their keys with the Kbd component.
     await expect(dialog.locator('kbd[data-slot="kbd"]:visible')).toHaveText(['↑', '↓', 'Enter', 'Esc']);
 
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
+  } finally {
+    rmSync(a, { recursive: true, force: true });
+  }
+});
+
+test('clearing the project search highlights the first row, Use a folder…, again', async ({ page, daemon }) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const a = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-clear-a-')));
+  try {
+    const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+      headers,
+      data: { ...now, boardOnboarded: true, projects: [{ name: path.basename(a), path: a }], lastProject: a },
+    });
+    expect(put.status()).toBe(204);
+
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    const dialog = page.locator('#new-card');
+    const search = dialog.getByRole('combobox', { name: 'Search projects' });
+    const useFolder = dialog.getByRole('option', { name: 'Use a folder…' });
+    const project = dialog.getByRole('option', { name: path.basename(a) });
+    await expect(project).toBeVisible();
+    await expect(useFolder).toHaveAttribute('data-highlighted', '');
+    await search.fill(path.basename(a));
+    await expect(project).toHaveAttribute('data-highlighted', '');
+    // Cleared as a user would: select it all, then Backspace.
+    await search.press('ControlOrMeta+a');
+    await search.press('Backspace');
+    await expect(search).toHaveValue('');
+    await expect(useFolder).toHaveAttribute('data-highlighted', '');
+    await expect(project).not.toHaveAttribute('data-highlighted', '');
   } finally {
     rmSync(a, { recursive: true, force: true });
   }

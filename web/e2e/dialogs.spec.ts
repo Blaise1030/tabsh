@@ -290,12 +290,19 @@ test("New card's prompt is the chat Composer: field, attachments and paperclip i
   await expect(composer.locator('textarea[name="prompt"]')).toHaveCSS('font-size', '17px');
   await expect(dialog.getByRole('button', { name: 'Send' })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Stop' })).toHaveCount(0);
-  // The composer is the card: no focus ring round it while the prompt is focused.
-  await composer.locator('textarea[name="prompt"]').focus();
-  await expect(composer.locator('textarea[name="prompt"]')).toBeFocused();
-  // (Tailwind's ring is a box-shadow; ring-0 leaves it at 0px spread.)
-  const shadow = await composer.evaluate((el) => getComputedStyle(el).boxShadow);
-  expect(shadow.match(/\S+px/g)?.filter((v) => v !== '0px') ?? []).toEqual([]);
+  // The composer is the card: no focus ring round it, or round the prompt,
+  // while the prompt is focused. Tailwind's ring is a box-shadow (ring-0
+  // leaves it at 0px spread); polled so a transition can't hide it.
+  const prompt = composer.locator('textarea[name="prompt"]');
+  await prompt.focus();
+  await expect(prompt).toBeFocused();
+  const rings = (el: Element) => {
+    const css = getComputedStyle(el);
+    const spread = (css.boxShadow.match(/\S+px/g) ?? []).filter((v) => v !== '0px');
+    const outline = css.outlineStyle !== 'none' && css.outlineWidth !== '0px' ? [css.outlineWidth] : [];
+    return [...spread, ...outline];
+  };
+  await expect.poll(async () => [await composer.evaluate(rings), await prompt.evaluate(rings)]).toEqual([[], []]);
 });
 
 // The composer is composable: the project and agent chips (and Expand, Close)
