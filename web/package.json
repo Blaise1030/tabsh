@@ -8,7 +8,7 @@
     "check": "astro check",
     "lint": "biome ci .",
     "format": "biome format --write .",
-    "test": "node --test \"src/**/*.test.ts\"",
+    "test": "node --test \"src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
     "test:e2e": "playwright test",
     "build": "astro build && cp dist/app/index.html ../src/app.html && cp dist/app/factory/index.html ../src/factory.html && rm -rf ../src/app-assets && cp -R dist/_astro ../src/app-assets",
     "build:dev": "astro build --devOutput && cp dist/app/index.html ../src/app.html && cp dist/app/factory/index.html ../src/factory.html && rm -rf ../src/app-assets && cp -R dist/_astro ../src/app-assets",
