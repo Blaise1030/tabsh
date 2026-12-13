@@ -6,7 +6,8 @@ daemon and a spec can use it at once. It answers what the factory asks of
 GitHub, as `gh` would, and records every call in `log`:
 
   auth status [--hostname H]            ok for github.com
-  label list|create                     the repo's labels
+  label list|create|delete              the repo's labels (create keeps --color and --description)
+  api -X DELETE repos/R/labels/NAME     deletes the label too
   issue list|edit|comment|view          issues, their labels and comments
   api repos/R/issues/N/events           labeled/unlabeled events, with actors
   api repos/R/issues/N/comments         comments (id, body, user, html_url, updated_at)
@@ -18,15 +19,14 @@ GitHub, as `gh` would, and records every call in `log`:
   pr view [--json F] [--jq .X] -- URL   a PR (or by branch name)
   pr list                               PRs
   pr create --head B ...                prints a new PR's URL
-  api repos/R/git/ref/heads/B           a branch's tip, or `HTTP 404` on stderr
-  api repos/R/git/commits/SHA           a commit (its tree and parents)
-  api -X POST repos/R/git/blobs|trees|commits --input -
-                                        stores the JSON read on stdin, prints a new SHA
-  api -X POST repos/R/git/refs --input -     creates a ref (refused if it exists)
-  api -X PATCH repos/R/git/refs/heads/B --input -
-                                        moves it: refused if `force` is set or the new
-                                        commit's parent is not the tip
-  The Git Data objects are kept in `git` (a blob as its decoded size only).
+  api user/repos?…&per_page=P&page=N   page N of the account's repos (set-user-repos)
+  repo clone OWNER/NAME DIR             a `git clone` of FAKE_GH_REMOTES/OWNER/NAME.git
+
+One world (labels, issues, PRs) per repo. With FAKE_GH_REPO set, every call is
+that one repo's, as the specs that run one loop per state file expect. Without
+it (a daemon whose supervised loops share one environment), a call's repo is its
+`-R`, its `repos/OWNER/NAME/...` path, its PR URL, its clone argument, or else
+the cwd's `origin`; `__admin__ --repo OWNER/NAME <op>` picks the world an op changes.
 
 A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   add-issue N [title]          label N LABEL [ACTOR]      unlabel N LABEL [ACTOR]
@@ -35,20 +35,37 @@ A spec drives the fake through `fake-gh.py __admin__ <op> ...` (same lock):
   set-permission LOGIN LEVEL   fail-next N                (the next N calls fail)
   hang-next N                  (the next N calls hang for a minute, then fail)
   fail-create N                (the next N `issue create` calls fail; other calls run)
-  fail-api N                   (the next N `api` POST or PATCH calls fail; reads run)
-  slow-api SECS                (the next Git Data call waits SECS seconds first)
+  set-user-repos JSON          (what `api user/repos` lists: [{full_name, private, permissions}])
+  set-labels NAME...           (the repo's labels)
+  fail-clone N                 (the repo's next N clones fail)
+  fail-label-create K          (the repo's K-th next `label create` fails; the ones before it run)
+  slow-label-create SECS       (the repo's `label create` calls wait SECS first)
+  sign-out | sign-in           (signed out, every call fails as a signed-out `gh` does)
+  slow-clone SECS              (the repo's clones wait SECS first)
+  hang-clone SECS              (the repo's next clone makes its folder with a `partial`
+                               file, hangs SECS, then clones; killing it leaves the folder)
 """
-import base64
-import hashlib
 import fcntl
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import time
 
 STATE = os.environ["FAKE_GH_STATE"]
-REPO = os.environ.get("FAKE_GH_REPO", "acme/app")
+# Set: one repo's world, at the top of the state (the specs that run one loop per state file).
+PINNED = os.environ.get("FAKE_GH_REPO")
+REPO = PINNED or "acme/app"
+
+
+# What `gh` says when no account is signed in (it exits 4).
+SIGNED_OUT = "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token."
+
+
+def fresh_world():
+    return {"labels": ["bug"], "issues": {}, "prs": {}, "next_pr": 1, "next_comment": 1}
 
 
 def load(f):
@@ -77,6 +94,38 @@ def save(f, st):
     f.flush()
 
 
+def world(st, repo):
+    """The repo's labels, issues and PRs: the state itself when pinned, else its own entry."""
+    if PINNED:
+        return st
+    return st.setdefault("repos", {}).setdefault(repo, fresh_world())
+
+
+def origin_repo():
+    """`owner/name` of the cwd's `origin`: its last two path segments, without `.git`."""
+    url = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+    parts = re.split(r"[/:]", url.rstrip("/").removesuffix(".git"))
+    return "/".join(parts[-2:]) if len(parts) >= 2 and all(parts[-2:]) else None
+
+
+def repo_of(args):
+    """The repo a call is about (see the module's note)."""
+    if PINNED:
+        return PINNED
+    if flag_values(args, "-R"):
+        return flag_values(args, "-R")[0]
+    api_path = next((a for a in args[1:] if not a.startswith("-")), "") if args[:1] == ["api"] else ""
+    if api_path.startswith("repos/"):
+        return "/".join(api_path.split("/")[1:3])
+    if args[:2] == ["repo", "clone"]:
+        return args[2]
+    for a in args:
+        m = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/", a)
+        if m:
+            return m.group(1)
+    return origin_repo() or REPO
+
+
 def label_event(st, issue, kind, label, actor):
     issue["events"].append({"event": kind, "label": {"name": label}, "actor": {"login": actor or st["login"]}})
 
@@ -95,93 +144,6 @@ def flag_values(args, flag):
 
 def has(args, flag):
     return flag in args
-
-
-# `gh api` flags that take a value: the path is the first argument that is neither a flag nor one of these values.
-VALUE_FLAGS = {"-X", "--method", "--input", "--jq", "-q", "-H", "--header", "-f", "-F", "--field",
-               "--raw-field", "--hostname", "-t", "--template", "--cache"}
-
-
-def api_path(args):
-    skip = False
-    for a in args[1:]:
-        if skip:
-            skip = False
-        elif a in VALUE_FLAGS:
-            skip = True
-        elif not a.startswith("-"):
-            return a
-    return ""
-
-
-def new_sha(st, obj):
-    st["next_sha"] = st.get("next_sha", 0) + 1
-    return hashlib.sha1((json.dumps(obj, sort_keys=True) + str(st["next_sha"])).encode()).hexdigest()
-
-
-def api_error(message, status):
-    """A failed `gh api` call as `gh` makes it: GitHub's JSON error on stdout, its line on stderr."""
-    print(json.dumps({"message": message, "documentation_url": "https://docs.github.com/rest", "status": str(status)}))
-    print(f"gh: {message} (HTTP {status})", file=sys.stderr)
-    return 1
-
-
-def git_data(st, args, path, rest):
-    """The Git Data API, as the daemon's New request uses it."""
-    g = st.setdefault("git", {"blobs": {}, "trees": {}, "commits": {}, "refs": {}})
-    method = (flag_values(args, "-X") or ["GET"])[0]
-    body = json.loads(sys.stdin.read()) if flag_values(args, "--input") == ["-"] else None
-    if st.get("slow_api"):
-        time.sleep(st.pop("slow_api"))
-    if method in ("POST", "PATCH") and st.get("fail_api", 0) > 0:
-        st["fail_api"] -= 1
-        return api_error("simulated api failure", 502)
-    kind = rest[1:]
-    if method == "GET" and kind[:2] == ["ref", "heads"]:
-        name = "refs/heads/" + "/".join(kind[2:])
-        if name not in g["refs"]:
-            return api_error("Not Found", 404)
-        print(json.dumps({"ref": name, "object": {"sha": g["refs"][name], "type": "commit"}}))
-        return 0
-    if method == "GET" and kind[:1] == ["commits"] and len(kind) == 2:
-        c = g["commits"].get(kind[1])
-        if c is None:
-            return api_error("Not Found", 404)
-        print(json.dumps({"sha": kind[1], "message": c["message"], "tree": {"sha": c["tree"]},
-                          "parents": [{"sha": p} for p in c["parents"]]}))
-        return 0
-    if method == "POST" and kind == ["blobs"]:
-        sha = new_sha(st, body)
-        g["blobs"][sha] = {"size": len(base64.b64decode(body["content"], validate=True))}
-        print(json.dumps({"sha": sha}))
-        return 0
-    if method == "POST" and kind == ["trees"]:
-        sha = new_sha(st, body)
-        g["trees"][sha] = {"base_tree": body.get("base_tree"), "tree": body["tree"]}
-        print(json.dumps({"sha": sha}))
-        return 0
-    if method == "POST" and kind == ["commits"]:
-        sha = new_sha(st, body)
-        g["commits"][sha] = {"message": body["message"], "tree": body["tree"], "parents": body["parents"]}
-        print(json.dumps({"sha": sha}))
-        return 0
-    if method == "POST" and kind == ["refs"]:
-        if body["ref"] in g["refs"]:
-            return api_error("Reference already exists", 422)
-        g["refs"][body["ref"]] = body["sha"]
-        print(json.dumps({"ref": body["ref"], "object": {"sha": body["sha"]}}))
-        return 0
-    if method == "PATCH" and kind[:2] == ["refs", "heads"]:
-        name = "refs/heads/" + "/".join(kind[2:])
-        tip = g["refs"].get(name)
-        new = g["commits"].get(body["sha"], {})
-        if tip is None or body.get("force") or new.get("parents") != [tip]:
-            return api_error("Update is not a fast forward", 422)
-        g["refs"][name] = body["sha"]
-        print(json.dumps({"ref": name, "object": {"sha": body["sha"]}}))
-        return 0
-    print("gh: no such git route " + method + " " + path, file=sys.stderr)
-    return 1
 
 
 def out(value, args):
@@ -207,25 +169,29 @@ def pr_object(url, pr):
 
 
 def admin(st, args):
+    repo = REPO
+    if args[:1] == ["--repo"]:
+        repo, args = args[1], args[2:]
+    w = world(st, repo)
     op, rest = args[0], args[1:]
     if op == "add-issue":
-        new_issue(st, int(rest[0]), rest[1] if len(rest) > 1 else "A feature")
+        new_issue(w, int(rest[0]), rest[1] if len(rest) > 1 else "A feature")
     elif op == "label":
-        issue = st["issues"][rest[0]]
+        issue = w["issues"][rest[0]]
         if rest[1] not in issue["labels"]:
             issue["labels"].append(rest[1])
         label_event(st, issue, "labeled", rest[1], rest[2] if len(rest) > 2 else None)
     elif op == "unlabel":
-        issue = st["issues"][rest[0]]
+        issue = w["issues"][rest[0]]
         issue["labels"] = [l for l in issue["labels"] if l != rest[1]]
         label_event(st, issue, "unlabeled", rest[1], rest[2] if len(rest) > 2 else None)
     elif op == "add-sub-issue":
         parent, n, title, body = rest[0], int(rest[1]), rest[2], rest[3]
-        slice_issue = new_issue(st, n, title)
+        slice_issue = new_issue(w, n, title)
         slice_issue["body"] = body + "\n<!-- tabsh-factory:slice -->"
-        st["issues"][parent]["sub_issues"].append(n)
+        w["issues"][parent]["sub_issues"].append(n)
     elif op == "set-pr":
-        pr = st["prs"][rest[0]]
+        pr = w["prs"][rest[0]]
         for kv in rest[1:]:
             k, v = kv.split("=", 1)
             pr[k] = [f for f in v.split(",") if f] if k == "files" else v
@@ -234,15 +200,30 @@ def admin(st, args):
     elif op == "fail-next":
         st["fail_next"] = int(rest[0])
     elif op == "fail-create":
-        st["fail_create"] = int(rest[0])
-    elif op == "fail-api":
-        st["fail_api"] = int(rest[0])
-    elif op == "slow-api":
-        st["slow_api"] = float(rest[0])
+        w["fail_create"] = int(rest[0])
     elif op == "hang-next":
         st["hang_next"] = int(rest[0])
+    elif op == "set-user-repos":
+        st["user_repos"] = json.loads(rest[0])
+    elif op == "set-labels":
+        w["labels"] = list(rest)
+    elif op == "fail-clone":
+        w["fail_clone"] = int(rest[0])
+    elif op == "fail-label-create":
+        w["fail_label_create"] = int(rest[0])
+    elif op == "slow-label-create":
+        w["label_create_delay"] = float(rest[0])
+    elif op == "sign-out":
+        st["signed_out"] = True
+    elif op == "sign-in":
+        st["signed_out"] = False
+    elif op == "slow-clone":
+        w["clone_delay"] = float(rest[0])
+    elif op == "hang-clone":
+        w["clone_hang"] = float(rest[0])
     elif op == "dump":
-        print(json.dumps({k: v for k, v in st.items() if k != "log"}))
+        shown = {k: v for k, v in st.items() if k not in ("log", "repos")}
+        print(json.dumps(shown if PINNED else {**shown, **w}))
     elif op == "calls":
         print(json.dumps(st["log"]))
     else:
@@ -253,6 +234,7 @@ def admin(st, args):
 def main():
     args = sys.argv[1:]
     hang = False
+    code = None
     with open(STATE, "a+") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         st = load(f)
@@ -261,6 +243,10 @@ def main():
             save(f, st)
             return 0
         st["log"].append(args)
+        if st.get("signed_out"):
+            save(f, st)
+            print(SIGNED_OUT, file=sys.stderr)
+            return 4
         if st.get("hang_next", 0) > 0:
             st["hang_next"] -= 1
             hang = True
@@ -273,7 +259,25 @@ def main():
         else:
             code = run(st, args)
             save(f, st)
-            return code
+            if not isinstance(code, tuple):
+                return code
+    if isinstance(code, tuple) and code[0] == "sleep":
+        # A slow call waits outside the lock, so it holds up no other call.
+        time.sleep(code[1])
+        return code[2]
+    if isinstance(code, tuple):
+        # A clone runs outside the lock, so a slow one holds up no other call.
+        _, delay, src, dest, hang = code
+        if hang:
+            # As a real clone part way through: its folder holds something, then it stalls.
+            os.makedirs(dest, exist_ok=True)
+            open(os.path.join(dest, "partial"), "w").close()
+            time.sleep(hang)
+            shutil.rmtree(dest, ignore_errors=True)
+        time.sleep(delay)
+        done = subprocess.run(["git", "clone", "-q", src, dest], capture_output=True, text=True)
+        sys.stderr.write(done.stderr)
+        return done.returncode
     # Hung outside the lock, so the spec and the daemon can still use the state.
     if hang:
         time.sleep(60)
@@ -282,6 +286,8 @@ def main():
 
 
 def run(st, args):
+    repo = repo_of(args)
+    w = world(st, repo)
     cmd = args[:2]
     last = args[-1] if args else ""
     if cmd == ["auth", "status"]:
@@ -291,23 +297,34 @@ def run(st, args):
         print("not logged in to " + host, file=sys.stderr)
         return 1
     if cmd == ["label", "list"]:
-        print(json.dumps([{"name": n} for n in st["labels"]]))
+        print(json.dumps([{"name": n} for n in w["labels"]]))
         return 0
     if cmd == ["label", "create"]:
-        if args[2] in st["labels"]:
+        if w.get("fail_label_create", 0) > 0:
+            w["fail_label_create"] -= 1
+            if w["fail_label_create"] == 0:
+                print("HTTP 422: Validation Failed (https://api.github.com/repos/%s/labels)" % repo, file=sys.stderr)
+                return 1
+        if args[2] in w["labels"]:
             print("label already exists", file=sys.stderr)
             return 1
-        st["labels"].append(args[2])
+        w["labels"].append(args[2])
+        meta = {"color": (flag_values(args, "--color") or [""])[0],
+                "description": (flag_values(args, "--description") or [""])[0]}
+        w.setdefault("label_meta", {})[args[2]] = meta
         print(args[2])
+        return ("sleep", w["label_create_delay"], 0) if w.get("label_create_delay") else 0
+    if cmd == ["label", "delete"]:
+        w["labels"] = [l for l in w["labels"] if l != args[2]]
         return 0
     if cmd == ["issue", "list"]:
         state = (flag_values(args, "--state") or ["open"])[0]
-        rows = [i for i in st["issues"].values() if state == "all" or i["state"] == state]
+        rows = [i for i in w["issues"].values() if state == "all" or i["state"] == state]
         print(json.dumps([{"number": i["number"], "title": i["title"], "state": i["state"].upper(),
                            "labels": [{"name": l} for l in i["labels"]]} for i in rows]))
         return 0
     if cmd == ["issue", "edit"]:
-        issue = st["issues"].get(args[2])
+        issue = w["issues"].get(args[2])
         if not issue:
             print("issue not found", file=sys.stderr)
             return 1
@@ -320,8 +337,8 @@ def run(st, args):
             label_event(st, issue, "unlabeled", l, None)
         return 0
     if cmd == ["issue", "create"]:
-        if st.get("fail_create", 0) > 0:
-            st["fail_create"] -= 1
+        if w.get("fail_create", 0) > 0:
+            w["fail_create"] -= 1
             print("HTTP 403: Resource not accessible by integration", file=sys.stderr)
             return 1
         # Only the `--flag=value` spelling the daemon uses: a value is never a flag of its own.
@@ -331,38 +348,37 @@ def run(st, args):
             print("gh: --title and --body are required when not running interactively", file=sys.stderr)
             return 1
         labels = flag_values(args, "--label")
-        missing = [l for l in labels if l not in st["labels"]]
+        missing = [l for l in labels if l not in w["labels"]]
         if missing:
             print("could not add label: '%s' not found" % missing[0], file=sys.stderr)
             return 1
-        n = max([int(k) for k in st["issues"]] + [st.get("next_issue", 100) - 1]) + 1
-        st["next_issue"] = n + 1
-        issue = new_issue(st, n, title[0])
+        n = max([int(k) for k in w["issues"]] + [w.get("next_issue", 100) - 1]) + 1
+        w["next_issue"] = n + 1
+        issue = new_issue(w, n, title[0])
         issue["body"] = body[0]
         for l in labels:
             issue["labels"].append(l)
             label_event(st, issue, "labeled", l, None)
-        repo = (flag_values(args, "-R") or [REPO])[0]
         print(f"https://github.com/{repo}/issues/{n}")
         return 0
     if cmd == ["issue", "close"]:
-        issue = st["issues"].get(args[2])
+        issue = w["issues"].get(args[2])
         if not issue:
             print("issue not found", file=sys.stderr)
             return 1
         issue["state"] = "closed"
         return 0
     if cmd == ["issue", "comment"]:
-        issue = st["issues"][args[2]]
-        cid = st["next_comment"]
+        issue = w["issues"][args[2]]
+        cid = w["next_comment"]
         issue["comments"].append({"id": cid, "body": flag_values(args, "--body")[0],
                                   "user": {"login": st["login"]},
-                                  "html_url": f"https://github.com/{REPO}/issues/{args[2]}#issuecomment-{cid}",
+                                  "html_url": f"https://github.com/{repo}/issues/{args[2]}#issuecomment-{cid}",
                                   "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
-        st["next_comment"] += 1
+        w["next_comment"] += 1
         return 0
     if cmd == ["issue", "view"]:
-        issue = st["issues"].get(args[2])
+        issue = w["issues"].get(args[2])
         if not issue:
             return 1
         out({"number": issue["number"], "state": issue["state"].upper(), "title": issue["title"],
@@ -370,24 +386,30 @@ def run(st, args):
              "closedByPullRequestsReferences": issue["closedBy"]}, args)
         return 0
     if cmd[0] == "api":
-        path = api_path(args)
+        path = next(a for a in args[1:] if not a.startswith("-"))
         parts = path.split("/")  # repos R_OWNER R_NAME ...
         rest = parts[3:] if parts[0] == "repos" else []
-        if rest[:1] == ["git"]:
-            return git_data(st, args, path, rest)
         paged = has(args, "--slurp")
         wrap = (lambda v: [v]) if paged else (lambda v: v)
         if path == "user":
             out({"login": st["login"]}, args)
             return 0
+        if rest[:1] == ["labels"] and flag_values(args, "-X") == ["DELETE"]:
+            w["labels"] = [l for l in w["labels"] if l != "/".join(rest[1:])]
+            return 0
+        if path.split("?")[0] == "user/repos":
+            q = dict(kv.split("=", 1) for kv in path.split("?", 1)[1].split("&")) if "?" in path else {}
+            page, per = int(q.get("page", "1")), int(q.get("per_page", "30"))
+            print(json.dumps(wrap(st.get("user_repos", [])[(page - 1) * per:page * per])))
+            return 0
         if rest[0] == "issues" and rest[2:] == ["events"]:
-            print(json.dumps(wrap(st["issues"][rest[1]]["events"])))
+            print(json.dumps(wrap(w["issues"][rest[1]]["events"])))
             return 0
         if rest[0] == "issues" and rest[2:] == ["comments"]:
-            print(json.dumps(wrap(st["issues"][rest[1]]["comments"])))
+            print(json.dumps(wrap(w["issues"][rest[1]]["comments"])))
             return 0
         if rest[0] == "issues" and rest[2:] == ["sub_issues"]:
-            subs = [st["issues"][str(n)] for n in st["issues"][rest[1]]["sub_issues"]]
+            subs = [w["issues"][str(n)] for n in w["issues"][rest[1]]["sub_issues"]]
             print(json.dumps(wrap([{"number": s["number"], "state": s["state"], "body": s["body"],
                                     "title": s["title"], "labels": [{"name": l} for l in s["labels"]],
                                     "user": {"login": st["login"]}} for s in subs])))
@@ -401,33 +423,43 @@ def run(st, args):
             return 0
         print("gh: no such route " + path, file=sys.stderr)
         return 1
+    if cmd == ["repo", "clone"]:
+        if w.get("fail_clone", 0) > 0:
+            w["fail_clone"] -= 1
+            # As a real clone that fails part way: it leaves a partial folder.
+            os.makedirs(args[3], exist_ok=True)
+            open(os.path.join(args[3], "partial"), "w").close()
+            print(f"GraphQL: Could not resolve to a Repository with the name '{repo}'. (repository)", file=sys.stderr)
+            return 1
+        src = os.path.join(os.environ["FAKE_GH_REMOTES"], repo + ".git")
+        return ("clone", w.get("clone_delay", 0), src, args[3], w.pop("clone_hang", 0))
     if cmd == ["pr", "view"]:
         pr_url = None
         if "--" in args:
             target = args[args.index("--") + 1]
         else:
             target = last
-        for url, pr in st["prs"].items():
+        for url, pr in w["prs"].items():
             if target in (url, url + "/", pr["headRefName"]):
                 pr_url = url
         if pr_url is None:
             print("GraphQL: Could not resolve to a PullRequest", file=sys.stderr)
             return 1
-        out(pr_object(pr_url, st["prs"][pr_url]), args)
+        out(pr_object(pr_url, w["prs"][pr_url]), args)
         return 0
     if cmd == ["pr", "list"]:
-        print(json.dumps([pr_object(u, p) for u, p in st["prs"].items()]))
+        print(json.dumps([pr_object(u, p) for u, p in w["prs"].items()]))
         return 0
     if cmd == ["pr", "create"]:
         head = flag_values(args, "--head")[0]
         base = (flag_values(args, "--base") or ["main"])[0]
-        number = st["next_pr"]
-        st["next_pr"] += 1
-        url = f"https://github.com/{REPO}/pull/{number}"
+        number = w["next_pr"]
+        w["next_pr"] += 1
+        url = f"https://github.com/{repo}/pull/{number}"
         sha = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         files = subprocess.run(["git", "diff", "--name-only", f"origin/{base}...HEAD"],
                                capture_output=True, text=True).stdout.split()
-        st["prs"][url] = {"number": number, "state": "OPEN", "title": (flag_values(args, "--title") or [""])[0],
+        w["prs"][url] = {"number": number, "state": "OPEN", "title": (flag_values(args, "--title") or [""])[0],
                           "headRefName": head, "baseRefName": base, "headRefOid": sha, "files": files}
         print(url)
         return 0

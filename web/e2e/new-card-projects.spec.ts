@@ -20,7 +20,6 @@ test('project row Remove stays inside the New card dialog', async ({ page, daemo
         ...now,
         boardOnboarded: true,
         projects: [{ name: path.basename(deep), path: deep }],
-        lastProject: deep,
       },
     });
     expect(put.status()).toBe(204);
@@ -31,6 +30,7 @@ test('project row Remove stays inside the New card dialog', async ({ page, daemo
     const dialog = page.locator('#new-card');
     await expect(dialog).toBeVisible();
     const row = dialog.getByRole('option', { name: path.basename(deep) });
+    await row.hover();
     await expect(row).toHaveAttribute('data-highlighted', '');
     const remove = dialog.getByRole('button', { name: `Remove ${path.basename(deep)}` });
     await expect(remove).toBeVisible();
@@ -64,7 +64,6 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
           { name: path.basename(a), path: a },
           { name: path.basename(b), path: b },
         ],
-        lastProject: b,
       },
     });
     expect(put.status()).toBe(204);
@@ -78,12 +77,11 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
     const search = dialog.getByPlaceholder('Search projects…');
     await expect(search).toBeVisible();
     await expect(search).toBeFocused();
-    // lastProject = b → highlighted; ArrowUp moves onto a, Enter selects
-    await expect(dialog.getByRole('option', { name: path.basename(b) })).toHaveAttribute(
-      'data-highlighted',
-      '',
-    );
-    await page.keyboard.press('ArrowUp');
+    // The first row is highlighted; ArrowDown past the two actions reaches
+    // a, Enter selects
+    await expect(dialog.getByRole('option', { name: 'Use a folder…' })).toHaveAttribute('data-highlighted', '');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
     await expect(dialog.getByRole('option', { name: path.basename(a) })).toHaveAttribute(
       'data-highlighted',
       '',
@@ -110,12 +108,8 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
     ).json();
     const made = (list as { name: string; cwd: string | null }[]).find((s) => s.name === 'keep me');
     expect(made?.cwd).toBe(a);
-    // The app saves lastProject after the card shows: poll until it lands.
-    const lastProject = async () =>
-      (await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json()).lastProject;
-    await expect.poll(lastProject).toBe(a);
 
-    // Use a folder… once: Create uses that cwd; lastProject stays the project
+    // Use a folder… once: Create uses that cwd
     await page.locator('[aria-label="New card in Backlog"]').click();
     await dialog.getByRole('option', { name: 'Use a folder…' }).click();
     await dialog.locator('input[name="cwd"]').fill(once);
@@ -132,8 +126,6 @@ test('New card opens on projects: search, pick, chip, add, remove, use a folder'
       (s) => s.name === 'once folder',
     );
     expect(onceCard?.cwd).toBe(once);
-    // A one-off folder never becomes lastProject (polled as above).
-    await expect.poll(lastProject).toBe(a);
     // Add project…
     await page.locator('[aria-label="New card in Backlog"]').click();
     await dialog.getByRole('option', { name: 'Add project…' }).click();
@@ -200,14 +192,14 @@ test('a path typed and entered before its search answers is the one used', async
   }
 });
 
-test('project picker: no X, actions above the projects, tight edge padding', async ({ page, daemon }) => {
+test('project picker: no X, actions above the projects, tight edge padding, room above Use a folder…', async ({ page, daemon }) => {
   const headers = { Authorization: `Bearer ${daemon.token}` };
   const a = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-layout-a-')));
   try {
     const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
     const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
       headers,
-      data: { ...now, boardOnboarded: true, projects: [{ name: path.basename(a), path: a }], lastProject: a },
+      data: { ...now, boardOnboarded: true, projects: [{ name: path.basename(a), path: a }] },
     });
     expect(put.status()).toBe(204);
 
@@ -220,6 +212,8 @@ test('project picker: no X, actions above the projects, tight edge padding', asy
     // No X on the picker; Esc still closes it.
     await expect(dialog.getByRole('button', { name: 'Close' }).filter({ visible: true })).toHaveCount(0);
 
+    // Measured once the dialog's open animation has settled.
+    await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
     // "Use a folder…" and "Add project…" sit above the project rows.
     const use = await dialog.getByRole('option', { name: 'Use a folder…' }).boundingBox();
     const add = await dialog.getByRole('option', { name: 'Add project…' }).boundingBox();
@@ -236,6 +230,8 @@ test('project picker: no X, actions above the projects, tight edge padding', asy
     const search = await dialog.locator('[data-ui="command-input-wrapper"]').boundingBox();
     expect(search!.x - box!.x).toBeLessThanOrEqual(8);
     expect(search!.y - box!.y).toBeLessThanOrEqual(8);
+    // ...but "Use a folder…" doesn't butt against the search field.
+    expect(use!.y - (search!.y + search!.height)).toBeGreaterThanOrEqual(6);
 
     // Footer hints render their keys with the Kbd component.
     await expect(dialog.locator('kbd[data-slot="kbd"]:visible')).toHaveText(['↑', '↓', 'Enter', 'Esc']);
@@ -244,6 +240,77 @@ test('project picker: no X, actions above the projects, tight edge padding', asy
     await expect(dialog).toBeHidden();
   } finally {
     rmSync(a, { recursive: true, force: true });
+  }
+});
+
+test('clearing the project search highlights the first row, Use a folder…, again', async ({ page, daemon }) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const a = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-clear-a-')));
+  try {
+    const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+      headers,
+      data: { ...now, boardOnboarded: true, projects: [{ name: path.basename(a), path: a }] },
+    });
+    expect(put.status()).toBe(204);
+
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    const dialog = page.locator('#new-card');
+    const search = dialog.getByRole('combobox', { name: 'Search projects' });
+    const useFolder = dialog.getByRole('option', { name: 'Use a folder…' });
+    const project = dialog.getByRole('option', { name: path.basename(a) });
+    await expect(project).toBeVisible();
+    await expect(useFolder).toHaveAttribute('data-highlighted', '');
+    await search.fill(path.basename(a));
+    await expect(project).toHaveAttribute('data-highlighted', '');
+    // Cleared as a user would: select it all, then Backspace.
+    await search.press('ControlOrMeta+a');
+    await search.press('Backspace');
+    await expect(search).toHaveValue('');
+    await expect(useFolder).toHaveAttribute('data-highlighted', '');
+    await expect(project).not.toHaveAttribute('data-highlighted', '');
+  } finally {
+    rmSync(a, { recursive: true, force: true });
+  }
+});
+
+test('removing the highlighted project during a search highlights the next match', async ({ page, daemon }) => {
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const a = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-rm-a-')));
+  const b = realpathSync(mkdtempSync(path.join(tmpdir(), 'tabsh-rm-b-')));
+  try {
+    const now = await (await page.request.get(`${daemon.baseUrl}/api/settings`, { headers })).json();
+    const put = await page.request.put(`${daemon.baseUrl}/api/settings`, {
+      headers,
+      data: {
+        ...now,
+        boardOnboarded: true,
+        projects: [
+          { name: path.basename(a), path: a },
+          { name: path.basename(b), path: b },
+        ],
+      },
+    });
+    expect(put.status()).toBe(204);
+
+    await openApp(page, daemon);
+    await page.locator('#board-btn').click();
+    await page.locator('[aria-label="New card in Backlog"]').click();
+    const dialog = page.locator('#new-card');
+    const search = dialog.getByRole('combobox', { name: 'Search projects' });
+    await search.fill('tabsh-rm-');
+    const first = dialog.getByRole('option', { name: path.basename(a) });
+    await expect(first).toHaveAttribute('data-highlighted', '');
+    await dialog.getByRole('button', { name: `Remove ${path.basename(a)}` }).click();
+    await expect(first).toHaveCount(0);
+    await expect(dialog.getByRole('option', { name: path.basename(b) })).toHaveAttribute('data-highlighted', '');
+    await search.press('Enter');
+    await expect(dialog.getByRole('button', { name: 'Project' })).toContainText(path.basename(b));
+  } finally {
+    rmSync(a, { recursive: true, force: true });
+    rmSync(b, { recursive: true, force: true });
   }
 });
 
@@ -262,7 +329,6 @@ test('typing in the project search then Enter picks the first matching project',
           { name: path.basename(a), path: a },
           { name: path.basename(b), path: b },
         ],
-        lastProject: a,
       },
     });
     expect(put.status()).toBe(204);

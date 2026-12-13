@@ -7,27 +7,59 @@ pub(crate) mod approve;
 pub(crate) mod cleanup;
 pub(crate) mod gh;
 pub(crate) mod images;
+pub(crate) mod labels;
 pub(crate) mod lock;
 pub(crate) mod poll;
 pub(crate) mod provider;
+pub(crate) mod repos;
 pub(crate) mod request;
 pub(crate) mod rules;
 pub(crate) mod snapshot;
+pub(crate) mod supervisor;
 pub(crate) mod wait;
 
 /// The stages a factory card can serve, in order.
 pub(crate) const STAGES: [&str; 5] = ["spec", "plan", "track", "build", "verify"];
 
-/// Whether `repo` is `owner/name`, as GitHub spells it.
+/// Whether `repo` is `owner/name`, as GitHub spells it. A part never starts
+/// with `-`, so neither can be read as a flag where it is an argument (F1.9),
+/// and the owner never starts with `.`.
 pub(crate) fn valid_repo(repo: &str) -> bool {
     let part = |p: &str| {
         !p.is_empty()
+            && !p.starts_with('-')
             && p.chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
     };
     let dots = |p: &str| p == "." || p == "..";
-    repo.split_once('/')
-        .is_some_and(|(owner, name)| part(owner) && part(name) && !dots(owner) && !dots(name))
+    // A GitHub owner never starts with `.`, so `<repos>/.cloning` can't be one (autostart F1.5).
+    repo.split_once('/').is_some_and(|(owner, name)| {
+        part(owner) && part(name) && !owner.starts_with('.') && !dots(name)
+    })
+}
+
+/// `owner/name` from an `origin` URL: its last two path segments, without `.git`
+/// (`git@github.com:o/n.git`, `https://github.com/o/n`, or a local `…/o/n.git`).
+pub(crate) fn repo_of_url(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let mut parts = url.rsplit(['/', ':']);
+    let (name, owner) = (parts.next()?, parts.next()?);
+    let repo = format!("{owner}/{name}");
+    valid_repo(&repo).then_some(repo)
+}
+
+/// `owner/name` of the clone at `dir`, from its `origin`: the check `tabsh
+/// factory` makes before it starts, and the daemon makes of a clone it reuses.
+pub(crate) fn origin_repo(dir: &std::path::Path) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    repo_of_url(&String::from_utf8_lossy(&out.stdout))
 }
 
 /// Checks a card's factory keys: a stage or issue needs a repo, the repo must
@@ -88,11 +120,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_repo_is_the_last_two_segments_of_the_origin_url() {
+        for (url, want) in [
+            ("git@github.com:acme/app.git\n", Some("acme/app")),
+            ("https://github.com/acme/app", Some("acme/app")),
+            ("https://github.com/acme/app.git/", Some("acme/app")),
+            ("/tmp/x/remotes/acme/app.git", Some("acme/app")),
+            ("app", None),
+            ("", None),
+        ] {
+            assert_eq!(repo_of_url(url).as_deref(), want, "{url:?}");
+        }
+    }
+
+    #[test]
     fn repo_names_are_owner_slash_name() {
         assert!(valid_repo("Blaise1030/tabsh"));
         assert!(valid_repo("a.b/c_d-e"));
+        assert!(valid_repo("acme/.github"), "a name may start with `.`");
         for bad in [
-            "", "tabsh", "a/b/c", "a b/c", "/c", "a/", "a/b;rm", "x/y\n", "../..", "./x", "x/..",
+            "",
+            "tabsh",
+            "a/b/c",
+            "a b/c",
+            "/c",
+            "a/",
+            "a/b;rm",
+            "x/y\n",
+            "../..",
+            "./x",
+            "x/..",
+            // F1.9: a part that `gh` or `git` could read as a flag.
+            "-x/y",
+            "x/-y",
+            "--help/y",
+            // A GitHub owner never starts with `.`: `.cloning` is the daemon's own folder.
+            ".cloning/x",
+            ".x/y",
         ] {
             assert!(!valid_repo(bad), "{bad:?}");
         }

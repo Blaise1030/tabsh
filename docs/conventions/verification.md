@@ -30,5 +30,9 @@ A slice may treat a failure listed here as unrelated when the same spec also fai
 | `panel.spec.ts` › the agent keeps its content and scroll when panel tabs open and switch | #399 | fails on a clean `main` (45c9b889) in 5 of 6 local runs: the agent's scroll position is off by one line |
 | `card-prs.spec.ts` › PR badges read at 4.5:1 in dark and light themes, … | #397 | fails on a clean `main` in 1 of 5 runs: "the canvas cannot parse" an empty colour |
 | `worktree.spec.ts` › dirty archive keeps the worktree with a reason; …, and › dirty delete shows the kept reason … | #407 | dirty archive failed on a clean `main` in 1 of 1 run; on #395's branch each failed 1 of 3: the "kept: local changes" note never shows |
+| `board.spec.ts` › Focus moves cards through the menu, never by drag | #490 | fails on a clean `main` (eab62f0b) in 1 of 10 runs: the first Focus-top row is never stable for the click |
+| `cargo test` › `chat::routes::tests` (a different one each run: `a_follow_up_message…`, `approve_…`, `stop_during_start_…`) | #503 | fails on a clean `main` (93d9653f) in 3 of 3 runs at load averages 22–65: a fixed 3 s deadline passes before the fake agent answers |
+| `factory-page.spec.ts` › the Factory is a page of its own: … | #494 | fails on a clean `main` (eab62f0b) in 3 of 4 local runs under load: after the Board link, the URL is `/app/?tab=<id>`, not `/app/` |
+| `chat-long-thread.spec.ts` › a streamed reply costs as much per flush at 500 turns as at 20 @timing | #312 | fails on a clean `main` (eab62f0b) in 2 of 2 local runs: 500 turns cost about 3.2× 20 turns, over the 3× bound |
 
 #265, #266 and #268 stopped reproducing (40–75 runs each, plus 6 full suites) once the `crowd` fixture stopped flooding macOS file events (#263); reopen the issue and add a row if one comes back.

@@ -19,14 +19,33 @@ pub(crate) fn next_wait(base: u64, failures: u32) -> u64 {
 
 /// Runs `cmd` and gives its output, or kills it after `limit`.
 pub(crate) fn run_with_timeout(cmd: Command, limit: Duration) -> Result<Output, String> {
-    run_with_input(cmd, None, limit)
+    run_with_timeout_in(cmd, limit, |_| {})
 }
 
 /// As [`run_with_timeout`], writing `input`, if any, to the command's standard input.
 pub(crate) fn run_with_input(
+    cmd: Command,
+    input: Option<Vec<u8>>,
+    limit: Duration,
+) -> Result<Output, String> {
+    run(cmd, input, limit, |_| {})
+}
+
+/// [`run_with_timeout`], handing the process group it starts to `started` first,
+/// so the caller can stop it before the limit (a clone whose repo is removed).
+pub(crate) fn run_with_timeout_in(
+    cmd: Command,
+    limit: Duration,
+    started: impl FnOnce(i32),
+) -> Result<Output, String> {
+    run(cmd, None, limit, started)
+}
+
+fn run(
     mut cmd: Command,
     input: Option<Vec<u8>>,
     limit: Duration,
+    started: impl FnOnce(i32),
 ) -> Result<Output, String> {
     // Its own process group, so a timeout kills what `gh` started too.
     cmd.stdout(Stdio::piped())
@@ -45,6 +64,8 @@ pub(crate) fn run_with_input(
             let _ = stdin.write_all(&bytes);
         });
     }
+    // The group's id is its leader's pid.
+    started(pid as i32);
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(child.wait_with_output());
@@ -119,6 +140,57 @@ mod tests {
             .expect("the call returned within its limit");
         let err = res.unwrap_err();
         assert!(err.contains("timed out"), "{err}");
+    }
+
+    // Autostart F1.5: a timeout kills the whole process group, not only the child (a `git` that `gh` started).
+    #[test]
+    fn f1_5_a_timeout_kills_what_the_child_started_too() {
+        let dir = crate::test_support::scratch();
+        let pidfile = dir.join("pid");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(format!(
+            "sleep 20 & echo $! > '{}'; wait",
+            pidfile.display()
+        ));
+        assert!(run_with_timeout(cmd, Duration::from_millis(500)).is_err());
+        let pid: i32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let start = Instant::now();
+        // SAFETY: kill(2) with signal 0 only asks whether the process exists.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "the grandchild outlived the limit"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    // Autostart F1.5: the caller gets the process group, and killing it ends the call early.
+    #[test]
+    fn f1_5_the_caller_gets_the_process_group_and_can_stop_it() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 20 & wait"]);
+        let start = Instant::now();
+        let mut group = None;
+        let out = run_with_timeout_in(cmd, Duration::from_secs(30), |pgid| {
+            group = Some(pgid);
+            // SAFETY: a plain kill(2) of the group the call just started.
+            unsafe { libc::kill(-pgid, libc::SIGKILL) };
+        });
+        assert!(group.is_some_and(|g| g > 0), "{group:?}");
+        assert!(
+            out.map_or(true, |o| !o.status.success()),
+            "a killed group is no success"
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

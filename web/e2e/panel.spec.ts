@@ -19,7 +19,7 @@ import {
   termText,
   test,
 } from './fixture.ts';
-import { openCompose } from './helpers/new-card.ts';
+import { openCompose, pickAgent } from './helpers/new-card.ts';
 
 // Shells start, and the daemon spawns them, a little slower than the default
 // five seconds allows on a busy machine.
@@ -255,11 +255,7 @@ test('a chat draft survives opening and switching panel tabs', async ({ page, da
   await openCompose(page, project, 'In progress');
   const dialog = page.locator('#new-card');
   await dialog.locator('textarea[name="prompt"]').fill('Draft card');
-  await dialog.locator('button[aria-label="Agent"]').click();
-  await dialog.getByRole('menuitemradio', { name: 'Fake ACP', exact: true }).click();
-  await dialog.locator('button[aria-label="Agent"]').click();
-  await dialog.getByRole('switch', { name: 'UI mode' }).check();
-  await page.keyboard.press('Escape'); // the open Agent menu would cover the toolbar
+  await pickAgent(page, 'Fake ACP', 'GUI');
   await dialog.locator('button[type="submit"]').click();
   await page.locator('#board .board-card').filter({ hasText: 'Draft card' }).click();
 

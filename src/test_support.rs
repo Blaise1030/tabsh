@@ -25,6 +25,7 @@ pub(crate) fn test_state_at(db_path: &str) -> AppState {
         host: None,
         merge_cleanup_at: Default::default(),
         factory: Default::default(),
+        repos: Arc::new(crate::factory::supervisor::Supervisor::inert()),
     };
     state
         .chats
@@ -54,6 +55,7 @@ pub(crate) fn test_state() -> AppState {
         host: None,
         merge_cleanup_at: Default::default(),
         factory: Default::default(),
+        repos: Arc::new(crate::factory::supervisor::Supervisor::inert()),
     };
     state
         .chats

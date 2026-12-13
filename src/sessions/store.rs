@@ -2,7 +2,7 @@
 
 use super::{CardPr, Session, SessionInfo, pty::process_cwd};
 use crate::{AppState, error::BoxError};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -66,6 +66,12 @@ pub(crate) fn open_db(path: &str) -> Result<Connection, BoxError> {
              token     TEXT NOT NULL UNIQUE,
              created   INTEGER NOT NULL DEFAULT (unixepoch()),
              last_seen INTEGER
+         );
+         -- The repos added on the Factory page; the daemon runs a factory for each.
+         -- The clone's path is derived: <repos folder>/<owner>/<name>.
+         CREATE TABLE IF NOT EXISTS factory_repos (
+             repo     TEXT PRIMARY KEY,
+             added_at INTEGER NOT NULL
          );",
     )?;
     crate::board::migrate(&conn)?;
@@ -170,7 +176,6 @@ pub(crate) fn info_row(r: &rusqlite::Row) -> rusqlite::Result<SessionInfo> {
 
 /// One session as the tab strip and the board see it.
 pub(crate) fn info(db: &Connection, id: &str) -> rusqlite::Result<Option<SessionInfo>> {
-    use rusqlite::OptionalExtension;
     let Some(mut info) = db
         .query_row(
             &format!("SELECT {INFO_COLUMNS} FROM sessions WHERE id = ?1"),
@@ -214,6 +219,9 @@ pub(crate) struct NewCard<'a> {
     /// The provider's ACP command for a `"ui"` card, stored at create so
     /// the daemon can start (and restart) the chat without the page.
     pub(crate) acp_command: Option<&'a str>,
+    /// The model New card picked for a `"ui"` card (a plain id), until its
+    /// agent first starts on it.
+    pub(crate) agent_model: Option<&'a str>,
     pub(crate) repo_root: Option<&'a str>,
     pub(crate) worktree_path: Option<&'a str>,
     pub(crate) branch: Option<&'a str>,
@@ -240,6 +248,7 @@ impl Default for NewCard<'_> {
             parent: None,
             mode: "tui",
             acp_command: None,
+            agent_model: None,
             repo_root: None,
             worktree_path: None,
             branch: None,
@@ -276,6 +285,34 @@ pub(crate) fn insert_session(db: &Connection, cwd: Option<&str>) -> rusqlite::Re
     )
 }
 
+/// A model id safe to store and hand on: 1–128 of `[A-Za-z0-9._/:@+-]`,
+/// starting with a letter or digit (so a command never takes it as a flag).
+pub(crate) fn plain_model(model: &str) -> bool {
+    (1..=128).contains(&model.len())
+        && model.as_bytes()[0].is_ascii_alphanumeric()
+        && model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._/:@+-".contains(&b))
+}
+
+/// The model New card picked for card `id`, while its agent hasn't started on it.
+pub(crate) fn agent_model(conn: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT agent_model FROM sessions WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// Forgets card `id`'s picked model: its agent started on it, or doesn't offer it.
+pub(crate) fn clear_agent_model(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    conn.execute("UPDATE sessions SET agent_model = NULL WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 pub(crate) fn insert_card(db: &Connection, card: &NewCard) -> rusqlite::Result<SessionInfo> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
@@ -304,9 +341,9 @@ pub(crate) fn insert_card(db: &Connection, card: &NewCard) -> rusqlite::Result<S
         "INSERT INTO sessions (id, name, position, cwd, status, status_at, pending_input, pending_prompt,
                                 pending_command, pinned, resume_command, agent_session, resume_input, parent, mode,
                                 acp_command, repo_root, worktree_path, branch, cleanup_note,
-                                factory_repo, factory_issue, factory_stage)
+                                factory_repo, factory_issue, factory_stage, agent_model)
          VALUES (?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM sessions), ?3, ?4, unixepoch(), ?5, ?6,
-                 ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                 ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         params![
             id,
             name,
@@ -328,7 +365,8 @@ pub(crate) fn insert_card(db: &Connection, card: &NewCard) -> rusqlite::Result<S
             card.cleanup_note,
             card.factory_repo,
             card.factory_issue,
-            card.factory_stage
+            card.factory_stage,
+            card.agent_model
         ],
     )?;
     Ok(info(db, &id)?.expect("just inserted"))

@@ -77,7 +77,7 @@ A card is **live** when it is not archived and not Completed. A card for key (is
 ### F1: Start the factory
 `developer runs tabsh factory in a clone → sees what it watches, then it polls`
 
-- F1.1: Given the daemon is running, `gh` is signed in, the current folder is a clone of a GitHub repo, and `/shipit` and `/buildit` exist under `~/.claude/skills`, when `tabsh factory` runs, then it prints the repo, the ten label names, the concurrency limit (3) and the poll interval (60 s), and polls until stopped.
+- F1.1: Given the daemon is running, `gh` is signed in, the current folder is a clone of a GitHub repo, and `/shipit` and `/buildit` exist under `~/.claude/skills`, when `tabsh factory` runs, then it prints the repo, the ten label names, the concurrency limit (3, or `TABSH_FACTORY_CONCURRENCY` when it is a whole number above 0) and the poll interval (60 s), and polls until stopped.
 - F1.2: Given any of those four is not true, then it prints which failed and exits 1.
 - F1.3: Given the repo lacks some of the ten labels, when `tabsh factory labels` runs, then it creates only the missing ones and prints each; `tabsh factory` without them exits 1 naming them.
 - F1.4: Given a factory already runs for this repo, a second `tabsh factory` exits 1 naming the first's pid. The lock is `factory.<owner>-<repo>.lock` beside the daemon's token file (`TABSH_DB`'s folder), taken with `flock` on a file opened `O_NOFOLLOW`; the pid is written inside, and a lock whose pid is dead is taken over.
