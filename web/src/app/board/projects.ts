@@ -29,17 +29,6 @@ export function seedProjects(
   return out;
 }
 
-// Which project is highlighted when the picker opens (F1.9).
-export function initialProject(list: Project[], lastPath: string): Project | undefined {
-  if (!list.length) return undefined;
-  return list.find((p) => p.path === lastPath) ?? list[0];
-}
-
-// lastProject after Create: a one-off folder does not change it (F1.10).
-export function nextLastProject(current: string, chosenPath: string, oneOff: boolean): string {
-  return oneOff ? current : chosenPath;
-}
-
 // Append a folder as a project, or return the existing row when the path is
 // already saved (F2.2, F2.3).
 export function addProject(list: Project[], path: string): { list: Project[]; chosen: Project } {

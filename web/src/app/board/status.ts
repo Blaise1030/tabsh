@@ -15,6 +15,7 @@ export const cardOf = (info: SessionInfo): Card => ({
   prompt: info.pending_prompt ?? null,
   command: info.pending_command ?? null,
   agent: info.agent_command ?? null,
+  acp: info.acp_command ?? null,
   branch: info.branch ?? null,
   prs: prsOf(info),
   prError: null,

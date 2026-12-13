@@ -46,6 +46,18 @@ export type ProjectPickerProps = {
   searchRef?: (el: HTMLInputElement | null) => void;
 };
 
+/** The picker's first row, Use a folder…: highlighted when it opens. */
+export const FIRST_ROW = 'action:use';
+
+/**
+ * The row to highlight for a search: the first matching project while one is
+ * typed, so Enter picks it, else the first row.
+ */
+export function highlightFor(projects: Project[], query: string): string {
+  const first = query.trim() ? filterProjects(projects, query)[0] : undefined;
+  return first ? `project:${first.path}` : FIRST_ROW;
+}
+
 export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
   const filtered = () => filterProjects(props.projects, props.query);
   const run = (value: string) => {
@@ -66,10 +78,7 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
         query={props.query}
         onQueryChange={(q) => {
           props.onQueryChange(q);
-          // The actions sit first, so the list's own "first item" would be one
-          // of them: keep Enter on the first matching project.
-          const first = filterProjects(props.projects, q)[0];
-          props.onHighlightChange(first ? `project:${first.path}` : 'action:use');
+          props.onHighlightChange(highlightFor(props.projects, q));
         }}
         value={props.highlight}
         onValueChange={(value) => {
@@ -86,7 +95,7 @@ export function ProjectPicker(props: ProjectPickerProps): JSX.Element {
         />
         <CommandEmpty class="py-2.5 text-sm text-muted-foreground">No matching projects</CommandEmpty>
         <CommandList class="max-h-[min(20rem,50vh)]">
-          <CommandGroup class="p-0.5">
+          <CommandGroup class="p-0.5 pt-1.5">
             <CommandItem value="action:use" label="Use a folder…" class="h-8 gap-2 py-1">
               {icons.folder()}
               <span>Use a folder…</span>

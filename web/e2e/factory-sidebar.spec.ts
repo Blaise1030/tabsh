@@ -126,10 +126,9 @@ test('the sidebar lists the factories, focuses one, files a New request the loop
     await expect(page.locator('#factory')).toBeVisible();
     await expect(page.locator('#palette-input')).toBeHidden();
 
-    // F13.4: no loop runs: the list says how to start one, and New request is disabled, saying why.
-    await expect(page.locator('#factory-list .factory-list-empty')).toHaveText(
-      'No factory is running. Run tabsh factory in a clone to start one.',
-    );
+    // F13.4 (autostart F4.4): no loop runs and no repo is added: the list says to add one, and New
+    // request is disabled, saying why.
+    await expect(page.locator('#factory-list .factory-list-empty')).toHaveText('No factory yet. Add a repo to start one.');
     await expect(rows).toHaveCount(0);
     await expect(newRequest).toBeDisabled();
     await expect(page.locator('#factory-new-request-why')).toHaveText('New request needs a running factory.');
