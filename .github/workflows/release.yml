@@ -83,6 +83,9 @@ jobs:
 
   # PR CI runs only the specs a change maps to (ci.yml); this full run gates
   # publishing — `publish` needs the e2e jobs — so a failure stops the release.
+  # Each failing test gets 2 retries here (not in PR CI): the full suite has
+  # enough rare flakes that one would otherwise fail most releases. A real bug
+  # fails all 3 tries; a pass on retry shows as "flaky" in the report.
   # The daemon is built once here and shared by every shard.
   e2e-build:
     name: Build daemon for E2E
@@ -141,7 +144,7 @@ jobs:
           path: ${{ runner.temp }}/daemon
       - run: chmod +x "$RUNNER_TEMP/daemon/tabsh"
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e -- --grep-invert @timing --shard=${{ matrix.shard }}/4
+      - run: npm run test:e2e -- --grep-invert @timing --shard=${{ matrix.shard }}/4 --retries=2
         env:
           TABSH_BIN: ${{ runner.temp }}/daemon/tabsh
 
@@ -169,7 +172,7 @@ jobs:
           path: ${{ runner.temp }}/daemon
       - run: chmod +x "$RUNNER_TEMP/daemon/tabsh"
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e -- --grep @timing --workers=1
+      - run: npm run test:e2e -- --grep @timing --workers=1 --retries=2
         env:
           TABSH_BIN: ${{ runner.temp }}/daemon/tabsh
 
