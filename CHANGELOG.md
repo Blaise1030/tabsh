@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.19.0
+
+[compare changes](https://github.com/Blaise1030/tabsh/compare/v1.17.0...v1.19.0)
+
+### Features
+
+- **factory:** A command run with a limit can take a standard input (F3.4) ([fcf2b08d](https://github.com/Blaise1030/tabsh/commit/fcf2b08d))
+- **factory:** A gh write can take its JSON body on standard input (F3.4) ([27389adc](https://github.com/Blaise1030/tabsh/commit/27389adc))
+- **factory:** Check request images and commit them on their own branch (F2.1, F3.1, F3.2, F3.4) ([b440884f](https://github.com/Blaise1030/tabsh/commit/b440884f))
+- **factory:** New request takes images and links them under the description (F2.2-F2.5, F3.1, F3.3, F3.5) ([d6a1a04a](https://github.com/Blaise1030/tabsh/commit/d6a1a04a))
+- **factory:** Attach images in New request (F1.1, F1.4, F1.6) ([e765b6b4](https://github.com/Blaise1030/tabsh/commit/e765b6b4))
+- **factory:** Request images upload with gh issue create --attach from a staging folder (F2.1-F2.6, F3.4) ([35ba3933](https://github.com/Blaise1030/tabsh/commit/35ba3933))
+- **factory:** The sidebar says to check an issue whose images may not all have uploaded (F2.5) ([37da69b7](https://github.com/Blaise1030/tabsh/commit/37da69b7))
+- **factory:** Paste and drop images into New request, with type and limit hints ([a35d1ea6](https://github.com/Blaise1030/tabsh/commit/a35d1ea6))
+
+### Fixes
+
+- **factory:** Request images: refuse a device before reading the body, show a sent name on one short line, one image request per repo at a time (review) ([1cea0e01](https://github.com/Blaise1030/tabsh/commit/1cea0e01))
+- **factory:** Attach images is disabled while a request is sent (review) ([11aff24a](https://github.com/Blaise1030/tabsh/commit/11aff24a))
+- **factory:** Request images: file on a task of its own, clear only the daemon's own staging folders once listening (review) ([5ab0f7ee](https://github.com/Blaise1030/tabsh/commit/5ab0f7ee))
+- **board:** Drop the tabsh/<new card> label beside the Worktree toggle ([cad097a9](https://github.com/Blaise1030/tabsh/commit/cad097a9))
+- **board:** Tighten test name and cite main SHA for #512 ([#512](https://github.com/Blaise1030/tabsh/issues/512))
+- **factory:** Paste images anywhere in New request; text with a picture pastes as text ([a55859f2](https://github.com/Blaise1030/tabsh/commit/a55859f2))
+- **build:** Stop rebuilding the crate on every build without the web app ([30afb0a5](https://github.com/Blaise1030/tabsh/commit/30afb0a5))
+
 ## v1.18.0
 
 [compare changes](https://github.com/Blaise1030/tabsh/compare/v1.15.3...v1.18.0)
