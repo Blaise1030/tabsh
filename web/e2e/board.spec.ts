@@ -1105,7 +1105,7 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
     ]);
   }
 
-  // 2. Resting on the row opens its hovercard after about 400 ms, below it,
+  // 2. Resting on the row opens its hovercard after about 400 ms, beside it,
   // and focus stays where it was.
   const hovercard = page.locator('.row-hovercard');
   // Open, not closed and on its way out of the page (the kit removes it a
@@ -1117,18 +1117,44 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   await expect(hovercard).toHaveCount(0);
   await expect(hovercard).toBeVisible();
   expect(Date.now() - rested).toBeGreaterThanOrEqual(380);
-  // This row sits at the window's foot, with no room under it: the hovercard
-  // opens above it. (A row with room under it gets it below, further on.)
+  // This row fills the window, so the card cannot sit clear of it. It opens
+  // on the row's right, overlapping that row, and stays inside the window.
   const edges = async (r: typeof row) => {
     // Once its slide in is over.
     await hovercard.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
     const rb = (await r.boundingBox())!;
     const hb = (await hovercard.boundingBox())!;
-    return { rowTop: rb.y, rowBottom: rb.y + rb.height, top: hb.y, bottom: hb.y + hb.height };
+    return {
+      rowTop: rb.y,
+      rowBottom: rb.y + rb.height,
+      rowLeft: rb.x,
+      rowRight: rb.x + rb.width,
+      top: hb.y,
+      bottom: hb.y + hb.height,
+      left: hb.x,
+      right: hb.x + hb.width,
+    };
+  };
+  // The row fills the window. The card starts at the row's top, overlaps it,
+  // and ends at the row's right edge, inside the window. A row at the foot
+  // hangs past the window, so the card stops at the window instead of
+  // covering that hidden bit. It does not sit wholly above or below the row.
+  const coversRow = (b: Awaited<ReturnType<typeof edges>>) => {
+    expect(b.rowLeft).toBeLessThan(24);
+    expect(b.rowRight).toBeGreaterThan(600);
+    // A row at the foot hangs past the window, so the card stops at the
+    // window and still starts at the row instead of sitting above or below it.
+    expect(b.top).toBeLessThanOrEqual(b.rowTop + 2);
+    expect(b.bottom).toBeGreaterThan(b.rowTop + 8);
+    expect(b.bottom).toBeLessThanOrEqual(420);
+    expect(b.left).toBeGreaterThanOrEqual(b.rowRight - 376);
+    expect(b.right).toBeGreaterThanOrEqual(b.rowRight - 16);
+    expect(b.right).toBeLessThanOrEqual(640);
+    expect(b.left).toBeGreaterThanOrEqual(0);
   };
   const foot = await edges(row);
   expect(foot.rowBottom + 200).toBeGreaterThan(420);
-  expect(foot.bottom).toBeLessThanOrEqual(foot.rowTop + 1);
+  coversRow(foot);
   expect(await page.evaluate(() => !!document.activeElement?.closest('.row-hovercard'))).toBe(false);
   // Top to bottom: status and project, title, note, the labelled rows, then
   // the actions.
@@ -1161,8 +1187,8 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   // daemon keeps it).
   const longTitle = (await tall.locator('.card-title').textContent()) as string;
   expect(longTitle.length).toBeGreaterThan(80);
-  // (Its right end: the hovercard covers the rest of it.)
-  await tall.locator('.row-since').hover();
+  // The card covers the row's right end, so the pointer meets the title's left.
+  await tall.locator('.card-title').hover({ position: { x: 2, y: 2 } });
   await expect(hovercard.locator('.hc-title')).toHaveText(longTitle, { timeout: 150 });
   expect(
     await hovercard.locator('.hc-title').evaluate((el) => [el.scrollWidth <= el.clientWidth + 1, el.clientHeight > 30]),
@@ -1170,12 +1196,13 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   // Leaving both: it closes.
   await page.mouse.move(630, 10);
   await expect(hovercard).toHaveCount(0);
-  // A row near the top, with room under it, gets it below. A worktree card
-  // shows its branch, its folder under home as ~, and its cleanup note in full.
+  // A row near the top gets the card on its right too, not under it. A
+  // worktree card shows its branch, its folder under home as ~, and its
+  // cleanup note in full.
   await card(page, 'Filler 1').locator('.card-title').hover();
   await expect(hovercard).toBeVisible();
   const top = await edges(card(page, 'Filler 1'));
-  expect(top.top).toBeGreaterThanOrEqual(top.rowBottom - 1);
+  coversRow(top);
   await expect(field('Branch')).toHaveText('feat/shop');
   await expect(field('Folder')).toHaveText('~/code/shop-wt');
   await expect(hovercard.locator('.hc-cleanup-note')).toHaveText('Kept: uncommitted changes');
@@ -1220,12 +1247,14 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   await expect(visibleMenu(page)).toHaveCount(0);
   // And starting a drag, the pointer still on the row.
   await page.mouse.move(630, 10);
-  await row.locator('.card-title').hover();
+  await row.locator('.card-title').hover({ position: { x: 2, y: 4 } });
   await expect(hovercard).toBeVisible();
   await expect(openHovercard).toHaveCount(1);
+  // The card covers the row's right, so the drag starts on the title's left.
   const at = (await row.locator('.card-title').boundingBox())!;
+  await page.mouse.move(at.x + 2, at.y + at.height / 2);
   await page.mouse.down();
-  await page.mouse.move(at.x + 30, at.y + at.height / 2, { steps: 4 });
+  await page.mouse.move(at.x + 28, at.y + at.height / 2, { steps: 4 });
   await expect(row).toContainClass('dragging');
   // At once, as the drag starts: not the close delay after the pointer leaves.
   expect(await openHovercard.count()).toBe(0);
@@ -1246,6 +1275,84 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   await expect(card(page, 'Row me').locator('.card-title')).toHaveText('✳ Row me');
   await expect(card(page, 'Row me').locator('.card-status-name')).toHaveText('Needs input');
   await expect(card(page, 'Row me').locator('a.pr-badge')).toHaveText('#7 Open');
+});
+
+// The drawer leaves room beside a list row, so the hovercard opens there,
+// level with the row and clear of it.
+test("a row's hovercard opens to the right of the row when that side has room", async ({ page, daemon, project }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1400, height: 800 });
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers,
+    data: { name: 'Beside me', command: 'true', cwd: project },
+  });
+  expect(made.status()).toBe(200);
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  await expect(page.locator('#frame')).toBeVisible();
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toContainClass('list');
+  const row = card(page, 'Beside me');
+  const hovercard = page.locator('.row-hovercard');
+  const beside = async () => {
+    await hovercard.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    const rb = (await row.boundingBox())!;
+    const hb = (await hovercard.boundingBox())!;
+    expect(Math.abs(hb.y - rb.y)).toBeLessThanOrEqual(2);
+    expect(hb.x).toBeGreaterThanOrEqual(rb.x + rb.width - 1);
+    expect(hb.x + hb.width).toBeLessThanOrEqual(1400);
+    expect(hb.y).toBeGreaterThanOrEqual(0);
+  };
+  await row.locator('.card-title').hover();
+  await expect(hovercard).toBeVisible();
+  await beside();
+  await page.mouse.move(8, 8);
+  await expect(hovercard).toHaveCount(0);
+  await row.focus();
+  await page.keyboard.press('Space');
+  await expect(hovercard).toBeVisible();
+  await beside();
+});
+
+// A row shoved against the window's right edge has no room there and room
+// on its left, so the hovercard flips to the left and stays on screen.
+test("a row's hovercard opens to the left of the row when the right side is full", async ({
+  page,
+  daemon,
+  project,
+}) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1400, height: 800 });
+  const headers = { Authorization: `Bearer ${daemon.token}` };
+  const made = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers,
+    data: { name: 'Beside me', command: 'true', cwd: project },
+  });
+  expect(made.status()).toBe(200);
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  await page.locator('#drawer-close').click();
+  await page.keyboard.press(BOARD_KEY);
+  await expect(page.locator('#board')).toContainClass('list');
+  await page.locator('#board').evaluate((el) => {
+    el.style.flex = '0 0 240px';
+    el.style.width = '240px';
+    el.style.maxWidth = '240px';
+    el.style.marginLeft = 'auto';
+  });
+  const row = card(page, 'Beside me');
+  const hovercard = page.locator('.row-hovercard');
+  await row.locator('.card-title').hover();
+  await expect(hovercard).toBeVisible();
+  await hovercard.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const rb = (await row.boundingBox())!;
+  const hb = (await hovercard.boundingBox())!;
+  expect(1400 - (rb.x + rb.width)).toBeLessThan(360);
+  expect(rb.x).toBeGreaterThan(360);
+  expect(Math.abs(hb.y - rb.y)).toBeLessThanOrEqual(2);
+  expect(hb.x + hb.width).toBeLessThanOrEqual(rb.x - 2);
+  expect(hb.x).toBeGreaterThanOrEqual(8);
 });
 
 // A PR in a row's hovercard (#394): a plain click on its badge opens the
