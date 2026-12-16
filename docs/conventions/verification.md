@@ -23,7 +23,7 @@ For Rust tests, `node .github/scripts/rust-affected.mjs` runs the tests of the m
 
 ## Known-flaky tests
 
-A slice may treat a failure listed here as unrelated when the same spec also fails on `main` (run it there, or cite the issue). Don't retry it to green and don't skip it. When a spec is fixed, delete its row. When a new one turns up on `main`, file an issue and add a row.
+A slice may treat a failure listed here as unrelated when the same spec also fails on `main` (run it there, or cite the issue). Don't retry it to green and don't skip it. (The release workflow is the one exception: its full E2E run retries a failing test twice, so one rare flake doesn't stop a release. A test that passes only on retry shows as flaky in that run's log and still belongs in this table.) When a spec is fixed, delete its row. When a new one turns up on `main`, file an issue and add a row.
 
 | Spec | Issue | Seen |
 |---|---|---|
