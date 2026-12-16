@@ -1,7 +1,7 @@
 // A row's hovercard: one for every row on the board, mounted by `ui/app.tsx`
 // outside them (rows are its triggers, each with its session as the payload;
 // see `CardFrame` in view.tsx). Resting the pointer on a row for 400 ms opens
-// it below the row, or above when there's no room; it switches rows at once,
+// it to the right of the row, or to the left when that side has no room; it switches rows at once,
 // stays while the pointer is in it, and closes 120 ms after the pointer leaves
 // both. The kit places it, and closes it on Esc and an outside press. This
 // adds what the kit doesn't: closing at once when the board scrolls, a drag

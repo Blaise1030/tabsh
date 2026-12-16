@@ -1135,8 +1135,10 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
       right: hb.x + hb.width,
     };
   };
-  // The row fills the window. The card covers that row top to bottom and
-  // ends at its right edge, inside the window, rather than dropping below it.
+  // The row fills the window. The card starts at the row's top, overlaps it,
+  // and ends at the row's right edge, inside the window. A row at the foot
+  // hangs past the window, so the card stops at the window instead of
+  // covering that hidden bit. It does not sit wholly above or below the row.
   const coversRow = (b: Awaited<ReturnType<typeof edges>>) => {
     expect(b.rowLeft).toBeLessThan(24);
     expect(b.rowRight).toBeGreaterThan(600);

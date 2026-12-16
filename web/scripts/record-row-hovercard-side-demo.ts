@@ -3,6 +3,8 @@
  * placement in a dark and a light theme.
  *   cd web && npx tsx scripts/record-row-hovercard-side-demo.ts demo
  *   cd web && npx tsx scripts/record-row-hovercard-side-demo.ts shots before|after
+ * `shots` only picks the filename. `before` stills need a build of the old
+ * placement (side bottom). `after` stills need this branch.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, realpathSync } from 'node:fs';
