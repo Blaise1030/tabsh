@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.20.0
+
+[compare changes](https://github.com/Blaise1030/tabsh/compare/v1.19.0...v1.20.0)
+
+### Features
+
+- **board:** Open a row's hovercard beside the session ([7fcd5f31](https://github.com/Blaise1030/tabsh/commit/7fcd5f31))
+
 ## v1.19.0
 
 [compare changes](https://github.com/Blaise1030/tabsh/compare/v1.17.0...v1.19.0)
