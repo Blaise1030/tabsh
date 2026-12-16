@@ -1135,12 +1135,24 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
       right: hb.x + hb.width,
     };
   };
+  // The row fills the window. The card covers that row top to bottom and
+  // ends at its right edge, inside the window, rather than dropping below it.
+  const coversRow = (b: Awaited<ReturnType<typeof edges>>) => {
+    expect(b.rowLeft).toBeLessThan(24);
+    expect(b.rowRight).toBeGreaterThan(600);
+    // A row at the foot hangs past the window, so the card stops at the
+    // window and still starts at the row instead of sitting above or below it.
+    expect(b.top).toBeLessThanOrEqual(b.rowTop + 2);
+    expect(b.bottom).toBeGreaterThan(b.rowTop + 8);
+    expect(b.bottom).toBeLessThanOrEqual(420);
+    expect(b.left).toBeGreaterThanOrEqual(b.rowRight - 376);
+    expect(b.right).toBeGreaterThanOrEqual(b.rowRight - 16);
+    expect(b.right).toBeLessThanOrEqual(640);
+    expect(b.left).toBeGreaterThanOrEqual(0);
+  };
   const foot = await edges(row);
   expect(foot.rowBottom + 200).toBeGreaterThan(420);
-  expect(foot.top).toBeLessThan(foot.rowBottom - 1);
-  expect(foot.bottom).toBeGreaterThan(foot.rowTop + 1);
-  expect(foot.left).toBeGreaterThan(foot.rowLeft + 40);
-  expect(foot.right).toBeLessThanOrEqual(641);
+  coversRow(foot);
   expect(await page.evaluate(() => !!document.activeElement?.closest('.row-hovercard'))).toBe(false);
   // Top to bottom: status and project, title, note, the labelled rows, then
   // the actions.
@@ -1188,10 +1200,7 @@ test('a row is two lines, and hovering it shows its details', async ({ page, dae
   await card(page, 'Filler 1').locator('.card-title').hover();
   await expect(hovercard).toBeVisible();
   const top = await edges(card(page, 'Filler 1'));
-  expect(top.top).toBeLessThan(top.rowBottom - 1);
-  expect(top.bottom).toBeGreaterThan(top.rowTop + 1);
-  expect(top.left).toBeGreaterThan(top.rowLeft + 40);
-  expect(top.right).toBeLessThanOrEqual(641);
+  coversRow(top);
   await expect(field('Branch')).toHaveText('feat/shop');
   await expect(field('Folder')).toHaveText('~/code/shop-wt');
   await expect(hovercard.locator('.hc-cleanup-note')).toHaveText('Kept: uncommitted changes');
@@ -1284,14 +1293,24 @@ test("a row's hovercard opens to the right of the row when that side has room", 
   await expect(page.locator('#board')).toContainClass('list');
   const row = card(page, 'Beside me');
   const hovercard = page.locator('.row-hovercard');
+  const beside = async () => {
+    await hovercard.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    const rb = (await row.boundingBox())!;
+    const hb = (await hovercard.boundingBox())!;
+    expect(Math.abs(hb.y - rb.y)).toBeLessThanOrEqual(2);
+    expect(hb.x).toBeGreaterThanOrEqual(rb.x + rb.width - 1);
+    expect(hb.x + hb.width).toBeLessThanOrEqual(1400);
+    expect(hb.y).toBeGreaterThanOrEqual(0);
+  };
   await row.locator('.card-title').hover();
   await expect(hovercard).toBeVisible();
-  await hovercard.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
-  const rb = (await row.boundingBox())!;
-  const hb = (await hovercard.boundingBox())!;
-  expect(hb.x).toBeGreaterThanOrEqual(rb.x + rb.width - 1);
-  expect(Math.abs(hb.y - rb.y)).toBeLessThan(24);
-  expect(hb.x + hb.width).toBeLessThanOrEqual(1400);
+  await beside();
+  await page.mouse.move(8, 8);
+  await expect(hovercard).toHaveCount(0);
+  await row.focus();
+  await page.keyboard.press('Space');
+  await expect(hovercard).toBeVisible();
+  await beside();
 });
 
 // A row shoved against the window's right edge has no room there and room
@@ -1327,10 +1346,11 @@ test("a row's hovercard opens to the left of the row when the right side is full
   await hovercard.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
   const rb = (await row.boundingBox())!;
   const hb = (await hovercard.boundingBox())!;
-  expect(rb.x).toBeGreaterThan(400);
-  expect(hb.x + hb.width).toBeLessThanOrEqual(rb.x + 1);
-  expect(hb.x).toBeGreaterThanOrEqual(0);
-  expect(Math.abs(hb.y - rb.y)).toBeLessThan(24);
+  expect(1400 - (rb.x + rb.width)).toBeLessThan(360);
+  expect(rb.x).toBeGreaterThan(360);
+  expect(Math.abs(hb.y - rb.y)).toBeLessThanOrEqual(2);
+  expect(hb.x + hb.width).toBeLessThanOrEqual(rb.x - 2);
+  expect(hb.x).toBeGreaterThanOrEqual(8);
 });
 
 // A PR in a row's hovercard (#394): a plain click on its badge opens the
