@@ -244,9 +244,11 @@ export function RowHovercardHost(): JSX.Element {
       onOpenChange={(open, details) => open && details.reason === 'trigger-focus' && details.cancel()}
       onPayloadChange={(payload) => setShown(payload as Session | undefined)}
     >
+      {/* Beside the row, level with its top. The kit flips to the left when
+          the right side has no room, and keeps the card inside the window. */}
       <HoverCardContent
         class="row-hovercard w-90 max-w-[calc(100vw-1rem)]"
-        side="bottom"
+        side="right"
         align="start"
         role="dialog"
         aria-label={shown() ? displayTitle(shown()!.name()) : undefined}
