@@ -37,7 +37,7 @@ These hold for any work bigger than one PR, whether or not a planning skill is l
 - Slice by user-visible flow, never by layer. No "foundation", "types", "contract", "integration" or "e2e-only" slices.
 - Slice 1 is the walking skeleton: the thinnest end-to-end version of the main flow.
 - Each slice ships with the test that proves its flow end to end.
-- Dependencies are slice ids, listed only when a flow really needs the other slice. Independent slices run in parallel.
+- Dependencies are slice ids, listed only when a flow really needs the other slice. Independent slices run in parallel, **at most 2 at once** on one machine, until e2e runs in CI on PRs (#501): with 3 or more, the load average reached 50–390 and `chat::routes` tests and timing specs failed at random (trial log, 2026-12-13, #475).
 - A criterion that **restores**, **resumes**, or **reopens** must name **what** comes back (git worktree, agent transcript/`resume_input`, scrollback, UI, …). Anything not named belongs in Out of scope or a later slice — never leave "restore" ambiguous.
 - A requirement that changes existing behaviour names the tests that assert the old behaviour, and says whether they change. Two requirements must not contradict each other (search the spec for the same surface).
 - Before closing the parent, the approved spec and plan files must be on `main` (merge the docs PR if it's still open).
