@@ -139,6 +139,8 @@ mod tests {
             (Method::GET, "/api/git/repo?path=/a"),
             (Method::POST, "/api/sessions/x/pr"),
             (Method::POST, "/api/sessions/x/prs"),
+            (Method::PUT, "/api/sessions/x/tags"),
+            (Method::PATCH, "/api/sessions/x/tags"),
             (Method::DELETE, "/api/sessions/x/prs?url=a"),
             (Method::POST, "/api/sessions/x/prs/merge?url=a"),
             (Method::GET, "/api/sessions/x/changes"),

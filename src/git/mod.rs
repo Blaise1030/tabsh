@@ -1177,6 +1177,7 @@ mod tests {
             pr_state: None,
             cleanup_note: None,
             prs: Vec::new(),
+            tags: Vec::new(),
             factory_repo: None,
             factory_issue: None,
             factory_stage: None,

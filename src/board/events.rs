@@ -27,6 +27,7 @@ fn scope_of(db: &rusqlite::Connection, ev: &BoardEvent) -> &'static str {
         BoardEvent::Status(e) => &e.id,
         BoardEvent::Activity(e) => &e.session,
         BoardEvent::Pr { pr } => &pr.session,
+        BoardEvent::Tags { tags } => &tags.session,
         BoardEvent::Created { created } => {
             return if created.factory_repo.is_some() {
                 "factory"

@@ -182,6 +182,18 @@ pub(crate) enum BoardEvent {
     Pr {
         pr: PrEvent,
     },
+    /// A card's tags changed (the board, another browser, or `tabsh tag`).
+    Tags {
+        tags: TagsEvent,
+    },
+}
+
+/// A card's tags, whole, after a change. Keyed by `tags`, not `id`, so older
+/// pages ignore it.
+#[derive(Serialize, Clone, Debug)]
+pub(crate) struct TagsEvent {
+    pub(crate) session: String,
+    pub(crate) tags: Vec<String>,
 }
 
 /// A card's pull requests, whole, after any of them changed.

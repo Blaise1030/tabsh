@@ -44,6 +44,7 @@ pub(crate) fn routes() -> Router<AppState> {
             "/api/sessions/{id}",
             patch(rename_session).delete(delete_session),
         )
+        .route("/api/sessions/{id}/tags", put(put_tags).patch(patch_tags))
         .route("/ws", get(ws::ws_handler))
 }
 
@@ -225,6 +226,8 @@ pub(crate) struct SessionInfo {
     pub(crate) cleanup_note: Option<String>,
     /// The pull requests the card holds, in the order they were added.
     pub(crate) prs: Vec<CardPr>,
+    /// The card's tags, in order (`card_tags`).
+    pub(crate) tags: Vec<String>,
     /// The factory feature this card serves (`owner/name`); null on a manual card.
     pub(crate) factory_repo: Option<String>,
     pub(crate) factory_issue: Option<i64>,
@@ -300,6 +303,25 @@ struct NewSession {
     factory_stage: Option<String>,
     /// The card whose terminal made this one (`tabsh new` sends `TABSH_SESSION_ID`).
     origin: Option<String>,
+    /// The card's tags (`tabsh new --tag`). Never copied from `origin`.
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+/// `PUT /api/sessions/{id}/tags`: the card's whole list.
+#[derive(Deserialize)]
+struct SetTags {
+    tags: Vec<String>,
+}
+
+/// `PATCH /api/sessions/{id}/tags`: tags added after the card's own, and
+/// tags taken off.
+#[derive(Deserialize)]
+struct ChangeTags {
+    #[serde(default)]
+    add: Vec<String>,
+    #[serde(default)]
+    remove: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -412,6 +434,7 @@ fn create_card(st: &AppState, mut body: NewSession) -> Result<SessionInfo, ApiEr
             .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
             .flatten();
     }
+    let tags = store::clean_tags(&body.tags).map_err(|e| api_err(StatusCode::BAD_REQUEST, e))?;
     let mode = match body.mode.as_deref() {
         None => "tui",
         Some(mode @ ("tui" | "ui")) => mode,
@@ -542,8 +565,17 @@ fn create_card(st: &AppState, mut body: NewSession) -> Result<SessionInfo, ApiEr
         factory_stage: body.factory_stage.as_deref(),
         ..Default::default()
     };
-    let card = store::insert_card(&st.db.lock().unwrap(), &card)
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let card = {
+        let db = st.db.lock().unwrap();
+        let mut card = store::insert_card(&db, &card)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if !tags.is_empty() {
+            store::set_tags(&db, &card.id, &tags)
+                .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            card.tags = tags;
+        }
+        card
+    };
     // Worktree: insert first (real id), then create, then point cwd at it.
     // On failure the row and any partial worktree go: no half-made card.
     let card = if let Some(repo) = repo {
@@ -678,6 +710,61 @@ async fn rename_session(
         Ok(_) => StatusCode::NO_CONTENT,
         Err(e) => internal_error(e),
     }
+}
+
+/// Sets card `id`'s tags to `tags` (cleaned) under the database lock, tells
+/// the pages, and answers the card's tags.
+fn save_tags(
+    st: &AppState,
+    id: &str,
+    change: impl FnOnce(Vec<String>) -> Vec<String>,
+) -> Result<Json<serde_json::Value>, ApiErr> {
+    let tags = {
+        let db = st.db.lock().unwrap();
+        let held = store::tags(&db, id)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let tags =
+            store::clean_tags(&change(held)).map_err(|e| api_err(StatusCode::BAD_REQUEST, e))?;
+        let saved = store::set_tags(&db, id, &tags)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if !saved {
+            return Err(api_err(StatusCode::NOT_FOUND, "no such card"));
+        }
+        tags
+    };
+    let _ = st.events.send(crate::board::BoardEvent::Tags {
+        tags: crate::board::TagsEvent {
+            session: id.to_owned(),
+            tags: tags.clone(),
+        },
+    });
+    Ok(Json(serde_json::json!({ "tags": tags })))
+}
+
+/// The card's whole list of tags, as the board's Tags menu ticks them.
+async fn put_tags(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<SetTags>,
+) -> Result<Json<serde_json::Value>, ApiErr> {
+    save_tags(&st, &id, |_| body.tags)
+}
+
+/// Tags added to (after its own) and taken off a card, read and written
+/// under one lock, so a change from the board meanwhile isn't lost
+/// (`tabsh tag add|remove`).
+async fn patch_tags(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<ChangeTags>,
+) -> Result<Json<serde_json::Value>, ApiErr> {
+    let gone: Vec<String> = body.remove.iter().map(|t| t.trim().to_owned()).collect();
+    save_tags(&st, &id, |held| {
+        held.into_iter()
+            .chain(body.add)
+            .filter(|t| !gone.contains(&t.trim().to_owned()))
+            .collect()
+    })
 }
 
 /// Puts the tabs in the order given (the tab strip after a drag). Ids that
@@ -1615,6 +1702,102 @@ mod tests {
         let (_, plain) = create(&st, serde_json::json!({"cwd": "/tmp"})).await;
         assert_eq!(plain["mode"], "tui", "an omitted mode defaults to tui");
         assert_eq!(column(&st, &plain["id"], "mode").as_deref(), Some("tui"));
+    }
+
+    #[tokio::test]
+    async fn a_card_is_made_with_its_tags_cleaned() {
+        let st = test_state();
+        let (code, body) = create(
+            &st,
+            serde_json::json!({"cwd": "/tmp", "tags": [" copilot ", "urgent", "copilot", ""]}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body["tags"], serde_json::json!(["copilot", "urgent"]));
+        let (_, plain) = create(&st, serde_json::json!({"cwd": "/tmp"})).await;
+        assert_eq!(plain["tags"], serde_json::json!([]));
+        let (code, _) = create(&st, serde_json::json!({"cwd": "/tmp", "tags": ["a\u{7}"]})).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+    }
+
+    // Made from a tagged card's terminal, a card still starts untagged: copying
+    // them is the caller's choice (`--tag`).
+    #[tokio::test]
+    async fn a_card_never_takes_its_origins_tags() {
+        let st = test_state();
+        let (_, origin) =
+            create(&st, serde_json::json!({"cwd": "/tmp", "tags": ["copilot"]})).await;
+        let (_, made) = create(
+            &st,
+            serde_json::json!({"cwd": "/tmp", "origin": origin["id"]}),
+        )
+        .await;
+        assert_eq!(made["tags"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn tags_are_set_whole_or_changed_and_the_pages_hear_it() {
+        let st = test_state();
+        let (_, card) = create(&st, serde_json::json!({"cwd": "/tmp"})).await;
+        let id = card["id"].as_str().unwrap().to_owned();
+        let path = format!("/api/sessions/{id}/tags");
+        let mut rx = st.events.subscribe();
+
+        let (code, body) = req(
+            &st,
+            Method::PUT,
+            &path,
+            serde_json::json!({"tags": ["b", "a"]}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body["tags"], serde_json::json!(["b", "a"]));
+        match rx.try_recv().unwrap() {
+            crate::board::BoardEvent::Tags { tags } => {
+                assert_eq!(
+                    (tags.session.as_str(), tags.tags),
+                    (id.as_str(), vec!["b".to_owned(), "a".to_owned()])
+                );
+            }
+            other => panic!("expected a tags event, got {other:?}"),
+        }
+
+        // Added after the card's own, an existing one not repeated; removed by name.
+        let (code, body) = req(
+            &st,
+            Method::PATCH,
+            &path,
+            serde_json::json!({"add": ["c", "a"], "remove": [" b "]}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body["tags"], serde_json::json!(["a", "c"]));
+        let (_, listed) = req(&st, Method::GET, "/api/sessions", serde_json::Value::Null).await;
+        let row = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id.as_str())
+            .unwrap();
+        assert_eq!(row["tags"], serde_json::json!(["a", "c"]));
+
+        let (code, _) = req(
+            &st,
+            Method::PATCH,
+            &path,
+            serde_json::json!({"add": ["x\ny"]}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        let (code, body) = req(
+            &st,
+            Method::PUT,
+            "/api/sessions/gone/tags",
+            serde_json::json!({"tags": ["a"]}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+        assert_eq!(body["error"], "no such card");
     }
 
     #[tokio::test]
