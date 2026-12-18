@@ -16,6 +16,9 @@ with --status in_progress. Prints the new card's id.
   --name <title>           the card's title (default: the prompt's first line)
   --cwd <dir>              the card's folder (default: this one)
   --status <status>        backlog (default) or in_progress
+  --tag <tag>              tag the card; repeat it, or give a comma list
+                           (--tag a,b). A card made from another card's
+                           terminal doesn't take that card's tags: name them
   --fork                   start the card as a fork of this Claude Code conversation
                            (CLAUDE_CODE_SESSION_ID): it begins with this context
                            but runs as its own conversation
@@ -36,12 +39,15 @@ with --status in_progress. Prints the new card's id.
 Hand a task to its own card, with this conversation's context:
   tabsh new --fork --name \"Write the release notes\" --prompt-file - <<'EOF'
   Write the release notes for the changes above. Only this task.
-  EOF";
+  EOF
+
+Start a tagged card at once:
+  tabsh new --status in_progress --tag copilot --tag urgent --prompt \"Fix the flaky test\"";
 
 pub(super) const LIST_HELP: &str =
     "usage: tabsh list [--status <status>] [--factory | --all] [--json]
 
-Lists the cards on the tabsh board: id, status and title, one a line.
+Lists the cards on the tabsh board: id, status, title and tags, one a line.
 
   --status <status>   only cards in backlog, in_progress, needs_input,
                       completed or archived
@@ -71,6 +77,7 @@ pub(super) fn new(
     let (mut name, mut cwd, mut status) = (None, None, "backlog".to_owned());
     let (mut prompt, mut prompt_file, mut command, mut resume) = (None, None, None, None);
     let (mut fork, mut json) = (false, false);
+    let mut tags: Vec<String> = Vec::new();
     let (mut worktree, mut base) = (false, None);
     let (mut factory_repo, mut factory_issue, mut factory_stage) = (None, None, None);
     let mut it = args.iter();
@@ -90,6 +97,8 @@ pub(super) fn new(
             "--name" => name = Some(value(&mut it, a)?),
             "--cwd" => cwd = Some(value(&mut it, a)?),
             "--status" => status = value(&mut it, a)?,
+            // As the page reads a typed list: each comma-separated tag.
+            "--tag" => tags.extend(value(&mut it, a)?.split(',').map(str::to_owned)),
             "--prompt" => prompt = Some(value(&mut it, a)?),
             "--prompt-file" => prompt_file = Some(value(&mut it, a)?),
             "--command" => command = Some(value(&mut it, a)?),
@@ -147,6 +156,7 @@ pub(super) fn new(
         "factory_issue": factory_issue,
         "factory_stage": factory_stage,
         "origin": env.session,
+        "tags": tags,
     })
     .to_string();
     // A worktree is made while the daemon answers: git can take a while.
@@ -230,7 +240,18 @@ pub(super) fn list(args: &[String], env: &Env) -> Result<String, String> {
         .iter()
         .map(|c| {
             let text = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
-            format!("{}  {:<11}  {}", text("id"), text("status"), text("name"))
+            let line = format!("{}  {:<11}  {}", text("id"), text("status"), text("name"));
+            let tags: Vec<&str> = c["tags"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|t| t.as_str())
+                .collect();
+            if tags.is_empty() {
+                line
+            } else {
+                format!("{line}  [{}]", tags.join(", "))
+            }
         })
         .collect::<Vec<_>>()
         .join("\n"))
@@ -403,6 +424,55 @@ mod tests {
         assert_eq!(card["status"], "in_progress");
         let id = card["id"].as_str().unwrap();
         assert_eq!(column(&st, id, "status").as_deref(), Some("in_progress"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn new_tags_the_card_and_list_shows_them() {
+        let st = test_state();
+        let url = serve(&st).await;
+        let (out, listed, json) = tokio::task::spawn_blocking(move || {
+            let e = env(&url, None);
+            let out = new(
+                &args(&[
+                    "--name",
+                    "Fix it",
+                    "--prompt",
+                    "go",
+                    "--status",
+                    "in_progress",
+                    "--tag",
+                    "copilot",
+                    "--tag",
+                    "urgent, review",
+                ]),
+                &e,
+                &mut &b""[..],
+                &here(),
+            )
+            .unwrap();
+            (
+                out,
+                list(&[], &e).unwrap(),
+                list(&args(&["--json"]), &e).unwrap(),
+            )
+        })
+        .await
+        .unwrap();
+        let id = out.trim();
+        assert_eq!(
+            crate::sessions::store::tags(&st.db.lock().unwrap(), id).unwrap(),
+            ["copilot", "urgent", "review"]
+        );
+        assert_eq!(column(&st, id, "status").as_deref(), Some("in_progress"));
+        assert!(
+            listed.contains("Fix it  [copilot, urgent, review]"),
+            "{listed}"
+        );
+        let cards: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            cards[0]["tags"],
+            serde_json::json!(["copilot", "urgent", "review"])
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

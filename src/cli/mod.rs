@@ -19,7 +19,7 @@ const USAGE: &str = "usage:
                                        set this terminal's card status:
                                        backlog, in_progress, needs_input, completed, archived
   tabsh new [--prompt <text> | --prompt-file <path|->] [--name <title>] [--cwd <dir>]
-            [--status backlog|in_progress] [--fork] [--worktree [--base <ref>]]
+            [--status backlog|in_progress] [--tag <tag>]… [--fork] [--worktree [--base <ref>]]
             [--factory-repo <o/n> --factory-issue <n> --factory-stage <s>] [--json]
                                        add a card to the board (`tabsh new --help`)
   tabsh list [--status <status>] [--factory | --all] [--json]
