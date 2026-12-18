@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.21.0
+
+[compare changes](https://github.com/Blaise1030/tabsh/compare/v1.20.0...v1.21.0)
+
+### Features
+
+- **board:** Keep card tags in the daemon, with routes and a live event ([0c8c1fff](https://github.com/Blaise1030/tabsh/commit/0c8c1fff))
+- **cli:** Tabsh new --tag, and tabsh list shows each card's tags ([78e24984](https://github.com/Blaise1030/tabsh/commit/78e24984))
+- **cli:** Tabsh tag add ([remove changes a card's tags](https://github.com/Blaise1030/tabsh/commit/remove changes a card's tags))
+- **web:** The board reads and writes the daemon's tags, moving the browser's up once ([eb8ad533](https://github.com/Blaise1030/tabsh/commit/eb8ad533))
+
 ## v1.20.0
 
 [compare changes](https://github.com/Blaise1030/tabsh/compare/v1.19.0...v1.20.0)
