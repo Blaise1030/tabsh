@@ -76,16 +76,7 @@ pub(crate) fn open_db(path: &str) -> Result<Connection, BoxError> {
     )?;
     crate::board::migrate(&conn)?;
     migrate_card_prs(&conn)?;
-    // A card's tags, in the order given: the board's groups and filters, and
-    // `tabsh new --tag` / `tabsh tag`.
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS card_tags (
-             session_id TEXT NOT NULL,
-             tag        TEXT NOT NULL,
-             position   INTEGER NOT NULL,
-             PRIMARY KEY (session_id, tag)
-         );",
-    )?;
+    migrate_card_tags(&conn)?;
     Ok(conn)
 }
 
@@ -548,6 +539,20 @@ pub(crate) fn delete_card(db: &Connection, id: &str) -> rusqlite::Result<usize> 
     let n = tx.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
     tx.commit()?;
     Ok(n)
+}
+
+/// `card_tags`: a card's tags, in the order given (the board's groups and
+/// filters, `tabsh new --tag` and `tabsh tag`). Before it, tags lived in each
+/// browser; the page moves those up itself.
+pub(crate) fn migrate_card_tags(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS card_tags (
+             session_id TEXT NOT NULL,
+             tag        TEXT NOT NULL,
+             position   INTEGER NOT NULL,
+             PRIMARY KEY (session_id, tag)
+         );",
+    )
 }
 
 /// `card_prs`, and the move of a card's single PR (`sessions.pr_url` /
