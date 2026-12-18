@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   addTag,
   cleanTag,
+  daemonKeepsTags,
   exactTag,
   groupTabs,
   joinGroup,
@@ -176,4 +177,10 @@ test('a browser moves up only the tags of cards that are there and untagged', ()
   const cards = [{ id: 'a', tags: [] }, { id: 'b', tags: ['moved-first'] }, { id: 'c' }, { id: 'd' }];
   assert.deepEqual(tagsToMove(local, cards), { a: ['ui'] });
   assert.deepEqual(tagsToMove({}, cards), {});
+});
+
+test('a daemon keeps tags only when every card it lists has a tags list', () => {
+  assert.equal(daemonKeepsTags([{ tags: [] }, { tags: ['a'] }]), true);
+  assert.equal(daemonKeepsTags([{ tags: [] }, {}]), false, 'a daemon before 1.21 lists none');
+  assert.equal(daemonKeepsTags([]), false, 'no cards prove nothing');
 });

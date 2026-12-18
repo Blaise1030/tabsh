@@ -20,7 +20,7 @@ import { newTabGroup, shownSessions, stepTab } from './groups.tsx';
 import { coalesceAsync } from './reconnect.ts';
 import { splitSessions } from './split.ts';
 import { orderTabs, setName } from './tabs.ts';
-import { applyTags } from './tags.tsx';
+import { applyTags, tagsOf } from './tags.tsx';
 import { openSession } from './terminal.tsx';
 
 // A tab's session holds live resources (xterm, the socket) and is never
@@ -285,7 +285,7 @@ export const sync = coalesceAsync(async () => {
       s.pinned = info.pinned;
       setName(s, info.name, false);
       applyCard(s, cardOf(info));
-      applyTags(s, info.tags);
+      applyTags(s, tagsOf(info));
     } else openSession(info);
   }
   for (const card of store.sessions) {

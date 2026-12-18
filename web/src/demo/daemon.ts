@@ -159,6 +159,8 @@ function addShell(name: string, cwd: string, status: string, output: string, ext
       cwd,
       pinned: true,
       mode: 'tui',
+      // As a daemon from 1.21: every card lists its tags.
+      tags: [],
     },
     output: output + prompt,
     input: '',

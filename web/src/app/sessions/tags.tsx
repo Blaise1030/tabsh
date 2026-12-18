@@ -1,7 +1,9 @@
 // Tab labels: the repo a tab's shell is in, read from the daemon, and the tags
 // checked in the tab's right-click menu (kept by the daemon, so `tabsh tag`,
-// other browsers and the phone see them too). A tagged tab shows its tags'
-// colors, and the strip groups tabs by either (groups.tsx).
+// other browsers and the phone see them too; a daemon before 1.21, which
+// tabsh.cc's page may talk to, keeps none, and then this browser keeps them,
+// as it did). A tagged tab shows its tags' colors, and the strip groups tabs
+// by either (groups.tsx).
 
 import type { JSX } from '@solidjs/web';
 import { For, flush, Show, untrack } from 'solid-js';
@@ -15,6 +17,7 @@ import { syncSignal } from '../kit/sync-signal.ts';
 import { cn } from '../kit/utils.ts';
 import { icons } from '../ui/icons.tsx';
 import {
+  daemonKeepsTags,
   exactTag,
   type Labels,
   parseTags,
@@ -28,8 +31,26 @@ import {
 } from './labels.ts';
 import { onActivate, type Session, type SessionInfo, store } from './store.ts';
 
-// Where this browser kept tags before the daemon held them: moved up once.
+// Where this browser kept tags before the daemon held them: moved up once,
+// and still used while the daemon is one that keeps none.
 const TAGS_KEY = 'tabsh.tags';
+// The daemon lists cards without tags (before 1.21): tags stay in this browser.
+let browserKeeps = false;
+
+function storedTags(): Record<string, string[]> {
+  try {
+    return parseTags(JSON.parse(localStorage.getItem(TAGS_KEY) ?? '{}'));
+  } catch {
+    return {};
+  }
+}
+
+// A card's tags: the daemon's, or this browser's when the daemon keeps none.
+export function tagsOf(info: SessionInfo): string[] {
+  if (Array.isArray(info.tags)) return info.tags;
+  browserKeeps = true;
+  return storedTags()[info.id] ?? [];
+}
 const roots = new Map<string, string>(); // session id → project root
 
 const tagListeners: (() => void)[] = [];
@@ -58,6 +79,16 @@ async function putTags(id: string, list: string[]): Promise<string[] | null> {
 // Shown at once, then saved; the daemon's cleaned list wins, and a refused
 // save puts the tags back.
 export function setTags(s: Session, list: string[]): void {
+  if (browserKeeps) {
+    const all = storedTags();
+    if (list.length) all[s.id] = list;
+    else delete all[s.id];
+    try {
+      localStorage.setItem(TAGS_KEY, JSON.stringify(all));
+    } catch {}
+    applyTags(s, list);
+    return;
+  }
   const before = s.tags();
   applyTags(s, list);
   // A later change made meanwhile is the one that stands.
@@ -235,38 +266,49 @@ export function TagMenuHost(): JSX.Element {
 
 // Gives a new tab its labels.
 export function labelTab(s: Session, info: SessionInfo): void {
-  applyTags(s, info.tags);
+  applyTags(s, tagsOf(info));
   void refreshRepo(s);
 }
 
 // Tags this browser kept before the daemon held them go up once: each card
-// still there and untagged gets them (another browser's, moved first, stay),
-// then the browser forgets its own. Every scope's cards, so the Factory
-// page's go too.
+// still there and untagged gets them (another browser's, moved first, stay).
+// Every scope's cards, so the Factory page's go too. The browser forgets its
+// own only once every one is saved: never while the daemon keeps no tags
+// (before 1.21), lists no cards, or refuses one.
 async function moveLocalTags(): Promise<void> {
+  const raw = localStorage.getItem(TAGS_KEY);
+  if (raw === null) return;
   let local: Record<string, string[]>;
   try {
-    const raw = localStorage.getItem(TAGS_KEY);
-    if (raw === null) return;
     local = parseTags(JSON.parse(raw));
   } catch {
-    local = {};
+    return;
   }
   try {
     const res = await daemonFetch('/api/sessions?scope=all');
     if (!res.ok) return;
-    const moves = tagsToMove(local, (await res.json()) as SessionInfo[]);
-    for (const [id, list] of Object.entries(moves)) {
-      const saved = await putTags(id, list);
+    const cards = (await res.json()) as SessionInfo[];
+    if (!daemonKeepsTags(cards)) return;
+    let saved = true;
+    for (const [id, list] of Object.entries(tagsToMove(local, cards))) {
+      const kept = await putTags(id, list).catch(() => null);
+      if (!kept) saved = false;
       const open = store.sessions.find((s) => s.id === id);
-      if (open && saved) applyTags(open, saved);
+      if (open && kept) applyTags(open, kept);
     }
-    localStorage.removeItem(TAGS_KEY);
+    if (saved) localStorage.removeItem(TAGS_KEY);
   } catch {}
 }
 
 export function initTabLabels(): void {
   void moveLocalTags();
+  // While this browser keeps them, tags changed in another of its windows
+  // reach these tabs.
+  addEventListener('storage', (e) => {
+    if (!browserKeeps || (e.key !== TAGS_KEY && e.key !== null)) return;
+    const all = storedTags();
+    for (const s of store.sessions) applyTags(s, all[s.id] ?? []);
+  });
   // The active tab's shell may `cd` into another repo: check it on a switch
   // and every few seconds.
   onActivate(() => {

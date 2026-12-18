@@ -81,6 +81,13 @@ export function parseTags(raw: unknown): Record<string, string[]> {
   return out;
 }
 
+// Whether the daemon keeps tags: from 1.21 every card it lists has a `tags`
+// list. An older one (tabsh.cc's page may talk to one) has none, and an empty
+// list proves nothing either way.
+export function daemonKeepsTags(cards: { tags?: unknown }[]): boolean {
+  return cards.length > 0 && cards.every((c) => Array.isArray(c.tags));
+}
+
 // The tags this browser kept for itself (session id → its tags, before the
 // daemon held them) that are still to move up: those of a card the daemon
 // lists with no tags yet. Another browser's tags, moved first, stay.
