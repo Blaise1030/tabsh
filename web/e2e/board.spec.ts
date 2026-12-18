@@ -2784,6 +2784,50 @@ test("a browser's own tags move up to the daemon once", async ({ page, daemon, p
   expect(cards.find((c) => c.id === id)?.tags).toEqual(['old']);
 });
 
+// tabsh.cc's page may talk to a daemon before 1.21, which lists cards without
+// tags and has no tags route: the browser keeps its own tags, shows them, and
+// saves changes to them, never deleting them.
+test('with a daemon that keeps no tags, the browser keeps its own', async ({ page, daemon, project }) => {
+  const res = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers: { Authorization: `Bearer ${daemon.token}` },
+    data: { cwd: project, name: 'Older daemon card' },
+  });
+  const { id } = (await res.json()) as { id: string };
+  // As 1.20 answers: no `tags` on a card, and no tags route.
+  await page.route(`${daemon.baseUrl}/api/sessions**`, async (route) => {
+    const req = route.request();
+    if (/\/tags$/.test(new URL(req.url()).pathname)) return route.fulfill({ status: 405, body: '' });
+    if (req.method() !== 'GET') return route.continue();
+    const real = await route.fetch();
+    const body = await real.json();
+    const strip = (c: Record<string, unknown>) => {
+      delete c.tags;
+      return c;
+    };
+    return route.fulfill({ response: real, json: Array.isArray(body) ? body.map(strip) : strip(body) });
+  });
+  await page.addInitScript((t) => {
+    if (!sessionStorage.getItem('seeded')) localStorage.setItem('tabsh.tags', t);
+    sessionStorage.setItem('seeded', '1');
+  }, JSON.stringify({ [id]: ['kept'] }));
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  const kept = card(page, 'Older daemon card');
+  await expect(kept.locator('.tag-badge')).toHaveText(['kept']);
+  // Long enough for the move up to have tried and given up.
+  await page.waitForTimeout(1_000);
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('tabsh.tags') ?? 'null'));
+  expect(await stored()).toEqual({ [id]: ['kept'] });
+
+  await kept.click({ button: 'right' });
+  await visibleMenu(page).getByRole('menuitem', { name: 'Tags' }).click();
+  const field = page.getByRole('menu', { name: 'Tags' }).getByRole('textbox', { name: 'Search or create tag' });
+  await field.fill('more');
+  await field.press('Enter');
+  await expect(kept.locator('.tag-badge')).toHaveText(['kept', 'more']);
+  await expect.poll(stored).toEqual({ [id]: ['kept', 'more'] });
+});
+
 // A hook's move (as `tabsh status`) puts the card last in its new column, on
 // the page and in the daemon's order alike.
 test("a hook's move puts the card at the end of its new column", async ({ page, daemon, project }) => {
