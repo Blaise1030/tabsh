@@ -81,6 +81,18 @@ export function parseTags(raw: unknown): Record<string, string[]> {
   return out;
 }
 
+// The tags this browser kept for itself (session id → its tags, before the
+// daemon held them) that are still to move up: those of a card the daemon
+// lists with no tags yet. Another browser's tags, moved first, stay.
+export function tagsToMove(
+  local: Record<string, string[]>,
+  cards: { id: string; tags?: string[] }[],
+): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const c of cards) if (local[c.id]?.length && !c.tags?.length) out[c.id] = local[c.id];
+  return out;
+}
+
 // Whether two tag lists are the same tags in the same order.
 export const sameTags = (a: string[], b: string[]): boolean => a.length === b.length && a.every((t, i) => t === b[i]);
 

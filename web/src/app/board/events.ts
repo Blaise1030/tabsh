@@ -6,12 +6,14 @@
 // a parked tab, which has no socket, still shows unread and rings, and is
 // renamed by the title its shell sets (a card dragged to In progress starts
 // its agent with no terminal on screen). A card made elsewhere (another
-// browser, or `tabsh new`) arrives whole and is added where it is.
+// browser, or `tabsh new`) arrives whole and is added where it is, and a
+// card's tags changed elsewhere (`tabsh tag`) reach it whole.
 import { boardEventsUrl } from '../daemon/client.ts';
 import { type ActivityKind, activityEffect } from '../sessions/activity.ts';
 import { ring } from '../sessions/bell.ts';
 import { type CardPr, findTerm, isOnScreen, SCOPE, type SessionInfo, store, sync } from '../sessions/store.ts';
 import { orderTabs, setName } from '../sessions/tabs.ts';
+import { applyTags } from '../sessions/tags.tsx';
 import { openSession, parkedMs } from '../sessions/terminal.tsx';
 import { asStatus, dropOrder, inScope, prsOf } from './model.ts';
 import { notifyStatus } from './notify.ts';
@@ -38,6 +40,12 @@ interface PrEvent {
   pr: { session: string; pr_url: string; pr_state: string; prs?: CardPr[] };
 }
 
+// Keyed by `tags`, not `id`, so pages from before it ignore it. It carries
+// the card's tags whole (the board, another browser, or `tabsh tag`).
+interface TagsEvent {
+  tags: { session: string; tags: string[] };
+}
+
 interface BoardEvent {
   id: string;
   status: string;
@@ -59,7 +67,7 @@ export function initBoardEvents(): void {
   const ws = new WebSocket(boardEventsUrl());
   ws.onopen = () => void sync().catch(() => {});
   ws.onmessage = (e) => {
-    const ev = JSON.parse(e.data) as (BoardEvent | ActivityEvent | CreatedEvent | PrEvent) & Scoped;
+    const ev = JSON.parse(e.data) as (BoardEvent | ActivityEvent | CreatedEvent | PrEvent | TagsEvent) & Scoped;
     if (!inScope(ev, SCOPE)) return;
     if ('activity' in ev) return onActivity(ev);
     // Added, not re-read: a sync would undo the order a page just gave a
@@ -74,6 +82,11 @@ export function initBoardEvents(): void {
         prs: prsOf({ ...ev.pr, branch: s.card().branch }),
         prError: null,
       });
+      return;
+    }
+    if ('tags' in ev) {
+      const s = store.sessions.find((x) => x.id === ev.tags.session);
+      if (s) applyTags(s, ev.tags.tags);
       return;
     }
     if (ev.resync) return void sync().catch(() => {});

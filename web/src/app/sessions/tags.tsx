@@ -1,9 +1,10 @@
 // Tab labels: the repo a tab's shell is in, read from the daemon, and the tags
-// checked in the tab's right-click menu (kept in this browser). A tagged tab
-// shows its tags' colors, and the strip groups tabs by either (groups.tsx).
+// checked in the tab's right-click menu (kept by the daemon, so `tabsh tag`,
+// other browsers and the phone see them too). A tagged tab shows its tags'
+// colors, and the strip groups tabs by either (groups.tsx).
 
 import type { JSX } from '@solidjs/web';
-import { For, flush, Show } from 'solid-js';
+import { For, flush, Show, untrack } from 'solid-js';
 import { daemonFetch } from '../daemon/client.ts';
 import { badgeVariants } from '../kit/badge.tsx';
 import { Button } from '../kit/button.tsx';
@@ -22,39 +23,52 @@ import {
   sameTags,
   searchTags,
   tagColor,
+  tagsToMove,
   toggleTag,
 } from './labels.ts';
-import { onActivate, type Session, store } from './store.ts';
+import { onActivate, type Session, type SessionInfo, store } from './store.ts';
 
+// Where this browser kept tags before the daemon held them: moved up once.
 const TAGS_KEY = 'tabsh.tags';
 const roots = new Map<string, string>(); // session id → project root
-
-function storedTags(): Record<string, string[]> {
-  try {
-    return parseTags(JSON.parse(localStorage.getItem(TAGS_KEY) ?? '{}'));
-  } catch {
-    return {};
-  }
-}
 
 const tagListeners: (() => void)[] = [];
 export function onTagsChange(fn: () => void): void {
   tagListeners.push(fn);
 }
 
-export function setTags(s: Session, list: string[]): void {
-  const tags = storedTags();
-  if (list.length) tags[s.id] = list;
-  else delete tags[s.id];
-  try {
-    localStorage.setItem(TAGS_KEY, JSON.stringify(tags));
-  } catch {}
-  applyTags(s);
+// The tags the daemon holds for a card reach its tab (and its groups), when
+// they changed: its list, a sync, or another page's or `tabsh tag`'s change.
+export function applyTags(s: Session, tags: string[] = []): void {
+  if (sameTags(tags, s.tags())) return;
+  s.setTags(tags);
   for (const fn of tagListeners) fn();
 }
 
-// Every tag some tab has, sorted.
-export const usedTags = (): string[] => [...new Set(Object.values(storedTags()).flat())].sort();
+async function putTags(id: string, list: string[]): Promise<string[] | null> {
+  const res = await daemonFetch(`/api/sessions/${encodeURIComponent(id)}/tags`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tags: list }),
+  });
+  if (!res.ok) return null;
+  return ((await res.json()) as { tags: string[] }).tags;
+}
+
+// Shown at once, then saved; the daemon's cleaned list wins, and a refused
+// save puts the tags back.
+export function setTags(s: Session, list: string[]): void {
+  const before = s.tags();
+  applyTags(s, list);
+  // A later change made meanwhile is the one that stands.
+  const settle = (tags: string[]) => sameTags(s.tags(), list) && applyTags(s, tags);
+  putTags(s.id, list)
+    .then((saved) => settle(saved ?? before))
+    .catch(() => settle(before));
+}
+
+// Every tag some card has, sorted.
+export const usedTags = (): string[] => [...new Set(store.sessions.flatMap((s) => s.tags()))].sort();
 
 // A tag as a badge tinted in its color, after a dot of it. Static: it holds
 // no reactive parts, so VanJS views may build it too.
@@ -77,12 +91,6 @@ export function tagBadge(tag: string, ...kids: (Node | string)[]): HTMLElement {
 }
 
 export const labelsOf = (s: Session): Labels => ({ repo: s.repo(), tags: s.tags() });
-
-// Its tags, as stored, reach its tab (and its groups), when they changed.
-function applyTags(s: Session, all = storedTags()): void {
-  const tags = all[s.id] ?? [];
-  if (!sameTags(tags, s.tags())) s.setTags(tags);
-}
 
 // The project root of a tab's shell, once read.
 export const rootOf = (s: Session): string | null => roots.get(s.id) ?? null;
@@ -142,24 +150,18 @@ export function CreateTagRow(props: { typed: string; make: () => void }): JSX.El
 // ticks the tag typed, making it when it's new, and the menu stays open.
 function TagMenu(props: { session: Session }): JSX.Element {
   const s = props.session;
-  // Bumped to read the stored tags again, once a typed one is added.
-  const [read, reread] = syncSignal(0);
   const [typed, setTyped] = syncSignal('');
-  const tags = () => {
-    read();
-    return usedTags();
-  };
-  const mine = () => {
-    read();
-    return storedTags()[s.id] ?? [];
-  };
+  // The tags in use as the menu opened, and those made in it: unticking the
+  // last tab's tag keeps its row, so it can be ticked again.
+  const [tags, setOffered] = syncSignal(untrack(usedTags));
+  const mine = () => s.tags();
   let field!: HTMLInputElement;
   const pick = () => {
     if (!field.value.trim()) return;
-    setTags(s, pickTyped(storedTags()[s.id] ?? [], usedTags(), field.value));
+    setTags(s, pickTyped(s.tags(), usedTags(), field.value));
+    setOffered([...new Set([...tags(), ...s.tags()])].sort());
     field.value = '';
     setTyped('');
-    reread((n) => n + 1);
     field.focus();
   };
   return (
@@ -184,11 +186,7 @@ function TagMenu(props: { session: Session }): JSX.Element {
       <div class="flex flex-col">
         <For each={searchTags(tags(), typed())}>
           {(tag) => (
-            <CheckRow
-              value={tag}
-              on={mine().includes(tag)}
-              change={(on) => setTags(s, toggleTag(storedTags()[s.id] ?? [], tag, on))}
-            />
+            <CheckRow value={tag} on={mine().includes(tag)} change={(on) => setTags(s, toggleTag(s.tags(), tag, on))} />
           )}
         </For>
         <Show when={typed().trim() && !exactTag(tags(), typed())}>
@@ -197,18 +195,6 @@ function TagMenu(props: { session: Session }): JSX.Element {
       </div>
     </>
   );
-}
-
-// Tags a tab before it opens, so it lands in its tag's group (or, when a
-// sync opened it first, moves it there).
-export function adoptTag(id: string, tag: string): void {
-  const all = storedTags();
-  all[id] = [...new Set([...(all[id] ?? []), tag])];
-  try {
-    localStorage.setItem(TAGS_KEY, JSON.stringify(all));
-  } catch {}
-  const open = store.sessions.find((s) => s.id === id);
-  if (open) applyTags(open);
 }
 
 // A tab's right-click menu: the kit's popover, one for every tab, at the
@@ -248,18 +234,39 @@ export function TagMenuHost(): JSX.Element {
 }
 
 // Gives a new tab its labels.
-export function labelTab(s: Session): void {
-  applyTags(s);
+export function labelTab(s: Session, info: SessionInfo): void {
+  applyTags(s, info.tags);
   void refreshRepo(s);
 }
 
+// Tags this browser kept before the daemon held them go up once: each card
+// still there and untagged gets them (another browser's, moved first, stay),
+// then the browser forgets its own. Every scope's cards, so the Factory
+// page's go too.
+async function moveLocalTags(): Promise<void> {
+  let local: Record<string, string[]>;
+  try {
+    const raw = localStorage.getItem(TAGS_KEY);
+    if (raw === null) return;
+    local = parseTags(JSON.parse(raw));
+  } catch {
+    local = {};
+  }
+  try {
+    const res = await daemonFetch('/api/sessions?scope=all');
+    if (!res.ok) return;
+    const moves = tagsToMove(local, (await res.json()) as SessionInfo[]);
+    for (const [id, list] of Object.entries(moves)) {
+      const saved = await putTags(id, list);
+      const open = store.sessions.find((s) => s.id === id);
+      if (open && saved) applyTags(open, saved);
+    }
+    localStorage.removeItem(TAGS_KEY);
+  } catch {}
+}
+
 export function initTabLabels(): void {
-  // Tags changed in another window of this browser reach these tabs.
-  addEventListener('storage', (e) => {
-    if (e.key !== TAGS_KEY && e.key !== null) return;
-    const all = storedTags();
-    for (const s of store.sessions) applyTags(s, all);
-  });
+  void moveLocalTags();
   // The active tab's shell may `cd` into another repo: check it on a switch
   // and every few seconds.
   onActivate(() => {

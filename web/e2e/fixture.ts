@@ -51,7 +51,7 @@ export function watchSolidDiagnostics(page: Page): string[] {
 // specs never see each other's tabs. Tests within a worker run one at a time.
 // (The second generic types worker-scoped fixtures; tests still get `daemon`.)
 const test = base.extend<
-  { project: string; crowd: string; twins: { alpha: string; beta: string }; terminalSpy: void; solidClean: void },
+  { project: string; crowd: string; twins: { alpha: string; beta: string }; terminalSpy: void; solidClean: void; freshTags: void },
   { daemon: Daemon }
 >({
   // Fail any spec whose page logs a Solid dev warning or error, or throws one.
@@ -61,6 +61,20 @@ const test = base.extend<
       const found = watchSolidDiagnostics(page);
       await use();
       expect(found, 'Solid dev diagnostics logged by the page').toEqual([]);
+    },
+    { auto: true },
+  ],
+  // Tags live in the daemon, which a worker's specs share: each spec starts
+  // with none, as it did when they lived in its fresh browser.
+  freshTags: [
+    async ({ daemon, request }, use) => {
+      const headers = { Authorization: `Bearer ${daemon.token}` };
+      const list = await request.get(`${daemon.baseUrl}/api/sessions?scope=all`, { headers });
+      for (const s of (await list.json()) as { id: string; tags?: string[] }[]) {
+        if (!s.tags?.length) continue;
+        await request.put(`${daemon.baseUrl}/api/sessions/${s.id}/tags`, { headers, data: { tags: [] } });
+      }
+      await use();
     },
     { auto: true },
   ],

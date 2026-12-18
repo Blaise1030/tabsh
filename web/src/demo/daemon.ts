@@ -7,6 +7,8 @@
 // DEMO is answered, any other request to a daemon is refused, browser
 // storage is replaced so no pairing token (or the real app's tabs) is ever
 // read, and /demo/'s CSP blocks every connection but its own origin.
+
+import { parseTagList } from '../app/sessions/labels.ts';
 import { type DemoChunk, demoConfig, demoSetConfig, openingFrames, recordChunk } from './chat.ts';
 import { DEMO } from './origin.ts';
 
@@ -128,6 +130,7 @@ interface Info {
   parent?: string | null;
   // Set on a worktree card: its branch, which gives it a Pull request tab.
   branch?: string | null;
+  tags?: string[];
 }
 interface Shell {
   info: Info;
@@ -262,12 +265,11 @@ claude.info.branch = 'tabsh/fix-refund-status';
 // Framed at ?view=board (fig. 2), the demo is a fuller board: a card per agent,
 // two waiting in Backlog, tags, and two cards that move on their own once the
 // frame is in view, as their hooks would move them.
-const tags: Record<string, string[]> = {};
 // The UI-mode card the screenshots open: its drawer shows the chat panel.
 let uiCardId: string | null = null;
 if (new URLSearchParams(location.search).get('view') === 'board') {
   claude.info.name = 'Fix refund status · #142';
-  tags[claude.info.id] = ['bug'];
+  claude.info.tags = ['bug'];
   const card = (
     name: string,
     cwd: string,
@@ -277,8 +279,7 @@ if (new URLSearchParams(location.search).get('view') === 'board') {
     info: Partial<Info> = {},
   ) => {
     const sh = addShell(name, cwd, status, '');
-    sh.info = { ...sh.info, agent_command: agent, ...info };
-    tags[sh.info.id] = tagged;
+    sh.info = { ...sh.info, agent_command: agent, tags: tagged, ...info };
     return sh;
   };
   const backlog = (name: string, cwd: string, agent: string, tagged: string[]) =>
@@ -303,7 +304,6 @@ if (new URLSearchParams(location.search).get('view') === 'board') {
     setTimeout(() => hook(limit, 'completed', 'Opened PR #148'), 6000);
   }).observe(document.documentElement);
 }
-storage.setItem('tabsh.tags', JSON.stringify(tags));
 
 // Each project's files, for the explorer and the file pane.
 const FILES: Record<string, Record<string, string>> = {
@@ -784,6 +784,7 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
         }
       }
       if (typeof b.acp_command === 'string' && b.acp_command.trim()) sh.info.acp_command = b.acp_command.trim();
+      if (Array.isArray(b.tags)) sh.info.tags = parseTagList(b.tags.join(','));
       return json(sh.info);
     }
     if (id === 'order' && method === 'PUT') {
@@ -821,6 +822,10 @@ async function answer(method: string, url: URL, body: unknown): Promise<Response
       if (method === 'POST' && sub === 'message') return chatMessage(sh.info.id, b);
       if (method === 'POST' && (sub === 'stop' || sub === 'approve')) return empty(204);
       return empty(404);
+    }
+    if (action === 'tags' && method === 'PUT') {
+      sh.info.tags = parseTagList(((b.tags as string[]) ?? []).join(','));
+      return json({ tags: sh.info.tags });
     }
     if (method === 'DELETE') {
       // A card takes its side terminals with it.

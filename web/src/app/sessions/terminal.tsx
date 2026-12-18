@@ -403,7 +403,7 @@ export function openSession(info: SessionInfo): Session {
     card.setSides([...card.sides(), s]);
   } else {
     setSessions([...store.sessions, s]);
-    labelTab(s);
+    labelTab(s, info);
   }
 
   // Replayed scrollback holds queries programs sent long ago (e.g. OSC 11,

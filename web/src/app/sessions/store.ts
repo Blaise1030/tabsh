@@ -20,7 +20,7 @@ import { newTabGroup, shownSessions, stepTab } from './groups.tsx';
 import { coalesceAsync } from './reconnect.ts';
 import { splitSessions } from './split.ts';
 import { orderTabs, setName } from './tabs.ts';
-import { adoptTag } from './tags.tsx';
+import { applyTags } from './tags.tsx';
 import { openSession } from './terminal.tsx';
 
 // A tab's session holds live resources (xterm, the socket) and is never
@@ -98,6 +98,8 @@ export interface SessionInfo {
   // The pull requests the card holds, in added order. Missing from an older
   // daemon, which sends `pr_url` / `pr_state` alone.
   prs?: CardPr[];
+  // The card's tags, in order. Missing from an older daemon.
+  tags?: string[];
   // The factory feature a card serves, on a factory card only. The board never
   // lists one (`GET /api/sessions` answers manual cards by default).
   factory_repo?: string | null;
@@ -244,9 +246,9 @@ export async function openTab(
   },
   focus = true,
 ): Promise<Session> {
+  // Made with its group's tag, so it lands in that group.
   const { tag } = newTabGroup();
-  const info = (await api<SessionInfo>('POST', '', body)) as SessionInfo;
-  if (tag) adoptTag(info.id, tag);
+  const info = (await api<SessionInfo>('POST', '', tag ? { ...body, tags: [tag] } : body)) as SessionInfo;
   const s = openSession(info);
   if (focus) go({ tab: s.id });
   return s;
@@ -283,6 +285,7 @@ export const sync = coalesceAsync(async () => {
       s.pinned = info.pinned;
       setName(s, info.name, false);
       applyCard(s, cardOf(info));
+      applyTags(s, info.tags);
     } else openSession(info);
   }
   for (const card of store.sessions) {
