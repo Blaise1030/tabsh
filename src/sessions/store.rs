@@ -76,6 +76,7 @@ pub(crate) fn open_db(path: &str) -> Result<Connection, BoxError> {
     )?;
     crate::board::migrate(&conn)?;
     migrate_card_prs(&conn)?;
+    migrate_card_tags(&conn)?;
     Ok(conn)
 }
 
@@ -168,6 +169,7 @@ pub(crate) fn info_row(r: &rusqlite::Row) -> rusqlite::Result<SessionInfo> {
         pr_state: None,
         cleanup_note: r.get(16)?,
         prs: Vec::new(),
+        tags: Vec::new(),
         factory_repo: r.get(17)?,
         factory_issue: r.get(18)?,
         factory_stage: r.get(19)?,
@@ -187,6 +189,7 @@ pub(crate) fn info(db: &Connection, id: &str) -> rusqlite::Result<Option<Session
         return Ok(None);
     };
     info.set_prs(prs(db, id)?);
+    info.tags = tags(db, id)?;
     Ok(Some(info))
 }
 
@@ -390,12 +393,72 @@ pub(crate) fn prs(db: &Connection, id: &str) -> rusqlite::Result<Vec<CardPr>> {
     .collect()
 }
 
-/// Fills each session's `prs` (and the `pr_url` / `pr_state` taken from them).
+/// Fills each session's `prs` (and the `pr_url` / `pr_state` taken from
+/// them) and its `tags`.
 pub(crate) fn with_prs(db: &Connection, infos: &mut [SessionInfo]) -> rusqlite::Result<()> {
     for info in infos {
         info.set_prs(prs(db, &info.id)?);
+        info.tags = tags(db, &info.id)?;
     }
     Ok(())
+}
+
+/// The most characters a tag keeps, as the page's `cleanTag`.
+pub(crate) const TAG_CHARS: usize = 24;
+/// The most tags a card holds.
+pub(crate) const MAX_TAGS: usize = 32;
+
+/// Tags as given, cleaned as the page cleans one typed: each trimmed and cut
+/// to `TAG_CHARS`, blanks and repeats dropped, the order kept. A control
+/// character (a tag is printed one card a line) or more than `MAX_TAGS` is
+/// refused.
+pub(crate) fn clean_tags(raw: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in raw {
+        if t.chars().any(char::is_control) {
+            return Err("a tag can't hold a control character".into());
+        }
+        let t: String = t.trim().chars().take(TAG_CHARS).collect();
+        let t = t.trim_end().to_owned();
+        if !t.is_empty() && !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    if out.len() > MAX_TAGS {
+        return Err(format!("a card holds at most {MAX_TAGS} tags"));
+    }
+    Ok(out)
+}
+
+/// The tags card `id` holds, in order.
+pub(crate) fn tags(db: &Connection, id: &str) -> rusqlite::Result<Vec<String>> {
+    db.prepare_cached("SELECT tag FROM card_tags WHERE session_id = ?1 ORDER BY position")?
+        .query_map(params![id], |r| r.get(0))?
+        .collect()
+}
+
+/// Replaces card `id`'s tags with `tags` (already cleaned). `false` when the
+/// card is gone.
+pub(crate) fn set_tags(db: &Connection, id: &str, tags: &[String]) -> rusqlite::Result<bool> {
+    let tx = db.unchecked_transaction()?;
+    let exists = tx
+        .query_row("SELECT 1 FROM sessions WHERE id = ?1", params![id], |_| {
+            Ok(())
+        })
+        .optional()?
+        .is_some();
+    if !exists {
+        return Ok(false);
+    }
+    tx.execute("DELETE FROM card_tags WHERE session_id = ?1", params![id])?;
+    for (i, tag) in tags.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO card_tags (session_id, tag, position) VALUES (?1, ?2, ?3)",
+            params![id, tag, i as i64],
+        )?;
+    }
+    tx.commit()?;
+    Ok(true)
 }
 
 fn now_ms() -> i64 {
@@ -467,14 +530,29 @@ pub(crate) fn remove_pr(db: &Connection, id: &str, url: &str) -> rusqlite::Resul
     Ok(n > 0)
 }
 
-/// Deletes card (or side terminal) `id` and the PRs it holds, in one
+/// Deletes card (or side terminal) `id` and the PRs and tags it holds, in one
 /// transaction: the one place a session row is deleted. The rows deleted.
 pub(crate) fn delete_card(db: &Connection, id: &str) -> rusqlite::Result<usize> {
     let tx = db.unchecked_transaction()?;
     tx.execute("DELETE FROM card_prs WHERE session_id = ?1", params![id])?;
+    tx.execute("DELETE FROM card_tags WHERE session_id = ?1", params![id])?;
     let n = tx.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
     tx.commit()?;
     Ok(n)
+}
+
+/// `card_tags`: a card's tags, in the order given (the board's groups and
+/// filters, `tabsh new --tag` and `tabsh tag`). Before it, tags lived in each
+/// browser; the page moves those up itself.
+pub(crate) fn migrate_card_tags(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS card_tags (
+             session_id TEXT NOT NULL,
+             tag        TEXT NOT NULL,
+             position   INTEGER NOT NULL,
+             PRIMARY KEY (session_id, tag)
+         );",
+    )
 }
 
 /// `card_prs`, and the move of a card's single PR (`sessions.pr_url` /
@@ -959,6 +1037,50 @@ mod tests {
         // Opening twice is fine (migration is idempotent).
         drop(db);
         open_db(path).unwrap();
+    }
+
+    fn strings(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn tags_are_cleaned_as_the_page_cleans_one_typed() {
+        let long = "a".repeat(30);
+        assert_eq!(
+            clean_tags(&strings(&[" copilot ", "", "urgent", "copilot", &long])).unwrap(),
+            strings(&["copilot", "urgent", &"a".repeat(24)])
+        );
+        assert!(clean_tags(&strings(&["bad\nline"])).is_err());
+        assert!(clean_tags(&strings(&["\u{1b}[31m"])).is_err());
+        let many: Vec<String> = (0..33).map(|i| format!("t{i}")).collect();
+        assert!(clean_tags(&many[..32]).is_ok());
+        assert!(clean_tags(&many).is_err());
+    }
+
+    #[test]
+    fn a_cards_tags_ride_on_its_info_and_go_with_it() {
+        let db = open_db(":memory:").unwrap();
+        let card = insert_session(&db, None).unwrap();
+        assert_eq!(
+            info(&db, &card.id).unwrap().unwrap().tags,
+            Vec::<String>::new()
+        );
+        assert!(set_tags(&db, &card.id, &strings(&["b", "a"])).unwrap());
+        assert_eq!(
+            info(&db, &card.id).unwrap().unwrap().tags,
+            strings(&["b", "a"])
+        );
+        let json = serde_json::to_value(info(&db, &card.id).unwrap().unwrap()).unwrap();
+        assert_eq!(json["tags"], serde_json::json!(["b", "a"]));
+        // Replaced whole, in the new order.
+        assert!(set_tags(&db, &card.id, &strings(&["a", "c"])).unwrap());
+        assert_eq!(tags(&db, &card.id).unwrap(), strings(&["a", "c"]));
+        assert!(!set_tags(&db, "gone", &strings(&["x"])).unwrap());
+        delete_card(&db, &card.id).unwrap();
+        let left: i64 = db
+            .query_row("SELECT COUNT(*) FROM card_tags", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     fn pr(url: &str, state: &str) -> CardPr {

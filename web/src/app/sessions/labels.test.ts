@@ -18,6 +18,7 @@ import {
   TAG_COLORS,
   tagBar,
   tagColor,
+  tagsToMove,
   toggleTag,
 } from './labels.ts';
 
@@ -168,4 +169,11 @@ test('text left in the tags field counts on send, unless it is only a search', (
   assert.deepEqual(pickLeftover(['ui'], ['bug', 'ui'], 'BUG'), ['ui', 'bug']);
   assert.deepEqual(pickLeftover(['ui'], ['bug', 'ui'], 'perf'), ['ui', 'perf']);
   assert.deepEqual(pickLeftover(['ui'], ['bug'], ''), ['ui']);
+});
+
+test('a browser moves up only the tags of cards that are there and untagged', () => {
+  const local = { a: ['ui'], b: ['api'], gone: ['old'], c: [] };
+  const cards = [{ id: 'a', tags: [] }, { id: 'b', tags: ['moved-first'] }, { id: 'c' }, { id: 'd' }];
+  assert.deepEqual(tagsToMove(local, cards), { a: ['ui'] });
+  assert.deepEqual(tagsToMove({}, cards), {});
 });

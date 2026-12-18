@@ -182,6 +182,18 @@ pub(crate) enum BoardEvent {
     Pr {
         pr: PrEvent,
     },
+    /// A card's tags changed (the board, another browser, or `tabsh tag`).
+    Tags {
+        tags: TagsEvent,
+    },
+}
+
+/// A card's tags, whole, after a change. Keyed by `tags`, not `id`, so older
+/// pages ignore it.
+#[derive(Serialize, Clone, Debug)]
+pub(crate) struct TagsEvent {
+    pub(crate) session: String,
+    pub(crate) tags: Vec<String>,
 }
 
 /// A card's pull requests, whole, after any of them changed.
@@ -1119,6 +1131,7 @@ mod tests {
         conn.execute_batch("CREATE TABLE sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL, cwd TEXT, scrollback BLOB NOT NULL DEFAULT x'', updated_at INTEGER NOT NULL DEFAULT (unixepoch())); INSERT INTO sessions (id,name,position) VALUES ('old','Old',1);").unwrap();
         migrate(&conn).unwrap();
         store::migrate_card_prs(&conn).unwrap();
+        store::migrate_card_tags(&conn).unwrap();
         let cols: Vec<String> = conn
             .prepare("SELECT name FROM pragma_table_info('sessions')")
             .unwrap()

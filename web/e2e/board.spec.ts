@@ -2739,6 +2739,51 @@ test('a card made by tabsh new shows up on an open board', async ({ page, daemon
   expect(await names()).toEqual(['Two', 'One']);
 });
 
+// Tags live in the daemon: a card made tagged (`tabsh new --tag`) shows them,
+// and `tabsh tag add|remove` reaches an open board without a reload.
+test('tags given by the CLI show on an open board at once', async ({ page, daemon, project }) => {
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  const auth = { Authorization: `Bearer ${daemon.token}` };
+  const res = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers: auth,
+    data: { cwd: project, name: 'Tagged by the CLI', prompt: 'hi', tags: ['copilot', 'urgent'] },
+  });
+  expect(res.status()).toBe(200);
+  const made = card(page, 'Tagged by the CLI');
+  await expect(made.locator('.tag-badge')).toHaveText(['copilot', 'urgent']);
+  const { id } = (await res.json()) as { id: string };
+  const change = await page.request.patch(`${daemon.baseUrl}/api/sessions/${id}/tags`, {
+    headers: auth,
+    data: { add: ['review'], remove: ['urgent'] },
+  });
+  expect(change.status()).toBe(200);
+  await expect(made.locator('.tag-badge')).toHaveText(['copilot', 'review']);
+});
+
+// Tags this browser kept before the daemon held them move up once, and the
+// browser forgets its own copy.
+test("a browser's own tags move up to the daemon once", async ({ page, daemon, project }) => {
+  const res = await page.request.post(`${daemon.baseUrl}/api/sessions`, {
+    headers: { Authorization: `Bearer ${daemon.token}` },
+    data: { cwd: project, name: 'Kept in the browser' },
+  });
+  const { id } = (await res.json()) as { id: string };
+  await page.addInitScript((t) => {
+    if (!sessionStorage.getItem('seeded')) localStorage.setItem('tabsh.tags', t);
+    sessionStorage.setItem('seeded', '1');
+  }, JSON.stringify({ [id]: ['old'] }));
+  await openApp(page, daemon);
+  await page.locator('#board-btn').click();
+  await expect(card(page, 'Kept in the browser').locator('.tag-badge')).toHaveText(['old']);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('tabsh.tags'))).toBeNull();
+  const listed = await page.request.get(`${daemon.baseUrl}/api/sessions`, {
+    headers: { Authorization: `Bearer ${daemon.token}` },
+  });
+  const cards = (await listed.json()) as { id: string; tags: string[] }[];
+  expect(cards.find((c) => c.id === id)?.tags).toEqual(['old']);
+});
+
 // A hook's move (as `tabsh status`) puts the card last in its new column, on
 // the page and in the daemon's order alike.
 test("a hook's move puts the card at the end of its new column", async ({ page, daemon, project }) => {
