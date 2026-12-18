@@ -92,7 +92,9 @@ New card (`+`) can start an agent on a first prompt: `claude {prompt}` by
 default, or any command, such as `gemini -i {prompt}`. Each card runs in a
 terminal (TUI) or a chat panel (UI).
 
-`tabsh status <status> [--note <text>]` sets the card by hand.
+`tabsh status <status> [--note <text>]` sets the card by hand, and
+`tabsh tag add|remove <tag>…` changes its tags; `tabsh new --tag <tag>` adds a
+tagged card. Tags are kept by the daemon, so every browser sees the same ones.
 
 The walkthrough is at https://tabsh.cc/docs/. Assets and blurbs are at
 https://tabsh.cc/press/.

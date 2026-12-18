@@ -48,7 +48,9 @@ Do not use a single quote (') inside a note; escape it as needed by your shell i
    yourself, because hooks handle those and archiving is the user's. Say that the rule is only for
    the agent the user talks to: a subagent shares its parent's `TABSH_SESSION_ID`, so it never
    sets a status, because finishing its piece is not the user's task done. Add one more line: to hand
-   work off as separate cards on the board, use `{tabsh} new` (see `{tabsh} new --help`). And one
+   work off as separate cards on the board, use `{tabsh} new` (see `{tabsh} new --help`); it takes
+   `--tag <tag>`, a new card never copies this card's tags (`{tabsh} list` shows them, copy them only
+   when the user asks), and `{tabsh} tag add|remove <tag>…` changes this card's tags. And one
    more, under the same subagent rule: when you open or find a pull request for the user's task, attach it
    to the card with `{tabsh} pr add <url>`, since tabsh does not notice it otherwise.
 6. **Verify.** If `TABSH_SESSION_ID` is set, run `{tabsh} status needs_input --note 'setup test'`
