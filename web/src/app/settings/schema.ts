@@ -1,6 +1,6 @@
 import { type KnownModel, type KnownModels, plainModel } from './agent-models.ts';
 // The settings stored on the daemon, and how a stored object is cleaned up.
-import { CARD_SOUNDS, FONT_SIZES, FONTS, THEMES, TYPING_SOUNDS } from './catalog.ts';
+import { CARD_SOUNDS, FONT_SIZES, FONTS, OLD_TYPING_SOUNDS, THEMES, TYPING_SOUNDS } from './catalog.ts';
 import { comboProblem, type KeyId, keybindings } from './keys.ts';
 
 // The panel's width, as a share of the drawer's content width.
@@ -197,7 +197,7 @@ export function defaults(isMac: boolean): Settings {
     theme: 'tabsh',
     font: 'menlo',
     fontSize: 13,
-    typingSound: 'mx-black-pbt',
+    typingSound: 'cherry-mx-black-pbt',
     needsInputSound: 'ping',
     completedSound: 'arpeggio',
     panelWidth: PANEL_WIDTH.default,
@@ -298,12 +298,13 @@ export function cleanSettings(stored: Record<string, unknown>, isMac: boolean): 
     chosen[id] = free(want) ? want : free(d[id]) ? d[id] : (keys[id].presets.find(free) ?? d[id]);
     return chosen[id];
   };
+  const sound = OLD_TYPING_SOUNDS[str(stored.typingSound)] ?? str(stored.typingSound);
   return {
     theme: THEMES[theme] ? theme : theme === 'webterm' ? 'tabsh' : d.theme,
     font: FONTS[str(stored.font)] ? str(stored.font) : d.font,
     fontSize:
       typeof stored.fontSize === 'number' && FONT_SIZES.includes(stored.fontSize) ? stored.fontSize : d.fontSize,
-    typingSound: TYPING_SOUNDS[str(stored.typingSound)] ? str(stored.typingSound) : d.typingSound,
+    typingSound: TYPING_SOUNDS[sound] ? sound : d.typingSound,
     needsInputSound: CARD_SOUNDS[str(stored.needsInputSound)] ? str(stored.needsInputSound) : d.needsInputSound,
     completedSound: CARD_SOUNDS[str(stored.completedSound)] ? str(stored.completedSound) : d.completedSound,
     panelWidth:

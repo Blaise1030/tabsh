@@ -4,10 +4,10 @@
 // screen, so the palette's typing-sound preview is heard as you type.
 import { matchesKey } from '../settings/keys.ts';
 import { current, KEYBINDINGS, onApply, onSaved } from '../settings/settings.ts';
-import { keySound, loadPack, playSample, SOUND_PACKS } from './packs.ts';
+import { keyDown, keyUp, loadPack } from './packs.ts';
 
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock']);
-const held = new Map<string, AudioBuffer>(); // e.code → release sample
+const held = new Set<string>(); // e.code of keys whose press sounded
 
 const isShortcut = (e: KeyboardEvent) =>
   (Object.keys(KEYBINDINGS) as (keyof typeof KEYBINDINGS)[]).some((id) => matchesKey(e, current.saved[id]));
@@ -18,24 +18,22 @@ export function initTypingSound(): void {
     (e) => {
       // Held keys auto-repeat; only the first press sounds.
       const pack = current.applied.typingSound;
-      if (pack === 'off' || e.repeat || MODIFIERS.has(e.key) || isShortcut(e)) return;
-      const release = keySound(pack, e.key);
-      if (release) held.set(e.code, release);
+      if (pack === 'off' || e.repeat || e.isComposing || MODIFIERS.has(e.key) || isShortcut(e)) return;
+      keyDown(pack, e.code);
+      held.add(e.code);
     },
     { capture: true },
   );
   window.addEventListener(
     'keyup',
     (e) => {
-      const release = held.get(e.code);
-      held.delete(e.code);
-      if (release) playSample(release);
+      if (held.delete(e.code)) keyUp(e.code);
     },
     { capture: true },
   );
-  // Fetch the pack now, saved or previewed, so the first keystroke isn't silent.
+  // Load the pack now, saved or previewed, so the first keystroke isn't silent.
   const preload = (s: { typingSound: string }) => {
-    if (SOUND_PACKS[s.typingSound]) loadPack(s.typingSound).catch(() => {});
+    if (s.typingSound !== 'off') loadPack(s.typingSound).catch(() => {});
   };
   onSaved(preload);
   onApply(preload);

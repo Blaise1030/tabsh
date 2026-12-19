@@ -1,5 +1,4 @@
-//! Embeds the site's typing sound samples (web/public/sounds), the PWA files
-//! (web/public/app) and the built app (src/app.html, src/factory.html and their
+//! Embeds the PWA files (web/public/app) and the built app (src/app.html, src/factory.html and their
 //! bundle, src/app-assets) so the daemon can serve its own copy of the app,
 //! like the hosted site does.
 //!
@@ -18,7 +17,6 @@ use std::{
 fn main() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    embed(&manifest.join("web/public/sounds"), "SOUNDS", "sounds.rs");
     embed(
         &manifest.join("web/public/app"),
         "PWA_ASSETS",

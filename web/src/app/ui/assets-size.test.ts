@@ -5,13 +5,15 @@
 // build was 100 files, and removing the board's Factory mode changed the import graph so
 // Rollup re-split shared kit modules (hugeicons, popup, input, field context) into more
 // chunks: 103 files, the same bytes (3.9 MB of the 4 MiB below).
+// Raised to 135 files and 7 MiB with clackety's typing sounds (the developer's call): each of
+// its 23 switches is its own lazy chunk, about 2.3 MB in all, none of it on the first load.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const MAX_FILES = 110;
-const MAX_BYTES = 4 * 1024 * 1024;
+const MAX_FILES = 135;
+const MAX_BYTES = 7 * 1024 * 1024;
 
 const dir = fileURLToPath(new URL('../../../../src/app-assets', import.meta.url));
 // The build is not committed: CI runs `npm run build` before this test.

@@ -97,7 +97,6 @@ mod tests {
             (Method::GET, "/app/"),
             (Method::GET, "/app/factory"),
             (Method::GET, "/app/factory/"),
-            (Method::GET, "/sounds/mx-blue/press_key1.mp3"),
             (Method::GET, "/api/sessions"),
             (Method::POST, "/api/sessions"),
             (Method::PUT, "/api/sessions/order"),
@@ -215,8 +214,7 @@ mod tests {
                 && matches!(
                     *path,
                     "/" | "/open" | "/app" | "/app/" | "/app/factory" | "/app/factory/"
-                )
-                || path.starts_with("/sounds/");
+                );
             if page {
                 assert_ne!(
                     res.status(),

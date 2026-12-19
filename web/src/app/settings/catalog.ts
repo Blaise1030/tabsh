@@ -407,12 +407,39 @@ export const FONTS: Record<string, Font> = {
   'courier-new': { name: 'Courier New', stack: '"Courier New", Courier, monospace' },
 };
 export const FONT_SIZES = [10, 11, 12, 13, 14, 15, 16, 18, 20, 24];
+// clackety's switches, played by sound/packs.ts. Its Quirky Quack is left out:
+// its quack sample isn't MIT.
 export const TYPING_SOUNDS: Record<string, string> = {
-  'mx-black-pbt': 'Cherry MX Black (PBT)',
-  'mx-blue': 'Cherry MX Blue',
-  'holy-panda': 'Holy Panda',
-  'gateron-black-ink': 'Gateron Black Ink',
+  'cherry-mx-black-pbt': 'Cherry MX Black (PBT)',
+  'cherry-mx-black-abs': 'Cherry MX Black (ABS)',
+  'cherry-mx-blue-pbt': 'Cherry MX Blue (PBT)',
+  'cherry-mx-blue-abs': 'Cherry MX Blue (ABS)',
+  'cherry-mx-brown-pbt': 'Cherry MX Brown (PBT)',
+  'cherry-mx-brown-abs': 'Cherry MX Brown (ABS)',
+  'cherry-mx-red-pbt': 'Cherry MX Red (PBT)',
+  'cherry-mx-red-abs': 'Cherry MX Red (ABS)',
+  'drop-holy-panda': 'Holy Panda',
+  'gateron-ink-black': 'Gateron Ink Black',
+  'gateron-ink-red': 'Gateron Ink Red',
+  'gateron-turquoise-tealios': 'Gateron Turquoise Tealios',
+  'novelkeys-cream': 'NovelKeys Cream',
+  'durock-alpaca': 'Durock Alpaca',
+  'kailh-box-navy': 'Kailh Box Navy',
+  'alps-skcm-blue': 'Alps SKCM Blue',
+  'everglide-crystal-purple': 'Everglide Crystal Purple',
+  'everglide-oreo': 'Everglide Oreo',
+  topre: 'Topre',
+  'topre-purple-hybrid-pbt': 'Topre Purple Hybrid (PBT)',
+  'ibm-buckling-spring': 'IBM Buckling Spring',
+  'type-joy': 'Type Joy',
   off: 'Off',
+};
+// The packs' ids before clackety, so a saved choice survives.
+export const OLD_TYPING_SOUNDS: Record<string, string> = {
+  'mx-black-pbt': 'cherry-mx-black-pbt',
+  'mx-blue': 'cherry-mx-blue-pbt',
+  'holy-panda': 'drop-holy-panda',
+  'gateron-black-ink': 'gateron-ink-black',
 };
 
 // Chimes for a card's notifications, synthesized in sound/chime.ts.

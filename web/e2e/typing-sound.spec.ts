@@ -1,39 +1,33 @@
 // Typing sounds everywhere in the app, end to end. No real sound is needed:
-// an init script wraps the audio calls, counting each started sample and
-// remembering which pack's file it was decoded from.
+// an init script wraps the audio calls, numbering each decoded pack and
+// recording which one every started sample came from.
 import { expect, openApp, test } from './fixture.ts';
 import type { Page } from '@playwright/test';
 import type { Daemon } from './daemon.ts';
 
 declare global {
   interface Window {
-    __plays: string[];
+    __plays: number[];
+    __decodes: number;
   }
 }
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     window.__plays = [];
-    // Tag each downloaded file's bytes with its URL, and the decoded buffer with the tag.
-    const arrayBuffer = Response.prototype.arrayBuffer;
-    Response.prototype.arrayBuffer = async function (this: Response) {
-      const ab = await arrayBuffer.call(this);
-      (ab as unknown as { url: string }).url = this.url;
-      return ab;
-    };
+    window.__decodes = 0;
     const decode = AudioContext.prototype.decodeAudioData;
     // biome-ignore lint/suspicious/noExplicitAny: wrapping a overloaded DOM method
-    AudioContext.prototype.decodeAudioData = function (this: AudioContext, data: ArrayBuffer, ...rest: any[]) {
-      const url = (data as unknown as { url?: string }).url ?? '';
+    AudioContext.prototype.decodeAudioData = function (this: AudioContext, ...args: any[]) {
       // biome-ignore lint/suspicious/noExplicitAny: as above
-      return (decode as any).call(this, data, ...rest).then((buf: AudioBuffer) => {
-        (buf as unknown as { url: string }).url = url;
+      return (decode as any).apply(this, args).then((buf: AudioBuffer) => {
+        (buf as unknown as { pack: number }).pack = ++window.__decodes;
         return buf;
       });
     };
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, ...args: []) {
-      window.__plays.push((this.buffer as unknown as { url?: string } | null)?.url ?? '');
+      window.__plays.push((this.buffer as unknown as { pack?: number } | null)?.pack ?? 0);
       return start.apply(this, args);
     };
   });
@@ -53,10 +47,10 @@ async function openPalette(page: Page): Promise<void> {
   await expect(page.locator('#palette-input')).toBeFocused();
 }
 
-test.afterEach(async ({ page, daemon }) => setTypingSound(page, daemon, 'mx-black-pbt'));
+test.afterEach(async ({ page, daemon }) => setTypingSound(page, daemon, 'cherry-mx-black-pbt'));
 
 test('typing in the palette sounds, and app shortcuts stay silent', async ({ page, daemon }) => {
-  await setTypingSound(page, daemon, 'mx-black-pbt');
+  await setTypingSound(page, daemon, 'cherry-mx-black-pbt');
   await openApp(page, daemon);
   await openPalette(page);
   // The first keys may only start the pack's download; the rest sound.
@@ -88,16 +82,19 @@ test('with typing sound off, nothing plays', async ({ page, daemon }) => {
 });
 
 test('the palette plays the pack it is previewing', async ({ page, daemon }) => {
-  await setTypingSound(page, daemon, 'mx-black-pbt');
+  await setTypingSound(page, daemon, 'cherry-mx-black-pbt');
   await openApp(page, daemon);
   await openPalette(page);
   await page.keyboard.type('typing sound');
   await page.keyboard.press('Enter');
   await expect(page.locator('#palette [data-slot="command-item"]', { hasText: 'Holy Panda' })).toBeVisible();
+  // Cherry MX Black, the saved pack, has loaded and sounded before Holy Panda is asked for.
+  await expect.poll(() => page.evaluate(() => window.__decodes > 0 && window.__plays.length > 0)).toBe(true);
+  const decoded = await page.evaluate(() => window.__decodes);
   // Highlight Holy Panda (its highlight previews it, which also loads it).
   await page.locator('#palette [data-slot="command-item"]', { hasText: 'Holy Panda' }).hover();
   await expect(page.locator('#palette [data-slot="command-item"][data-highlighted]', { hasText: 'Holy Panda' })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => window.__plays.some((u) => u.includes('/holy-panda/')))).toBe(true);
+  await expect.poll(() => page.evaluate((d) => window.__plays.some((p) => p > d), decoded)).toBe(true);
   await page.waitForTimeout(500);
 
   await page.evaluate(() => {
@@ -105,6 +102,6 @@ test('the palette plays the pack it is previewing', async ({ page, daemon }) => 
   });
   await page.keyboard.press('ArrowLeft'); // moves the caret, so the highlight stays
   await expect.poll(() => page.evaluate(() => window.__plays.length)).toBeGreaterThan(0);
-  const urls = await page.evaluate(() => window.__plays);
-  expect(urls.every((u) => u.includes('/holy-panda/'))).toBe(true);
+  const packs = await page.evaluate(() => window.__plays);
+  expect(packs.every((p) => p > decoded)).toBe(true);
 });
