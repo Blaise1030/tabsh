@@ -17,7 +17,7 @@ import { cn } from '../kit/utils.ts';
 import { go } from '../nav/router.ts';
 import { FONTS, fontStack, THEMES, TYPING_SOUNDS } from '../settings/catalog.ts';
 import { current, saveSetting, saveSettings } from '../settings/settings.ts';
-import { keySound, loadPack, playSample, SOUND_PACKS } from '../sound/packs.ts';
+import { keyDown, keyUp, loadPack } from '../sound/packs.ts';
 import { glyph, type Icon, icons, providerIcon } from '../ui/icons.tsx';
 import {
   agentSetupPatch,
@@ -113,15 +113,16 @@ function playTyping(sound: string): void {
       }
       setTypedPreview({ chars: beat.chars, lines: beat.lines, caret: true });
       if (beat.key && sound !== 'off') {
-        const release = keySound(sound, beat.key);
-        if (release) window.setTimeout(() => playSample(release), 48);
+        const code = beat.key === ' ' ? 'Space' : beat.key; // a code for the keys with their own sample
+        keyDown(sound, code);
+        window.setTimeout(() => keyUp(code), 48);
       }
       index += 1;
       typingTimer = window.setTimeout(stepBeat, beat.key ? 72 : 40);
     };
     stepBeat();
   };
-  if (SOUND_PACKS[sound]) loadPack(sound).then(run, run);
+  if (sound !== 'off') loadPack(sound).then(run, run);
   else run();
 }
 
@@ -510,10 +511,28 @@ function FontChoices(props: { chosen: () => string }): JSX.Element {
 }
 
 const SOUND_DETAILS: Record<string, string> = {
-  'mx-black-pbt': 'A quiet linear press.',
-  'mx-blue': 'A click on every key.',
-  'holy-panda': 'A soft tactile bump.',
-  'gateron-black-ink': 'A deep, muted press.',
+  'cherry-mx-black-pbt': 'A quiet, heavy linear press.',
+  'cherry-mx-black-abs': 'A heavy linear press, brighter caps.',
+  'cherry-mx-blue-pbt': 'A click on every key.',
+  'cherry-mx-blue-abs': 'A sharp click on every key.',
+  'cherry-mx-brown-pbt': 'A light tactile bump.',
+  'cherry-mx-brown-abs': 'A light bump, brighter caps.',
+  'cherry-mx-red-pbt': 'A light, smooth linear press.',
+  'cherry-mx-red-abs': 'A light linear press, brighter caps.',
+  'drop-holy-panda': 'A soft tactile bump.',
+  'gateron-ink-black': 'A deep, muted press.',
+  'gateron-ink-red': 'A smooth, lighter thock.',
+  'gateron-turquoise-tealios': 'A buttery linear press.',
+  'novelkeys-cream': 'A crisp, poppy linear.',
+  'durock-alpaca': 'A smooth, rounded linear.',
+  'kailh-box-navy': 'A loud, heavy click.',
+  'alps-skcm-blue': 'A vintage, high-pitched click.',
+  'everglide-crystal-purple': 'A crisp tactile bump.',
+  'everglide-oreo': 'A muted tactile bump.',
+  topre: 'A soft, cushioned thock.',
+  'topre-purple-hybrid-pbt': 'A deep, round thock.',
+  'ibm-buckling-spring': 'The classic spring snap.',
+  'type-joy': 'A cheerful, bright tap.',
   off: 'Silence.',
 };
 

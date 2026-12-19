@@ -1,4 +1,4 @@
-//! Web assets including sounds and bundled app files.
+//! Web assets: the bundled app files and the PWA files.
 
 use axum::{
     extract::Path,
@@ -6,8 +6,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-// The page's typing sound samples, from web/public/sounds (see build.rs).
-include!(concat!(env!("OUT_DIR"), "/sounds.rs"));
 // The app page's bundled scripts and styles, from src/app-assets (see build.rs).
 include!(concat!(env!("OUT_DIR"), "/app_assets.rs"));
 // The PWA manifest, service worker and icons, from web/public/app (see build.rs).
@@ -35,26 +33,6 @@ pub(crate) fn app_assets() -> &'static [(&'static str, &'static [u8])] {
 #[cfg(test)]
 pub(crate) fn first_asset_name() -> Option<&'static str> {
     APP_ASSETS.first().map(|(name, _)| *name)
-}
-
-pub(crate) async fn sound(Path(path): Path<String>) -> Response {
-    let Some((_, bytes)) = SOUNDS.iter().find(|(name, _)| *name == path) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let kind = if path.ends_with(".mp3") {
-        "audio/mpeg"
-    } else {
-        "text/plain; charset=utf-8"
-    };
-    (
-        [
-            (header::CONTENT_TYPE, kind),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::CACHE_CONTROL, "max-age=86400"),
-        ],
-        *bytes,
-    )
-        .into_response()
 }
 
 pub(crate) async fn app_asset(Path(name): Path<String>) -> Response {
@@ -123,11 +101,6 @@ pub(crate) async fn pwa_asset(Path(name): Path<String>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn typing_sounds_are_embedded() {
-        assert!(SOUNDS.iter().any(|(name, _)| name.ends_with(".mp3")));
-    }
 
     #[test]
     fn pwa_assets_are_embedded() {

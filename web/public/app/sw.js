@@ -40,11 +40,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   // Live daemon traffic: never intercept or cache.
-  if (
-    url.pathname.startsWith('/api/') ||
-    url.pathname === '/ws' ||
-    url.pathname.startsWith('/sounds/')
-  ) {
+  if (url.pathname.startsWith('/api/') || url.pathname === '/ws') {
     return;
   }
   // A page itself: fresh when the daemon is up, its own cached shell when not.

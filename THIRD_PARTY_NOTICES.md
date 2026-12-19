@@ -26,3 +26,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Clackety
+
+The typing sounds come from the `clackety` npm package (MIT, copyright Ronan
+Berder), bundled into the app. Its recordings are from kbsim (MIT, copyright
+Thomas Lai), Mechvibes (MIT, copyright Hải Nguyễn) and Type Joy; the licences
+and credits are in the package's `LICENSE` and `NOTICE.md`
+(`web/node_modules/clackety/`). Its Quirky Quack pack, whose sample is under
+the Pixabay Content License, is not offered.

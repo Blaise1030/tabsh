@@ -19,6 +19,9 @@ test('cleanSettings keeps valid values and drops unknown ones', () => {
   // The file pane's width setting is retired with the pane: a File tab sits in the panel.
   assert.equal('paneWidth' in cleanSettings({ paneWidth: 0.3 }, true), false);
   assert.equal(cleanSettings({ typingSound: 'off' }, true).typingSound, 'off');
+  assert.equal(cleanSettings({ typingSound: 'topre' }, true).typingSound, 'topre');
+  assert.equal(cleanSettings({ typingSound: 'holy-panda' }, true).typingSound, 'drop-holy-panda');
+  assert.equal(cleanSettings({ typingSound: 'quirky-quack' }, true).typingSound, d.typingSound);
   assert.equal(cleanSettings({ needsInputSound: 'pop' }, true).needsInputSound, 'pop');
   assert.equal(cleanSettings({ completedSound: 'off' }, true).completedSound, 'off');
   assert.equal(cleanSettings({ completedSound: 'gone' }, true).completedSound, d.completedSound);

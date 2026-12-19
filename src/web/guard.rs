@@ -146,8 +146,7 @@ fn is_page(method: &Method, path: &str) -> bool {
         && (matches!(
             path,
             "/" | "/open" | "/app" | "/app/" | "/app/factory" | "/app/factory/"
-        ) || path.starts_with("/sounds/")
-            || is_public_asset(method, path))
+        ) || is_public_asset(method, path))
 }
 
 /// The page's bundled scripts and styles, and its named PWA files
@@ -317,7 +316,7 @@ mod tests {
         let res = respond(&st, Method::GET, "/open", REMOTE, None, None).await;
         assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(res.headers()[header::LOCATION], "/app/");
-        for path in ["/", "/app", "/sounds/mx-blue/press_key1.mp3"] {
+        for path in ["/", "/app"] {
             let status = send(&st, Method::GET, path, REMOTE, None, None).await;
             assert!(
                 status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN,
@@ -628,7 +627,6 @@ mod tests {
             "/app/factory",
             "/app/factory/",
             "/_astro/a.js",
-            "/sounds/a/b.mp3",
         ] {
             assert!(is_page(&Method::GET, path), "{path}");
             assert!(is_page(&Method::HEAD, path), "{path}");
