@@ -88,6 +88,8 @@ test('the palette plays the pack it is previewing', async ({ page, daemon }) => 
   await page.keyboard.type('typing sound');
   await page.keyboard.press('Enter');
   await expect(page.locator('#palette [data-slot="command-item"]', { hasText: 'Holy Panda' })).toBeVisible();
+  // Cherry MX Black, the saved pack, has loaded and sounded before Holy Panda is asked for.
+  await expect.poll(() => page.evaluate(() => window.__decodes > 0 && window.__plays.length > 0)).toBe(true);
   const decoded = await page.evaluate(() => window.__decodes);
   // Highlight Holy Panda (its highlight previews it, which also loads it).
   await page.locator('#palette [data-slot="command-item"]', { hasText: 'Holy Panda' }).hover();

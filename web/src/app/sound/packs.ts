@@ -27,6 +27,12 @@ function watchForSleep(): void {
   }, 5_000);
 }
 
+// The switch asked for, and whether it has loaded: until it has, keys stay
+// silent, since clackety's play() would queue them and sound them all at once.
+let selected = '';
+let ready = false;
+let loading: Promise<void> = Promise.resolve();
+
 function current(): Keyboard {
   watchForSleep();
   if (slept && keyboard) {
@@ -34,34 +40,59 @@ function current(): Keyboard {
     keyboard = null;
   }
   slept = false;
-  // Made inside a key's event, so its context starts running.
-  keyboard ??= clackety({ volume: 0.6, pitch: 0.05 });
-  // Safari parks a context as 'interrupted' across a sleep.
+  if (!keyboard) {
+    // Its context may start suspended outside a gesture; resume() below, in a key's event, wakes it.
+    keyboard = clackety({ volume: 0.6, pitch: 0.05 });
+    selected = '';
+  }
+  // Also wakes a context Safari parked as 'interrupted' across a sleep.
   keyboard.resume();
   return keyboard;
 }
 
+function select(id: string): Keyboard {
+  const kb = current();
+  if (id !== selected) {
+    selected = id;
+    ready = false;
+    loading = kb.setSwitch(id as SwitchName).then(
+      () => {
+        if (selected === id && kb === keyboard) ready = true;
+      },
+      (err) => {
+        if (selected === id) selected = ''; // the next key retries
+        throw err;
+      },
+    );
+  }
+  return kb;
+}
+
 // Fetches and decodes a pack, so its first keystroke isn't silent.
 export function loadPack(id: string): Promise<void> {
-  return current().setSwitch(id as SwitchName);
+  select(id);
+  return loading;
 }
 
-// Plays a key's press in the given pack (a no-op switch when it's already on).
+// Plays a key's press in the given pack, once it has loaded.
 export function keyDown(id: string, code: string): void {
-  const kb = current();
-  kb.setSwitch(id as SwitchName).catch(() => {}); // a failed load retries on the next key
-  kb.play(code, 'down').catch(() => {});
+  const kb = select(id);
+  if (ready) kb.play(code, 'down').catch(() => {});
 }
 
-// Plays a key's release in the pack last pressed.
+// Plays a key's release in the pack on now.
 export function keyUp(code: string): void {
-  keyboard?.play(code, 'up').catch(() => {});
+  if (ready) keyboard?.play(code, 'up').catch(() => {});
 }
 
 // Lets the palette play a pack while it's highlighted, so you hear it before
 // choosing it.
 export function previewSound(setting: string): void {
   if (setting === 'off') return;
-  keyDown(setting, 'KeyA');
-  setTimeout(() => keyUp('KeyA'), 90);
+  const play = () => {
+    if (selected !== setting) return; // another row was highlighted meanwhile
+    keyDown(setting, 'KeyA');
+    setTimeout(() => keyUp('KeyA'), 90);
+  };
+  loadPack(setting).then(play, () => {});
 }
