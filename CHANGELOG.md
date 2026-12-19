@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.22.0
+
+[compare changes](https://github.com/Blaise1030/tabsh/compare/v1.21.0...v1.22.0)
+
+### Features
+
+- **sound:** Play typing sounds with clackety, 22 switches ([b81d0da1](https://github.com/Blaise1030/tabsh/commit/b81d0da1))
+
+### Fixes
+
+- **web:** Keep tags in the browser when the daemon keeps none, and never drop them unsaved ([62ca824f](https://github.com/Blaise1030/tabsh/commit/62ca824f))
+- **sound:** Stay silent until a pack loads, as before ([c1613a83](https://github.com/Blaise1030/tabsh/commit/c1613a83))
+
 ## v1.21.0
 
 [compare changes](https://github.com/Blaise1030/tabsh/compare/v1.20.0...v1.21.0)
