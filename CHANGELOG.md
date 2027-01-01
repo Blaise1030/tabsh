@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.22.1
+
+[compare changes](https://github.com/Blaise1030/tabsh/compare/v1.22.0...v1.22.1)
+
+### Fixes
+
+- **board:** The open row has no outline, only its fill ([6c9925da](https://github.com/Blaise1030/tabsh/commit/6c9925da))
+
 ## v1.22.0
 
 [compare changes](https://github.com/Blaise1030/tabsh/compare/v1.21.0...v1.22.0)
