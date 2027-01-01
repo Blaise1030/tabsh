@@ -504,7 +504,7 @@ function Row(props: { session: Session; still?: boolean }): JSX.Element {
       session={s}
       item
       still={props.still}
-      class="board-card board-row min-h-10 flex-col flex-nowrap items-stretch justify-center gap-0 rounded-md border-0 bg-transparent aria-[current=true]:bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))] aria-[current=true]:inset-ring-1 aria-[current=true]:inset-ring-ring aria-[current=true]:shadow-none px-2 py-1 text-[.8125rem] hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] [&.drop-before]:before:inset-x-0 [&.drop-before]:before:top-[calc(-.125rem-1px)]"
+      class="board-card board-row min-h-10 flex-col flex-nowrap items-stretch justify-center gap-0 rounded-md border-0 bg-transparent aria-[current=true]:bg-[color-mix(in_srgb,var(--foreground)_6%,var(--background))] aria-[current=true]:shadow-none px-2 py-1 text-[.8125rem] hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] [&.drop-before]:before:inset-x-0 [&.drop-before]:before:top-[calc(-.125rem-1px)]"
     >
       <div class="row-line1 flex min-w-0 items-center gap-2 leading-5">
         <StatusGlyph status={status()} />

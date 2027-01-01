@@ -330,9 +330,9 @@ test('the board shortcut steps through columns, a list and focus', async ({ page
 
 // The card open in the drawer is marked as the current one, in the columns
 // and in the list, with a fill of its own (bg-secondary, stronger than the
-// status headings' and the hover's) and a solid border (the ring colour);
-// opening another card moves the mark, fill and border, and closing the
-// drawer leaves none marked (#313, #317).
+// status headings' and the hover's) and, on a column card, a solid border; a
+// list row has no outline. Opening another card moves the mark and fill, and
+// closing the drawer leaves none marked (#313, #317).
 test('the card open in the drawer looks selected', async ({ page, daemon, project }) => {
   await openApp(page, daemon);
   await boardAlone(page);
@@ -402,8 +402,7 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
       const [a, b] = [lum(getComputedStyle(text).color), lum(getComputedStyle(el).backgroundColor)];
       return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     });
-  // Whether a row draws the selected border: a 1px inset ring (rows have no
-  // border of their own, so the ring adds no size).
+  // Whether a row draws an outline: a 1px inset ring. None should.
   const hasRing = (el: Element) => {
     const shadow = getComputedStyle(el).boxShadow;
     return /inset/.test(shadow) && /\b0px 0px 0px 1px\b/.test(shadow);
@@ -461,7 +460,7 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   await expect.poll(() => bg('Pick B')).toBe(card0);
 
   // The list: the same, but its fill is lighter than the status headings'
-  // (the border marks the open row), and not the hover's.
+  // and not the hover's.
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toContainClass('list');
   await page.mouse.move(0, 0);
@@ -497,10 +496,8 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   await expect.poll(() => bg('Pick A')).toBe(rowPicked);
   expect(await meta('Pick A')).toBeGreaterThanOrEqual(4.5);
   expect(await bg('Pick B')).toBe(row0);
-  // Only the open row has the border: not the others, not the headings.
-  expect(await rings()).toEqual(['Pick A']);
-  // Its border is the inset ring alone, with no shadow outside it, so all
-  // four edges draw alike.
+  // Its fill alone marks it: no outline, and no shadow outside it.
+  expect(await rings()).toEqual([]);
   expect(await outer('Pick A')).toEqual([]);
   await card(page, 'Pick A').hover();
   expect(await bg('Pick A')).toBe(rowPicked);
@@ -514,7 +511,7 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   await expect(card(page, 'Pick A')).not.toHaveAttribute('aria-current', 'true');
   await expect.poll(() => bg('Pick B')).toBe(rowPicked);
   expect(await bg('Pick A')).toBe(row0);
-  expect(await rings()).toEqual(['Pick B']);
+  expect(await rings()).toEqual([]);
 
   // Closing the drawer leaves no card marked or filled.
   await close();
@@ -522,11 +519,11 @@ test('the card open in the drawer looks selected', async ({ page, daemon, projec
   expect(await bg('Pick A')).toBe(row0);
   expect(await rings()).toEqual([]);
 
-  // Focus draws the same rows: the open one has the ring and no outer shadow.
+  // Focus draws the same rows: the open one has no outline or outer shadow.
   await page.keyboard.press(BOARD_KEY);
   await expect(page.locator('#board')).toContainClass('focus');
   await open('Pick A');
-  expect(await rings()).toEqual(['Pick A']);
+  expect(await rings()).toEqual([]);
   expect(await outer('Pick A')).toEqual([]);
 });
 
